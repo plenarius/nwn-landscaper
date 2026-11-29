@@ -37,9 +37,9 @@ scenery's first ring. This prototype draws those tiles in the game's shader inst
 | Bake thread time | 846 s | 0.4 s | 516 s | 0.1 s |
 | Export, wall (4 threads, busy machine) | 354 s | 52 s | 252 s | |
 
-Again on 2026-11-29, as the option ships (after master's simpler walkmeshes), each area exported baked and blended by the same
-build: lsplains 64.9 MB baked, 28.8 MB blended, its export 205 s and 36 s; lscanyon 58.3 MB and 34.2 MB, 135 s and 29 s (xora,
-4 threads, empty caches).
+Again on 2026-11-29, as the option ships (after master's simpler walkmeshes and smaller edge scenery), each area exported baked
+and blended by the same build: lsplains 56.0 MB baked, 28.8 MB blended, its export 205 s and 36 s; lscanyon 50.4 MB and
+34.2 MB, 95 s and 22 s (xora, 4 threads, empty caches).
 
 The shared hak grows by 32 KB (four shaders), whichever ground an area picks. What is left of the prototype's lsplains hak:
 models 21.5 MB, walkmeshes 6.2 MB, shadow maps 3.1 MB, score and shade maps 4.0 MB, minimaps 0.8 MB.

@@ -67,7 +67,7 @@ says how many tiles mix textures in the open area and what each way costs there.
   adds about 171 KB to the area's hak, and drawing them is most of a big export's time. Up close the ground is soft: a pixel
   covers 2 cm.
 - **Blended**: the game mixes the library textures as it draws, from a small map a tile (16 KB; 32 KB for a tile of more than
-  four textures). The grassland showcase's hak is 29 MB instead of 65 MB and its export five times faster, the edge scenery's
+  four textures). The grassland showcase's hak is 29 MB instead of 56 MB and its export five times faster, the edge scenery's
   pictures shrink the same way, and up close the ground is as sharp as a tile of one texture. It is slower to draw where
   textures meet: on a GTX 1050, about a quarter to a third fewer frames there. Players with an older or slower graphics card
   feel it first.
