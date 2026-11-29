@@ -222,6 +222,24 @@ float lsVaryShade(highp vec3 p) {{ return 1.0 + {} * ({} + {}); }}",
     )
 }
 
+/// [`varied_glsl`]'s `lsTap` and `lsVaried` reading the texture `bias` mip levels blurrier, as `lsTapB` and `lsVariedB` (it
+/// needs `lsClass` from [`varied_glsl`]): the same cells, offsets and weights, so its clumps lie where the sharp ones do.
+pub fn varied_glsl_blurred(bias: f32) -> String {
+    let all = varied_glsl();
+    let (from, to) = (all.find("vec4 lsTap(").expect("lsTap"), all.find("float lsVaryShade").expect("lsVaryShade"));
+    let mut s = all[from..to].to_string();
+    for (a, b) in [
+        ("lsTap(", "lsTapB(".to_string()),
+        ("lsVaried(", "lsVariedB(".to_string()),
+        ("texture2D(t, uv)", format!("texture2D(t, uv, {bias:.2})")),
+        ("));\n    float weight", format!("), {bias:.2});\n    float weight")),
+    ] {
+        assert!(s.contains(a), "varied_glsl has no `{a}`");
+        s = s.replace(a, &b);
+    }
+    s
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -322,6 +340,16 @@ mod tests {
         let lit: Vec<bool> = (0..8).map(|k| varied([k as f32 + 0.05, 0.05], VARY_CELLS, dot)[0] > 0.5).collect();
         assert!(lit.iter().any(|l| !l), "the dot recurs at every repeat: {lit:?}");
         assert!((0.9..1.1).contains(&shade([123.0, 45.0, 6.0])));
+    }
+
+    #[test]
+    fn the_blurred_varied_repeat_is_the_same_but_for_its_reads() {
+        let (sharp, blurred) = (varied_glsl(), varied_glsl_blurred(2.0));
+        assert_eq!(blurred.matches("texture2D(").count(), 2);
+        assert_eq!(blurred.matches(", 2.00)").count(), 2, "{blurred}");
+        assert!(blurred.contains("vec4 lsVariedB(") && blurred.contains("sum += lsTapB(") && !blurred.contains("lsVaryShade"));
+        let back = blurred.replace("lsTapB(", "lsTap(").replace("lsVariedB(", "lsVaried(").replace(", 2.00)", ")");
+        assert!(sharp.contains(&back), "only the names and the reads differ");
     }
 
     #[test]
