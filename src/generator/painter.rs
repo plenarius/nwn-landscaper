@@ -147,11 +147,16 @@ impl Painter {
     /// Palette indices that show in tile (tx, ty), sorted: the smoothed paint's ([`soft::Soft`]) over the samples its points
     /// read, a second texture only where it weighs enough to show.
     pub(super) fn tile_materials(&self, tx: usize, ty: usize) -> Vec<u8> {
+        self.square_materials(tx as i64, ty as i64)
+    }
+
+    /// [`Painter::tile_materials`] of the tile-sized square (i, j), beyond the area too (a halo's).
+    pub(super) fn square_materials(&self, ti: i64, tj: i64) -> Vec<u8> {
         let k = self.samples_per_tile();
         let shows = (soft::MIN_WEIGHT * 255.0).floor() as u8;
         let mut used: Vec<u8> = Vec::new();
-        for j in ty as i64 * k..=(ty as i64 + 1) * k {
-            for i in tx as i64 * k..=(tx as i64 + 1) * k {
+        for j in tj * k..=(tj + 1) * k {
+            for i in ti * k..=(ti + 1) * k {
                 let [a, b, q] = self.soft.sample(i, j);
                 used.push(a);
                 if q > shows {
@@ -322,6 +327,180 @@ impl Painter {
             c
         })
     }
+}
+
+/// LS_BLEND_GROUND=1 (prototype): a tile of several library textures is drawn by the shader (`ls_bl_fs`) from the library
+/// textures and a small score map, in place of its own baked picture.
+pub(super) fn blend_ground() -> bool {
+    crate::shared::blend_ground()
+}
+
+/// Paints one score map holds (its four channels), and the most a tile drawn so may mix (two maps).
+pub(super) const BLEND_PER_MAP: usize = 4;
+pub(super) const BLEND_MOST: usize = 8;
+
+/// The score map's range: a channel's 0 to 255 is this score range; an absent paint is its floor.
+pub(crate) const SCORE_RANGE: [f32; 2] = [-0.25, 1.25];
+
+/// Pixels a side of a tile's score map (LS_BLEND_MAP overrides): its texels lie on a grid from the tile's one edge to the other, so
+/// neighbouring tiles share their border texels.
+pub(super) fn blend_map_size() -> u32 {
+    std::env::var("LS_BLEND_MAP").ok().and_then(|v| v.parse().ok()).filter(|v: &u32| (8..=512).contains(v)).unwrap_or(64)
+}
+
+impl Painter {
+    /// With LS_BLEND_GROUND: the palette entries tile (tx, ty) mixes, when the shader can draw it (library textures only, no
+    /// decal, at most [`BLEND_MOST`]).
+    pub(super) fn blend_paints(&self, tx: usize, ty: usize) -> Option<Vec<u8>> {
+        if !blend_ground() || !self.baked(tx, ty) || !self.decals_near(tx, ty).is_empty() {
+            return None;
+        }
+        let used = self.tile_materials(tx, ty);
+        (used.len() > 1 && used.len() <= BLEND_MOST && !used.iter().any(|&m| self.imported(m))).then_some(used)
+    }
+
+    /// How tile `paints` meet: the softest of their edges (soft.rs's per point; per tile here).
+    pub(super) fn blend_edge(&self, paints: &[u8]) -> paint::Edge {
+        paints.iter().map(|&m| self.looks[m as usize].edge).max().unwrap_or(paint::Edge::Crisp)
+    }
+
+    /// Palette entry `m`'s mean luminance ([`soft::Look`]).
+    pub(super) fn blend_mean(&self, m: u8) -> f32 {
+        self.looks[m as usize].mean
+    }
+
+    /// With LS_BLEND_GROUND: the palette entries halo square (i, j) mixes, when the shader can draw it (library textures only).
+    pub(super) fn blend_square(&self, i: i64, j: i64) -> Option<Vec<u8>> {
+        if !blend_ground() {
+            return None;
+        }
+        let used = self.square_materials(i, j);
+        (!used.is_empty() && used.len() <= BLEND_MOST && !used.iter().any(|&m| self.imported(m))).then_some(used)
+    }
+
+    /// Tile (tx, ty)'s score maps for `paints` (four a map, rows from the south): each channel a paint's smoothed weight at the
+    /// texel ([`soft::Soft::mix`]) plus, on a broken edge, its noise ([`soft::fbm`]), over [`SCORE_RANGE`]; the floor where the
+    /// paint doesn't show. The shader adds the textures' own light and dark and eases the scores as soft.rs's `colour` does.
+    pub(super) fn score_maps(&self, tx: usize, ty: usize, paints: &[u8], size: u32) -> Vec<mg_image::Rgba> {
+        self.score_maps_over(tx as f32 * TILE, ty as f32 * TILE, paints, size)
+    }
+
+    /// [`Painter::score_maps`] of the tile-sized square from area point (ox, oy).
+    pub(super) fn score_maps_over(&self, ox: f32, oy: f32, paints: &[u8], size: u32) -> Vec<mg_image::Rgba> {
+        let broken = self.blend_edge(paints) == paint::Edge::Broken;
+        let step = TILE / (size - 1) as f32;
+        let [lo, hi] = SCORE_RANGE;
+        paints
+            .chunks(BLEND_PER_MAP)
+            .map(|group| {
+                let mut img = mg_image::Rgba::new(size, size);
+                for py in 0..size {
+                    for px in 0..size {
+                        let (x, y) = (ox + px as f32 * step, oy + py as f32 * step);
+                        let mix = self.soft.mix(x, y);
+                        let k = ((py * size + px) * 4) as usize;
+                        for (c, &m) in group.iter().enumerate() {
+                            let score = mix.0[..mix.1].iter().find(|e| e.0 == m).map_or(lo, |&(_, w)| {
+                                let noise = if broken {
+                                    soft::NOISE * soft::fbm(x / soft::NOISE_SCALE, y / soft::NOISE_SCALE, self.looks[m as usize].seed)
+                                } else {
+                                    0.0
+                                };
+                                w + noise
+                            });
+                            img.data[k + c] = ((score.clamp(lo, hi) - lo) / (hi - lo) * 255.0).round() as u8;
+                        }
+                    }
+                }
+                img
+            })
+            .collect()
+    }
+}
+
+/// The score maps' size for `paints`: one paint needs no more than a few texels.
+pub(super) fn maps_size(paints: &[u8]) -> u32 {
+    if paints.len() == 1 { 8 } else { blend_map_size() }
+}
+
+/// Tile (tx, ty)'s `k`th score map (LS_BLEND_GROUND).
+pub(super) fn score_map_name(tx: usize, ty: usize, k: usize) -> String {
+    format!("{}{}", tile_name(tx, ty), ['b', 'c'][k])
+}
+
+/// A 32-bit TGA (BGRA, rows from the bottom as [`mg_image::Rgba`] keeps them): a score map, whose channels are four scores.
+pub(super) fn tga32(img: &mg_image::Rgba) -> Vec<u8> {
+    let mut out = vec![0u8, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    out.extend((img.width as u16).to_le_bytes());
+    out.extend((img.height as u16).to_le_bytes());
+    out.extend([32, 8]);
+    for p in img.data.as_chunks::<4>().0 {
+        out.extend([p[2], p[1], p[0], p[3]]);
+    }
+    out
+}
+
+/// The material of a tile drawn by `ls_bl_fs` (LS_BLEND_GROUND): its paints' library textures, its score maps, its shadow map.
+pub(super) fn blend_mtr(p: &Painter, tx: usize, ty: usize, paints: &[u8], maps: &[String], texture7: Option<&str>) -> String {
+    blend_mtr_over(p, [tx as f32 * TILE, ty as f32 * TILE], paints, maps, texture7, None)
+}
+
+/// [`blend_mtr`] of the tile-sized square from area point `origin`; `fade`: the area's size, for the edge scenery's fade
+/// (`ls_blf_fs`).
+pub(super) fn blend_mtr_over(
+    p: &Painter,
+    origin: [f32; 2],
+    paints: &[u8],
+    maps: &[String],
+    texture7: Option<&str>,
+    fade: Option<[f32; 2]>,
+) -> String {
+    let fs = match (paints.len() > BLEND_PER_MAP, fade.is_some()) {
+        (false, false) => "ls_bl_fs",
+        (true, false) => "ls_bl8_fs",
+        (false, true) => "ls_blf_fs",
+        (true, true) => "ls_blf8_fs",
+    };
+    let mut s = format!(
+        "// NWN Landscaper (LS_BLEND_GROUND prototype): its textures blended by its score maps, lit as usual, the baked shadow map \
+         shading the area's sun or moon\ncustomshadervs ls_lm_vs\ncustomshaderfs {fs}\n"
+    );
+    for (k, &m) in paints.iter().enumerate() {
+        s += &format!("texture{} {}\n", crate::shared::BLEND_UNITS[k], paint::resref(&p.hm.palette[m as usize]));
+    }
+    if let Some(t) = texture7 {
+        s += &format!("texture7 {t}\n");
+    }
+    for (k, m) in maps.iter().enumerate() {
+        s += &format!("texture{} {m}\n", 8 + k);
+    }
+    let edge = p.blend_edge(paints);
+    let tau = if edge == paint::Edge::Broken { soft::TAU_BROKEN } else { soft::TAU_CRISP };
+    let lum = if edge == paint::Edge::Broken { soft::LUM } else { 0.0 };
+    for (name, v) in [
+        ("lsTileX", origin[0]),
+        ("lsTileY", origin[1]),
+        ("lsMapN", maps_size(paints) as f32),
+        ("lsCount", paints.len() as f32),
+        ("lsSoft", if edge == paint::Edge::Soft { 1.0 } else { 0.0 }),
+        ("lsTau", tau),
+        ("lsLum", lum),
+    ] {
+        s += &format!("parameter float {name} {v:.4}\n");
+    }
+    if let Some([w, h]) = fade {
+        s += &format!("parameter float lsAreaW {w:.1}\nparameter float lsAreaH {h:.1}\n");
+    }
+    for (k, &m) in paints.iter().enumerate() {
+        let r = p.repeat(m);
+        s += &format!(
+            "parameter float lsM{k} {:.3}\nparameter float lsV{k} {:.3}\nparameter float lsL{k} {:.4}\n",
+            r.metres,
+            r.vary,
+            p.blend_mean(m)
+        );
+    }
+    s
 }
 
 /// Changed whenever a baked texture comes out differently from the same paint (the bake, its blending or the DDS encoder): the
