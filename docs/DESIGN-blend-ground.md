@@ -18,8 +18,11 @@ scenery's first ring. This prototype draws those tiles in the game's shader inst
 - **Shader** (`shared.rs`, `ls_bl_fs`, `ls_bl8_fs`; `ls_blf_fs`, `ls_blf8_fs` with the edge scenery's fade): each paint's library
   texture is drawn as `ls_tp_fs` draws one (three sides by the slope, the varied repeat), then weighed as soft.rs's `colour` weighs
   them: the score, plus on a broken edge the paint's own light and dark against its partner's mean, eased by tau. That last term
-  reads the paint two mip levels blurrier (`BLEND_LUM_BIAS`; three taps, from the side it is drawn from most), see "How it looks".
-  A paint scoring 0.6 under the best isn't read.
+  reads the paint two mip levels blurrier (`BLEND_LUM_BIAS`; from the side it is drawn from most, in the same pass and cells as
+  its colour), see "How it looks". What it doesn't read: a paint scoring `BLEND_CUT` (0.6) under the best (on a soft edge, one
+  weighing nothing); light and dark where only one paint can show; a side of the three whose weight is under
+  `BLEND_SIDE_FLOOR` (ground gentler than about 20 degrees is read from above alone); a hex cell weighing under `VARY_SKIP`
+  (under 1% of the colour). Each paint is weighed in as it is read, so no paint's colour is kept: see "Frame rate".
 - **Material**: texture0 to 3 (and 4 to 6, 10) the paints, texture7 the shadow map as before, texture8 and 9 the score maps, the
   paints' repeat and mean luminance as parameters. The mesh is box mapped in its middle's paint, so viewers without the shader
   (Moonglow, nwn-bake) show that texture.
@@ -92,9 +95,14 @@ Game client stills on xora (Mesa software rendering: no anti-aliasing or dynamic
 
 ## What remains
 
-- **Frame rate**: on a GTX 1050 (rofirein, the prototype) 25 to 33% fewer frames where paints mix, the worst spot 97 to 65 fps;
-  the editor says so beside the choice. A pixel reads up to 12 taps a paint (three sides and the blurred light and dark, three hex
-  cells each), up to 4 paints, against 1 for a baked tile. Each paint's three sides could drop to one on gentle ground.
+- **Frame rate** (2026-11-29, the showcase spots where paints mix, against the same areas baked): on an Intel Iris Plus (a 2020
+  MacBook, the game's grass off) 14 to 22% fewer frames on the grassland, 9 to 18% in the canyon; on a GTX 1050 3 to 30% on the
+  grassland before the last step below, and that step bought the GTX another 9 to 28% against the first cut at a held-down clock
+  (the GPU stayed at 721 MHz that night). The editor says so beside the choice. What made it cheaper than the first cut (which
+  cost the Iris 28 to 62%, the GTX 26 to 52%): reading only what shows (each paint under an `if`, not a `?:` the compiler
+  evaluated anyway; one side of three on gentle ground; no light and dark where one paint shows), and weighing each paint as it
+  is read instead of keeping every paint's colour (the Iris's five-paint corner 19 to 40 fps). Reading the blurred light and
+  dark in the colour's pass and the share's power multiplied out measured no faster, but stay. A baked tile reads one texel.
 - **The other slots' filtering**: a paint not in texture0 still draws blurrier at a slant where it shows. A fix would draw every
   paint from texture0: an atlas of a tile's paints (mipmaps and repeats need care), or engine support (NWNX can't reach the
   client).

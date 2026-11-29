@@ -222,22 +222,77 @@ float lsVaryShade(highp vec3 p) {{ return 1.0 + {} * ({} + {}); }}",
     )
 }
 
-/// [`varied_glsl`]'s `lsTap` and `lsVaried` reading the texture `bias` mip levels blurrier, as `lsTapB` and `lsVariedB` (it
-/// needs `lsClass` from [`varied_glsl`]): the same cells, offsets and weights, so its clumps lie where the sharp ones do.
-pub fn varied_glsl_blurred(bias: f32) -> String {
-    let all = varied_glsl();
-    let (from, to) = (all.find("vec4 lsTap(").expect("lsTap"), all.find("float lsVaryShade").expect("lsVaryShade"));
-    let mut s = all[from..to].to_string();
-    for (a, b) in [
-        ("lsTap(", "lsTapB(".to_string()),
-        ("lsVaried(", "lsVariedB(".to_string()),
-        ("texture2D(t, uv)", format!("texture2D(t, uv, {bias:.2})")),
-        ("));\n    float weight", format!("), {bias:.2});\n    float weight")),
-    ] {
-        assert!(s.contains(a), "varied_glsl has no `{a}`");
-        s = s.replace(a, &b);
-    }
-    s
+/// A cell weighing less than this in a varied repeat (its share to [`VARY_SHARPNESS`]) isn't read by the blend shader: under 1%
+/// of the colour each, against the main cell's weight of at least 1 × [`VARY_LIGHT`].
+pub const VARY_SKIP: f32 = 0.002;
+
+/// [`varied_glsl`]'s `lsVaried` for the blend shader (shared.rs), as `vec3 lsVariedL(sampler2D t, highp vec2 uv, float cells,
+/// bool blur, out float y)`: the colour, and when `blur` its luminance `bias` mip levels blurrier from the same cells and offsets,
+/// in one pass (one set of cells and sines, not two). Cells under [`VARY_SKIP`] aren't read; the share's power is multiplied out.
+/// It needs `lsClass` from [`varied_glsl`].
+pub fn varied_glsl_lum(bias: f32) -> String {
+    assert_eq!(VARY_SHARPNESS, 14.0, "the share's power is written out as a^14");
+    let f = |v: f32| format!("{v:.8}");
+    let off = |k: usize| format!("sin(v.x * {} + v.y * {} + {})", f(OFFSET[k][0]), f(OFFSET[k][1]), f(OFFSET[k][2]));
+    format!(
+        "vec3 lsVariedL(sampler2D t, highp vec2 uv, float cells, bool blur, out float y)
+{{
+    y = 0.0;
+    if (cells <= 0.0)
+    {{
+        if (blur) y = dot(texture2D(t, uv, {b:.2}).rgb, vec3(0.3, 0.59, 0.11));
+        return texture2D(t, uv).rgb;
+    }}
+    highp vec2 su = uv * cells;
+    highp vec2 k = vec2(su.x - {sk0} * su.y, {sk1} * su.y);
+    highp vec2 b = floor(k);
+    highp vec2 f = k - b;
+    float fz = 1.0 - f.x - f.y;
+    float s = 1.0 - step(0.0, fz);
+    float s2 = 2.0 * s - 1.0;
+    vec3 w = vec3(-fz * s2, s - f.y * s2, s - f.x * s2);
+    w /= max(w.x, max(w.y, w.z));
+    highp vec2 v1 = b + vec2(s, s);
+    highp vec2 v2 = b + vec2(s, 1.0 - s);
+    highp vec2 v3 = b + vec2(1.0 - s, s);
+    vec3 cls = vec3(lsClass(v1), lsClass(v2), lsClass(v3));
+    float total = 0.0, totalB = 0.0;
+    vec3 sum = vec3(0.0), sumB = vec3(0.0);
+    for (int i = 0; i < 3; i++)
+    {{
+        vec3 e = vec3(1.0) - step(vec3(0.5), abs(cls - vec3(float(i))));
+        float a = max(dot(w, e), 0.0);
+        float a2 = a * a;
+        float a4 = a2 * a2;
+        float ws = a4 * a4 * a4 * a2;
+        if (ws > {skip})
+        {{
+            highp vec2 v = v1 * e.x + v2 * e.y + v3 * e.z;
+            highp vec2 o = uv + vec2({o0}, {o1});
+            vec3 c = texture2D(t, o).rgb;
+            float g = ws * ({light} + dot(c, vec3(0.3, 0.59, 0.11)));
+            sum += c * g;
+            total += g;
+            if (blur)
+            {{
+                vec3 d = texture2D(t, o, {b:.2}).rgb;
+                float h = ws * ({light} + dot(d, vec3(0.3, 0.59, 0.11)));
+                sumB += d * h;
+                totalB += h;
+            }}
+        }}
+    }}
+    if (blur) y = dot(sumB, vec3(0.3, 0.59, 0.11)) / max(totalB, 1e-6);
+    return sum / max(total, 1e-6);
+}}",
+        b = bias,
+        sk0 = f(SKEW[0]),
+        sk1 = f(SKEW[1]),
+        o0 = off(0),
+        o1 = off(1),
+        skip = f(VARY_SKIP),
+        light = f(VARY_LIGHT),
+    )
 }
 
 #[cfg(test)]
@@ -343,13 +398,22 @@ mod tests {
     }
 
     #[test]
-    fn the_blurred_varied_repeat_is_the_same_but_for_its_reads() {
-        let (sharp, blurred) = (varied_glsl(), varied_glsl_blurred(2.0));
-        assert_eq!(blurred.matches("texture2D(").count(), 2);
-        assert_eq!(blurred.matches(", 2.00)").count(), 2, "{blurred}");
-        assert!(blurred.contains("vec4 lsVariedB(") && blurred.contains("sum += lsTapB(") && !blurred.contains("lsVaryShade"));
-        let back = blurred.replace("lsTapB(", "lsTap(").replace("lsVariedB(", "lsVaried(").replace(", 2.00)", ")");
-        assert!(sharp.contains(&back), "only the names and the reads differ");
+    fn the_blend_shader_s_varied_repeat_has_the_same_cells_and_offsets() {
+        let (sharp, one) = (varied_glsl(), varied_glsl_lum(2.0));
+        // The same cells and slots, the same offsets; sharp and blurred reads of one offset each.
+        for line in ["highp vec2 k = vec2(su.x - ", "vec3 w = vec3(-fz * s2, s - f.y * s2, s - f.x * s2);", "w /= max(w.x, max(w.y, w.z));"]
+        {
+            let at = sharp.find(line).unwrap_or_else(|| panic!("{line}"));
+            let whole = &sharp[at..at + sharp[at..].find('\n').unwrap()];
+            assert!(one.contains(whole), "{whole}");
+        }
+        let offset = &sharp[sharp.find("uv + vec2(sin").unwrap() + 5..sharp.find(")));\n").unwrap() + 2];
+        assert!(one.contains(&format!("highp vec2 o = uv + {offset};")), "{offset}\n{one}");
+        assert!(one.contains("texture2D(t, o).rgb;") && one.contains("texture2D(t, o, 2.00).rgb;"));
+        // The share to the 14th, multiplied out; a cell under VARY_SKIP not read: under 1% of the colour.
+        let a: f32 = 0.7;
+        assert!(close(a.powf(VARY_SHARPNESS), (a * a).powi(2).powi(3) * a * a));
+        const { assert!(VARY_SKIP * (VARY_LIGHT + 1.0) <= 0.01 * VARY_LIGHT + 1e-7) };
     }
 
     #[test]

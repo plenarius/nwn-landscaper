@@ -69,8 +69,8 @@ says how many tiles mix textures in the open area and what each way costs there.
 - **Blended**: the game mixes the library textures as it draws, from a small map a tile (16 KB; 32 KB for a tile of more than
   four textures). The grassland showcase's hak is 29 MB instead of 56 MB and its export five times faster, the edge scenery's
   pictures shrink the same way, and up close the ground is as sharp as a tile of one texture. It is slower to draw where
-  textures meet: on a GTX 1050, about a quarter to a third fewer frames there. Players with an older or slower graphics card
-  feel it first.
+  textures meet: on a GTX 1050 or a laptop's Intel Iris Plus, about a tenth to a third fewer frames there. Players with an older
+  or slower graphics card feel it first.
 
 Either way looks alike from the play camera. Blended, the texture a tile shows least can look a little softer than the rest on
 ground seen at a slant, a few tiles off. A tile with an imported area's ground or a decal stays baked, as does one of more
