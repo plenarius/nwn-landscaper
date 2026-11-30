@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const NONWALK: u32 = 7;
+/// surfacemat.2da: wood, the deck's walkable faces.
+const WOOD: u32 = 5;
 
 struct Run {
     root: PathBuf,
@@ -125,6 +127,97 @@ fn region((verts, faces): &Wok, x: f32, y: f32) -> Vec<[f32; 2]> {
     seen.iter().flat_map(|&k| faces[k].0.map(|v| [verts[v][0], verts[v][1]])).collect()
 }
 
+/// Whether triangles `a` and `b` overlap seen from above, more than touching (separating axes).
+fn overlap(a: [[f32; 3]; 3], b: [[f32; 3]; 3]) -> bool {
+    [a, b].iter().flat_map(|t| (0..3).map(move |k| [t[(k + 1) % 3][1] - t[k][1], t[k][0] - t[(k + 1) % 3][0]])).all(|n| {
+        let span =
+            |t: [[f32; 3]; 3]| t.iter().map(|p| p[0] * n[0] + p[1] * n[1]).fold((f32::MAX, f32::MIN), |(l, h), x| (l.min(x), h.max(x)));
+        let ((a_lo, a_hi), (b_lo, b_hi), eps) = (span(a), span(b), 1e-3 * n[0].hypot(n[1]));
+        a_hi > b_lo + eps && b_hi > a_lo + eps
+    })
+}
+
+fn corners((verts, _): &Wok, f: [usize; 3]) -> [[f32; 3]; 3] {
+    f.map(|v| verts[v])
+}
+
+fn z_span(t: [[f32; 3]; 3]) -> (f32, f32) {
+    t.iter().fold((f32::MAX, f32::MIN), |(l, h), p| (l.min(p[2]), h.max(p[2])))
+}
+
+/// The README's "Welded deck": the deck's walkable faces (wood) and the ground's meet on shared vertices, no edge of one passing
+/// a vertex of the other.
+fn welded(w: &Wok, name: &str) {
+    let (verts, faces) = w;
+    let walk: Vec<&([usize; 3], u32)> = faces.iter().filter(|(_, m)| *m != NONWALK).collect();
+    let part = |wood: bool| walk.iter().filter(|(_, m)| (*m == WOOD) == wood).flat_map(|(f, _)| *f).collect::<HashSet<usize>>();
+    let (deck, ground) = (part(true), part(false));
+    let at = |v: usize| verts[v].map(|c| (c * 1000.0).round() as i64);
+    let ground_at: HashMap<[i64; 3], usize> = ground.iter().map(|&v| (at(v), v)).collect();
+    for &v in &deck {
+        assert!(ground_at.get(&at(v)).is_none_or(|&g| g == v), "{name}: the deck and the ground each have a vertex at {:?}", verts[v]);
+    }
+    for (f, m) in &walk {
+        let other = if *m == WOOD { &ground } else { &deck };
+        for e in 0..3 {
+            let (a, b) = (verts[f[e]], verts[f[(e + 1) % 3]]);
+            for &v in other.iter().filter(|&&v| v != f[e] && v != f[(e + 1) % 3]) {
+                let p = verts[v];
+                let d: [f32; 3] = std::array::from_fn(|i| b[i] - a[i]);
+                let len = d.iter().map(|c| c * c).sum::<f32>().sqrt();
+                let t = (0..3).map(|i| (p[i] - a[i]) * d[i]).sum::<f32>() / (len * len);
+                let off = (0..3).map(|i| (a[i] + d[i] * t - p[i]).powi(2)).sum::<f32>().sqrt();
+                assert!(
+                    !(t * len > 1e-3 && (1.0 - t) * len > 1e-3 && off < 1e-3),
+                    "{name}: {p:?} lies inside edge {a:?} {b:?}, not on a vertex"
+                );
+            }
+        }
+    }
+}
+
+/// The README's "Nothing in the way": no non-walkable face over or under the walkable deck from 0.1 m below it to 2.1 m above.
+fn clear(w: &Wok, name: &str) {
+    let deck: Vec<_> = w.1.iter().filter(|(_, m)| *m == WOOD).map(|(f, _)| corners(w, *f)).collect();
+    for (f, _) in w.1.iter().filter(|(_, m)| *m == NONWALK) {
+        let t = corners(w, *f);
+        let (lo, hi) = z_span(t);
+        for d in &deck {
+            let (dlo, dhi) = z_span(*d);
+            assert!(!(hi > dlo - 0.1 && lo < dhi + 2.1 && overlap(*d, t)), "{name}: non-walkable face {t:?} in the way on the deck {d:?}");
+        }
+    }
+}
+
+/// Tile `id`'s path node in the .set, as src/pathnodes.json names it (`I2`).
+fn set_node(set: &str, id: u64) -> String {
+    let entry = set.split(&format!("[TILE{id}]\r\n")).nth(1).unwrap_or_else(|| panic!("no TILE{id}"));
+    let field = |k: &str| entry.lines().find_map(|l| l.strip_prefix(k)).unwrap_or_else(|| panic!("TILE{id}: no {k}")).to_string();
+    format!("{}{}", field("PathNode="), field("Orientation=").parse::<u32>().unwrap() / 90)
+}
+
+/// The pairs of exit points a path node's nodes join.
+fn joins(node: &str) -> HashSet<((i32, i32), (i32, i32))> {
+    let tables: serde_json::Value = serde_json::from_str(include_str!("../src/pathnodes.json")).unwrap();
+    let t = &tables[node];
+    let exits: Vec<(i32, i32)> = t["exits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| ((p[0].as_f64().unwrap() * 100.0).round() as i32, (p[1].as_f64().unwrap() * 100.0).round() as i32))
+        .collect();
+    let owner: Vec<u64> = t["exit_node"].as_array().unwrap().iter().map(|n| n.as_u64().unwrap()).collect();
+    let mut out = HashSet::new();
+    for i in 0..exits.len() {
+        for j in 0..exits.len() {
+            if i != j && owner[i] == owner[j] {
+                out.insert((exits[i], exits[j]));
+            }
+        }
+    }
+    out
+}
+
 #[test]
 #[ignore = "needs the game's files: NWN_ROOT=<the game> cargo test --test walklayers -- --ignored"]
 fn a_bridges_tiles_are_stacked_with_a_layer_tile_each_for_the_floor_and_the_deck() {
@@ -194,6 +287,23 @@ fn a_bridges_tiles_are_stacked_with_a_layer_tile_each_for_the_floor_and_the_deck
         let piece = region(&deck, 0.0, 0.0);
         assert!(piece.iter().any(|p| p[0] <= -4.99) && piece.iter().any(|p| p[0] >= 4.99), "tile {x}: the deck reaches both edges");
         assert!(piece.iter().all(|p| p[1].abs() <= 2.0), "tile {x}: the deck stays inside its width");
+        // The placed tile, for clients (the plugin's README, "Building the tiles"). PathNode: every pair of exits either layer
+        // joins, joined.
+        let placed_node = set_node(&set, x + y * tiles as u64);
+        for layer in [floor_id, deck_id] {
+            let missing: Vec<_> = joins(&set_node(&set, layer)).difference(&joins(&placed_node)).copied().collect();
+            assert!(missing.is_empty(), "{name}: placed path node {placed_node} does not join {missing:?} (layer tile {layer})");
+        }
+        welded(&placed, &name);
+        clear(&placed, &name);
+        // Face order: on the deck over the floor, the deck's face comes first.
+        let (_, faces) = &placed;
+        for (i, (fi, _)) in faces.iter().enumerate().filter(|(_, (_, m))| *m == WOOD) {
+            for (j, (fj, _)) in faces.iter().enumerate().filter(|(_, (_, m))| *m != WOOD && *m != NONWALK) {
+                let (a, b) = (corners(&placed, *fi), corners(&placed, *fj));
+                assert!(!overlap(a, b) || i < j, "{name}: floor face {j} before deck face {i} over it");
+            }
+        }
     }
     // The rim tiles the deck rests on: plain tiles, no layer tiles; the deck in their walkmesh, walkable and wood (surfacemat.2da
     // row 5) from the rim to the edge it crosses into the stacked tile.
@@ -206,5 +316,7 @@ fn a_bridges_tiles_are_stacked_with_a_layer_tile_each_for_the_floor_and_the_deck
         let (verts, faces) = &placed;
         let wood = faces.iter().any(|(f, m)| *m == 5 && f.iter().all(|&v| verts[v][1].abs() <= 2.0 && verts[v][0] * inner > 0.0));
         assert!(wood, "{name}: the deck is wood");
+        welded(&placed, &name);
+        clear(&placed, &name);
     }
 }

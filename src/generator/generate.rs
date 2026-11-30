@@ -524,7 +524,14 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
             }
         }
     }
-    let set = set_file(&nodes, &variants);
+    // A stacked tile's placed path node joins both layers' exits, as clients plan clicks on it (stack.rs).
+    let mut placed_nodes = nodes.clone();
+    if let Some(l) = &layers {
+        for (&i, &n) in l.tiles.iter().zip(&l.placed) {
+            placed_nodes[i] = n;
+        }
+    }
+    let set = set_file(&placed_nodes, &variants);
     owned.push((ResRef::from_str(&tileset_name())?, ResType::SET, crlf(&set)));
     let hak_path = workspace::nwn_user_dir().context("no user dir")?.join("hak").join(format!("{}.hak", hak_name()));
     let write_hak = |owned: &[(ResRef, ResType, Vec<u8>)]| -> Result<()> {
