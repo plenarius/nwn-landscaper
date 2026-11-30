@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! A bridge exported against a real game install: its tiles are stacked for NWNX WalkLayers. Each has a layer tile for the
-//! floor and one for the deck in the tileset, the deck's walkmesh joins the rims it rests on, and the hak's configuration
-//! names them with a height between the layers. Ignored by default, because it needs the game's files: run it with
+//! A bridge exported against a real game install: the tiles where its deck is over the canyon floor are stacked for NWNX
+//! WalkLayers, each with a layer tile for the floor and one for the deck in the tileset, and the hak's configuration names them
+//! with a height between the layers. The tiles where it rests on the rims are plain tiles with the deck in their walkmesh. Ignored by default, because it needs the game's files: run it with
 //! `NWN_ROOT=<the game> cargo test --test walklayers -- --ignored`. It works in scratch folders and never touches the real ones.
 
 use std::collections::{HashMap, HashSet};
@@ -161,14 +161,15 @@ fn a_bridges_tiles_are_stacked_with_a_layer_tile_each_for_the_floor_and_the_deck
         let e = erf.entries.iter().find(|e| e.filename().eq_ignore_ascii_case(name)).unwrap_or_else(|| panic!("no {name} in the hak"));
         String::from_utf8(erf.data(e).unwrap().into_owned()).unwrap()
     };
-    // The configuration: the four tiles the deck crosses, each a floor tile below the split and a deck tile above it.
+    // The configuration: the two tiles the deck crosses over the canyon floor, each a floor tile below the split and a deck tile
+    // above it.
     let txt = erf.entries.iter().find(|e| e.filename().to_ascii_lowercase().ends_with(".jui")).expect("the WalkLayers configuration");
     let config: serde_json::Value = serde_json::from_slice(&erf.data(txt).unwrap()).unwrap();
     let stacked: Vec<(u64, u64)> =
         config["tiles"].as_array().unwrap().iter().map(|t| (t["x"].as_u64().unwrap(), t["y"].as_u64().unwrap())).collect();
-    assert_eq!(stacked, [(1, 2), (2, 2), (3, 2), (4, 2)], "{config}");
+    assert_eq!(stacked, [(2, 2), (3, 2)], "{config}");
     let set = file("wlc.set");
-    assert!(set.contains("[TILES]\r\nCount=44\r\n"), "36 tiles and 8 layer tiles");
+    assert!(set.contains("[TILES]\r\nCount=40\r\n"), "36 tiles and 4 layer tiles");
     for (k, t) in config["tiles"].as_array().unwrap().iter().enumerate() {
         let (x, y) = (t["x"].as_u64().unwrap(), t["y"].as_u64().unwrap());
         let layers = t["layers"].as_array().unwrap();
@@ -184,28 +185,26 @@ fn a_bridges_tiles_are_stacked_with_a_layer_tile_each_for_the_floor_and_the_deck
         let (floor, deck, placed) =
             (wok(&file(&format!("{name}f.wok"))), wok(&file(&format!("{name}d.wok"))), wok(&file(&format!("{name}.wok"))));
         // Over the canyon floor (the middle of the deck, 25 m north): the floor below the split, the deck above it, both placed.
-        if (2..=3).contains(&x) {
-            let (f, d) = (walkable_at(&floor, 0.0, 0.0), walkable_at(&deck, 0.0, 0.0));
-            assert!(f.len() == 1 && f[0] < split && d.len() == 1 && d[0] > split, "tile {x}: floor {f:?}, deck {d:?}, split {split}");
-            assert!((d[0] - f[0] - 8.0).abs() < 0.3, "the deck 8 m over the floor: {f:?} {d:?}");
-            assert_eq!(walkable_at(&placed, 0.0, 0.0).len(), 2, "the placed tile has both");
-        }
-        // The deck runs on, one walkable piece, across the tile's west and east edges.
-        let piece = region(
-            &deck,
-            if x == 1 {
-                4.0
-            } else if x == 4 {
-                -4.0
-            } else {
-                0.0
-            },
-            0.0,
-        );
+        let (f, d) = (walkable_at(&floor, 0.0, 0.0), walkable_at(&deck, 0.0, 0.0));
+        assert!(f.len() == 1 && f[0] < split && d.len() == 1 && d[0] > split, "tile {x}: floor {f:?}, deck {d:?}, split {split}");
+        assert!((d[0] - f[0] - 8.0).abs() < 0.3, "the deck 8 m over the floor: {f:?} {d:?}");
+        assert_eq!(walkable_at(&placed, 0.0, 0.0).len(), 2, "the placed tile has both");
+        // The deck runs on, one walkable piece, across the tile's west and east edges; not past its sides: under 3 m from the
+        // middle (4 m wide, its edge samples not walkable).
+        let piece = region(&deck, 0.0, 0.0);
         assert!(piece.iter().any(|p| p[0] <= -4.99) && piece.iter().any(|p| p[0] >= 4.99), "tile {x}: the deck reaches both edges");
-        // Not past its sides: under 3 m from the middle (4 m wide, its edge samples not walkable).
-        if (2..=3).contains(&x) {
-            assert!(piece.iter().all(|p| p[1].abs() <= 2.0), "tile {x}: the deck stays inside its width");
-        }
+        assert!(piece.iter().all(|p| p[1].abs() <= 2.0), "tile {x}: the deck stays inside its width");
+    }
+    // The rim tiles the deck rests on: plain tiles, no layer tiles; the deck in their walkmesh, walkable and wood (surfacemat.2da
+    // row 5) from the rim to the edge it crosses into the stacked tile.
+    for (x, inner) in [(1, 4.99f32), (4, -4.99)] {
+        let name = format!("wlc_{x:02}02");
+        assert!(!erf.entries.iter().any(|e| e.filename().eq_ignore_ascii_case(&format!("{name}d.wok"))), "{name}: not stacked");
+        let placed = wok(&file(&format!("{name}.wok")));
+        let piece = region(&placed, inner.signum() * 4.5, 0.0);
+        assert!(piece.iter().any(|p| p[0] * inner.signum() >= 4.99), "{name}: the deck reaches the canyon side");
+        let (verts, faces) = &placed;
+        let wood = faces.iter().any(|(f, m)| *m == 5 && f.iter().all(|&v| verts[v][1].abs() <= 2.0 && verts[v][0] * inner > 0.0));
+        assert!(wood, "{name}: the deck is wood");
     }
 }

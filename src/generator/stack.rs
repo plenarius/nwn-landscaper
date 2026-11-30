@@ -6,10 +6,12 @@
 //! height. The area places a tile with every layer (what clients draw and click on); the tileset also holds a tile for each layer,
 //! never placed, each with its layer's walkmesh and its own path node; [`config`] says which, in `<area>.jui` in the hak.
 //!
-//! The floor layer is the area plan's tile as it is. The deck layer is the ground with the deck pressed into it (its height where
-//! the deck is over it), so the deck and the rims it rests on are one walkmesh, cut like any other tile. Its path nodes are chosen
-//! with every other tile held as the plan has it, so its seams agree with theirs; and every tile the deck comes [`NEAR`] is
-//! stacked, so no seam with an unstacked tile changes.
+//! Only a tile with walkable ground well under the deck is stacked ([`Pressed`]): everywhere else the deck is pressed into the
+//! ground, as where it rests on the rims, and those tiles are plain tiles with the deck in their walkmesh. The tiles not stacked
+//! are worked out first ([`deck_view`]), beside each stacked tile's two layers at once, so their seams are walkable where either
+//! layer's is; then each layer of the stacked tiles is fitted to them, its own side of a seam giving way where it has nothing
+//! there. The floor layer is the area plan's tile. The deck layer is the ground with the deck pressed into it, so the deck and
+//! the rims it rests on are one walkmesh, cut like any other tile.
 
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
@@ -18,9 +20,6 @@ use super::plan::{Walk, area_plan, plan_digest, plan_rounds_with, sim_area_of, s
 use super::{MAT_NONWALK, TILE, WALKABLE_NZ, aabb_body, blocked, height, mdl, num, tile_level, tile_name, tiles_x, tiles_y, transition};
 use crate::heightmap::{self, Bridge};
 
-/// How near (m) a deck may come to a tile for it to be stacked: past the walkmesh samples beside the deck, whose faces the deck
-/// changes too.
-const NEAR: f32 = 1.25;
 /// A deck this far (m) over the ground under it is a layer of its own; nearer, it rests on the ground.
 const OVER: f32 = 0.5;
 /// Less room (m) than this under a deck and creatures under it would stand in it: said in the export.
@@ -57,29 +56,131 @@ fn deck_at(bridges: &[Bridge], x: f32, y: f32) -> Option<f32> {
     bridges.iter().filter_map(|b| b.deck_at(x, y)).reduce(f32::max)
 }
 
-/// Points 0.3125 m apart over tile (tx, ty), `pad` metres beyond it each way (area metres).
-fn points(tx: usize, ty: usize, pad: f32) -> impl Iterator<Item = (f32, f32)> {
+/// Whether a creature stands on the ground at (x, y): no steeper than the walkmesh's slope limit (a cliff under a deck's end is not).
+fn level(x: f32, y: f32) -> bool {
+    let s = 0.3125;
+    let steep = ((height(x + s, y) - height(x - s, y)).abs()).max((height(x, y + s) - height(x, y - s)).abs()) / (2.0 * s);
+    steep < (1.0 - WALKABLE_NZ * WALKABLE_NZ).sqrt() / WALKABLE_NZ
+}
+
+/// Points 0.3125 m apart over tile (tx, ty) (area metres), its edges included.
+fn points(tx: usize, ty: usize) -> impl Iterator<Item = (f32, f32)> {
     let step = 0.3125;
-    let n = ((TILE + 2.0 * pad) / step).round() as usize;
-    let (x0, y0) = (tx as f32 * TILE - pad, ty as f32 * TILE - pad);
+    let n = (TILE / step).round() as usize;
+    let (x0, y0) = (tx as f32 * TILE, ty as f32 * TILE);
     (0..=n).flat_map(move |j| (0..=n).map(move |i| (x0 + i as f32 * step, y0 + j as f32 * step)))
 }
 
-/// The tiles a deck comes [`NEAR`].
-fn stacked(bridges: &[Bridge]) -> Vec<usize> {
-    (0..tiles_x() * tiles_y())
-        .filter(|&i| points(i % tiles_x(), i / tiles_x(), NEAR).any(|(x, y)| deck_at(bridges, x, y).is_some()))
-        .collect()
+/// Where the area's decks are layers of their own, and the ground the area plan has with the other decks pressed into it.
+pub(crate) struct Pressed {
+    bridges: Vec<Bridge>,
+    /// By tile: stacked.
+    stacked: Vec<bool>,
 }
 
-/// The area's stacked tiles, None without bridges; worked out once a plan.
+impl Pressed {
+    /// The deck over (x, y) when it is over walkable ground more than [`OVER`] under it.
+    fn over(&self, x: f32, y: f32) -> Option<f32> {
+        deck_at(&self.bridges, x, y).filter(|&d| d - height(x, y) > OVER && level(x, y))
+    }
+
+    /// A stacked tile's floor layer's ground at (x, y): a deck where it is not [`Pressed::over`] the ground.
+    pub(super) fn ground(&self, x: f32, y: f32) -> f32 {
+        match deck_at(&self.bridges, x, y) {
+            Some(d) if self.over(x, y).is_none() => d,
+            _ => height(x, y),
+        }
+    }
+
+    /// Nothing walks there on a stacked tile's floor layer: blocked ground not under a deck pressed into it.
+    pub(super) fn blocks(&self, x: f32, y: f32) -> bool {
+        (deck_at(&self.bridges, x, y).is_none() || self.over(x, y).is_some()) && blocked(x, y)
+    }
+}
+
+/// The loaded area's decks, None without any over walkable ground; worked out once a terrain.
+pub(super) fn pressed() -> Option<Arc<Pressed>> {
+    static CACHE: Mutex<Option<(u64, Option<Arc<Pressed>>)>> = Mutex::new(None);
+    let serial = heightmap::current().map_or(0, |h| h.serial);
+    let mut cache = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((s, p)) = cache.as_ref()
+        && *s == serial
+    {
+        return p.clone();
+    }
+    let bridges = bridges();
+    let p = (!bridges.is_empty()).then(|| Pressed { stacked: Vec::new(), bridges }).and_then(|mut p| {
+        let w = tiles_x();
+        p.stacked = (0..w * tiles_y()).map(|i| points(i % w, i / w).any(|(x, y)| p.over(x, y).is_some())).collect();
+        if let Some(i) = (0..p.stacked.len()).find(|&i| p.stacked[i] && crate::keep::kept(i % w, i / w).is_some()) {
+            eprintln!("  bridge: tile ({}, {}) is an original tile kept as it was: no stacked tiles", i % w, i / w);
+            return None;
+        }
+        p.stacked.contains(&true).then(|| Arc::new(p))
+    });
+    *cache = Some((serial, p.clone()));
+    p
+}
+
+/// The area's layers worked out together (see the module comment).
+pub(super) struct DeckView {
+    pressed: Arc<Pressed>,
+    /// The area plan's tiles held as given: the kept ones, and the tiles not stacked as they are with both layers beside them.
+    held: Vec<Option<(Walk, char, u8)>>,
+    /// The deck layer: every tile's walkmesh and path node, and each stacked tile's split (by tile).
+    walks: Vec<Walk>,
+    nodes: Vec<(char, u8)>,
+    split: Vec<f32>,
+}
+
+impl DeckView {
+    /// `kept` (the area plan's tiles held as given) with the tiles not stacked as they are beside both layers.
+    pub(super) fn hold(&self, kept: &mut [Option<(Walk, char, u8)>]) {
+        kept.clone_from_slice(&self.held);
+    }
+}
+
+/// The area's tiles not stacked, and its deck layer (see the module comment), `kept` tiles as given; None without stacked tiles.
+pub(super) fn deck_view(kept: &[Option<(Walk, char, u8)>]) -> Option<DeckView> {
+    let pressed = pressed()?;
+    let (bridges, stacked) = (&pressed.bridges, &pressed.stacked);
+    let w = tiles_x();
+    let ground = |x: f32, y: f32| deck_at(bridges, x, y).unwrap_or_else(|| height(x, y));
+    let blocks = |x: f32, y: f32| deck_at(bridges, x, y).is_none() && blocked(x, y);
+    let on_deck = |i: usize| walkmesh_on(i % w, i / w, &ground, &blocks);
+    // First the tiles not stacked, beside each stacked tile's two layers in one (held, so only their side of a seam gives way):
+    // a seam walkable on either layer stays walkable on theirs.
+    let mut both = kept.to_vec();
+    for i in (0..stacked.len()).filter(|&i| stacked[i] && kept[i].is_none()) {
+        let floor = walkmesh_on(i % w, i / w, &|x, y| pressed.ground(x, y), &|x, y| pressed.blocks(x, y));
+        both[i] = Some((placed(&floor, &on_deck(i), i % w, i / w), 'A', 0));
+    }
+    let mut walks: Vec<Walk> = (0..stacked.len()).map(|i| both[i].as_ref().map_or_else(|| on_deck(i), |k| k.0.clone())).collect();
+    let nodes = plan_rounds_with(&mut walks, &both);
+    let held: Vec<_> =
+        (0..stacked.len()).map(|i| if stacked[i] { kept[i].clone() } else { Some((walks[i].clone(), nodes[i].0, nodes[i].1)) }).collect();
+    // Then the deck layer of the stacked tiles, fitted to them. (Nothing walkable of the floor layer: the ground under the split
+    // is shut, the canyon floor beside the deck too.)
+    let split: Vec<f32> = (0..stacked.len()).map(|i| if stacked[i] { split_of(&pressed, i % w, i / w) } else { 0.0 }).collect();
+    let mut walks: Vec<Walk> =
+        (0..stacked.len()).map(|i| held[i].as_ref().map_or_else(|| on_deck(i).shut_below(split[i]), |k| k.0.clone())).collect();
+    let nodes = plan_rounds_with(&mut walks, &held);
+    Some(DeckView { pressed, held, walks, nodes, split })
+}
+
+/// The deck layer of the plan last worked out, for [`layers`].
+static VIEW: Mutex<Option<(Arc<(Vec<Walk>, Vec<(char, u8)>)>, Arc<DeckView>)>> = Mutex::new(None);
+
+/// Keeps `plan`'s deck layer, for [`layers`].
+pub(super) fn remember(plan: &Arc<(Vec<Walk>, Vec<(char, u8)>)>, view: Option<DeckView>) {
+    *VIEW.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = view.map(|v| (plan.clone(), Arc::new(v)));
+}
+
+/// The area's stacked tiles, None without any; worked out once a plan.
 pub(crate) fn layers() -> Option<Arc<Layers>> {
     type Plan = Arc<(Vec<Walk>, Vec<(char, u8)>)>;
     static CACHE: Mutex<Option<(Plan, Option<Arc<Layers>>)>> = Mutex::new(None);
-    let bridges = bridges();
-    if bridges.is_empty() {
-        return None;
-    }
+    pressed()?;
     let plan = area_plan();
     let mut cache = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some((p, l)) = cache.as_ref()
@@ -87,35 +188,19 @@ pub(crate) fn layers() -> Option<Arc<Layers>> {
     {
         return l.clone();
     }
-    let l = plan_layers(&bridges, &plan.0, &plan.1).map(Arc::new);
+    let view = VIEW.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone().filter(|(p, _)| Arc::ptr_eq(p, &plan));
+    let l = view.map(|(_, v)| Arc::new(plan_layers(&v)));
     *cache = Some((plan, l.clone()));
     l
 }
 
-/// [`layers`] of the plan given.
-fn plan_layers(bridges: &[Bridge], walks: &[Walk], nodes: &[(char, u8)]) -> Option<Layers> {
-    let tiles = stacked(bridges);
-    if tiles.is_empty() {
-        return None;
-    }
-    let w = tiles_x();
-    if let Some(&i) = tiles.iter().find(|&&i| crate::keep::kept(i % w, i / w).is_some()) {
-        eprintln!("  bridge: tile ({}, {}) is an original tile kept as it was: no stacked tiles", i % w, i / w);
-        return None;
-    }
-    let ground = |x: f32, y: f32| deck_at(bridges, x, y).unwrap_or_else(|| height(x, y));
-    let blocks = |x: f32, y: f32| deck_at(bridges, x, y).is_none() && blocked(x, y);
-    let mut deck: Vec<Walk> = walks.to_vec();
-    let mut kept: Vec<Option<(Walk, char, u8)>> = walks.iter().zip(nodes).map(|(w, n)| Some((w.clone(), n.0, n.1))).collect();
-    let split: Vec<f32> = tiles.iter().map(|&i| split_of(bridges, i % w, i / w)).collect();
-    for (&i, &z) in tiles.iter().zip(&split) {
-        // (Nothing walkable of the floor layer: the ground under the split is shut, the canyon floor beside the deck too.)
-        deck[i] = walkmesh_on(i % w, i / w, &ground, &blocks).shut_below(z);
-        kept[i] = None;
-    }
-    let deck_nodes = plan_rounds_with(&mut deck, &kept);
+/// [`layers`] of the deck layer given.
+fn plan_layers(v: &DeckView) -> Layers {
+    let tiles: Vec<usize> = (0..v.pressed.stacked.len()).filter(|&i| v.pressed.stacked[i]).collect();
     // From the ground 3 m beyond each end to 3 m beyond the other, as a creature on the deck layer plans it.
-    let ends: Vec<_> = bridges
+    let ends: Vec<_> = v
+        .pressed
+        .bridges
         .iter()
         .map(|b| {
             let (dx, dy) = (b.to[0] - b.from[0], b.to[1] - b.from[1]);
@@ -123,38 +208,25 @@ fn plan_layers(bridges: &[Bridge], walks: &[Walk], nodes: &[(char, u8)]) -> Opti
             ((b.from[0] - dx * k, b.from[1] - dy * k), (b.to[0] + dx * k, b.to[1] + dy * k))
         })
         .collect();
-    let routes = simulate_all(&sim_area_of(&deck, &deck_nodes), plan_digest(&deck, &deck_nodes), &ends, i64::MAX);
+    let routes = simulate_all(&sim_area_of(&v.walks, &v.nodes), plan_digest(&v.walks, &v.nodes), &ends, i64::MAX);
     let crossed = ends.iter().zip(&routes).map(|((_, to), r)| (r.end.0 - to.0).hypot(r.end.1 - to.1) < 1.5).collect();
-    let deck = tiles.iter().map(|&i| (deck[i].clone(), deck_nodes[i])).collect();
-    Some(Layers { tiles, deck, split, crossed })
+    let deck = tiles.iter().map(|&i| (v.walks[i].clone(), v.nodes[i])).collect();
+    let split = tiles.iter().map(|&i| v.split[i]).collect();
+    Layers { tiles, deck, split, crossed }
 }
 
-/// The z between tile (tx, ty)'s layers, over its base: halfway between the highest ground a creature stands on under its deck
-/// and the deck's lowest over it.
-fn split_of(bridges: &[Bridge], tx: usize, ty: usize) -> f32 {
+/// The z between stacked tile (tx, ty)'s layers, over its base: halfway between the highest ground a creature stands on under its
+/// deck and the deck's lowest over it.
+fn split_of(p: &Pressed, tx: usize, ty: usize) -> f32 {
     let base = tile_level(tx, ty) as f32 * transition();
-    // (Ground a creature stands on: no steeper than the walkmesh's slope limit; a cliff under the deck's end is not.)
-    let s = 0.3125;
-    let level = |x: f32, y: f32| {
-        let steep = ((height(x + s, y) - height(x - s, y)).abs()).max((height(x, y + s) - height(x, y - s)).abs()) / (2.0 * s);
-        steep < (1.0 - WALKABLE_NZ * WALKABLE_NZ).sqrt() / WALKABLE_NZ
-    };
-    let (mut floor, mut deck, mut lowest, mut cramped) = (f32::MIN, f32::MAX, f32::MAX, false);
-    for (x, y) in points(tx, ty, 0.0) {
-        if let Some(d) = deck_at(bridges, x, y) {
-            lowest = lowest.min(d);
+    let (mut floor, mut deck, mut cramped) = (f32::MIN, f32::MAX, false);
+    for (x, y) in points(tx, ty) {
+        if let Some(d) = p.over(x, y) {
             let g = height(x, y);
-            if d - g > OVER && level(x, y) {
-                floor = floor.max(g);
-                deck = deck.min(d);
-                cramped |= d - g < HEADROOM;
-            }
+            floor = floor.max(g);
+            deck = deck.min(d);
+            cramped |= d - g < HEADROOM;
         }
-    }
-    if deck == f32::MAX {
-        // Nothing to stand on under it here: the deck layer from 1 m under it.
-        let lowest = if lowest == f32::MAX { bridges.iter().map(|b| b.z[0].min(b.z[1])).fold(f32::MAX, f32::min) } else { lowest };
-        return lowest - 1.0 - base;
     }
     if cramped {
         eprintln!("  bridge over tile ({tx}, {ty}): less than {HEADROOM} m under the deck in places");
@@ -162,20 +234,23 @@ fn split_of(bridges: &[Bridge], tx: usize, ty: usize) -> f32 {
     (floor + deck) / 2.0 - base
 }
 
-/// Whether face `f` of tile (tx, ty)'s walkmesh `w` lies on a deck, clear of the ground under it.
-fn on_deck(bridges: &[Bridge], w: &Walk, f: [u32; 3], tx: usize, ty: usize) -> bool {
+/// Face `f` of tile (tx, ty)'s walkmesh `w`: its middle (area x, y; z over the tile's base) and whether it lies on a deck.
+fn on_deck(bridges: &[Bridge], w: &Walk, f: [u32; 3], tx: usize, ty: usize) -> ([f32; 3], bool) {
     let base = tile_level(tx, ty) as f32 * transition();
     let (ox, oy) = (tx as f32 * TILE + TILE / 2.0, ty as f32 * TILE + TILE / 2.0);
     let c = f.map(|v| w.verts[v as usize]);
     let (x, y, z) =
         ((c[0][0] + c[1][0] + c[2][0]) / 3.0 + ox, (c[0][1] + c[1][1] + c[2][1]) / 3.0 + oy, (c[0][2] + c[1][2] + c[2][2]) / 3.0);
-    deck_at(bridges, x, y).is_some_and(|d| (d - base - z).abs() < 0.25 && d - height(x, y) > OVER)
+    ([x, y, z], deck_at(bridges, x, y).is_some_and(|d| (d - base - z).abs() < 0.25))
 }
 
-/// The deck layer's walkmesh with its surfaces (`surfaced` before): the deck's walkable faces wood.
+/// Tile (tx, ty)'s walkmesh with its surfaces (`surfaced` before): the walkable faces on a deck wood.
 pub(super) fn wooden(mut w: Walk, tx: usize, ty: usize) -> Walk {
     let bridges = bridges();
-    let on: Vec<bool> = w.faces.iter().map(|(f, _)| on_deck(&bridges, &w, *f, tx, ty)).collect();
+    if bridges.is_empty() {
+        return w;
+    }
+    let on: Vec<bool> = w.faces.iter().map(|(f, _)| on_deck(&bridges, &w, *f, tx, ty).1).collect();
     for ((_, m), on) in w.faces.iter_mut().zip(on) {
         if on && *m != MAT_NONWALK {
             *m = MAT_WOOD;
@@ -184,22 +259,37 @@ pub(super) fn wooden(mut w: Walk, tx: usize, ty: usize) -> Walk {
     w
 }
 
-/// The placed tile's walkmesh: the floor layer's, and the deck layer's faces on the deck.
+/// The heights over tile (tx, ty)'s base of `w`'s walkable faces over tile point (x, y) (tile-centred).
+fn walkable_at(w: &Walk, x: f32, y: f32) -> impl Iterator<Item = f32> + '_ {
+    w.faces.iter().filter(|(_, m)| *m != MAT_NONWALK).filter_map(move |(f, _)| {
+        let [a, b, c] = f.map(|v| w.verts[v as usize]);
+        let d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
+        let l1 = ((b[1] - c[1]) * (x - c[0]) + (c[0] - b[0]) * (y - c[1])) / d;
+        let l2 = ((c[1] - a[1]) * (x - c[0]) + (a[0] - c[0]) * (y - c[1])) / d;
+        let l3 = 1.0 - l1 - l2;
+        (d != 0.0 && l1 >= -1e-4 && l2 >= -1e-4 && l3 >= -1e-4).then(|| l1 * a[2] + l2 * b[2] + l3 * c[2])
+    })
+}
+
+/// The placed tile's walkmesh: the floor layer's, and the deck layer's faces on the deck where the floor has none walkable.
 pub(super) fn placed(floor: &Walk, deck: &Walk, tx: usize, ty: usize) -> Walk {
     let bridges = bridges();
+    let (ox, oy) = (tx as f32 * TILE + TILE / 2.0, ty as f32 * TILE + TILE / 2.0);
     let mut verts = floor.verts.clone();
     let mut faces = floor.faces.clone();
     let mut at = std::collections::HashMap::new();
     for (f, m) in &deck.faces {
-        if on_deck(&bridges, deck, *f, tx, ty) {
-            let f = f.map(|v| {
-                *at.entry(v).or_insert_with(|| {
-                    verts.push(deck.verts[v as usize]);
-                    verts.len() as u32 - 1
-                })
-            });
-            faces.push((f, *m));
+        let (c, on) = on_deck(&bridges, deck, *f, tx, ty);
+        if !on || walkable_at(floor, c[0] - ox, c[1] - oy).any(|z| (z - c[2]).abs() < 0.25) {
+            continue;
         }
+        let f = f.map(|v| {
+            *at.entry(v).or_insert_with(|| {
+                verts.push(deck.verts[v as usize]);
+                verts.len() as u32 - 1
+            })
+        });
+        faces.push((f, *m));
     }
     Walk::new(verts, faces)
 }

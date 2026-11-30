@@ -296,7 +296,7 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
         let raw = walkmesh(tx, ty);
         // The game's surfaces from here on (the plan knows walkable or not).
         // LS_NO_SURFACES: grass and non-walkable only (experiments).
-        let w = if no_surfaces { raw } else { surfaced(&raw, tx, ty, painter.as_ref()) };
+        let w = if no_surfaces { raw } else { super::stack::wooden(surfaced(&raw, tx, ty, painter.as_ref()), tx, ty) };
         // Fewer faces where it is plain, the same ground and surfaces (LS_FULL_WALKMESH: the plan's, to compare).
         let w = if full_walkmesh { w } else { w.simplified() };
         // A stacked tile: its deck layer's faces on the deck too, as clients click on it.
@@ -507,7 +507,7 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
     if let Some(l) = &layers {
         for (k, &i) in l.tiles.iter().enumerate() {
             let (tx, ty) = (i % tiles_x(), i / tiles_x());
-            let floor = surfaced(&walkmesh(tx, ty), tx, ty, painter.as_ref());
+            let floor = super::stack::wooden(surfaced(&walkmesh(tx, ty), tx, ty, painter.as_ref()), tx, ty);
             let floor = if full_walkmesh { floor } else { floor.simplified() };
             let deck = deck_layer(&l.deck[k].0, tx, ty, painter.as_ref());
             for (w, node, is_deck) in [(floor, nodes[i], false), (deck, l.deck[k].1, true)] {

@@ -89,7 +89,12 @@ pub(crate) fn area_plan() -> std::sync::Arc<(Vec<Walk>, Vec<(char, u8)>)> {
     *cache = None;
     let plan: Plan = {
         let t0 = std::time::Instant::now();
-        let kept = kept_tiles();
+        let mut kept = kept_tiles();
+        // Bridges: the deck layer first, for every tile; the tiles not stacked are held as it has them (stack.rs).
+        let view = super::stack::deck_view(&kept);
+        if let Some(v) = &view {
+            v.hold(&mut kept);
+        }
         let mut walks: Vec<Walk> = (0..tiles_x() * tiles_y())
             .map(|i| match &kept[i] {
                 Some((w, ..)) => w.clone(),
@@ -99,7 +104,7 @@ pub(crate) fn area_plan() -> std::sync::Arc<(Vec<Walk>, Vec<(char, u8)>)> {
         if std::env::var_os("LS_TIMING").is_some() {
             eprintln!("  walkmeshes {:.2}s", t0.elapsed().as_secs_f32());
         }
-        let mut nodes = plan_rounds(&mut walks);
+        let mut nodes = plan_rounds_with(&mut walks, &kept);
         // Experimental, opt-in: its cuts are undone by hole filling and it is slow (FINDINGS "Time budget").
         if std::env::var_os("LS_OLD_SEAMS").is_none() && std::env::var_os("LS_UNTANGLE").is_some() {
             nodes = untangle(&mut walks, nodes);
@@ -131,7 +136,9 @@ pub(crate) fn area_plan() -> std::sync::Arc<(Vec<Walk>, Vec<(char, u8)>)> {
             }
         }
         print_path_nodes(&nodes);
-        std::sync::Arc::new((walks, nodes))
+        let plan = std::sync::Arc::new((walks, nodes));
+        super::stack::remember(&plan, view);
+        plan
     };
     *cache = Some((variant, plan.clone()));
     plan
@@ -475,7 +482,11 @@ fn untangle(walks: &mut Vec<Walk>, mut nodes: Vec<(char, u8)>) -> Vec<(char, u8)
 
 /// One tile's walkmesh on its own (before the edges are reconciled).
 pub(super) fn walkmesh_raw(tx: usize, ty: usize) -> Walk {
-    walkmesh_on(tx, ty, &height, &blocked)
+    match super::stack::pressed() {
+        // Bridges: their decks pressed into the ground where they are not a layer of their own (stack.rs).
+        Some(p) => walkmesh_on(tx, ty, &|x, y| p.ground(x, y), &|x, y| p.blocks(x, y)),
+        None => walkmesh_on(tx, ty, &height, &blocked),
+    }
 }
 
 /// [`walkmesh_raw`] of other ground: `ground`'s heights, nothing walking where `blocks` (a bridge's deck, stack.rs).
