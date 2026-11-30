@@ -17,7 +17,7 @@ use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
 
 use super::plan::{Walk, area_plan, plan_digest, plan_rounds_with, sim_area_of, simulate_all, walkmesh_on};
-use super::{MAT_NONWALK, TILE, WALKABLE_NZ, aabb_body, blocked, height, mdl, num, tile_level, tile_name, tiles_x, tiles_y, transition};
+use super::{MAT_NONWALK, TILE, WALKABLE_NZ, aabb_body, height, mdl, num, tile_level, tile_name, tiles_x, tiles_y, transition};
 use crate::heightmap::{self, Bridge};
 
 /// A deck this far (m) over the ground under it is a layer of its own; nearer, it rests on the ground.
@@ -84,17 +84,13 @@ impl Pressed {
         deck_at(&self.bridges, x, y).filter(|&d| d - height(x, y) > OVER && level(x, y))
     }
 
-    /// A stacked tile's floor layer's ground at (x, y): a deck where it is not [`Pressed::over`] the ground.
-    pub(super) fn ground(&self, x: f32, y: f32) -> f32 {
+    /// A stacked tile's floor layer at (x, y) (height, blocked; `step` apart): a deck where it is not [`Pressed::over`] the
+    /// ground, else the ground's ([`super::terrain::walk_point`]).
+    pub(super) fn point(&self, x: f32, y: f32, step: f32) -> (f32, bool) {
         match deck_at(&self.bridges, x, y) {
-            Some(d) if self.over(x, y).is_none() => d,
-            _ => height(x, y),
+            Some(d) if self.over(x, y).is_none() => (d, false),
+            _ => super::terrain::walk_point(x, y, step),
         }
-    }
-
-    /// Nothing walks there on a stacked tile's floor layer: blocked ground not under a deck pressed into it.
-    pub(super) fn blocks(&self, x: f32, y: f32) -> bool {
-        (deck_at(&self.bridges, x, y).is_none() || self.over(x, y).is_some()) && blocked(x, y)
     }
 }
 
@@ -145,14 +141,13 @@ pub(super) fn deck_view(kept: &[Option<(Walk, char, u8)>]) -> Option<DeckView> {
     let pressed = pressed()?;
     let (bridges, stacked) = (&pressed.bridges, &pressed.stacked);
     let w = tiles_x();
-    let ground = |x: f32, y: f32| deck_at(bridges, x, y).unwrap_or_else(|| height(x, y));
-    let blocks = |x: f32, y: f32| deck_at(bridges, x, y).is_none() && blocked(x, y);
-    let on_deck = |i: usize| walkmesh_on(i % w, i / w, &ground, &blocks);
+    let point = |x: f32, y: f32, step: f32| deck_at(bridges, x, y).map_or_else(|| super::terrain::walk_point(x, y, step), |d| (d, false));
+    let on_deck = |i: usize| walkmesh_on(i % w, i / w, &point);
     // First the tiles not stacked, beside each stacked tile's two layers in one (held, so only their side of a seam gives way):
     // a seam walkable on either layer stays walkable on theirs.
     let mut both = kept.to_vec();
     for i in (0..stacked.len()).filter(|&i| stacked[i] && kept[i].is_none()) {
-        let floor = walkmesh_on(i % w, i / w, &|x, y| pressed.ground(x, y), &|x, y| pressed.blocks(x, y));
+        let floor = walkmesh_on(i % w, i / w, &|x, y, step| pressed.point(x, y, step));
         both[i] = Some((placed(&floor, &on_deck(i), i % w, i / w), 'A', 0));
     }
     let mut walks: Vec<Walk> = (0..stacked.len()).map(|i| both[i].as_ref().map_or_else(|| on_deck(i), |k| k.0.clone())).collect();

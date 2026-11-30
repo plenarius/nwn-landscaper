@@ -484,19 +484,14 @@ fn untangle(walks: &mut Vec<Walk>, mut nodes: Vec<(char, u8)>) -> Vec<(char, u8)
 pub(super) fn walkmesh_raw(tx: usize, ty: usize) -> Walk {
     match super::stack::pressed() {
         // Bridges: their decks pressed into the ground where they are not a layer of their own (stack.rs).
-        Some(p) => walkmesh_on(tx, ty, &|x, y| p.ground(x, y), &|x, y| p.blocks(x, y)),
-        None => walkmesh_on(tx, ty, &height, &blocked),
+        Some(p) => walkmesh_on(tx, ty, &|x, y, step| p.point(x, y, step)),
+        None => walkmesh_on(tx, ty, &super::terrain::walk_point),
     }
 }
 
-/// [`walkmesh_raw`] of other ground: `ground`'s heights, nothing walking where `blocks` (a bridge's deck, stack.rs).
-pub(super) fn walkmesh_on(
-    tx: usize,
-    ty: usize,
-    ground: &(dyn Fn(f32, f32) -> f32 + Sync),
-    blocks: &(dyn Fn(f32, f32) -> bool + Sync),
-) -> Walk {
-    let (height, blocked) = (ground, blocks);
+/// [`walkmesh_raw`] of other ground: each point's height and whether it is blocked, as [`super::terrain::walk_point`] gives them
+/// (with a bridge's deck, stack.rs).
+pub(super) fn walkmesh_on(tx: usize, ty: usize, point: &(dyn Fn(f32, f32, f32) -> (f32, bool) + Sync)) -> Walk {
     let n = walk_samples();
     let step = TILE / (n - 1) as f32;
     let (ox, oy) = (tx as f32 * TILE, ty as f32 * TILE);
@@ -508,7 +503,7 @@ pub(super) fn walkmesh_on(
     let ground: Vec<(f32, bool)> = (0..m * m)
         .map(|k| {
             let (x, y) = (ox + ((k % m) as f32 - PAD as f32) * step, oy + ((k / m) as f32 - PAD as f32) * step);
-            super::terrain::walk_point(x, y, step)
+            point(x, y, step)
         })
         .collect();
     let at = |i: f32, j: f32| ground[(j as isize + PAD as isize) as usize * m + (i as isize + PAD as isize) as usize];
