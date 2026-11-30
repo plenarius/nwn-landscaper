@@ -135,7 +135,8 @@ pub(super) fn tile_model(
         let boxed = painter.is_some_and(|p| (!p.baked(tx, ty) && p.tile_materials(tx, ty).len() == 1) || p.blend_paints(tx, ty).is_some());
         let area = |v: [f32; 3]| [v[0] + ox, v[1] + oy, v[2] + base];
         let key = |c: [[f32; 3]; 3]| {
-            let side = if boxed { triplanar::box_projection(face_normal(c)) as u32 } else { 0 };
+            let side =
+                if boxed && std::env::var_os("LS_STUDY_NOSIDE").is_none() { triplanar::box_projection(face_normal(c)) as u32 } else { 0 };
             let surface = if grass { surface(c) } else { 0 };
             (side << 16) | surface
         };

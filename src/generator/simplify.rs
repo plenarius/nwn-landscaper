@@ -183,68 +183,226 @@ pub(super) fn ground(g: &Grid, faces: &[[u32; 3]], look: &Look<'_>) -> Vec<[u32;
         Some(worst)
     };
 
-    // Rounds of collapses until none is left: each vertex inside the plain ground into the neighbour that keeps the look best.
-    loop {
-        let mut changed = false;
-        for j in 1..n {
-            for i in 1..n {
-                let v = at(i, j) as u32;
-                if !regular[v as usize] {
-                    continue;
-                }
-                let mine: Vec<usize> = of_vertex[v as usize].iter().copied().filter(|&f| alive[f]).collect();
-                // Its faces' far edges, counter-clockwise: they must close a ring of grid vertices.
-                let edges: Vec<(u32, u32)> = mine
-                    .iter()
-                    .map(|&f| {
-                        let t = tris[f];
-                        let k = t.iter().position(|&x| x == v).unwrap();
-                        (t[(k + 1) % 3], t[(k + 2) % 3])
-                    })
-                    .collect();
-                let ring: Vec<u32> = edges.iter().map(|e| e.0).collect();
-                let closed = edges.iter().all(|e| edges.iter().filter(|o| o.0 == e.1).count() == 1)
-                    && ring.iter().all(|&u| (u as usize) < side * side && regular[u as usize]);
-                if mine.len() < 3 || !closed {
-                    continue;
-                }
-                let mut best: Option<(f32, u32)> = None;
-                for &u in &ring {
-                    let mut worst = 0f32;
-                    let ok = edges.iter().filter(|e| e.0 != u && e.1 != u).all(|&(a, b)| match check([u, a, b]) {
-                        Some(w) => {
-                            worst = worst.max(w);
-                            true
-                        }
-                        None => false,
-                    });
-                    if ok && best.is_none_or(|(w, _)| worst < w) {
-                        best = Some((worst, u));
+    let study_border = std::env::var_os("LS_STUDY_BORDER").is_some();
+    let mut study_keep: Option<Vec<bool>> = None;
+    'outer: loop {
+        // Rounds of collapses until none is left: each vertex inside the plain ground into the neighbour that keeps the look best.
+        loop {
+            let mut changed = false;
+            for j in 1..n {
+                for i in 1..n {
+                    let v = at(i, j) as u32;
+                    if !regular[v as usize] {
+                        continue;
                     }
-                }
-                let Some((_, u)) = best else { continue };
-                for &f in &mine {
-                    if tris[f].contains(&u) {
-                        alive[f] = false;
-                    } else {
-                        for x in &mut tris[f] {
-                            if *x == v {
-                                *x = u;
+                    let mine: Vec<usize> = of_vertex[v as usize].iter().copied().filter(|&f| alive[f]).collect();
+                    // Its faces' far edges, counter-clockwise: they must close a ring of grid vertices.
+                    let edges: Vec<(u32, u32)> = mine
+                        .iter()
+                        .map(|&f| {
+                            let t = tris[f];
+                            let k = t.iter().position(|&x| x == v).unwrap();
+                            (t[(k + 1) % 3], t[(k + 2) % 3])
+                        })
+                        .collect();
+                    let ring: Vec<u32> = edges.iter().map(|e| e.0).collect();
+                    let closed = edges.iter().all(|e| edges.iter().filter(|o| o.0 == e.1).count() == 1)
+                        && ring.iter().all(|&u| (u as usize) < side * side && regular[u as usize]);
+                    if mine.len() < 3 || !closed {
+                        continue;
+                    }
+                    let mut best: Option<(f32, u32)> = None;
+                    for &u in &ring {
+                        let mut worst = 0f32;
+                        let ok = edges.iter().filter(|e| e.0 != u && e.1 != u).all(|&(a, b)| match check([u, a, b]) {
+                            Some(w) => {
+                                worst = worst.max(w);
+                                true
                             }
+                            None => false,
+                        });
+                        if ok && best.is_none_or(|(w, _)| worst < w) {
+                            best = Some((worst, u));
                         }
-                        of_vertex[u as usize].push(f);
                     }
+                    let Some((_, u)) = best else { continue };
+                    for &f in &mine {
+                        if tris[f].contains(&u) {
+                            alive[f] = false;
+                        } else {
+                            for x in &mut tris[f] {
+                                if *x == v {
+                                    *x = u;
+                                }
+                            }
+                            of_vertex[u as usize].push(f);
+                        }
+                    }
+                    of_vertex[v as usize].clear();
+                    changed = true;
                 }
-                of_vertex[v as usize].clear();
-                changed = true;
+            }
+            if !changed {
+                break;
             }
         }
-        if !changed {
-            break;
+        // STUDY (tile-bytes): LS_STUDY_BORDER=1 also thins the tile's border, to the vertices a 1D pass along each side keeps (the
+        // same on both tiles of an edge: it reads only the side's own lattice), collapsing each other border vertex into a
+        // neighbour along its side where the faces it changes still pass `check`.
+        if !study_border {
+            break 'outer;
         }
+        let mut border_changed = false;
+        {
+            let unit_lerp = |a: [f32; 3], b: [f32; 3], t: f32| unit([0, 1, 2].map(|c| a[c] * (1.0 - t) + b[c] * t));
+            let dot = |u: [f32; 3], w: [f32; 3]| u[0] * w[0] + u[1] * w[1] + u[2] * w[2];
+            // The four sides as lattice walks: (vertex at step s, lattice point at half-step h).
+            let sides: [Box<dyn Fn(usize) -> (usize, usize)>; 4] = [
+                Box::new(move |h: usize| (h, 0)),
+                Box::new(move |h: usize| (h, 2 * n)),
+                Box::new(move |h: usize| (0, h)),
+                Box::new(move |h: usize| (2 * n, h)),
+            ];
+            let mut keep = study_keep.clone().unwrap_or_else(|| vec![false; side * side]);
+            let first = study_keep.is_none();
+            for walk in &sides {
+                let lat = |h: usize| {
+                    let (a, b) = walk(h);
+                    b * lattice + a
+                };
+                let vert = |s: usize| {
+                    let (a, b) = walk(2 * s);
+                    at(a / 2, b / 2)
+                };
+                let fits = |s0: usize, s1: usize| {
+                    let (v0, v1) = (vert(s0), vert(s1));
+                    if !regular[v0] || !regular[v1] {
+                        return s1 == s0 + 1;
+                    }
+                    (2 * s0..=2 * s1).all(|h| {
+                        let t = (h - 2 * s0) as f32 / (2 * (s1 - s0)) as f32;
+                        let k = lat(h);
+                        let z = g.verts[v0][2] * (1.0 - t) + g.verts[v1][2] * t;
+                        let nn = unit_lerp(vert_normal[v0], vert_normal[v1], t);
+                        let ok_b = vert_blend.as_ref().is_none_or(|bl| dot(unit_lerp(bl[v0], bl[v1], t), lat_b[k]) >= cos_max);
+                        (z - lat_z[k]).abs() <= height && dot(nn, lat_n[k]) >= cos_max && ok_b
+                    })
+                };
+                if !first {
+                    continue;
+                }
+                let mut s0 = 0;
+                keep[vert(0)] = true;
+                while s0 < n {
+                    let mut s1 = s0 + 1;
+                    while s1 < n && fits(s0, s1 + 1) {
+                        s1 += 1;
+                    }
+                    keep[vert(s1)] = true;
+                    s0 = s1;
+                }
+            }
+            let on_side = |v: usize, u: usize| {
+                let (i, j, a, b) = (v % side, v / side, u % side, u / side);
+                ((j == 0 || j == n) && b == j && a != i) || ((i == 0 || i == n) && a == i && b != j)
+            };
+            loop {
+                let mut changed = false;
+                for v in 0..side * side {
+                    let (i, j) = (v % side, v / side);
+                    if keep[v] || !regular[v] || !(i == 0 || i == n || j == 0 || j == n) {
+                        continue;
+                    }
+                    let mine: Vec<usize> = of_vertex[v].iter().copied().filter(|&f| alive[f]).collect();
+                    if mine.is_empty() {
+                        continue;
+                    }
+                    let edges: Vec<(u32, u32)> = mine
+                        .iter()
+                        .map(|&f| {
+                            let t = tris[f];
+                            let k = t.iter().position(|&x| x == v as u32).unwrap();
+                            (t[(k + 1) % 3], t[(k + 2) % 3])
+                        })
+                        .collect();
+                    if edges.iter().any(|e| {
+                        (e.0 as usize) >= side * side || (e.1 as usize) >= side * side || !regular[e.0 as usize] || !regular[e.1 as usize]
+                    }) {
+                        STUDY_WHY[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        continue;
+                    }
+                    if !edges.iter().flat_map(|e| [e.0, e.1]).any(|u| on_side(v, u as usize)) {
+                        STUDY_WHY[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    let mut best: Option<(f32, u32)> = None;
+                    for u in edges.iter().flat_map(|e| [e.0, e.1]).filter(|&u| on_side(v, u as usize)) {
+                        let mut worst = 0f32;
+                        let ok = edges.iter().filter(|e| e.0 != u && e.1 != u).all(|&(a, b)| match check([u, a, b]) {
+                            Some(w) => {
+                                worst = worst.max(w);
+                                true
+                            }
+                            None => false,
+                        });
+                        if ok && best.is_none_or(|(w, _)| worst < w) {
+                            best = Some((worst, u));
+                        }
+                    }
+                    let Some((_, u)) = best else {
+                        STUDY_WHY[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        continue;
+                    };
+                    for &f in &mine {
+                        if tris[f].contains(&u) {
+                            alive[f] = false;
+                        } else {
+                            for x in &mut tris[f] {
+                                if *x == v as u32 {
+                                    *x = u;
+                                }
+                            }
+                            of_vertex[u as usize].push(f);
+                        }
+                    }
+                    of_vertex[v].clear();
+                    changed = true;
+                    border_changed = true;
+                }
+                if !changed {
+                    break;
+                }
+            }
+            study_keep = Some(keep.clone());
+            if border_changed {
+                continue 'outer;
+            }
+            let left = (0..side * side)
+                .filter(|&v| {
+                    let (i, j) = (v % side, v / side);
+                    (i == 0 || i == n || j == 0 || j == n) && !keep[v] && regular[v] && of_vertex[v].iter().any(|&f| alive[f])
+                })
+                .count();
+            let kept = keep.iter().filter(|&&k| k).count();
+            STUDY_LEFT.fetch_add(left, std::sync::atomic::Ordering::Relaxed);
+            STUDY_KEPT.fetch_add(kept, std::sync::atomic::Ordering::Relaxed);
+            if std::env::var_os("LS_STUDY_LOG").is_some() {
+                eprintln!(
+                    "STUDY border kept {kept} left-unmatched {left} total-left {} total-kept {} why {:?}",
+                    STUDY_LEFT.load(std::sync::atomic::Ordering::Relaxed),
+                    STUDY_KEPT.load(std::sync::atomic::Ordering::Relaxed),
+                    STUDY_WHY.iter().map(|w| w.load(std::sync::atomic::Ordering::Relaxed)).collect::<Vec<_>>()
+                );
+            }
+        }
+        break 'outer;
     }
     tris.into_iter().zip(alive).filter(|(_, a)| *a).map(|(t, _)| t).collect()
 }
+
+/// STUDY counters: border vertices the 1D pass dropped but the 2D collapse could not remove (a crack risk), and those kept.
+pub(super) static STUDY_LEFT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+pub(super) static STUDY_WHY: [std::sync::atomic::AtomicUsize; 3] = [const { std::sync::atomic::AtomicUsize::new(0) }; 3];
+pub(super) static STUDY_KEPT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// A tile's walkmesh (tile-centred `verts`, `faces` with their surfacemat.2da rows) with fewer faces where it is plain. The same
 /// collapses as [`ground`], checked against the walkmesh as the plan made it: heights within [`HEIGHT`] of it everywhere (at its
@@ -252,6 +410,7 @@ pub(super) fn ground(g: &Grid, faces: &[[u32; 3]], look: &Look<'_>) -> Vec<[u32;
 /// moves only from among faces of one surface, so every boundary between surfaces (walk sounds, water, not walkable) stays where
 /// it was. The tile's border keeps every vertex, so the neighbour's walkmesh meets it. Kept vertices keep their index order.
 pub(super) fn walkmesh(verts: &[[f32; 3]], faces: &[([u32; 3], u32)]) -> (Vec<[f32; 3]>, Vec<([u32; 3], u32)>) {
+    let wh: f32 = std::env::var("LS_STUDY_WALK_HEIGHT").ok().and_then(|v| v.parse().ok()).unwrap_or(HEIGHT);
     let on_border = |p: [f32; 3]| p[0].abs() >= TILE / 2.0 - 1e-4 || p[1].abs() >= TILE / 2.0 - 1e-4;
     let mut lines: Vec<(u32, u32)> =
         faces.iter().flat_map(|(t, _)| [0, 1, 2].map(|k| (t[k].min(t[(k + 1) % 3]), t[k].max(t[(k + 1) % 3])))).collect();
@@ -277,7 +436,7 @@ pub(super) fn walkmesh(verts: &[[f32; 3]], faces: &[([u32; 3], u32)]) -> (Vec<[f
         for q in verts.iter().filter(|q| near(**q)) {
             let (l, z) = z_at(q[0], q[1]);
             if l.iter().all(|&c| c >= -1e-5) {
-                worst = worst.max((z - q[2]).abs() / HEIGHT);
+                worst = worst.max((z - q[2]).abs() / wh);
             }
         }
         for &(a, b) in &lines {
@@ -295,7 +454,7 @@ pub(super) fn walkmesh(verts: &[[f32; 3]], faces: &[([u32; 3], u32)]) -> (Vec<[f
                 let r = ((a[0] - s0[0]) * (s1[1] - s0[1]) - (a[1] - s0[1]) * (s1[0] - s0[0])) / d;
                 if (0.0..=1.0).contains(&s) && (0.0..=1.0).contains(&r) {
                     let gap = (s0[2] + s * (s1[2] - s0[2])) - (a[2] + r * (b[2] - a[2]));
-                    worst = worst.max(gap.abs() / HEIGHT);
+                    worst = worst.max(gap.abs() / wh);
                 }
             }
         }
@@ -310,16 +469,75 @@ pub(super) fn walkmesh(verts: &[[f32; 3]], faces: &[([u32; 3], u32)]) -> (Vec<[f
             of_vertex[v as usize].push(f);
         }
     }
+    // STUDY (tile-bytes): LS_STUDY_WALK_BORDER=1 lets a border vertex (not a corner) collapse along its side, where every
+    // height still holds within HEIGHT (the neighbour's border stays within it too, so the two meet within 2 HEIGHT).
+    let study = std::env::var_os("LS_STUDY_WALK_BORDER").is_some();
+    let corner = |p: [f32; 3]| p[0].abs() >= TILE / 2.0 - 1e-4 && p[1].abs() >= TILE / 2.0 - 1e-4;
+    let same_side = |p: [f32; 3], q: [f32; 3]| {
+        (p[0].abs() >= TILE / 2.0 - 1e-4 && (q[0] - p[0]).abs() < 1e-4) || (p[1].abs() >= TILE / 2.0 - 1e-4 && (q[1] - p[1]).abs() < 1e-4)
+    };
     loop {
         let mut changed = false;
         for v in 0..verts.len() as u32 {
-            if on_border(verts[v as usize]) {
+            let border = on_border(verts[v as usize]);
+            if border && (!study || corner(verts[v as usize])) {
                 continue;
             }
             let mine: Vec<usize> = of_vertex[v as usize].iter().copied().filter(|&f| alive[f]).collect();
             let Some(&first) = mine.first() else { continue };
             let surface = tris[first].1;
-            if mine.len() < 3 || mine.iter().any(|&f| tris[f].1 != surface) {
+            if (!border && mine.len() < 3) || mine.iter().any(|&f| tris[f].1 != surface) {
+                continue;
+            }
+            if border {
+                let edges: Vec<(u32, u32)> = mine
+                    .iter()
+                    .map(|&f| {
+                        let t = tris[f].0;
+                        let k = t.iter().position(|&x| x == v).unwrap();
+                        (t[(k + 1) % 3], t[(k + 2) % 3])
+                    })
+                    .collect();
+                // An open fan: one end on each side of v along the border.
+                let starts: Vec<u32> = edges.iter().filter(|e| !edges.iter().any(|o| o.1 == e.0)).map(|e| e.0).collect();
+                let ends: Vec<u32> = edges.iter().filter(|e| !edges.iter().any(|o| o.0 == e.1)).map(|e| e.1).collect();
+                if starts.len() != 1 || ends.len() != 1 {
+                    continue;
+                }
+                let (p, q) = (starts[0], ends[0]);
+                if !same_side(verts[v as usize], verts[p as usize]) || !same_side(verts[v as usize], verts[q as usize]) {
+                    continue;
+                }
+                let sign = cross(verts[v as usize], verts[edges[0].0 as usize], verts[edges[0].1 as usize]).signum();
+                let mut best: Option<(f32, u32)> = None;
+                for u in [p, q] {
+                    let mut worst = 0f32;
+                    let ok = edges.iter().filter(|e| e.0 != u && e.1 != u).all(|&(a, b)| match check([u, a, b], sign) {
+                        Some(w) => {
+                            worst = worst.max(w);
+                            true
+                        }
+                        None => false,
+                    });
+                    if ok && best.is_none_or(|(w, _)| worst < w) {
+                        best = Some((worst, u));
+                    }
+                }
+                let Some((_, u)) = best else { continue };
+                for &f in &mine {
+                    if tris[f].0.contains(&u) {
+                        alive[f] = false;
+                    } else {
+                        for x in &mut tris[f].0 {
+                            if *x == v {
+                                *x = u;
+                            }
+                        }
+                        of_vertex[u as usize].push(f);
+                    }
+                }
+                of_vertex[v as usize].clear();
+                changed = true;
                 continue;
             }
             let edges: Vec<(u32, u32)> = mine
