@@ -22,6 +22,23 @@ pub(crate) struct Walk {
 }
 
 impl Walk {
+    /// This walkmesh with its faces under `z` made non-walkable, and kept so.
+    pub(super) fn shut_below(mut self, z: f32) -> Walk {
+        let low: Vec<bool> = self.faces.iter().map(|(f, _)| f.iter().map(|&v| self.verts[v as usize][2]).sum::<f32>() / 3.0 < z).collect();
+        for ((_, m), &low) in self.faces.iter_mut().zip(&low) {
+            if low {
+                *m = MAT_NONWALK;
+            }
+        }
+        self.locked = low;
+        self
+    }
+
+    /// A walkmesh of these vertices and faces.
+    pub(super) fn new(verts: Vec<[f32; 3]>, faces: Vec<([u32; 3], u32)>) -> Walk {
+        Walk { verts, faces, locked: Vec::new() }
+    }
+
     /// This walkmesh with fewer faces where it is plain (simplify.rs), as the tile's files carry it.
     pub(super) fn simplified(&self) -> Walk {
         let (verts, faces) = super::simplify::walkmesh(&self.verts, &self.faces);
@@ -160,8 +177,12 @@ fn kept_tiles() -> Vec<Option<(Walk, char, u8)>> {
 
 /// Steps 2-4 of `area_plan` until stable; returns the layouts.
 fn plan_rounds(walks: &mut [Walk]) -> Vec<(char, u8)> {
+    plan_rounds_with(walks, &kept_tiles())
+}
+
+/// [`plan_rounds`] with `kept` tiles held as given (walkmesh and path node), the others fitted to them.
+pub(super) fn plan_rounds_with(walks: &mut [Walk], kept: &[Option<(Walk, char, u8)>]) -> Vec<(char, u8)> {
     let old = std::env::var_os("LS_OLD_SEAMS").is_some();
-    let kept = kept_tiles();
     let fixed: Vec<Option<(char, u8)>> = kept.iter().map(|k| k.as_ref().map(|(_, l, o)| (*l, *o))).collect();
     let mut nodes = Vec::new();
     for round in 0..8 {
@@ -174,7 +195,7 @@ fn plan_rounds(walks: &mut [Walk]) -> Vec<(char, u8)> {
                 }
             }
             // A kept tile's walkmesh is the original's: only the rebuilt side of a seam gives way.
-            for (w, k) in walks.iter_mut().zip(&kept) {
+            for (w, k) in walks.iter_mut().zip(kept) {
                 if let Some((orig, ..)) = k {
                     w.faces.clone_from(&orig.faces);
                 }
@@ -454,6 +475,17 @@ fn untangle(walks: &mut Vec<Walk>, mut nodes: Vec<(char, u8)>) -> Vec<(char, u8)
 
 /// One tile's walkmesh on its own (before the edges are reconciled).
 pub(super) fn walkmesh_raw(tx: usize, ty: usize) -> Walk {
+    walkmesh_on(tx, ty, &height, &blocked)
+}
+
+/// [`walkmesh_raw`] of other ground: `ground`'s heights, nothing walking where `blocks` (a bridge's deck, stack.rs).
+pub(super) fn walkmesh_on(
+    tx: usize,
+    ty: usize,
+    ground: &(dyn Fn(f32, f32) -> f32 + Sync),
+    blocks: &(dyn Fn(f32, f32) -> bool + Sync),
+) -> Walk {
+    let (height, blocked) = (ground, blocks);
     let n = walk_samples();
     let step = TILE / (n - 1) as f32;
     let (ox, oy) = (tx as f32 * TILE, ty as f32 * TILE);
