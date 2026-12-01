@@ -40,8 +40,8 @@ closes the dialog without exporting. For a canvas, the dialog's choices are its 
   pictures, so it changes little there.
 - **Trees as placeables**: **On** (the default) writes the trees as placeables; **Off** bakes them into the tiles
   ([below](#trees-as-placeables)).
-- **Deep water**: **Closed** (the default) keeps creatures out of water deeper than they wade; **Walkable** is for a module
-  that scripts swimming ([below](#walkable-deep-water)).
+- **Deep water**: **Closed** (the default) keeps creatures out of water deeper than they wade; **Walkable (lake bed)** and
+  **Swim depth** are for a module that scripts swimming ([below](#walkable-deep-water)).
 
 The estimates come from the open area: its tiles, the tiles that mix textures, the objects past the edge, and an import's
 kept tiles as the last path check counted them. They say "about", and name the area a number was measured on. Under them,
@@ -100,10 +100,11 @@ tile draws all its trees of one texture at once, so a dense forest draws slower:
 
 ### Walkable deep water
 
-**Deep water: Walkable** is for a module that scripts swimming. Such a script tells deep water from the shallows by the
-walkmesh surface under the creature (`GetSurfaceMaterial`), so the water deeper than 0.5 m keeps the game's deep-water surface
-(row 17 of `surfacemat.2da`), but the Landscaper treats it as walked ground: the tile walkmeshes keep it as ground creatures
-stand on, the path nodes and the path check route through it, and a canvas's crossings may cross it. The water looks the same.
+**Deep water: Walkable (lake bed)** and **Swim depth** are for a module that scripts swimming. Such a script tells deep
+water from the shallows by the walkmesh surface under the creature (`GetSurfaceMaterial`), so the water deeper than 0.5 m keeps
+the game's deep-water surface (row 17 of `surfacemat.2da`), but the Landscaper treats it as walked ground: the tile walkmeshes
+keep it as ground creatures stand on, the path nodes and the path check route through it, and a canvas's crossings may cross
+it. The water looks the same.
 
 The game itself walks a surface only where `surfacemat.2da` says so, and its own table says deep water isn't walkable. The
 module must change that: in its own `surfacemat.2da`, set row 17's `Walk` to `1`. The Landscaper never writes a
@@ -111,7 +112,20 @@ module must change that: in its own `surfacemat.2da`, set row 17's `Walk` to `1`
 water, but the path nodes say they can, so the game may plan a route across the water that a creature then can't follow. Tiles an import
 keeps as the original tileset's walk as that tileset made them.
 
-Closed, the export is the same as before the setting came.
+Which to pick:
+
+- **Walkable (lake bed)**: creatures walk the bottom of the water, however deep: for wading or walking under water, or a swim
+  animation drawn at the feet.
+- **Swim depth**: the walkmesh over deep water lies 0.9 m under the surface, or on the bed where that is higher. Swim
+  animations hold the body about 0.6 to 0.7 m over the ground a creature stands on, so on the bed a swimmer is under the water;
+  at swim depth its head and shoulders are out. Only the walkmesh is raised: the ground you see and the water stay as they are.
+  It rises from the bed where the water gets deeper than 0.9 m, as a slope with no step, and a step between two water levels
+  (a weir, a terraced river) becomes a slope, a wall where the levels are more than about 0.75 m apart. A bridge's deck stays
+  over it, with less headroom under it than over the bed; a walkable object lower than the swim surface sinks under it.
+
+Either way, the module must make row 17 walkable in its own `surfacemat.2da`, as above.
+
+Closed, the export is the same as before the setting came, and so is Walkable.
 
 ## How long it takes
 
