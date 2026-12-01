@@ -11,8 +11,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// surfacemat.2da: deep water.
+/// surfacemat.2da: deep water, and wading water.
 const DEEP_WATER: u32 = 17;
+const WATER: u32 = 6;
 /// The channel's water level, and how far under it a swimmer walks (the engine's `heightmap::SWIM_DEPTH`).
 const LEVEL: f32 = 2.5;
 const SWIM_DEPTH: f32 = 0.9;
@@ -171,7 +172,17 @@ fn walkable_deep_water_keeps_its_surface_and_closed_changes_nothing() {
     let (closed_end, walked_end) = (crossing(&plain, &plain_area), crossing(&walked, &walked_area));
     assert!(closed_end.0 < 15.0, "closed: the route ended at {closed_end:?}");
     assert!((walked_end.0 - 35.0).abs() < 1.5 && (walked_end.1 - 20.0).abs() < 1.5, "walkable: the route ended at {walked_end:?}");
-    drop((plain, said, walked));
+    // A surface row of the area's own: the walked faces take it, and nothing else changes (the path nodes neither).
+    let row = Run::new("row");
+    let row_area = row.area(Some(serde_json::json!({ "deep_water": "walkable", "deep_water_surface": 24 })));
+    let e = row.export(&row_area);
+    for (k, v) in &c {
+        let ext = Path::new(k).extension().and_then(|e| e.to_str()).unwrap_or("");
+        assert!(matches!(ext, "wok" | "mdl") || k == "module" || e[k] == *v, "{k} changed with surface row 24");
+    }
+    let floor = surfaces(&wok(&e["dwl_0101.wok"]), 2.5..5.0);
+    assert!(!floor.is_empty() && floor.iter().all(|m| *m == 24), "{floor:?}");
+    drop((plain, said, walked, row));
 
     // Swim depth: the same files as walkable may change, and the same surfaces over the channel.
     let swim = Run::new("swim");
@@ -201,6 +212,21 @@ fn walkable_deep_water_keeps_its_surface_and_closed_changes_nothing() {
     assert!(walked_verts.iter().any(|v| v[0] + 15.0 > 16.0 && (v[2] + base - (LEVEL - SWIM_DEPTH)).abs() < 0.01), "none at swim depth");
     let floor = surfaces(&(verts.clone(), faces.clone()), 2.5..5.0);
     assert!(!floor.is_empty() && floor.iter().all(|m| *m == DEEP_WATER), "{floor:?}");
+    // Only faces at swim depth take it: those whose highest corner is 0.8 m or more under the water. The strip up to the shore,
+    // over deep water but shallower than that, keeps the wading surface.
+    let (mut deep, mut strip) = (0, 0);
+    for (f, m) in faces.iter().filter(|(_, m)| *m != 7) {
+        let c = f.map(|v| verts[v]);
+        let x = c.iter().map(|v| v[0]).sum::<f32>() / 3.0 + 15.0;
+        if x < 12.2 {
+            continue; // (the bed shallower than 0.5 m: wading water either way)
+        }
+        let under = LEVEL - (c.iter().map(|v| v[2]).fold(f32::MIN, f32::max) + base);
+        let want = if under >= SWIM_DEPTH - 0.1 - 1e-3 { DEEP_WATER } else { WATER };
+        assert_eq!(*m, want, "face at x = {x}, its highest corner {under} m under the water");
+        if want == DEEP_WATER { deep += 1 } else { strip += 1 }
+    }
+    assert!(deep > 0 && strip > 0, "{deep} faces at swim depth, {strip} in the strip");
     // The path check crosses it.
     let end = crossing(&swim, &swim_area);
     assert!((end.0 - 35.0).abs() < 1.5 && (end.1 - 20.0).abs() < 1.5, "swim: the route ended at {end:?}");

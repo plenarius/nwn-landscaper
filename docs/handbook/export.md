@@ -112,6 +112,12 @@ module must change that: in its own `surfacemat.2da`, set row 17's `Walk` to `1`
 water, but the path nodes say they can, so the game may plan a route across the water that a creature then can't follow. Tiles an import
 keeps as the original tileset's walk as that tileset made them.
 
+**Surface row** (beside the choice, for Walkable and Swim depth): the `surfacemat.2da` row walked deep water is written with,
+17 (deep water) unless you set another, a whole number from 0 to 255. Many modules use row 17 for chasms, pits or lava too, so
+they can't make it walkable; give walked deep water a row of the module's own instead (`"deep_water_surface": 24` in the
+area's `export`), and make that row walkable. Its swimming scripts then look for that row. Steep ground under the water, which
+nothing walks, stays row 17.
+
 Which to pick:
 
 - **Walkable (lake bed)**: creatures walk the bottom of the water, however deep: for wading or walking under water, or a swim
@@ -122,8 +128,11 @@ Which to pick:
   It rises from the bed where the water gets deeper than 0.9 m, as a slope with no step, and a step between two water levels
   (a weir, a terraced river) becomes a slope, a wall where the levels are more than about 0.75 m apart. A bridge's deck stays
   over it, with less headroom under it than over the bed; a walkable object lower than the swim surface sinks under it.
+  Only the walkmesh at swim depth, 0.8 m or more under the water, takes the deep-water surface row; the slope up to the shore,
+  over deep water but shallower than that, keeps the wading surface (row 6), so a swim script never swims a creature that
+  would stick out of the water. Creatures walk both.
 
-Either way, the module must make row 17 walkable in its own `surfacemat.2da`, as above.
+Either way, the module must make the surface row (17 unless you chose another) walkable in its own `surfacemat.2da`, as above.
 
 Closed, the export is the same as before the setting came, and so is Walkable.
 
