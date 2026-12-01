@@ -387,7 +387,10 @@ fn an_invite_that_runs_out_mid_session_lets_the_invitee_go_within_a_ping() {
     let mut list: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
     list[0]["expires_at"] = (now + 2).into();
-    std::fs::write(&file, serde_json::to_vec(&list).unwrap()).unwrap();
+    // (Written whole and renamed into place, as the server writes it: one read mid-write would find the file empty.)
+    let tmp = file.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::to_vec(&list).unwrap()).unwrap();
+    std::fs::rename(&tmp, &file).unwrap();
     let t = Instant::now();
     let why = eb.next_named("removed", Duration::from_secs(15)).expect("bob is let go");
     assert!(t.elapsed() < Duration::from_secs(9), "within a ping after it ended: {:?}", t.elapsed());
