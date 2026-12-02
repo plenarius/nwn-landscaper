@@ -10,6 +10,8 @@
 //! - An area imported from an existing area of the module needs the builder's assignment of it.
 //! - An invitee can't save or open one in the workspace they are invited to.
 //! - Only an admin takes a brought-in texture out of the library, and not while an area paints with it.
+//! - What the engine doesn't read in an area (the editor's Draw curves) comes back as saved, and an area without them byte for
+//!   byte.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -347,4 +349,34 @@ fn a_damaged_or_hostile_file_writes_nothing() {
     let (st, v) = team.json("bob", "POST", "/api/area-file", &area("plain", &["grassMedium"]));
     assert_eq!(st, 200, "{v}");
     assert!(v["notes"].to_string().contains("grassMedium"), "the library hasn't got it: {v}");
+}
+
+#[test]
+fn an_area_keeps_its_draw_curves_through_save_open_and_its_area_file() {
+    let s = Server::start("curves", false, None, &[]);
+    let load = |name: &str| {
+        let (st, _, b) = s.send("", "GET", &format!("/api/area?name={name}"), b"");
+        assert_eq!(st, 200, "{}", String::from_utf8_lossy(&b));
+        b
+    };
+    // An area from before curves: as saved, byte for byte.
+    let plain = area("plain", &["grassMedium"]);
+    assert_eq!(s.json("", "PUT", "/api/save?name=plain&new=1", &plain).0, 200);
+    assert!(load("plain") == plain);
+    // One with a road (nwn-landscaper-web roads.js): the same.
+    let mut v: Value = serde_json::from_slice(&area("road", &["grassMedium", "cobble"])).unwrap();
+    v["curves"] = json!([{ "id": 1, "featureKind": "road", "anchors": [{ "x": 1.5, "y": 2.25, "out": { "x": 2.0, "y": 0.0 } },
+        { "x": 20.125, "y": 9.0 }], "width": 4, "texture": "cobble", "runs": [[52, 3, 0, 0, 1], [101, 4, 0, 0, 1]] }]);
+    v["nextCurveId"] = 2.into();
+    let road = v.to_string().into_bytes();
+    assert_eq!(s.json("", "PUT", "/api/save?name=road&new=1", &road).0, 200);
+    assert!(load("road") == road);
+    // Carried in its area file and opened under another name: the curves come with it.
+    let (st, _, zip) = s.send("", "GET", "/api/area-file?name=road", b"");
+    assert_eq!(st, 200);
+    let (st, b) = s.json("", "POST", "/api/area-file?as=road2", &zip);
+    assert_eq!(st, 200, "{b}");
+    let opened: Value = serde_json::from_slice(&load("road2")).unwrap();
+    assert_eq!(opened["curves"], v["curves"]);
+    assert_eq!(opened["nextCurveId"], 2);
 }

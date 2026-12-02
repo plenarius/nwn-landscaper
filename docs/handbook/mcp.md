@@ -85,6 +85,7 @@ part it changed, the objects added).
 | `inspect_region` | A rectangle in numbers: heights, textures by share, water, objects and things in it |
 | `list_textures`, `list_placeables`, `list_blueprints`, `list_starters` | What there is to paint, place and add |
 | `stroke` | A brush stroke: raise, lower, smooth, flatten, paint, dig, chasm (radius 0.5 to 50 m, at most 2,000 points) |
+| `fill_shape`, `draw_road`, `remove_road` | Paint an outline's inside; a road along a curve, redrawn or removed by its id |
 | `room`, `ramp`, `water_add`, `water_level`, `water_drain` | Rooms in a cave, ramps, and water |
 | `place_objects`, `scatter`, `remove_objects` | Objects one by one, or scattered along a stroke from a seed |
 | `add_things`, `edit_thing`, `remove_things` | Creatures, waypoints, triggers, doors and the rest |

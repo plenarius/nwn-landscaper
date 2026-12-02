@@ -959,6 +959,17 @@ mod tests {
     }
 
     #[test]
+    fn the_draw_tools_curves_stay_out_of_the_export() {
+        // (nwn-landscaper-web roads.js: a road's paint is in the area's paint already; its curve is the editor's, to change it)
+        let road = json!([{ "id": 1, "featureKind": "road", "anchors": [{ "x": 1.5, "y": 2.0 }, { "x": 20.0, "y": 9.0 }], "width": 4,
+            "texture": "grassMedium", "runs": [[52, 3, 0, 0, 0]] }]);
+        let with = request(&saved(json!({ "curves": road, "nextCurveId": 2 })).to_string()).unwrap();
+        let without = request(&saved(json!({})).to_string()).unwrap();
+        assert_eq!(with.query, without.query);
+        assert!(with.body == without.body, "the same request, byte for byte");
+    }
+
+    #[test]
     fn an_areas_export_settings_go_as_saved() {
         let e = json!({ "ground": "blended", "download": "standard", "edge": "none", "tiles": "keep", "picture": 1024 });
         let r = request(&saved(json!({ "export": e })).to_string()).unwrap();
