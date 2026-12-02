@@ -22,7 +22,7 @@ reply to you unless you leave a way to reach you in the text, such as a Discord 
 
 ## What the service keeps
 
-- **Rate limit:** at most 5 reports an hour and 15 a day from one address. To count them it keeps a salted hash of your IP
+- **Rate limit:** at most 5 tries an hour and 15 a day from one address, sent or not. To count them it keeps a salted hash of your IP
   address for up to two days, never the address as is, and doesn't log it.
 - **The same report twice:** a hash of the text is kept for 90 days, so sending the same text again links the earlier issue
   instead of filing a new one.

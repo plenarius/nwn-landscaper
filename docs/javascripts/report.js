@@ -5,8 +5,9 @@
 // `{ title?, text, app?, engine?, platform? }`, which the editor's Help > Report a problem… writes and no server ever sees),
 // and sends it with a Cloudflare Turnstile token to the relay, which files it as a public issue (PRIVACY.md).
 
-// Turnstile's test sitekey, which always passes: the real sitekey is set at deploy.
-const TURNSTILE_SITEKEY = '1x00000000000000000000AA';
+// The Turnstile widget landscaper-report (Cloudflare), allowed on landscaper.layonara.com only. Its test sitekey, which always
+// passes anywhere, is 1x00000000000000000000AA.
+const TURNSTILE_SITEKEY = '0x4AAAAAAGcS40gDv2c5s_mB';
 const RELAY = 'https://landscaper-report.orth-22e.workers.dev/report';
 const MIN_TEXT = 10;
 const MAX_TEXT = 8000;
@@ -60,7 +61,8 @@ function initReport(form) {
     window.onReportTurnstile = () => {
         widget = window.turnstile.render('#report-turnstile', {
             sitekey: TURNSTILE_SITEKEY,
-            theme: 'auto',
+            // (the site's own light or dark, which can differ from the computer's)
+            theme: document.body.getAttribute('data-md-color-scheme') === 'slate' ? 'dark' : 'light',
             callback: t => {
                 token = t;
                 ready();
