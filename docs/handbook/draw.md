@@ -39,7 +39,8 @@ both brings the ground back.
 - Draw works on an area, not on a canvas: open one of the canvas's pieces. An area made into a canvas keeps its roads'
   paint, but not the roads.
 - A road stops at the area's edge; the scenery band past it isn't painted.
-- A road paints the ground only: it doesn't level it. Streams, lakes and other kinds of line come in later versions.
+- A road paints the ground only: it doesn't level it. **Stream** cuts a bed instead: see [Streams](terrain.md#streams). Lakes
+  and other kinds of line come in later versions.
 - The AI tools have `draw_road` and `remove_road` (see [An AI in the session](mcp.md)).
 
 The curves are kept in the area's file (`curves`); an area that has none saves exactly as before.
