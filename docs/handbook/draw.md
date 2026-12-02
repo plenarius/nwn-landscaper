@@ -5,31 +5,49 @@ road, widen it, give it another texture or delete it, and the ground under it co
 
 ## Draw a road
 
-1. Pick **Draw** (`G`). The panel is Paint's: choose the road's texture or mix there, and its **Width** in metres at the top.
+1. Pick **Draw** (`G`). The panel is Paint's: choose the road's texture or mix there, and at the top its **Width** in metres,
+   its **Soft edge** and whether to **Level the ground under it**.
 2. Click the ground where the road starts, then at each point along it. The curve runs smoothly through the points.
 3. To bend it more, drag as you click: the point gets two handles, and the curve leaves it along them. Drag a point or a handle
    later to move it; the other handle of the point follows, so the curve stays smooth through it.
 4. Press Enter (or **Apply**). The road is painted, as one step: Ctrl+Z takes it back.
 
-- **Backspace** takes the last point back; **Escape** (or **Cancel**) drops the road without painting.
+- **Click on the road** to put a point in it there; drag as you click to move the new point at once.
+- **Backspace** takes out the point you last pressed (it is ringed), or the last point when you haven't pressed one. **Escape**
+  (or **Cancel**) drops the road without painting.
 - The lines on the ground show where the road's middle and edges will be. The paint itself comes when you apply it.
-- A road has 2 to 64 points and is 1 to 30 m wide. Its edge is hard; the export smooths it as it smooths any hard paint.
+- A road has 2 to 64 points and is 1 to 30 m wide.
+
+## Soft edge and level ground
+
+- **Soft edge** fades the road into the ground beside it over that many metres inside its edge, as Paint's Softness does. 0 is
+  a hard edge, which the export smooths as it smooths any hard paint; at most it is half the road's width.
+- **Level the ground under it** makes the road flat from side to side and lets it rise and fall smoothly along its length,
+  following the ground's average. Beyond its edge the ground eases back into the slope over a few metres (half the road's width,
+  2 to 8 m). It is off by default, since it changes heights.
+
+## Past the area's edge
+
+A road that runs off the area goes on into the scenery band round it (the ground the game shows past the edge), painted and
+levelled the same way. Moving or deleting it gives the band back what was there.
 
 ## Change or delete a road
 
 In Draw, the area's roads show as faint lines. Click one to open it: its points and handles show again.
 
-- Drag its points and handles, add points at its end, or change **Width**, then press Enter. The ground it leaves gets back
-  what was under it, and the road is painted where it now runs.
+- Drag its points and handles, put points in or take them out, add points at its end, or change **Width**, **Soft edge** or
+  **Level the ground under it**, then press Enter. The ground it leaves gets back what was under it, and the road is laid where
+  it now runs.
 - **Keep its texture** is ticked while a road is open. Untick it to paint it with the texture or mix chosen in the panel.
-- **Delete road** (or the Delete key) takes it away and puts back the ground under it.
+- **Delete road** (or the Delete key) takes it away and puts back the ground under it, paint and heights.
 - **Escape** leaves an open road as it was.
 
-## Paint over a road
+## Paint or shape over a road
 
-A road knows the ground it painted. Paint you lay over it afterwards, with the brush or **Fill a shape**, is yours: moving or
-deleting the road leaves it, even when you painted with the road's own texture. Paint another tool lays there (a dug floor, a
-room) stays too, unless it is the road's own texture.
+A road knows the ground it changed. Work you do over it afterwards is yours: moving or deleting the road leaves it, even when you
+painted with the road's own texture. That is paint from any tool (the brush, a mix, soft paint, **Fill a shape**, a dug floor,
+a room, a cave entrance), and heights from any tool that moves the ground (raise, lower, smooth, flatten, dig, a ramp, a
+heightmap). A chasm opened over a road doesn't change its paint or heights: fill the chasm in and the road is there again.
 
 Where one road crosses another, the one drawn or changed last lies on top. Deleting it shows the road under it again; deleting
 both brings the ground back.
@@ -39,18 +57,30 @@ both brings the ground back.
 A **Stream** paints nothing unless you tick **Paint its bed**: then Paint's panel shows below, and its texture or mix covers
 the bed from bank to bank, dry or under the stream's water. **Soft edge** fades the paint into the ground over that many
 metres at the banks (0, the default, is a hard edge; at most half the width). The stream owns that paint as a road owns its
-own: moving, reshaping or deleting the stream puts back the ground's paint where the bed was, and paint you lay over the bed
-afterwards (the brush, **Fill a shape**) is yours and stays. A road drawn across a painted stream lies on top of it. Open a
-painted stream and **Keep its texture** keeps its paint; untick it for the one chosen in the panel, or untick **Paint its bed**
-to take the paint away. See [Streams](terrain.md#streams) for the bed itself.
+own: moving, reshaping or deleting the stream puts back the ground's paint where the bed was, and paint any tool lays over the
+bed afterwards is yours and stays. A road drawn across a painted stream lies on top of it. Open a painted stream and **Keep its
+texture** keeps its paint; untick it for the one chosen in the panel, or untick **Paint its bed** to take the paint away. See
+[Streams](terrain.md#streams) for the bed itself.
 
-## Limits
+## Roads across streams
 
-- Draw works on an area, not on a canvas: open one of the canvas's pieces. An area made into a canvas keeps its roads'
-  paint, but not the roads.
-- A road stops at the area's edge; the scenery band past it isn't painted.
-- A road paints the ground only: it doesn't level it. **Stream** cuts a bed instead: see [Streams](terrain.md#streams). Lakes
-  and other kinds of line come in later versions.
-- The AI tools have `draw_road` and `remove_road` (see [An AI in the session](mcp.md)).
+A road drawn across a stream lies on top of it, its paint over the bed's paint and, with **Level the ground under it**, its
+ground over the bed: a ford. Moving or deleting the road brings the stream's bed, paint and water back as they were. Moving the
+stream leaves the road as it is; where a levelled road lies over the stream's old bed, the stream can't be cut anew there
+(Draw says which road): move the road off first, or delete the stream and draw it again.
 
-The curves are kept in the area's file (`curves`); an area that has none saves exactly as before.
+## On a canvas
+
+Draw works on a canvas as on an area, roads and streams both. An area made into a canvas keeps its roads and streams, the
+roads' parts in its scenery band now the canvas's own ground. They stay with the canvas; its pieces are cut with the paint and
+heights they left.
+
+## Notes
+
+- **Stream** cuts a bed: see [Streams](terrain.md#streams). Lakes and other kinds of line come in later versions.
+- The AI tools have `draw_road` (with `fade` and `level`) and `remove_road`, `draw_stream` and `remove_stream` (see
+  [An AI in the session](mcp.md)).
+
+The curves are kept in the area's file (`curves`), and in a canvas's header; an area or a canvas that has none saves exactly as
+before. A levelled road keeps the heights it changed with it: about 11 bytes in the file for each ground point (0.625 m apart) it
+levelled.

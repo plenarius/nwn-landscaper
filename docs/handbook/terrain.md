@@ -75,7 +75,8 @@ it. The bed is deepest along its line (**Depth**, 0.25 to 10 m) and shallows to 
 - A stream isn't cut, and nothing changes, when its water would spill out of the bed or reach the area's edge, or its bed
   would cross another stream, a chasm or other water. Streams don't join yet; a road may cross one.
 - Click a stream in Draw to open it: move it, change its width, depth or water, or delete it. The ground it leaves comes back,
-  except where you changed the height since (with a brush, a room or any other tool); a new bed over such ground isn't cut.
+  except where you changed the height since (with a brush, a room or any other tool); a new bed over such ground isn't cut. A
+  levelled road drawn over the bed lies on it (see [Roads across streams](draw.md#roads-across-streams)).
 - Its water is the stream's: the Water tool leaves it alone. The AI tools have `draw_stream` and `remove_stream`.
 
 ## Chasms
