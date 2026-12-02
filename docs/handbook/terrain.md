@@ -68,7 +68,10 @@ it. The bed is deepest along its line (**Depth**, 0.25 to 10 m) and shallows to 
 - Dry (the default), the bed follows the ground: each spot is cut its depth below where the ground was.
 - With **Water**, the bed is cut its depth below the **Level** you give, like a canal, and holds water to that level, only in
   its bed. The level starts at the lowest ground under the line: water higher than the ground at the stream's low end would
-  run out of it. Downhill, a stream with water is a level cut through the slope; there is no flow.
+  run out of it. Downhill, a stream with water is a level cut through the slope; there is no flow. Above the water its banks
+  slope up to the ground at 45 degrees, past its width where the cut is deep, rather than standing as walls.
+- **Paint its bed** paints the bed, dry or wet, with Paint's texture or mix, its edge as soft as you like: see
+  [Paint a stream's bed](draw.md#paint-a-streams-bed).
 - A stream isn't cut, and nothing changes, when its water would spill out of the bed or reach the area's edge, or its bed
   would cross another stream, a chasm or other water. Streams don't join yet; a road may cross one.
 - Click a stream in Draw to open it: move it, change its width, depth or water, or delete it. The ground it leaves comes back,
