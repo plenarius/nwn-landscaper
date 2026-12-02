@@ -66,6 +66,8 @@ To paint a whole part of the area at once (a meadow, a rock face, a road's verge
 - An outline that crosses the area's edge paints the scenery band past it too.
 - A fill is one step: Ctrl+Z takes it back. There is no limit on its size; a large one says so while it paints.
 
+![A shape filled with grey rock](../assets/handbook/shape.webp)
+
 ## Edges in the game
 
 Where two textures meet, the export doesn't draw the paint's grid (a point every 0.625 m). Hard paint is smoothed over about
