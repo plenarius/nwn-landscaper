@@ -127,10 +127,12 @@ ground under it**) and the road dips through every stream it crosses instead, an
 
 - **How deep.** Over a stream with water the road lies 0.3 m under the water, or on the bed where the bed is shallower: wading
   depth, which the export walks, as it walks any water up to 0.5 m deep (deeper water is closed unless the export's **Deep
-  water** says otherwise). Over a dry stream it lies on the bed, at its height across the road on average.
+  water** says otherwise). Over a dry stream it lies on the bed, following the bed's fall along the stream, so the bed runs
+  on over it without a lip on its low side.
 - **Ramps.** From the stream the road rises 1 m for every 4 m along it (about 14 degrees) until it meets the level it would
   have anyway, so a ford reads as a dip in the road. Beside the dip the ground eases into the slope as beside any levelled
-  road; off the stream's bed the ramp never lies below the water, so the water can't run out along it.
+  road, in the bed too, so the bed meets the road without a wall. Off the stream's bed the ramp and its sides never lie below
+  the water: the water keeps the stream's own outline across the road, at its width.
 - **Pools.** Where the road crosses a section deeper than wading (a pool), the road fills the bed under it up to wading depth,
   its sides dropping to the pool's floor at 45 degrees as a causeway's do, and the pool beside it keeps its depth.
 - **Paint.** The road's texture or mix goes on through the water, over the bed's paint; the bed's paint shows either side.
