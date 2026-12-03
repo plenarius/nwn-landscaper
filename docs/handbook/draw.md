@@ -50,7 +50,8 @@ a room, a cave entrance), and heights from any tool that moves the ground (raise
 heightmap). A chasm opened over a road doesn't change its paint or heights: fill the chasm in and the road is there again.
 
 Where one road crosses another, the one drawn or changed last lies on top. Deleting it shows the road under it again; deleting
-both brings the ground back.
+both brings the ground back. Delete or move the road underneath and the top one's **Soft edge** blends over what is under it
+now.
 
 ## Paint a stream's bed
 
@@ -64,10 +65,25 @@ texture** keeps its paint; untick it for the one chosen in the panel, or untick 
 
 ## Roads across streams
 
-A road drawn across a stream lies on top of it, its paint over the bed's paint and, with **Level the ground under it**, its
-ground over the bed: a ford. Moving or deleting the road brings the stream's bed, paint and water back as they were. Moving the
-stream leaves the road as it is; where a levelled road lies over the stream's old bed, the stream can't be cut anew there
-(Draw says which road): move the road off first, or delete the stream and draw it again.
+Roads and streams stack their heights as they stack paint: each is laid over the ground beneath it, in the order you drew
+them, and changing or deleting one lays the ones over it again over the ground as it now is.
+
+- A road drawn across a stream lies on top of it, its paint over the bed's paint and, with **Level the ground under it**, its
+  ground over the bed. It keeps the level it would have without the stream, so it crosses flat: a causeway filling the bed
+  under it. Within the stream's bed and banks its sides drop straight to the bed at 45 degrees, as steep as a wet stream's
+  banks, so a road 5 m above the bed stands on faces about 5 m long, and the bed and its water run right up to their foot on
+  both sides; a stream that starts or ends a few metres past the road keeps its water there. Outside the stream the road
+  eases into the slope beside it as anywhere else. The faces are the bed piled up: a painted bed's paint covers them,
+  otherwise they keep the ground's. The water stops against them as at a bank, its edge where the ground meets it, and stands
+  at the stream's one level either side. In the rare place where the road's level is below the water (low ground along the
+  road pulls it down), the water runs over the road within the stream's banks: a ford. Where it would run out along the road
+  past the banks, the road isn't drawn and Draw says so: lower the stream's water, or cross where the ground is higher.
+- A stream you move or reshape keeps its place under the roads drawn over it, so you can move it under a road: the road
+  levels again over the new bed, and the water stops at it or runs over it as above. A stream drawn after a road lies on top
+  of it and cuts through it; move the road (a road you change comes on top) to lay it over the stream again.
+- Deleting the road shows the stream's bed, paint and water beneath it. Deleting the stream lets the road level over the
+  ground again, as if the stream had never been there.
+- Heights you change by hand over either stay yours, as everywhere else in Draw.
 
 ## On a canvas
 
