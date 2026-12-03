@@ -85,7 +85,7 @@ part it changed, the objects added).
 | `inspect_region` | A rectangle in numbers: heights, textures by share, water, objects and things in it |
 | `list_textures`, `list_placeables`, `list_blueprints`, `list_starters` | What there is to paint, place and add |
 | `stroke` | A brush stroke: raise, lower, smooth, flatten, paint, dig, chasm (radius 0.5 to 50 m, at most 2,000 points) |
-| `fill_shape`, `draw_road`, `remove_road` | Paint an outline's inside; a road along a curve (soft-edged, levelled, wider or narrower in sections), redrawn or removed by its id |
+| `fill_shape`, `draw_road`, `remove_road` | Paint an outline's inside; a road along a curve (soft-edged, levelled, fording the streams it crosses, wider or narrower in sections), redrawn or removed by its id |
 | `draw_stream`, `remove_stream` | A stream's bed cut along a curve, dry or holding water, with pools or narrows in sections; cut anew or removed by its id |
 | `draw_cliff`, `remove_cliff` | One side of a curve raised (or both, or a plateau inside an outline); redrawn or removed by its id |
 | `draw_forest_edge`, `remove_forest_edge` | Placeables planted beside a curve or inside an outline, by spacing, density and seed |
