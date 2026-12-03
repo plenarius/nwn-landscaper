@@ -134,7 +134,9 @@ ground under it**) and the road dips through every stream it crosses instead, an
 - **Ramps.** From the stream the road rises 1 m for every 4 m along it (about 14 degrees) until it meets the level it would
   have anyway, so a ford reads as a dip in the road. Beside the dip the ground eases into the slope as beside any levelled
   road, in the bed too, so the bed meets the road without a wall. Off the stream's bed the ramp and its sides never lie below
-  the water: the water keeps the stream's own outline across the road, at its width.
+  the water, and stand a little clear of it (up to 0.1 m, never higher than the ground was); the bed is left as it was where
+  its water is shallower than the road would be. So the water keeps the stream's own outline across the road, at its width,
+  and its edge runs on across the road where the stream's own was, without a step at the road's sides.
 - **Pools.** Where the road crosses a section deeper than wading (a pool), the road fills the bed under it up to wading depth,
   its sides dropping to the pool's floor at 45 degrees and painted as the road, as a causeway's are, and the pool beside it
   keeps its depth.
