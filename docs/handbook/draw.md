@@ -70,11 +70,14 @@ them, and changing or deleting one lays the ones over it again over the ground a
 
 - A road drawn across a stream lies on top of it, its paint over the bed's paint and, with **Level the ground under it**, its
   ground over the bed. It keeps the level it would have without the stream, so it crosses flat: a causeway filling the bed
-  under it, its sides sloping down into the bed up and down stream. The water stops against those slopes on both sides, its
-  edge where the ground meets it as at a bank, and stands at the stream's one level either side. In the rare place where the
-  road's level is below the water (low ground along the road pulls it down), the water runs over the road within the stream's
-  banks: a ford. Where it would run out along the road past the banks, the road isn't drawn and Draw says so: lower the
-  stream's water, or cross where the ground is higher.
+  under it. Within the stream's bed and banks its sides drop straight to the bed at 45 degrees, as steep as a wet stream's
+  banks, so a road 5 m above the bed stands on faces about 5 m long, and the bed and its water run right up to their foot on
+  both sides; a stream that starts or ends a few metres past the road keeps its water there. Outside the stream the road
+  eases into the slope beside it as anywhere else. The faces are the bed piled up: a painted bed's paint covers them,
+  otherwise they keep the ground's. The water stops against them as at a bank, its edge where the ground meets it, and stands
+  at the stream's one level either side. In the rare place where the road's level is below the water (low ground along the
+  road pulls it down), the water runs over the road within the stream's banks: a ford. Where it would run out along the road
+  past the banks, the road isn't drawn and Draw says so: lower the stream's water, or cross where the ground is higher.
 - A stream you move or reshape keeps its place under the roads drawn over it, so you can move it under a road: the road
   levels again over the new bed, and the water stops at it or runs over it as above. A stream drawn after a road lies on top
   of it and cuts through it; move the road (a road you change comes on top) to lay it over the stream again.
