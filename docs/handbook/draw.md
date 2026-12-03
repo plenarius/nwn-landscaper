@@ -138,8 +138,6 @@ them, and changing or deleting one lays the ones over it again over the ground a
   levelled road or another cliff, it raises them with the ground; a road levelled or a stream cut over a cliff lies on it. A
   cliff you change keeps its place in the stack, as a stream does: the roads and streams drawn over it are laid again over
   the ground as it now is.
-- Trees and other objects keep their height when a cliff is drawn under them: draw the cliff first, or open the forest edge
-  and press Enter to plant it again on the new ground.
 
 ## Forest edges
 
@@ -168,6 +166,9 @@ heights they left.
 
 ## Notes
 
+- Trees, rocks and other objects standing on the ground move up or down with it when a road, stream or cliff changes it under
+  them, as you draw, change or delete the curve; Ctrl+Z puts them back. An object above the ground (on a bridge, hung on a
+  wall) stays where it is, and a forest edge's trees stay its own.
 - **Stream** cuts a bed: see [Streams](terrain.md#streams). Lakes and other kinds of line come in later versions.
 - The AI tools have `draw_road` (with `fade`, `level` and sections) and `remove_road`, `draw_stream` (with sections) and
   `remove_stream`, `draw_cliff` and `remove_cliff`, `draw_forest_edge` and `remove_forest_edge` (see
