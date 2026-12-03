@@ -275,8 +275,10 @@ Baked ground drew the same (the bake reads `soft.rs`'s `colour`).
   its weight whatever the edge style; the broken edge's noise is kept, scaled by `4w(1 - w)`, so the middle of a fade is ragged
   and its ends are not. The flags spread to the samples within the smoothing's reach (3 sigma plus one), as the smoothing
   carries a fade's weights that far; those samples draw their own paint alone rather than the smoothing's mix of a fade's
-  neighbours, which drew a haze of rectangles beyond it. Between samples the fade blends bilinearly into the edge style, so a
-  hard edge elsewhere on the tile stays as it was.
+  neighbours, which drew a haze of rectangles beyond it. Not within a sample of a hard edge (two unfaded samples of different
+  textures side by side, such as a mix's patches inside its soft rim): drawn by weight, those would show the grid's steps, so
+  they keep the smoothing and the edge style. Between samples the fade blends bilinearly into the edge style, so a hard edge
+  elsewhere on the tile stays as it was.
 - **Steep faces in a fade** (`tile.rs`): the steep faces of the stream's banks were drawn one texture a face, split along the
   hard paint on the 0.5 m mesh, which made the bank's 1 m staircase. On a blended tile a steep face touching a faded sample is
   drawn with the tile's blend material instead. Other steep faces keep their split: a cliff drawn by the ground's score maps
@@ -286,7 +288,8 @@ Baked ground drew the same (the bake reads `soft.rs`'s `colour`).
 - **Unchanged.** An area without faded samples exports byte for byte as before (lsplains blended and baked, lsdescent); the
   bake cache's key reads the flags only where there are some.
 - **Left.** A fade is read from the 0.625 m grid, bilinearly: a fade of 1 m shows faint kinks along the grid lines in a high
-  contrast plot. The east end of a road past the area's edge, cut flat in game, is not in the exported data (the cap is round
+  contrast plot. Where three textures meet in a fade (a mix's two patches and the ground at its rim), each sample keeps the two
+  heaviest, and the third's edge shows the grid there. The east end of a road past the area's edge, cut flat in game, is not in the exported data (the cap is round
   there): not explained.
 
 ## What this design could not check

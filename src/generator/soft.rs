@@ -171,7 +171,9 @@ impl Soft {
 /// The samples with a blend layer take their own weights in place of the smoothing's. Which are faded (step 7), `w` a row:
 /// empty when none is. The samples without a layer within `reach` (the smoothing's) of a faded one are faded too, in their own
 /// paint alone: the smoothing reads a faded sample's paint (its heavier texture) as hard paint, and would spill it a few
-/// samples past the brush's fade, where it shows by weight.
+/// samples past the brush's fade, where it shows by weight. Except within [`HARD_EDGE`] of a hard edge (two unfaded samples
+/// of different textures side by side, a mix's patches inside its soft rim): those keep the smoothing and the edge style, or
+/// the edge would show the grid's steps.
 fn own_weights(top: &mut [[u8; 3]], mats: &[u8], blend: &[[u8; 2]], w: usize, reach: usize) -> Vec<bool> {
     let mut own = vec![false; top.len()];
     let mut layer = vec![false; top.len()];
@@ -195,10 +197,20 @@ fn own_weights(top: &mut [[u8; 3]], mats: &[u8], blend: &[[u8; 2]], w: usize, re
             row[y * w + x] = (x.saturating_sub(reach)..=(x + reach).min(w - 1)).any(|i| own[y * w + i]);
         }
     }
+    // (Each unfaded sample's one texture: its paint, or its pinned layer's.)
+    let hard: Vec<Option<u8>> = (0..own.len()).map(|k| (!own[k]).then(|| if layer[k] { top[k][0] } else { mats[k] })).collect();
+    let square = |k: usize, r: usize| {
+        let (x, y) = (k % w, k / w);
+        (y.saturating_sub(r)..=(y + r).min(h - 1)).flat_map(move |j| (x.saturating_sub(r)..=(x + r).min(w - 1)).map(move |i| j * w + i))
+    };
+    // (A hard edge: two such samples side by side, nothing faded between them.)
+    let edge: Vec<bool> = (0..own.len()).map(|k| hard[k].is_some_and(|t| square(k, 1).any(|n| hard[n].is_some_and(|o| o != t)))).collect();
     let mut faded = vec![false; own.len()];
     for (k, f) in faded.iter_mut().enumerate() {
         let (x, y) = (k % w, k / w);
-        if (y.saturating_sub(reach)..=(y + reach).min(h - 1)).any(|j| row[j * w + x]) {
+        if own[k] {
+            *f = true;
+        } else if (y.saturating_sub(reach)..=(y + reach).min(h - 1)).any(|j| row[j * w + x]) && !square(k, HARD_EDGE).any(|n| edge[n]) {
             *f = true;
             if !layer[k] {
                 top[k] = [mats[k], mats[k], 0];
@@ -207,6 +219,9 @@ fn own_weights(top: &mut [[u8; 3]], mats: &[u8], blend: &[[u8; 2]], w: usize, re
     }
     faded
 }
+
+/// How near (samples, a square) a hard edge's samples keep a sample beside a fade unfaded ([`own_weights`]).
+const HARD_EDGE: usize = 1;
 
 /// The smoothing's reach (samples) at sample spacing `spacing`.
 fn reach(spacing: f32) -> usize {
@@ -638,6 +653,22 @@ mod tests {
         assert!((2..=5).all(|k| top[k] == [0, 0, 0]), "{top:?}");
         assert_eq!(top[6], smoothed[6]);
         assert_eq!(reach(0.625), 4);
+    }
+
+    #[test]
+    fn a_hard_edge_beside_a_fade_keeps_the_smoothing() {
+        // 12 by 4: textures 0 and 2 meeting hard between columns 5 and 6 (a mix's patches), a faded sample at column 2.
+        let mats: Vec<u8> = (0..48).map(|k| if k % 12 >= 6 { 2 } else { 0 }).collect();
+        let mut blend = vec![[0u8; 2]; 48];
+        blend[12 + 2] = [1, 60];
+        let smoothed = top_two(&mats, 12, 4, 0.625);
+        let mut top = smoothed.clone();
+        let faded = own_weights(&mut top, &mats, &blend, 12, 4);
+        // (The samples either side of the edge, and one more each way, as the smoothing has them and drawn by the edge style.)
+        for k in (0..48).filter(|k| (4..=7).contains(&(k % 12))) {
+            assert!(!faded[k] && top[k] == smoothed[k], "sample {k}");
+        }
+        assert!(faded[12 + 2] && faded[3] && top[3] == [0, 0, 0]);
     }
 
     #[test]
