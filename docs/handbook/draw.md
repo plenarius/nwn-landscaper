@@ -151,17 +151,31 @@ ground under it**) and the road dips through every stream it crosses instead, an
 **Cliff** raises the ground beside a curve, drawn as a road is: click its points, drag to bend them, Enter raises it.
 
 - **Side**: the ground to the left or the right of the line as you walk it from its first point, raised by **Height** within
-  **Width** of the line (1 to 100 m). The step is at the line itself; the raised ground eases back down to the ground over
-  **Falloff** metres at its outer edge and at both ends of the line (0 is sheer). **Both** raises both sides, half the width
-  each: a ridge.
+  **Width** of the line (1 to 100 m). The line is the top of the cliff's face. The face runs down and out from it across a
+  quarter of its height (at least about a metre): a 7 m cliff's face is 1.75 m across, about 76 degrees. A face from one ground
+  sample to the next, as it was, came out in stair steps and notches along its top in the game.
+- **Falloff**: behind its top the raised ground eases back down over this many metres, and over both ends of the line. Left
+  empty, it is three times the height: a slope you can walk (about 27 degrees at its steepest), so a line cliff reads as one
+  face with ground running back from its top. That slope reaches as far as it needs, past the width if the width is shorter.
+  A short falloff makes the back a second steep slope, a raised slab; 0 makes it sheer, a second face. **Both** raises both
+  sides, half the width each: a ridge, easing down on each side.
 - **Height** is 0.25 to 50 m; below zero it lowers the side instead, a step down.
-- **Closed outline**: the points go round an outline instead, and its inside is raised, a plateau. The ground rises from the
-  outline over **Falloff** metres inward. Side and width don't apply. A closed outline has 3 points at least, and the curve runs
-  smoothly round them, so four clicks make a rounded square.
-- **Paint its face** paints the ground the cliff made steeper than 45 degrees, at the top and the foot of its step, with
-  Paint's texture or mix. A gentle falloff isn't painted. The cliff owns that paint as a road owns its own.
+- **Rough** (0 to 1, 1 unless you change it) makes the top edge wander and dip, so the face isn't one smooth wall: it is
+  steeper in some places than others. The cliff's foot keeps to the line, so the ground beside it stays easy to walk. The same
+  cliff comes out the same every time; 0 gives a smooth, even wall.
+- **By the area's edge**: a cliff that would leave a strip of ground less than 5 m wide between itself and the area's edge
+  runs on to the edge instead, as the game's paths can't use a strip that narrow: its top runs to the edge where a steep back
+  would, and where its face looks onto the edge, the ground below it is raised too, so the face lies past the edge. A walkable
+  back is left as drawn.
+- **Closed outline**: the points go round an outline instead, and its inside is raised, a plateau. Left empty or 0, its face
+  runs out from the outline as a line cliff's does; with a longer **Falloff**, the ground rises from the outline over that
+  many metres inward. Side and width don't apply. A closed outline has 3 points at least, and the curve runs smoothly round
+  them, so four clicks make a rounded square.
+- **Paint its face** paints the cliff's face with Paint's texture or mix, every corner of it, so no grass runs down into it.
+  The slope behind its top isn't painted, steep or not; a sheer back or a plateau's slope is a face and is. The cliff owns that
+  paint as a road owns its own.
 - A cliff that runs off the area goes on into the scenery band, raised the same way.
-- Click a cliff's line in Draw to open it: move its points, change its side, height or falloff, or delete it. The ground it
+- Click a cliff's line in Draw to open it: move its points, change its side, height, falloff or roughness, or delete it. The ground it
   leaves comes back, except where you changed a height since with any tool: that stays yours.
 - A cliff stacks its heights as roads and streams do (see [Roads across streams](#roads-across-streams)): drawn over a
   levelled road or another cliff, it raises them with the ground; a road levelled or a stream cut over a cliff lies on it. A
