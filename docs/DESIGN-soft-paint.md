@@ -262,6 +262,36 @@ format.
 
 ![The trail from the report's angle as built: master's smoothed paint, and the brush's weights drawn soft, crisp and broken](soft-paint-8-as-built.webp)
 
+## Soft paint drawn as wide as it fades
+
+2026-12-03, after an in-game check of Blended ground: a road with a 2 m soft edge showed about 0.3 m of fade, a stream bed's 1 m
+fade none, and a mix's patches met at hard lines. The weights were in the score maps; the edge styles drew them hard. A
+broken edge weighs its paints by softmax at tau 0.04 (crisp 0.03), so any weight more than about 0.1 from half and half shows as
+one texture: a 2 m ramp came out at 0.2 to 0.3 m, wherever the brush's Softness, a mix's soft edge or a Draw road put it.
+Baked ground drew the same (the bake reads `soft.rs`'s `colour`).
+
+- **A fade is drawn by weight** (`soft.rs`, step 7). A sample whose layer holds two textures by weight (weight 1 to 254, its
+  second not its paint) is *faded*. There a paint's score is `1 + tau * ln(weight)`, so the softmax at tau gives each texture
+  its weight whatever the edge style; the broken edge's noise is kept, scaled by `4w(1 - w)`, so the middle of a fade is ragged
+  and its ends are not. The flags spread to the samples within the smoothing's reach (3 sigma plus one), as the smoothing
+  carries a fade's weights that far; those samples draw their own paint alone rather than the smoothing's mix of a fade's
+  neighbours, which drew a haze of rectangles beyond it. Not within a sample of a hard edge (two unfaded samples of different
+  textures side by side, such as a mix's patches inside its soft rim): drawn by weight, those would show the grid's steps, so
+  they keep the smoothing and the edge style. Between samples the fade blends bilinearly into the edge style, so a hard edge
+  elsewhere on the tile stays as it was.
+- **Steep faces in a fade** (`tile.rs`): the steep faces of the stream's banks were drawn one texture a face, split along the
+  hard paint on the 0.5 m mesh, which made the bank's 1 m staircase. On a blended tile a steep face touching a faded sample is
+  drawn with the tile's blend material instead. Other steep faces keep their split: a cliff drawn by the ground's score maps
+  would streak. Baked ground still splits them (it would need its picture on the steep faces too).
+- **Mix patches** (the editor's `mix.js`, `patchPair`): with **Soft edge** on, two neighbouring patches blend over 0.3 of the
+  patch size, written as weights in the layer; without it they meet hard, as before.
+- **Unchanged.** An area without faded samples exports byte for byte as before (lsplains blended and baked, lsdescent); the
+  bake cache's key reads the flags only where there are some.
+- **Left.** A fade is read from the 0.625 m grid, bilinearly: a fade of 1 m shows faint kinks along the grid lines in a high
+  contrast plot. Where three textures meet in a fade (a mix's two patches and the ground at its rim), each sample keeps the two
+  heaviest, and the third's edge shows the grid there. The east end of a road past the area's edge, cut flat in game, is not
+  in the exported data (the cap is round there): not explained.
+
 ## What this design could not check
 
 - **A real GPU.** The stills come from the client on Mesa's software renderer: no anti-aliasing, no dynamic shadows, its own

@@ -20,8 +20,9 @@ road, widen it, give it another texture or delete it, and the ground under it co
 
 ## Soft edge and level ground
 
-- **Soft edge** fades the road into the ground beside it over that many metres inside its edge, as Paint's Softness does. 0 is
-  a hard edge, which the export smooths as it smooths any hard paint; at most it is half the road's width.
+- **Soft edge** fades the road into the ground beside it over that many metres inside its edge, as Paint's Softness does, in
+  the game too; with a mix, its patches blend into each other. 0 is a hard edge, which the export smooths as it smooths any
+  hard paint; at most it is half the road's width.
 - **Level the ground under it** makes the road flat from side to side and lets it rise and fall smoothly along its length,
   following the ground's average. Beyond its edge the ground eases back into the slope over a few metres (half the road's width,
   2 to 8 m). It is off by default, since it changes heights.

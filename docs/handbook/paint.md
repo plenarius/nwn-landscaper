@@ -44,7 +44,8 @@ The mix brush paints a blend of textures in patches: grass with dry patches and 
 3. Each texture in the mix has a slider: its share of the mix. Set **Patch size**: how large each texture's patches are.
 4. Drag over the ground. The strength slider becomes **Cover**: how much of the ground under the brush the mix paints.
 
-- **Soft edge** fades the mix in by weight towards the brush's rim, so a stroke has no hard edge.
+- **Soft edge** fades the mix in by weight towards the brush's rim, so a stroke has no hard edge, and blends neighbouring
+  patches into each other over about a third of the patch size. Without it, patches meet at a sharp line.
 - **Reshuffle** lays the patches out anew for the next strokes.
 - **Clear** takes every texture out of the mix.
 
@@ -71,10 +72,14 @@ To paint a whole part of the area at once (a meadow, a rock face, a road's verge
 ## Edges in the game
 
 Where two textures meet, the export doesn't draw the paint's grid (a point every 0.625 m). Hard paint is smoothed over about
-1.5 m and the edge drawn along that; soft paint's edge lies where its weights are half and half, wherever the brush put it.
-Natural ground gets a ragged edge, gravel poking into snow, more ragged the softer the brush; laid surfaces such as cobbles,
-flagstones, floors and planks get a sharp one. A texture whose `edge` in `catalog.json` is `soft` blends into its neighbour as
-wide as the brush faded. Where two styles meet, the softer wins: soft, then ragged, then sharp.
+1.5 m and the edge drawn along that. Natural ground gets a ragged edge, gravel poking into snow; laid surfaces such as cobbles,
+flagstones, floors and planks get a sharp one. A texture whose `edge` in `catalog.json` is `soft` blends into its neighbour.
+Where two styles meet, the softer wins: soft, then ragged, then sharp.
+
+Soft paint fades as wide as it was painted, whatever the textures' edge: a brush's **Softness**, a mix's **Soft edge**, and a
+road's or a stream bed's **Soft edge** on the [Draw](draw.md) tool. Natural ground keeps a little of its raggedness inside the
+fade. With **Blended** ground (the export's default) a steep bank inside a fade, such as a stream's, fades too; with **Baked**
+ground steep faces still take one texture each.
 
 - Each point holds two textures at most. Painting a third over one keeps the two that weigh most there; the third goes. That
   only happens where three textures meet, and moves the meeting point by centimetres.
