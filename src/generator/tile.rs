@@ -174,7 +174,8 @@ pub(super) fn tile_model(
         let text = super::painter::blend_mtr(p, tx, ty, &paints, &maps, shadow.then_some(shadow_map.as_str()));
         Some((paints, text))
     });
-    let mut lit = |s: &mut String, node: String, bitmap: &str, faces: &[[u32; 3]], mapping: Mapping<'_>, ground: bool| {
+    // (`ground`: walkable ground, its grass; `blended`: drawn by the tile's blend material when it has one)
+    let mut lit = |s: &mut String, node: String, bitmap: &str, faces: &[[u32; 3]], mapping: Mapping<'_>, ground: bool, blended: bool| {
         if faces.is_empty() {
             return;
         }
@@ -184,7 +185,7 @@ pub(super) fn tile_model(
         };
         let props = if shadow || triplanar.is_some() {
             let mat = mtr_name(name, mtrs.len());
-            let text = match (&blend, ground) {
+            let text = match (&blend, blended) {
                 (Some((_, text)), true) => text.clone(),
                 _ => tile_mtr(bitmap, shadow.then_some(shadow_map.as_str()), triplanar),
             };
@@ -205,8 +206,9 @@ pub(super) fn tile_model(
                 &ground,
                 Mapping::Vertex(&|v| [(v[0] + ox) / 5.0, (v[1] + oy) / 5.0]),
                 true,
+                false,
             );
-            lit(&mut s, format!("{name}_rck"), "ttr01_rock00", &rock, Mapping::Boxed(paint::Repeat::PLAIN), false);
+            lit(&mut s, format!("{name}_rck"), "ttr01_rock00", &rock, Mapping::Boxed(paint::Repeat::PLAIN), false, false);
         }
         Some(p) => {
             match p.tile_materials(tx, ty).as_slice() {
@@ -219,28 +221,42 @@ pub(super) fn tile_model(
                         blend.as_ref().map_or(m, |b| b.0[0])
                     };
                     let bitmap = paint::resref(&p.hm.palette[m as usize]);
-                    lit(&mut s, format!("{name}_gnd"), &bitmap, &ground, Mapping::Boxed(p.repeat(m)), true);
+                    lit(&mut s, format!("{name}_gnd"), &bitmap, &ground, Mapping::Boxed(p.repeat(m)), true, true);
                 }
                 // An import's picture: baked like several textures.
                 _ if p.baked(tx, ty) => {
-                    lit(&mut s, format!("{name}_gnd"), &baked_name(tx, ty), &ground, Mapping::Vertex(&on_picture), true);
+                    lit(&mut s, format!("{name}_gnd"), &baked_name(tx, ty), &ground, Mapping::Vertex(&on_picture), true, true);
                 }
                 // One texture: the library's, repeating, drawn from three sides.
                 [m] => {
                     let bitmap = paint::resref(&p.hm.palette[*m as usize]);
-                    lit(&mut s, format!("{name}_gnd"), &bitmap, &ground, Mapping::Boxed(p.repeat(*m)), true);
+                    lit(&mut s, format!("{name}_gnd"), &bitmap, &ground, Mapping::Boxed(p.repeat(*m)), true, true);
                 }
                 // Several: the tile's own baked texture over its square (baked from three sides, as the one-texture tiles draw it).
-                _ => lit(&mut s, format!("{name}_gnd"), &baked_name(tx, ty), &ground, Mapping::Vertex(&on_picture), true),
+                _ => lit(&mut s, format!("{name}_gnd"), &baked_name(tx, ty), &ground, Mapping::Vertex(&on_picture), true, true),
             }
-            // Steep faces: each one's texture from split.rs, else the texture painted nearest the face's middle.
+            // Steep faces: each one's texture from split.rs, else the texture painted nearest the face's middle. On blended ground
+            // a face where a brush faded the paint (soft.rs, step 7) is drawn as the ground is, by the score maps (each paint from
+            // three sides by the slope), so a bank's paint fades as painted instead of split.rs's cut along the paint's samples.
+            // (Not every steep face: on a cliff the score maps, read from above, would streak down the face.)
             let mut by_material: std::collections::BTreeMap<u8, Vec<[u32; 3]>> = Default::default();
+            let mut blended_rock = Vec::new();
             for (k, &t) in rock.iter().enumerate() {
                 let m = rock_paint.as_ref().and_then(|r| r.get(k).copied()).unwrap_or_else(|| {
                     let c = t.map(|v| g.verts[v as usize]);
                     p.nearest((c[0][0] + c[1][0] + c[2][0]) / 3.0 + ox, (c[0][1] + c[1][1] + c[2][1]) / 3.0 + oy)
                 });
-                by_material.entry(m).or_default().push(t);
+                if blend.is_some() && !p.imported(m) && t.iter().any(|&v| p.faded(g.verts[v as usize][0] + ox, g.verts[v as usize][1] + oy))
+                {
+                    blended_rock.push(t);
+                } else {
+                    by_material.entry(m).or_default().push(t);
+                }
+            }
+            if let Some((paints, _)) = blend.as_ref().filter(|_| !blended_rock.is_empty()) {
+                let m = paints[0];
+                let bitmap = paint::resref(&p.hm.palette[m as usize]);
+                lit(&mut s, format!("{name}_rckb"), &bitmap, &blended_rock, Mapping::Boxed(p.repeat(m)), false, true);
             }
             for (k, (m, faces)) in by_material.iter().enumerate() {
                 if p.imported(*m) {
@@ -248,8 +264,12 @@ pub(super) fn tile_model(
                     // front: the grid's slope fills what they don't cover.)
                     let Some(tiles) = p.textures[*m as usize].tiles.as_ref() else { continue };
                     match tiles.cliffs.get(ty * tiles.width + tx).cloned().flatten() {
-                        Some(cliff) => lit(&mut s, format!("{name}_rck{k}"), &cliff, faces, Mapping::Boxed(paint::Repeat::PLAIN), false),
-                        None => lit(&mut s, format!("{name}_rck{k}"), &baked_name(tx, ty), faces, Mapping::Vertex(&on_picture), false),
+                        Some(cliff) => {
+                            lit(&mut s, format!("{name}_rck{k}"), &cliff, faces, Mapping::Boxed(paint::Repeat::PLAIN), false, false);
+                        }
+                        None => {
+                            lit(&mut s, format!("{name}_rck{k}"), &baked_name(tx, ty), faces, Mapping::Vertex(&on_picture), false, false);
+                        }
                     }
                 } else {
                     lit(
@@ -258,6 +278,7 @@ pub(super) fn tile_model(
                         &paint::resref(&p.hm.palette[*m as usize]),
                         faces,
                         Mapping::Boxed(p.repeat(*m)),
+                        false,
                         false,
                     );
                 }

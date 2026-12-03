@@ -27,6 +27,12 @@
 //!    get little of it: picking by brightness there draws a pale or dark outline along the edge.
 //! 6. **Colour.** Each entry's colour times `exp((score − best score) / tau)`, divided by their sum; tau [`TAU_CRISP`] or
 //!    [`TAU_BROKEN`] (in weight: a few centimetres of ground at a usual edge).
+//! 7. **A brush's fade.** A sample whose blend layer gives it two textures by weight (its share above 0, the two not one) is
+//!    faded, and so is a sample of one texture (its share 0) beside a faded one; a point's fade `f` is its four samples',
+//!    bilinear (1 faded, 0 not). Where `f` > 0 an entry's score before its light and dark ([`score`]) moves towards
+//!    `1 + tau (ln w + FADE_NOISE n min(1, 4 w (1 - w)))` by `f` (`w` at least [`MIN_WEIGHT`]; `n`: step 5's [`fbm`], on a broken
+//!    edge only), so that step 6 shows each texture by its weight there: the edge as wide as the brush faded it, moved by the
+//!    noise and, on a broken edge, by the textures' own light and dark. Elsewhere steps 5 and 6 are as they were.
 //!
 //! The bake leaves out entries whose score can't come within [`CUTOFF`] tau of the best (it doesn't read their colour); their
 //! share would be under e^-12.
@@ -52,6 +58,8 @@ pub const CONTRAST: f32 = 0.25;
 pub const MIN_WEIGHT: f32 = 0.02;
 /// Entries scoring more than this many tau under the best are left out.
 const CUTOFF: f32 = 12.0;
+/// How far noise moves a faded point's weights (in log weight, before tau: e^±1 at most).
+pub const FADE_NOISE: f32 = 1.0;
 
 /// A point's entries: up to the four samples' two each.
 pub(super) type Mix = ([(u8, f32); 8], usize);
@@ -66,6 +74,8 @@ pub(super) struct Soft {
     h: usize,
     /// Per sample, rows from the south: [first, second, the second's share (0 to 255)].
     top: Vec<[u8; 3]>,
+    /// Per sample, whether a brush faded it (step 7); empty when none is.
+    faded: Vec<bool>,
 }
 
 impl Soft {
@@ -78,11 +88,12 @@ impl Soft {
         let at = |k: usize| (i0 + (k % w) as i64, j0 + (k / w) as i64);
         let mats: Vec<u8> = (0..w * h).map(|k| hm.material(at(k).0, at(k).1)).collect();
         let mut top = top_two(&mats, w, h, sp);
+        let mut faded = Vec::new();
         if !hm.blend.is_empty() {
             let blend: Vec<[u8; 2]> = (0..w * h).map(|k| hm.blend(at(k).0, at(k).1)).collect();
-            own_weights(&mut top, &mats, &blend);
+            faded = own_weights(&mut top, &mats, &blend, w, reach(sp));
         }
-        Soft { spacing: sp, i0, j0, w, h, top }
+        Soft { spacing: sp, i0, j0, w, h, top, faded }
     }
 
     /// Sample (i, j)'s [first, second, share], clamped to the grid.
@@ -90,6 +101,29 @@ impl Soft {
         let x = (i - self.i0).clamp(0, self.w as i64 - 1) as usize;
         let y = (j - self.j0).clamp(0, self.h as i64 - 1) as usize;
         self.top[y * self.w + x]
+    }
+
+    /// How faded (x, y) is (step 7): its four samples', bilinear.
+    pub(super) fn fade(&self, x: f32, y: f32) -> f32 {
+        if self.faded.is_empty() {
+            return 0.0;
+        }
+        let fx = (x / self.spacing - self.i0 as f32).clamp(0.0, (self.w - 1) as f32);
+        let fy = (y / self.spacing - self.j0 as f32).clamp(0.0, (self.h - 1) as f32);
+        let (ix, iy) = ((fx.floor() as usize).min(self.w - 2), (fy.floor() as usize).min(self.h - 2));
+        let (tx, ty) = (fx - ix as f32, fy - iy as f32);
+        let f = |i: usize, j: usize| f32::from(u8::from(self.faded[j * self.w + i]));
+        (1.0 - ty) * ((1.0 - tx) * f(ix, iy) + tx * f(ix + 1, iy)) + ty * ((1.0 - tx) * f(ix, iy + 1) + tx * f(ix + 1, iy + 1))
+    }
+
+    /// Whether sample (i, j) is faded (step 7), clamped to the grid.
+    pub(super) fn sample_faded(&self, i: i64, j: i64) -> bool {
+        if self.faded.is_empty() {
+            return false;
+        }
+        let x = (i - self.i0).clamp(0, self.w as i64 - 1) as usize;
+        let y = (j - self.j0).clamp(0, self.h as i64 - 1) as usize;
+        self.faded[y * self.w + x]
     }
 
     /// The entries at (x, y) weighing more than [`MIN_WEIGHT`], heaviest first.
@@ -134,13 +168,61 @@ impl Soft {
     }
 }
 
-/// The samples with a blend layer take their own weights in place of the smoothing's.
-fn own_weights(top: &mut [[u8; 3]], mats: &[u8], blend: &[[u8; 2]]) {
-    for ((t, &m), &b) in top.iter_mut().zip(mats).zip(blend) {
-        if let Some(own) = layered(m, b) {
-            *t = own;
+/// The samples with a blend layer take their own weights in place of the smoothing's. Which are faded (step 7), `w` a row:
+/// empty when none is. The samples without a layer within `reach` (the smoothing's) of a faded one are faded too, in their own
+/// paint alone: the smoothing reads a faded sample's paint (its heavier texture) as hard paint, and would spill it a few
+/// samples past the brush's fade, where it shows by weight.
+fn own_weights(top: &mut [[u8; 3]], mats: &[u8], blend: &[[u8; 2]], w: usize, reach: usize) -> Vec<bool> {
+    let mut own = vec![false; top.len()];
+    let mut layer = vec![false; top.len()];
+    let mut any = false;
+    for (k, ((t, &m), &b)) in top.iter_mut().zip(mats).zip(blend).enumerate() {
+        if let Some(o) = layered(m, b) {
+            *t = o;
+            layer[k] = true;
+            own[k] = o[2] > 0 && o[0] != o[1];
+            any |= own[k];
         }
     }
+    if !any {
+        return Vec::new();
+    }
+    // (How far each sample is from a faded one, in samples along rows then columns, up to `reach`: a square about each.)
+    let h = own.len() / w;
+    let mut row = vec![false; own.len()];
+    for y in 0..h {
+        for x in 0..w {
+            row[y * w + x] = (x.saturating_sub(reach)..=(x + reach).min(w - 1)).any(|i| own[y * w + i]);
+        }
+    }
+    let mut faded = vec![false; own.len()];
+    for (k, f) in faded.iter_mut().enumerate() {
+        let (x, y) = (k % w, k / w);
+        if (y.saturating_sub(reach)..=(y + reach).min(h - 1)).any(|j| row[j * w + x]) {
+            *f = true;
+            if !layer[k] {
+                top[k] = [mats[k], mats[k], 0];
+            }
+        }
+    }
+    faded
+}
+
+/// The smoothing's reach (samples) at sample spacing `spacing`.
+fn reach(spacing: f32) -> usize {
+    (3.0 * SIGMA / spacing).ceil() as usize + 1
+}
+
+/// An entry's score before its light and dark (steps 5 and 7): weight `w`, noise `n` (`fbm` there on a broken edge, else 0),
+/// at a point faded `fade`, eased by `tau`.
+pub(super) fn score(w: f32, n: f32, fade: f32, tau: f32) -> f32 {
+    let hard = w + NOISE * n;
+    if fade <= 0.0 {
+        return hard;
+    }
+    // (The noise eases out towards the fade's ends, so a texture weighing little there isn't made to show, nor cut off, by it.)
+    let soft = 1.0 + tau * (w.max(MIN_WEIGHT).ln() + FADE_NOISE * n * (4.0 * w * (1.0 - w)).min(1.0));
+    hard + fade * (soft - hard)
 }
 
 /// A sample's own [first, second, share] from its paint and blend layer ([second, weight]); None without a second texture.
@@ -165,8 +247,9 @@ pub(super) struct Look {
     pub range: f32,
 }
 
-/// The ground's colour where `mix` was read at (x, y): `sample(m)` is entry m's colour there (read only when it can show).
-pub(super) fn colour(mix: &Mix, x: f32, y: f32, looks: &[Look], sample: impl Fn(u8) -> [f32; 3]) -> [f32; 3] {
+/// The ground's colour where `mix` was read at (x, y), faded `fade` ([`Soft::fade`]): `sample(m)` is entry m's colour there (read
+/// only when it can show).
+pub(super) fn colour(mix: &Mix, fade: f32, x: f32, y: f32, looks: &[Look], sample: impl Fn(u8) -> [f32; 3]) -> [f32; 3] {
     let entries = &mix.0[..mix.1];
     match entries {
         [] => return [0.0; 3],
@@ -187,7 +270,7 @@ pub(super) fn colour(mix: &Mix, x: f32, y: f32, looks: &[Look], sample: impl Fn(
     }
     let broken = edge == Edge::Broken;
     let tau = if broken { TAU_BROKEN } else { TAU_CRISP };
-    let noise = |m: u8| if broken { NOISE * fbm(x / NOISE_SCALE, y / NOISE_SCALE, looks[m as usize].seed) } else { 0.0 };
+    let noise = |m: u8| if broken { fbm(x / NOISE_SCALE, y / NOISE_SCALE, looks[m as usize].seed) } else { 0.0 };
     let (first, second) = (entries[0].0, entries[1].0);
     let partner = |m: u8| if m == first { second } else { first };
     // (Heaviest first, so the best score is usually known before the rest are judged.)
@@ -195,7 +278,7 @@ pub(super) fn colour(mix: &Mix, x: f32, y: f32, looks: &[Look], sample: impl Fn(
     let (mut n, mut best) = (0, f32::MIN);
     for &(m, w) in entries {
         let l = &looks[m as usize];
-        let base = w + noise(m);
+        let base = score(w, noise(m), fade, tau);
         if broken && base + LUM * l.range < best - CUTOFF * tau || !broken && base < best - CUTOFF * tau {
             continue;
         }
@@ -318,7 +401,7 @@ mod tests {
     use super::*;
 
     fn soft(mats: Vec<u8>, w: usize, h: usize) -> Soft {
-        Soft { spacing: 0.625, i0: 0, j0: 0, w, h, top: top_two(&mats, w, h, 0.625) }
+        Soft { spacing: 0.625, i0: 0, j0: 0, w, h, top: top_two(&mats, w, h, 0.625), faded: Vec::new() }
     }
 
     fn looks(edge: Edge) -> Vec<Look> {
@@ -370,15 +453,29 @@ mod tests {
         let paint = |m: u8| if m == 0 { [0.0; 3] } else { [1.0; 3] };
         let crisp = looks(Edge::Crisp);
         // Across the crisp edge (half way between samples 19 and 20, 12.19 m): from black to white within 15 cm.
-        let row: Vec<f32> =
-            (0..400).map(|k| colour(&s.mix(10.0 + k as f32 * 0.01, 12.0), 10.0 + k as f32 * 0.01, 12.0, &crisp, paint)[0]).collect();
+        let row: Vec<f32> = (0..400)
+            .map(|k| {
+                colour(
+                    &s.mix(10.0 + k as f32 * 0.01, 12.0),
+                    s.fade(10.0 + k as f32 * 0.01, 12.0),
+                    10.0 + k as f32 * 0.01,
+                    12.0,
+                    &crisp,
+                    paint,
+                )[0]
+            })
+            .collect();
         let first = row.iter().position(|v| *v > 0.05).expect("white starts");
         let last = row.iter().position(|v| *v > 0.95).expect("white wins");
         assert!(last - first <= 15, "{first}..{last}");
         // Broken: the edge's place differs along it, by tens of centimetres.
         let broken = looks(Edge::Broken);
-        let edge_at =
-            |y: f32| (0..400).position(|k| colour(&s.mix(10.0 + k as f32 * 0.01, y), 10.0 + k as f32 * 0.01, y, &broken, paint)[0] > 0.5);
+        let edge_at = |y: f32| {
+            (0..400).position(|k| {
+                colour(&s.mix(10.0 + k as f32 * 0.01, y), s.fade(10.0 + k as f32 * 0.01, y), 10.0 + k as f32 * 0.01, y, &broken, paint)[0]
+                    > 0.5
+            })
+        };
         let places: Vec<usize> = (0..40).filter_map(|k| edge_at(4.0 + k as f32 * 0.4)).collect();
         let (lo, hi) = (places.iter().min().unwrap(), places.iter().max().unwrap());
         assert!(hi - lo >= 15, "{lo}..{hi}");
@@ -392,7 +489,8 @@ mod tests {
         let paint = |m: u8| if m == 0 { [0.0; 3] } else { [1.0; 3] };
         // At the smoothed edge's middle, noise decides: not always the 50:50 a crisp pair gives there.
         let x = 20.0 * 0.625 - 0.3125;
-        let c: Vec<f32> = (0..20).map(|k| colour(&s.mix(x, k as f32 * 0.2), x, k as f32 * 0.2, &l, paint)[0]).collect();
+        let c: Vec<f32> =
+            (0..20).map(|k| colour(&s.mix(x, k as f32 * 0.2), s.fade(x, k as f32 * 0.2), x, k as f32 * 0.2, &l, paint)[0]).collect();
         assert!(c.iter().any(|v| (v - 0.5).abs() > 0.3), "{c:?}");
     }
 
@@ -452,40 +550,94 @@ mod tests {
         let mats: Vec<u8> = (0..40 * 40).map(|k| u8::from(k % 40 > k / 40)).collect();
         let plain = top_two(&mats, 40, 40, 0.625);
         let mut top = plain.clone();
-        own_weights(&mut top, &mats, &(0..40 * 40).map(|k| [(k % 3) as u8, 0]).collect::<Vec<_>>());
+        own_weights(&mut top, &mats, &(0..40 * 40).map(|k| [(k % 3) as u8, 0]).collect::<Vec<_>>(), 40, reach(0.625));
         assert_eq!(top, plain);
     }
 
-    #[test]
-    fn weights_place_a_crisp_edge_where_they_say() {
-        // Texture 1 east of 12.4 m: a ramp of weights 1.25 m wide about it, where the paint's own grid edge lies at 12.19 m.
-        let (w, h, at) = (40, 8, 12.4f32);
+    /// Texture 1 east of `at` m over 40 by 8 samples, its weights ramping from 0 to 1 over `width` m about it, as a soft brush
+    /// lays them: the paint, the blend layer and the soft grid with them.
+    fn ramp(at: f32, width: f32) -> (Vec<u8>, Vec<[u8; 2]>, Soft) {
+        let (w, h) = (40, 8);
         let mut mats: Vec<u8> = (0..w * h).map(|k| u8::from((k % w) as f32 * 0.625 >= at)).collect();
         let mut blend = vec![[0u8; 2]; w * h];
         for k in 0..w * h {
             let x = (k % w) as f32 * 0.625;
-            let q = ((0.5 + (x - at) / 1.25).clamp(0.0, 1.0) * 255.0).round() as u8;
+            let q = ((0.5 + (x - at) / width).clamp(0.0, 1.0) * 255.0).round() as u8;
             if q > 0 && q < 255 {
                 (mats[k], blend[k]) = if q > 127 { (1, [0, 255 - q]) } else { (0, [1, q]) };
+            } else if q == 255 {
+                // (the brush's core, pinned)
+                blend[k] = [1, 255];
             }
         }
         let mut s = soft(mats.clone(), w, h);
-        own_weights(&mut s.top, &mats, &blend);
+        s.faded = own_weights(&mut s.top, &mats, &blend, w, reach(0.625));
+        (mats, blend, s)
+    }
+
+    /// Where texture 1's share across row y of `s` first passes 5%, 50% and 95% (m), every 5 mm from 8 m.
+    fn crossing(s: &Soft, y: f32, l: &[Look]) -> [f32; 3] {
         let paint = |m: u8| if m == 0 { [0.0; 3] } else { [1.0; 3] };
-        let crisp = looks(Edge::Crisp);
+        let row: Vec<f32> = (0..1600).map(|k| 8.0 + k as f32 * 0.005).collect();
+        let c: Vec<f32> = row.iter().map(|&x| colour(&s.mix(x, y), s.fade(x, y), x, y, l, paint)[0]).collect();
+        [0.05, 0.5, 0.95].map(|t| row[c.iter().position(|v| *v > t).expect("an edge")])
+    }
+
+    #[test]
+    fn a_brush_s_fade_shows_as_wide_as_it_was_painted_where_it_said() {
+        // A ramp 1.25 m wide about 12.4 m, where the paint's own grid edge lies at 12.19 m.
+        let (mats, _, s) = ramp(12.4, 1.25);
+        assert!(s.sample_faded(19, 2) && s.sample_faded(21, 2) && !s.sample_faded(5, 2) && !s.sample_faded(35, 2));
         for y in [1.0, 2.2, 3.1] {
-            let row: Vec<f32> = (0..600).map(|k| 10.0 + k as f32 * 0.005).collect();
-            let c: Vec<f32> = row.iter().map(|&x| colour(&s.mix(x, y), x, y, &crisp, paint)[0]).collect();
-            let half = row[c.iter().position(|v| *v > 0.5).expect("an edge")];
-            assert!((half - at).abs() < 0.01, "the edge at {half} m, not {at}");
-            // Sharp: black to white within 15 cm, as a crisp edge from the smoothing.
-            let (first, last) = (c.iter().position(|v| *v > 0.05).unwrap(), c.iter().position(|v| *v > 0.95).unwrap());
-            assert!((last - first) as f32 * 0.005 <= 0.15, "{first}..{last}");
+            let [lo, half, hi] = crossing(&s, y, &looks(Edge::Crisp));
+            assert!((half - 12.4).abs() < 0.02, "the edge at {half} m, not 12.4");
+            // By weight: 5% to 95% over about the ramp, give or take a sample's bilinear (a crisp edge from the smoothing is
+            // under 15 cm).
+            assert!(hi - lo > 1.0 && hi - lo < 1.25 + 0.7, "{lo}..{hi}");
         }
-        // Without the weights the edge stays on the paint's grid.
-        let plain = soft(mats, w, h);
-        let x = (0..600).map(|k| 10.0 + k as f32 * 0.005).find(|&x| colour(&plain.mix(x, 2.2), x, 2.2, &crisp, paint)[0] > 0.5).unwrap();
-        assert!((x - 12.1875).abs() < 0.03, "{x}");
+        // A wider fade, a wider edge: 4 m.
+        let (_, _, wide) = ramp(12.4, 4.0);
+        let [lo, half, hi] = crossing(&wide, 2.2, &looks(Edge::Crisp));
+        assert!((half - 12.4).abs() < 0.02 && hi - lo > 3.4 && hi - lo < 4.0 + 0.7, "{lo} {half} {hi}");
+        // Broken: as wide, its middle moved by the noise, not by metres.
+        let [lo, half, hi] = crossing(&wide, 2.2, &looks(Edge::Broken));
+        assert!((half - 12.4).abs() < 0.5 && hi - lo > 2.5, "{lo} {half} {hi}");
+        // Without the weights the edge stays on the paint's grid, crisp.
+        let plain = soft(mats, 40, 8);
+        let [lo, half, hi] = crossing(&plain, 2.2, &looks(Edge::Crisp));
+        assert!((half - 12.1875).abs() < 0.03 && hi - lo <= 0.15, "{lo} {half} {hi}");
+    }
+
+    #[test]
+    fn a_faded_score_is_the_hard_one_without_a_fade_and_its_log_weight_with_one() {
+        for (w, n) in [(0.3f32, 0.0f32), (0.8, 0.4), (0.05, -0.7)] {
+            assert_eq!(score(w, n, 0.0, TAU_BROKEN).to_bits(), (w + NOISE * n).to_bits());
+            let s = score(w, n, 1.0, TAU_BROKEN);
+            assert!((s - (1.0 + TAU_BROKEN * (w.ln() + FADE_NOISE * n * (4.0 * w * (1.0 - w)).min(1.0)))).abs() < 1e-6);
+        }
+        // Two entries' shares at tau are their weights, without noise.
+        let (a, b) = (score(0.3, 0.0, 1.0, TAU_CRISP), score(0.7, 0.0, 1.0, TAU_CRISP));
+        let e = ((a - b) / TAU_CRISP).exp();
+        assert!((e / (1.0 + e) - 0.3).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_fade_s_neighbours_are_faded_and_drawn_in_their_own_paint() {
+        // 12 by 1: a pinned sample, a faded one, then plain ones.
+        let mats = vec![1u8, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        let mut blend = vec![[0u8; 2]; 12];
+        blend[0] = [1, 255];
+        let mut top = top_two(&mats, 12, 1, 0.625);
+        assert!(own_weights(&mut top, &mats, &blend, 12, 4).is_empty());
+        let smoothed = top_two(&mats, 12, 1, 0.625);
+        assert!(smoothed[2][2] > 0 && smoothed[4][2] > 0, "{smoothed:?}");
+        blend[1] = [0, 40];
+        let faded = own_weights(&mut top, &mats, &blend, 12, 4);
+        assert_eq!(faded, (0..12).map(|k| k <= 5).collect::<Vec<_>>());
+        // (Those within the smoothing's reach in their own paint; the next as the smoothing has it.)
+        assert!((2..=5).all(|k| top[k] == [0, 0, 0]), "{top:?}");
+        assert_eq!(top[6], smoothed[6]);
+        assert_eq!(reach(0.625), 4);
     }
 
     #[test]
@@ -498,7 +650,7 @@ mod tests {
             let x = 10.0 + k as f32 * 0.04;
             let m = s.mix(x, 2.5);
             let want: f32 = m.0[..m.1].iter().filter(|e| e.0 == 1).map(|e| e.1).sum::<f32>() / m.0[..m.1].iter().map(|e| e.1).sum::<f32>();
-            assert!((colour(&m, x, 2.5, &l, paint)[0] - want).abs() < 1e-5);
+            assert!((colour(&m, 0.0, x, 2.5, &l, paint)[0] - want).abs() < 1e-5);
         }
     }
 
@@ -528,8 +680,8 @@ mod tests {
         // A soft brush's trail of gravel across them, as stage 2 stores it.
         let blend = brush(&mut mats, nx, 1, [2.0, 1.0], [17.0, 7.0], 0.6, 0.9);
         let mut top = top_two(&mats, nx, ny, sp);
-        own_weights(&mut top, &mats, &blend);
-        let s = Soft { spacing: sp, i0: 0, j0: 0, w: nx, h: ny, top: top.clone() };
+        let faded = own_weights(&mut top, &mats, &blend, nx, reach(sp));
+        let s = Soft { spacing: sp, i0: 0, j0: 0, w: nx, h: ny, top: top.clone(), faded };
         let looks = |edges: [Edge; 3]| -> Vec<Look> {
             (0..3).map(|m| Look { edge: edges[m], seed: seed(ids[m]), mean: luminance(base[m]), range: 0.12 }).collect()
         };
@@ -546,7 +698,7 @@ mod tests {
             for j in 0..28 {
                 for i in 0..56 {
                     let (x, y) = (round(i as f32 * 0.31), round(j as f32 * 0.47));
-                    let c = colour(&s.mix(x, y), x, y, &l, colour_at(x, y));
+                    let c = colour(&s.mix(x, y), s.fade(x, y), x, y, &l, colour_at(x, y));
                     points.push(json!([x, y, round(c[0]), round(c[1]), round(c[2])]));
                 }
             }
@@ -559,11 +711,12 @@ mod tests {
             })
             .collect();
         let out = json!({
-            "source": "nwn-landscaper src/generator/soft.rs write_editor_fixture (soft paint stage 2: the blend layer)",
+            "source": "nwn-landscaper src/generator/soft.rs write_editor_fixture (soft paint stage 2: the blend layer; step 7: a brush's fade)",
             "nx": nx, "ny": ny, "spacing": sp, "ids": ids,
             "materials": mats,
             "blend": blend.as_flattened(),
             "top": top.as_flattened(),
+            "faded": s.faded.iter().map(|&f| u8::from(f)).collect::<Vec<_>>(),
             "base": base, "means": base.map(luminance).map(round), "seeds": ids.map(seed),
             "fbm": fbm_points,
             "crisp": style([Edge::Crisp; 3]),

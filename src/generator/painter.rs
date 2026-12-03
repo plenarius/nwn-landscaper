@@ -181,7 +181,8 @@ impl Painter {
         // walkable ground; the steep faces draw their own.)
         let n = crate::triplanar::blend_normal(|x, y| self.hm.at(x, y), x, y, self.hm.spacing, false);
         let p = [x, y, self.hm.at(x, y)];
-        let mut c = soft::colour(&self.soft.mix(x, y), x, y, &self.looks, |m| self.textures[m as usize].at(p, n, spacing));
+        let mut c =
+            soft::colour(&self.soft.mix(x, y), self.soft.fade(x, y), x, y, &self.looks, |m| self.textures[m as usize].at(p, n, spacing));
         // Imported things' patches of ground over it, where they stand.
         for d in decals {
             if let Some((dc, a)) = d.at(x, y) {
@@ -203,6 +204,11 @@ impl Painter {
             }
         }
         c.map(|v| v / total.max(f32::EPSILON))
+    }
+
+    /// Whether a brush faded the paint at (x, y) (soft.rs, step 7).
+    pub(super) fn faded(&self, x: f32, y: f32) -> bool {
+        self.soft.fade(x, y) > 0.0
     }
 
     /// The texture of the sample nearest (x, y).
@@ -251,6 +257,10 @@ impl Painter {
             for i in tx as i64 * k - 1..=(tx as i64 + 1) * k + 1 {
                 let s = self.soft.sample(i, j);
                 h.update(s);
+                // (Only where a brush faded it, so the bakes kept from before step 7 stay valid.)
+                if self.soft.sample_faded(i, j) {
+                    h.update(b"faded");
+                }
                 used.extend([s[0], s[1]]);
             }
         }
@@ -405,7 +415,14 @@ impl Painter {
 
     /// [`Painter::score_maps`] of the tile-sized square from area point (ox, oy).
     pub(super) fn score_maps_over(&self, ox: f32, oy: f32, paints: &[u8], size: u32) -> Vec<mg_image::Rgba> {
-        let broken = self.blend_edge(paints) == paint::Edge::Broken;
+        let edge = self.blend_edge(paints);
+        let broken = edge == paint::Edge::Broken;
+        // (A soft tile's shader blends by the weights themselves: a brush's fade shows as it is.)
+        let tau = match edge {
+            paint::Edge::Soft => None,
+            paint::Edge::Broken => Some(soft::TAU_BROKEN),
+            paint::Edge::Crisp => Some(soft::TAU_CRISP),
+        };
         let step = TILE / (size - 1) as f32;
         let [lo, hi] = SCORE_RANGE;
         paints
@@ -416,15 +433,16 @@ impl Painter {
                     for px in 0..size {
                         let (x, y) = (ox + px as f32 * step, oy + py as f32 * step);
                         let mix = self.soft.mix(x, y);
+                        let fade = if tau.is_some() { self.soft.fade(x, y) } else { 0.0 };
                         let k = ((py * size + px) * 4) as usize;
                         for (c, &m) in group.iter().enumerate() {
                             let score = mix.0[..mix.1].iter().find(|e| e.0 == m).map_or(lo, |&(_, w)| {
                                 let noise = if broken {
-                                    soft::NOISE * soft::fbm(x / soft::NOISE_SCALE, y / soft::NOISE_SCALE, self.looks[m as usize].seed)
+                                    soft::fbm(x / soft::NOISE_SCALE, y / soft::NOISE_SCALE, self.looks[m as usize].seed)
                                 } else {
                                     0.0
                                 };
-                                w + noise
+                                soft::score(w, noise, fade, tau.unwrap_or(0.0))
                             });
                             img.data[k + c] = ((score.clamp(lo, hi) - lo) / (hi - lo) * 255.0).round() as u8;
                         }
@@ -1112,6 +1130,65 @@ mod tests {
             }));
         });
         assert!(imported.baked(1, 0) && imported.blend_paints(1, 0).is_none());
+    }
+
+    /// Dirt's share (the shader's weighing: softmax of the scores at the tile's tau, light and dark left out) along row `py` of a
+    /// 1 by 1 tile area's 64 px score map, its samples 0.625 m apart: grass west of 5 m, dirt east, with `layer` the weights
+    /// of a brush that faded dirt in over 2 m about 5 m (its core pinned), without it hard paint.
+    fn dirt_across(layer: bool, py: u32) -> Vec<(f32, f32)> {
+        let p = painter(|hm, _| {
+            let n = 17;
+            (hm.tiles, hm.tiles_y, hm.spacing, hm.width, hm.height) = (1, 1, 0.625, n, n);
+            hm.data = vec![0.0; n * n];
+            hm.materials = (0..n * n).map(|k| u8::from((k % n) as f32 * 0.625 >= 5.0)).collect();
+            if layer {
+                hm.blend = (0..n * n)
+                    .map(|k| {
+                        let q = ((0.5 + ((k % n) as f32 * 0.625 - 5.0) / 2.0).clamp(0.0, 1.0) * 255.0).round() as u8;
+                        match q {
+                            0 => [0, 0],
+                            255 => [1, 255],
+                            _ if q > 127 => [0, 255 - q],
+                            _ => [1, q],
+                        }
+                    })
+                    .collect();
+            }
+            hm.export = Some(serde_json::json!({ "ground": "blended" }));
+        });
+        let paints = p.blend_paints(0, 0).expect("blended");
+        let dirt = paints.iter().position(|&m| m == 1).unwrap();
+        let tau = soft::TAU_BROKEN;
+        let [lo, hi] = SCORE_RANGE;
+        let map = &p.score_maps(0, 0, &paints, 64)[0];
+        (0..64)
+            .map(|px| {
+                let k = ((py * 64 + px) * 4) as usize;
+                let s: Vec<f32> = (0..paints.len()).map(|c| f32::from(map.data[k + c]) / 255.0 * (hi - lo) + lo).collect();
+                let best = s.iter().copied().fold(f32::MIN, f32::max);
+                let e: Vec<f32> = s.iter().map(|v| ((v - best) / tau).exp()).collect();
+                (px as f32 * TILE / 63.0, e[dirt] / e.iter().sum::<f32>())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn blended_ground_fades_a_brush_s_edge_as_wide_as_it_was_painted() {
+        if std::env::var_os("LS_BLEND_GROUND").is_some() {
+            return; // (the switch overrides the area's choice)
+        }
+        // (Where dirt's share first passes t along the row.)
+        let at = |row: &[(f32, f32)], t: f32| row.iter().find(|(_, v)| *v > t).map(|(x, _)| *x).expect("dirt");
+        for py in [10, 31, 50] {
+            let soft = dirt_across(true, py);
+            let (lo, half, hi) = (at(&soft, 0.05), at(&soft, 0.5), at(&soft, 0.95));
+            assert!((half - 5.0).abs() < 0.5, "row {py}: half way at {half} m");
+            assert!(hi - lo > 1.4 && hi - lo < 2.8, "row {py}: 5% to 95% from {lo} to {hi} m, painted over 2 m");
+            // Hard paint: the smoothed edge, a few centimetres of easing moved by the noise.
+            let hard = dirt_across(false, py);
+            let (lo, hi) = (at(&hard, 0.05), at(&hard, 0.95));
+            assert!(hi - lo < 0.6, "row {py}: hard paint from {lo} to {hi} m");
+        }
     }
 
     #[test]
