@@ -153,7 +153,9 @@ ground under it**) and the road dips through every stream it crosses instead, an
 - **Side**: the ground to the left or the right of the line as you walk it from its first point, raised by **Height** within
   **Width** of the line (1 to 100 m). The line is the top of the cliff's face. The face runs down and out from it across a
   quarter of its height (at least about a metre): a 7 m cliff's face is 1.75 m across, about 76 degrees. A face from one ground
-  sample to the next, as it was, came out in stair steps and notches along its top in the game.
+  sample to the next, as it was, came out in stair steps and notches along its top in the game. Its lowest sample's width
+  rises faster than the rest, so the face stands up from the ground: rising evenly, a cliff drawn along the grid had a gentler
+  shelf a metre up its whole length, which the game drew as a pale line along its foot.
 - **Falloff**: behind its top the raised ground eases back down over this many metres. Left
   empty, it is three times the height: a slope you can walk (about 27 degrees at its steepest), so a line cliff reads as one
   face with ground running back from its top. That slope reaches as far as it needs, past the width if the width is shorter.
@@ -161,7 +163,9 @@ ground under it**) and the road dips through every stream it crosses instead, an
   sides, half the width each: a ridge, easing down on each side.
 - **Ends**: a line cliff comes down to the ground over twice its height at each end (at most half its length), whatever its
   falloff, so its top falls no steeper than about 37 degrees. Its face lies back as it gets lower, and its roughness fades,
-  so the low end is a grass slope and the rock begins at about a third of its height: the cliff dies into the slope.
+  so the low end is a grass slope: the cliff dies into the slope. **Paint its face** stops where an end has brought it under
+  40% of its height, whatever its falloff and however its line lies across the ground's grid. Left to the steepness alone, the
+  rock ran down to a third of its height on some cliffs, which read in the game as rock running to the ground.
 - **Height** is 0.25 to 50 m; below zero it lowers the side instead, a step down.
 - **Rough** (0 to 1, 1 unless you change it) makes the top edge wander and dip, so the face isn't one smooth wall: it is
   steeper in some places than others. The cliff's foot keeps to the line, so the ground beside it stays easy to walk. The same
