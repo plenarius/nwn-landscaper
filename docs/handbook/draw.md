@@ -107,11 +107,13 @@ them, and changing or deleting one lays the ones over it again over the ground a
   under it. Within the stream's bed and banks its sides drop straight to the bed at 45 degrees, as steep as a wet stream's
   banks, so a road 5 m above the bed stands on faces about 5 m long, and the bed and its water run right up to their foot on
   both sides; a stream that starts or ends a few metres past the road keeps its water there. Outside the stream the road
-  eases into the slope beside it as anywhere else. The faces are the bed piled up: a painted bed's paint covers them,
-  otherwise they keep the ground's. The water stops against them as at a bank, its edge where the ground meets it, and stands
-  at the stream's one level either side. In the rare place where the road's level is below the water (low ground along the
-  road pulls it down), the water runs over the road within the stream's banks: a ford. Where it would run out along the road
-  past the banks, the road isn't drawn and Draw says so: lower the stream's water, or cross where the ground is higher.
+  eases into the slope beside it as anywhere else. The faces are the road's built embankment: they take the road's texture
+  or mix, and its soft edge fades into them rather than into the bed. The water stops against them as at a bank, its edge
+  where the ground meets it, and stands at the stream's one level either side. In the game the shallowest water at their foot
+  shows almost clear, so from above the water seems to start a little way out from the face. In the rare place where the
+  road's level is below the water (low ground along the road pulls it down), the water runs over the road within the
+  stream's banks: a ford. Where it would run out along the road past the banks, the road isn't drawn and Draw says so: lower
+  the stream's water, or cross where the ground is higher.
 - A stream you move or reshape keeps its place under the roads drawn over it, so you can move it under a road: the road
   levels again over the new bed, and the water stops at it or runs over it as above. A stream drawn after a road lies on top
   of it and cuts through it; move the road (a road you change comes on top) to lay it over the stream again. A road that
@@ -134,7 +136,8 @@ ground under it**) and the road dips through every stream it crosses instead, an
   road, in the bed too, so the bed meets the road without a wall. Off the stream's bed the ramp and its sides never lie below
   the water: the water keeps the stream's own outline across the road, at its width.
 - **Pools.** Where the road crosses a section deeper than wading (a pool), the road fills the bed under it up to wading depth,
-  its sides dropping to the pool's floor at 45 degrees as a causeway's do, and the pool beside it keeps its depth.
+  its sides dropping to the pool's floor at 45 degrees and painted as the road, as a causeway's are, and the pool beside it
+  keeps its depth.
 - **Paint.** The road's texture or mix goes on through the water, over the bed's paint; the bed's paint shows either side.
 - **Either order.** A stream drawn across a ford goes under it in the stack, so the result is the same whichever you draw
   first. Moving or reshaping the stream lays the dip again where it now crosses; a stream moved off the road leaves the road
