@@ -7,7 +7,8 @@ road, widen it, give it another texture or delete it, and the ground under it co
 ## Draw a road
 
 1. Pick **Draw** (`G`). The panel is Paint's: choose the road's texture or mix there, and at the top its **Width** in metres,
-   its **Soft edge** and whether to **Level the ground under it**.
+   its **Soft edge**, whether to **Level the ground under it** and, levelled, whether to
+   **[Ford the streams it crosses](#fords)**.
 2. Click the ground where the road starts, then at each point along it. The curve runs smoothly through the points.
 3. To bend it more, drag as you click: the point gets two handles, and the curve leaves it along them. Drag a point or a handle
    later to move it; the other handle of the point follows, so the curve stays smooth through it.
@@ -106,17 +107,44 @@ them, and changing or deleting one lays the ones over it again over the ground a
   under it. Within the stream's bed and banks its sides drop straight to the bed at 45 degrees, as steep as a wet stream's
   banks, so a road 5 m above the bed stands on faces about 5 m long, and the bed and its water run right up to their foot on
   both sides; a stream that starts or ends a few metres past the road keeps its water there. Outside the stream the road
-  eases into the slope beside it as anywhere else. The faces are the bed piled up: a painted bed's paint covers them,
-  otherwise they keep the ground's. The water stops against them as at a bank, its edge where the ground meets it, and stands
-  at the stream's one level either side. In the rare place where the road's level is below the water (low ground along the
-  road pulls it down), the water runs over the road within the stream's banks: a ford. Where it would run out along the road
-  past the banks, the road isn't drawn and Draw says so: lower the stream's water, or cross where the ground is higher.
+  eases into the slope beside it as anywhere else. The faces are the road's built embankment: they take the road's texture
+  or mix, and its soft edge fades into them rather than into the bed. The water stops against them as at a bank, its edge
+  where the ground meets it, and stands at the stream's one level either side. In the game the shallowest water at their foot
+  shows almost clear, so from above the water seems to start a little way out from the face. In the rare place where the
+  road's level is below the water (low ground along the road pulls it down), the water runs over the road within the
+  stream's banks: a ford. Where it would run out along the road past the banks, the road isn't drawn and Draw says so: lower
+  the stream's water, or cross where the ground is higher.
 - A stream you move or reshape keeps its place under the roads drawn over it, so you can move it under a road: the road
   levels again over the new bed, and the water stops at it or runs over it as above. A stream drawn after a road lies on top
-  of it and cuts through it; move the road (a road you change comes on top) to lay it over the stream again.
+  of it and cuts through it; move the road (a road you change comes on top) to lay it over the stream again. A road that
+  [fords](#fords) is the exception: a stream drawn across it goes under it.
 - Deleting the road shows the stream's bed, paint and water beneath it. Deleting the stream lets the road level over the
   ground again, as if the stream had never been there.
 - Heights you change by hand over either stay yours, as everywhere else in Draw.
+
+## Fords
+
+A causeway dams a stream: the water stops at its faces on both sides. Tick **Ford the streams it crosses** (with **Level the
+ground under it**) and the road dips through every stream it crosses instead, and the stream's water runs on over it.
+
+- **How deep.** Over a stream with water the road lies 0.3 m under the water, or on the bed where the bed is shallower: wading
+  depth, which the export walks, as it walks any water up to 0.5 m deep (deeper water is closed unless the export's **Deep
+  water** says otherwise). Over a dry stream it lies on the bed, following the bed's fall along the stream, so the bed runs
+  on over it without a lip on its low side.
+- **Ramps.** From the stream the road rises 1 m for every 4 m along it (about 14 degrees) until it meets the level it would
+  have anyway, so a ford reads as a dip in the road. Beside the dip the ground eases into the slope as beside any levelled
+  road, in the bed too, so the bed meets the road without a wall. Off the stream's bed the ramp and its sides never lie below
+  the water, and stand a little clear of it (up to 0.1 m, never higher than the ground was); the bed is left as it was where
+  its water is shallower than the road would be. So the water keeps the stream's own outline across the road, at its width,
+  and its edge runs on across the road where the stream's own was, without a step at the road's sides.
+- **Pools.** Where the road crosses a section deeper than wading (a pool), the road fills the bed under it up to wading depth,
+  its sides dropping to the pool's floor at 45 degrees and painted as the road, as a causeway's are, and the pool beside it
+  keeps its depth.
+- **Paint.** The road's texture or mix goes on through the water, over the bed's paint; the bed's paint shows either side.
+- **Either order.** A stream drawn across a ford goes under it in the stack, so the result is the same whichever you draw
+  first. Moving or reshaping the stream lays the dip again where it now crosses; a stream moved off the road leaves the road
+  level there again. Untick **Ford the streams it crosses** and the road crosses as a causeway again.
+- The AI tools take it as `draw_road`'s `ford` (with `level`).
 
 ## Cliffs
 
@@ -171,7 +199,7 @@ heights they left.
   them, as you draw, change or delete the curve; Ctrl+Z puts them back. An object above the ground (on a bridge, hung on a
   wall) stays where it is, and a forest edge's trees stay its own.
 - **Stream** cuts a bed: see [Streams](terrain.md#streams). Lakes and other kinds of line come in later versions.
-- The AI tools have `draw_road` (with `fade`, `level` and sections) and `remove_road`, `draw_stream` (with sections) and
+- The AI tools have `draw_road` (with `fade`, `level`, `ford` and sections) and `remove_road`, `draw_stream` (with sections) and
   `remove_stream`, `draw_cliff` and `remove_cliff`, `draw_forest_edge` and `remove_forest_edge` (see
   [An AI in the session](mcp.md)).
 - Cliffs and forest edges are ported from ajh-finux's regional terrain sections, re-expressed for one area.
