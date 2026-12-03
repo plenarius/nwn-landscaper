@@ -163,7 +163,8 @@ ground under it**) and the road dips through every stream it crosses instead, an
   sides, half the width each: a ridge, easing down on each side. A ridge whose sides are steep (a falloff under one and a half
   times its height) has them as faces: each rises from its foot as a cliff's face does and rounds over into a rounded crest,
   so it isn't a knife edge, and its foot stays where the width puts it. Its crest is rounded rather than flat: a flat strip a
-  metre or two wide along its top was walkable ground the game's paths found winding.
+  metre or two wide along its top was walkable ground the game's paths found winding. Low at its ends, its sides stay even:
+  rounded there too, their lower part was steeper, and the game's paths had to go further round them.
 - **Ends**: a line cliff comes down to the ground over twice its height at each end (at most half its length), whatever its
   falloff, so its top falls no steeper than about 37 degrees. A ridge comes down over one and a half times its height, so a
   short one keeps a level crest between its ends rather than rising to a peak. Its face, or a ridge's sides, lie back as it
