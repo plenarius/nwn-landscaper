@@ -1,7 +1,8 @@
 # Draw roads
 
 **Draw** lays a road along a curve you can change later: its points and their handles stay with the area, so you can move the
-road, widen it, give it another texture or delete it, and the ground under it comes back.
+road, widen it, give it another texture or delete it, and the ground under it comes back. The same curves make
+[streams](terrain.md#streams), [cliffs](#cliffs) and [forest edges](#forest-edges).
 
 ## Draw a road
 
@@ -72,6 +73,7 @@ opens into a pool. A stream's part can have its own depth and banks too.
   section keeps its width. A road's **Soft edge** is the same all along, and at most half the part's width.
 - Roads and streams drawn before sections have none and stay exactly as they were. The AI tools' `draw_road` and
   `draw_stream` take a `section` (`width`, `ease`, and for a stream `depth` and `bank`) on any anchor inside the curve.
+- Cliffs and forest edges have no sections: Draw doesn't offer them, and `draw_cliff` and `draw_forest_edge` refuse one.
 
 ## Paint or shape over a road
 
@@ -116,19 +118,65 @@ them, and changing or deleting one lays the ones over it again over the ground a
   ground again, as if the stream had never been there.
 - Heights you change by hand over either stay yours, as everywhere else in Draw.
 
+## Cliffs
+
+**Cliff** raises the ground beside a curve, drawn as a road is: click its points, drag to bend them, Enter raises it.
+
+- **Side**: the ground to the left or the right of the line as you walk it from its first point, raised by **Height** within
+  **Width** of the line (1 to 100 m). The step is at the line itself; the raised ground eases back down to the ground over
+  **Falloff** metres at its outer edge and at both ends of the line (0 is sheer). **Both** raises both sides, half the width
+  each: a ridge.
+- **Height** is 0.25 to 50 m; below zero it lowers the side instead, a step down.
+- **Closed outline**: the points go round an outline instead, and its inside is raised, a plateau. The ground rises from the
+  outline over **Falloff** metres inward. Side and width don't apply. A closed outline has 3 points at least, and the curve runs
+  smoothly round them, so four clicks make a rounded square.
+- **Paint its face** paints the ground the cliff made steeper than 45 degrees, at the top and the foot of its step, with
+  Paint's texture or mix. A gentle falloff isn't painted. The cliff owns that paint as a road owns its own.
+- A cliff that runs off the area goes on into the scenery band, raised the same way.
+- Click a cliff's line in Draw to open it: move its points, change its side, height or falloff, or delete it. The ground it
+  leaves comes back, except where you changed a height since with any tool: that stays yours.
+- A cliff stacks its heights as roads and streams do (see [Roads across streams](#roads-across-streams)): drawn over a
+  levelled road or another cliff, it raises them with the ground; a road levelled or a stream cut over a cliff lies on it. A
+  cliff you change keeps its place in the stack, as a stream does: the roads and streams drawn over it are laid again over
+  the ground as it now is.
+
+## Forest edges
+
+**Forest edge** plants trees (any placeables) along a curve, drawn as a road is. The trees are the ones you picked in
+**Scatter**: its mix of models and their shares, its **Smallest** and **Largest** sizes, **Blocks walking**, and **Not on steep
+ground or water**. Pick them there first, then come back to Draw.
+
+- **Side** and **Width**, as a cliff's: the trees stand in that strip beside the line, or on both sides. With **Closed
+  outline** they fill the inside of the outline.
+- **Spacing** (0.625 to 20 m) lays a grid of cells over the area, fixed to the area's metres. Each cell holds one tree at most,
+  set off the cell's middle a little and turned at random. **Density** (0 to 1) is how many of the cells hold one. A new forest
+  edge picks its own random pattern; drawn again over the same ground, it puts the same tree in the same cell.
+- No tree stands in water, in a chasm, or within half a cell of another object.
+- A forest edge owns the trees it planted. Open it (click its line) and press Enter to plant it again where it now runs: its
+  trees are taken away and planted anew. **Keep its trees** keeps its own models; untick it for Scatter's mix as it is now.
+  **Delete forest edge** takes its trees away.
+- A tree you moved, turned, resized or changed since (with Place, or any other tool) is yours: it stays where you put it when
+  the forest edge is changed or deleted, and new trees keep clear of it.
+- A forest edge plants at most 4,096 trees: space them further or lower the density for a larger one.
+
 ## On a canvas
 
-Draw works on a canvas as on an area, roads and streams both. An area made into a canvas keeps its roads and streams, the
+Draw works on a canvas as on an area, all four kinds. An area made into a canvas keeps its roads and streams, the
 roads' parts in its scenery band now the canvas's own ground. They stay with the canvas; its pieces are cut with the paint and
 heights they left.
 
 ## Notes
 
+- Trees, rocks and other objects standing on the ground move up or down with it when a road, stream or cliff changes it under
+  them, as you draw, change or delete the curve; Ctrl+Z puts them back. An object above the ground (on a bridge, hung on a
+  wall) stays where it is, and a forest edge's trees stay its own.
 - **Stream** cuts a bed: see [Streams](terrain.md#streams). Lakes and other kinds of line come in later versions.
 - The AI tools have `draw_road` (with `fade`, `level` and sections) and `remove_road`, `draw_stream` (with sections) and
-  `remove_stream` (see
+  `remove_stream`, `draw_cliff` and `remove_cliff`, `draw_forest_edge` and `remove_forest_edge` (see
   [An AI in the session](mcp.md)).
+- Cliffs and forest edges are ported from ajh-finux's regional terrain sections, re-expressed for one area.
 
 The curves are kept in the area's file (`curves`), and in a canvas's header; an area or a canvas that has none saves exactly as
-before. A levelled road keeps the heights it changed with it: about 11 bytes in the file for each ground point (0.625 m apart) it
-levelled.
+before. A levelled road or a cliff keeps the heights it changed with it: about 11 bytes in the file for each ground point
+(0.625 m apart) it changed. A forest edge keeps its trees' places, and the trees themselves are the area's objects, exported as
+any placed scenery is.
