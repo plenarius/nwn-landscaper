@@ -78,6 +78,7 @@ it. The bed is deepest along its line (**Depth**, 0.25 to 10 m) and shallows to 
   except where you changed the height since (with a brush, a room or any other tool); a new bed over such ground isn't cut. A
   levelled road drawn over the bed lies on it, and stays on it when you move the stream, filling the new bed (see
   [Roads across streams](draw.md#roads-across-streams)).
+- Part of a stream can be wider, deeper or gentler at the banks, a pool on the way: see [Sections](draw.md#sections).
 - Its water is the stream's: the Water tool leaves it alone. The AI tools have `draw_stream` and `remove_stream`.
 
 ## Chasms

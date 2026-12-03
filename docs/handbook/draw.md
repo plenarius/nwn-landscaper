@@ -42,6 +42,36 @@ In Draw, the area's roads show as faint lines. Click one to open it: its points 
 - **Delete road** (or the Delete key) takes it away and puts back the ground under it, paint and heights.
 - **Escape** leaves an open road as it was.
 
+## Sections
+
+Part of a road or a stream can have its own width, so a road widens into a square or narrows through a gate, and a stream
+opens into a pool. A stream's part can have its own depth and banks too.
+
+![A road widening into a square and back, and a stream opening into a deep pool with gentle banks](../assets/handbook/draw-sections.webp)
+
+1. While a road or a stream is open (being drawn, or clicked to change it), click one of its points inside the curve (not
+   its first or last). It is ringed.
+2. Tick **Section from this point**. From this point to the next point that starts a section (or the curve's end), the curve
+   takes the section's values: **Width**, and for a stream **Depth** and, with Water, **Banks**. They start at the curve's
+   own; change them as you like.
+3. To end the section, click the point where it should stop and tick **Section from this point** there too, leaving its values
+   as the curve's own. Press Enter to apply.
+
+- **Ease** is how many metres the change from the part before takes, centred on the point: the edge curves out (or in)
+  smoothly over that length. 0 is a step, a square corner; empty, the change takes as many metres as the width changes,
+  2 m at least. An ease longer than the section reaches into the parts beside it.
+- **Banks** is how steep a wet stream's banks rise from the water to the ground: metres up for each metre out, 0.25 to 4. 1,
+  the stream's own, is 45 degrees; 0.5 is a gentle beach that reaches twice as far.
+- A section's width is 1 to 30 m for a road, 1.25 to 30 m for a stream; its depth 0.25 to 10 m. The stream's water stays at
+  its one **Level**: a deeper section is deeper water.
+- A point that starts a section has a circle round it. Untick **Section from this point** to give that part the values of the
+  part before again. Points you put in or take out carry their section with them; a section left on the curve's first or last
+  point (when you take the points past it out) starts nothing.
+- **Width** at the top of the panel is the curve's own: changing it changes every part without a section of its own, and a
+  section keeps its width. A road's **Soft edge** is the same all along, and at most half the part's width.
+- Roads and streams drawn before sections have none and stay exactly as they were. The AI tools' `draw_road` and
+  `draw_stream` take a `section` (`width`, `ease`, and for a stream `depth` and `bank`) on any anchor inside the curve.
+
 ## Paint or shape over a road
 
 A road knows the ground it changed. Work you do over it afterwards is yours: moving or deleting the road leaves it, even when you
@@ -94,7 +124,8 @@ heights they left.
 ## Notes
 
 - **Stream** cuts a bed: see [Streams](terrain.md#streams). Lakes and other kinds of line come in later versions.
-- The AI tools have `draw_road` (with `fade` and `level`) and `remove_road`, `draw_stream` and `remove_stream` (see
+- The AI tools have `draw_road` (with `fade`, `level` and sections) and `remove_road`, `draw_stream` (with sections) and
+  `remove_stream` (see
   [An AI in the session](mcp.md)).
 
 The curves are kept in the area's file (`curves`), and in a canvas's header; an area or a canvas that has none saves exactly as
