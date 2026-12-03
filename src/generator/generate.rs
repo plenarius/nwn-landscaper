@@ -207,7 +207,13 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
     lap("textures loaded");
     let strength = shadow_strength();
     // The library textures, the entrance black and the tile shaders are in the shared hak.
-    shared::ensure(&workspace::nwn_user_dir().context("no user dir")?.join("hak"))?;
+    let shared_dir = workspace::nwn_user_dir().context("no user dir")?.join("hak");
+    if !shared::current(&shared_dir)? {
+        progress::step("textures")?;
+    }
+    if shared::ensure(&shared_dir)? {
+        progress::step("preparing")?;
+    }
     lap("shared hak");
     let (mut walk_faces, mut render_bytes, mut most, mut baked) = (0, 0, 0, 0);
     let (mut blended, mut blend_bytes, mut paints_hist) = (0usize, 0usize, std::collections::BTreeMap::<usize, usize>::new());

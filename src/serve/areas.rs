@@ -43,7 +43,7 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                 return Some(live(&name));
             }
             let deleted = {
-                let _job = super::job();
+                let _job = super::job_as("deleting an area");
                 delete_area(&name, query.nonempty("base").as_deref())
             };
             crate::audit::log(

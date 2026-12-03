@@ -223,7 +223,7 @@ fn start(cx: &mut Ask<'_>, who: Who) -> Answer {
         crate::workspace::set_acting(&user, admin);
         let t = Instant::now();
         let done = {
-            let _turn = super::job();
+            let _turn = super::job_as("a look in the game");
             set_step(&who, id, "exporting the area");
             draw(&text, &name, view, &scratch_dir(&who), |s| set_step(&who, id, s))
         };

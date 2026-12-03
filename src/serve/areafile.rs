@@ -60,7 +60,7 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                 return Some(super::areas::live(&target));
             }
             let opened = {
-                let _job = super::job();
+                let _job = super::job_as("opening an area file");
                 open(file, &target, query.one("replace"))
             };
             crate::quota::forget();
