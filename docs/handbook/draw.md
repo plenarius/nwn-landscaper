@@ -160,12 +160,19 @@ ground under it**) and the road dips through every stream it crosses instead, an
   empty, it is three times the height: a slope you can walk (about 27 degrees at its steepest), so a line cliff reads as one
   face with ground running back from its top. That slope reaches as far as it needs, past the width if the width is shorter.
   A short falloff makes the back a second steep slope, a raised slab; 0 makes it sheer, a second face. **Both** raises both
-  sides, half the width each: a ridge, easing down on each side.
+  sides, half the width each: a ridge, easing down on each side. A ridge whose sides are steep (a falloff under one and a half
+  times its height) has them as faces: each rises from its foot as a cliff's face does and rounds over into a rounded crest,
+  so it isn't a knife edge, and its foot stays where the width puts it. Its crest is rounded rather than flat: a flat strip a
+  metre or two wide along its top was walkable ground the game's paths found winding.
 - **Ends**: a line cliff comes down to the ground over twice its height at each end (at most half its length), whatever its
-  falloff, so its top falls no steeper than about 37 degrees. Its face lies back as it gets lower, and its roughness fades,
-  so the low end is a grass slope: the cliff dies into the slope. **Paint its face** stops where an end has brought it under
-  40% of its height, whatever its falloff and however its line lies across the ground's grid. Left to the steepness alone, the
-  rock ran down to a third of its height on some cliffs, which read in the game as rock running to the ground.
+  falloff, so its top falls no steeper than about 37 degrees. A ridge comes down over one and a half times its height, so a
+  short one keeps a level crest between its ends rather than rising to a peak. Its face, or a ridge's sides, lie back as it
+  gets lower, and its roughness fades, so the low end is a grass slope (a ridge's a rounded nose): the cliff dies into the
+  slope. **Paint its face** thins out over an end, from about half its height down to about a quarter, the foot of the face
+  first, blended into the ground's paint, so the rock ends in a taper; under that it is grass, whatever its falloff and
+  however its line lies across the ground's grid. Cut off at one height, the rock ended in a straight edge square across the
+  face with the slope going on below it in grass; left to the steepness alone, it ran down to a third of its height on some
+  cliffs, which read in the game as rock running to the ground.
 - **Height** is 0.25 to 50 m; below zero it lowers the side instead, a step down.
 - **Rough** (0 to 1, 1 unless you change it) makes the top edge wander and dip, so the face isn't one smooth wall: it is
   steeper in some places than others. The cliff's foot keeps to the line, so the ground beside it stays easy to walk. The same
