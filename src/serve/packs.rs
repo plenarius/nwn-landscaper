@@ -130,7 +130,7 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                 return Some(refuse(400, "no texture ids given"));
             }
             // (An export under way reads the library: adding waits for it.)
-            let _turn = super::job();
+            let _turn = super::job_as("a change to the texture library");
             match crate::textures::add_starter(&ids) {
                 Ok(r) => {
                     crate::audit::log("texture_starter", None, true, &format!("added {} of {}", r.added, ids.join(", ")));
@@ -152,7 +152,7 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                 return Some(refuse(400, "that is not a texture's id"));
             }
             // (An export under way reads the library's pictures: removing waits for it.)
-            let _turn = super::job();
+            let _turn = super::job_as("a change to the texture library");
             match crate::textures::brought::remove(&id) {
                 Ok(e) => {
                     let by = &e["brought"];
@@ -229,7 +229,7 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                 return Some(refuse(409, "a pack is being installed: wait for it to finish"));
             }
             // (An export under way reads the library's pictures: removing waits for it.)
-            let _turn = super::job();
+            let _turn = super::job_as("a change to the texture library");
             match packs::remove(&id, false) {
                 Ok(r) => {
                     crate::audit::log("texture_pack", None, true, &format!("removed {id}"));

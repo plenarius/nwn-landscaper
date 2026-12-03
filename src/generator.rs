@@ -47,7 +47,9 @@ use self::painter::{
 };
 use self::plan::{CROSSING_LIMIT, choose_path_nodes, plan_digest, sim_area_of, simulate_all, tile_crossings_for, tile_mesh, walkmesh_raw};
 pub(crate) use self::plan::{Walk, area_plan, in_parallel, in_parallel_on, walkmesh};
-pub(crate) use self::progress::{Cancelled, cancel as cancel_export, json as export_progress, reset as reset_progress};
+pub(crate) use self::progress::{
+    Cancelled, cancel as cancel_export, json as export_progress, log_steps as log_export_steps, reset as reset_progress,
+};
 /// A tile's side (m), for the shaders.
 pub(crate) const TILE_METRES: f32 = TILE;
 /// soft.rs's CONTRAST, for the blend shader.

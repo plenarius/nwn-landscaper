@@ -180,6 +180,8 @@ pub fn serve(bind: &str, port: u16, web: &Path, reload_on_rebuild: bool) -> Resu
         "{} has no index.html (set LANDSCAPER_WEB or pass --web <landscaper-web folder>)",
         web.display()
     );
+    // (Each export's steps in the log with the time, beside the requests and the jobs' waits.)
+    crate::generator::log_export_steps();
     // A team server's records must read before it answers anyone: one that doesn't parse would be replaced by the next change.
     if crate::workspace::team() {
         crate::assignments::check()?;
@@ -230,20 +232,27 @@ pub fn serve(bind: &str, port: u16, web: &Path, reload_on_rebuild: bool) -> Resu
     let exe = std::env::current_exe().ok().filter(|_| reload_on_rebuild);
     let built = exe.as_ref().and_then(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok());
     // On your own machine requests are answered one at a time, in order; a live session's (`serve/session.rs`) on a thread of
-    // their own, also in order, so a path check or an export in one editor doesn't hold up everyone's edits.
-    let live = {
+    // their own, also in order, so a path check or an export in one editor doesn't hold up everyone's edits. And those that take
+    // the heavy jobs' turn on another: one waiting for it (a check behind an export job) stopped every other request, the job's
+    // progress polls among them, until it was done.
+    let lane = |name: &str| -> Result<std::sync::mpsc::Sender<tiny_http::Request>> {
         let (tx, rx) = std::sync::mpsc::channel::<tiny_http::Request>();
         let (web, gate) = (web.to_path_buf(), gate.clone());
-        std::thread::Builder::new().name("live-sessions".into()).spawn(move || {
+        std::thread::Builder::new().name(name.into()).spawn(move || {
             for req in rx {
                 guarded(req, |r| answer(r, &web, &gate));
             }
         })?;
-        tx
+        Ok(tx)
     };
+    let (live, heavy) = (lane("live-sessions")?, lane("heavy-jobs")?);
     while let Ok(req) = server.recv() {
         if req.url().starts_with("/api/session") {
             let _ = live.send(req);
+            continue;
+        }
+        if takes_turn(req.method(), req.url().split('?').next().unwrap_or("")) {
+            let _ = heavy.send(req);
             continue;
         }
         guarded(req, |r| answer(r, web, &gate));
@@ -269,6 +278,28 @@ pub fn serve(bind: &str, port: u16, web: &Path, reload_on_rebuild: bool) -> Resu
         }
     }
     Ok(())
+}
+
+/// Whether a request takes the heavy jobs' turn ([`job_as`]) on its own thread: a check, an export, an import, opening an area
+/// file, deleting an area, a change to the texture library. (Export jobs take it on a thread of their own already.)
+fn takes_turn(method: &Method, path: &str) -> bool {
+    match method {
+        Method::Post => matches!(
+            path,
+            "/api/check"
+                | "/api/export"
+                | "/api/canvas-check"
+                | "/api/canvas-export"
+                | "/api/import"
+                | "/api/reimport"
+                | "/api/area-file"
+                | "/api/textures/starter"
+                | "/api/textures/brought/remove"
+                | "/api/textures/packs/remove"
+        ),
+        Method::Delete => path == "/api/area",
+        _ => false,
+    }
 }
 
 /// Set when the program was started with no arguments (a double-click, main.rs): once it listens, the browser opens at the editor.
@@ -318,9 +349,58 @@ pub(crate) fn export_saved(saved: &str, check: bool) -> Result<serde_json::Value
     export::export_request(&r.query, &r.body, check)
 }
 
-fn job() -> std::sync::MutexGuard<'static, ()> {
+fn job() -> Turn {
+    job_as("a heavy job")
+}
+
+/// The heavy jobs' turn (see [`job`]), held by what `what` names until dropped. Waiting for it, and a long hold, are logged with
+/// the time, and [`turn_holder`] says who has it: a job that waits can say what for.
+pub(crate) fn job_as(what: impl Into<String>) -> Turn {
     static JOB: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    JOB.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    let what = what.into();
+    let guard = match JOB.try_lock() {
+        Ok(g) => g,
+        Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => {
+            let waited = std::time::Instant::now();
+            let behind = turn_holder().map_or_else(|| "another job".to_string(), |(w, s)| format!("{w} (for {s:.1} s)"));
+            eprintln!("{} {what} waits for its turn behind {behind}", crate::clock::now());
+            let g = JOB.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            eprintln!("{} {what} takes its turn after waiting {:.1} s", crate::clock::now(), waited.elapsed().as_secs_f64());
+            g
+        }
+    };
+    *holder() = Some((what, std::time::Instant::now()));
+    Turn { _guard: guard }
+}
+
+/// The heavy jobs' turn, while held ([`job_as`]).
+pub(crate) struct Turn {
+    _guard: std::sync::MutexGuard<'static, ()>,
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        // (cleared before the turn passes on: the field is dropped after this)
+        if let Some((what, since)) = holder().take()
+            && since.elapsed().as_secs() >= LONG_TURN_S
+        {
+            eprintln!("{} {what} done after {:.1} s", crate::clock::now(), since.elapsed().as_secs_f64());
+        }
+    }
+}
+
+/// A turn held this long is logged when it ends.
+const LONG_TURN_S: u64 = 10;
+
+fn holder() -> std::sync::MutexGuard<'static, Option<(String, std::time::Instant)>> {
+    static HOLDER: std::sync::Mutex<Option<(String, std::time::Instant)>> = std::sync::Mutex::new(None);
+    HOLDER.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// What has the heavy jobs' turn, and for how many seconds; none when it is free.
+pub(crate) fn turn_holder() -> Option<(String, f64)> {
+    holder().as_ref().map(|(w, s)| (w.clone(), s.elapsed().as_secs_f64()))
 }
 
 /// The browser build (`landscaper wasi-request [REQUEST] [ANSWER]`, docs/DESIGN-web-demo.md): answers one API request, read whole
@@ -732,7 +812,7 @@ fn answer_request(req: &mut tiny_http::Request, web: &Path, gate: &Gate) -> Repl
     let url = req.url().to_string();
     if crate::config::setting_os("LANDSCAPER_LOG").is_some() {
         let ua = req.headers().iter().find(|h| h.field.equiv("User-Agent")).map_or_default(|h| h.value.to_string());
-        eprintln!("{} {} {} [{ua}]", req.remote_addr().map_or_default(ToString::to_string), req.method(), url);
+        eprintln!("{} {} {} {} [{ua}]", crate::clock::now(), req.remote_addr().map_or_default(ToString::to_string), req.method(), url);
     }
     let (path, query) = url.split_once('?').unwrap_or((&url, ""));
     // The container's own health check (from inside it only): no sign-in, no log.

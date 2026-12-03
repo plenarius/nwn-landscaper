@@ -192,6 +192,9 @@ module.
 - **This machine's speed:** each export measures how long those took here and keeps it for the next estimate
   (`export-speed.json` in the data folder). The first export on a machine goes by the Landscaper's own measurements, so its
   estimate can be a third out either way; the time left comes closer as the tiles finish.
+- **Before it starts:** an export waits for a path check, an import or another export already under way, and says which:
+  **Waiting for the path check of bay1 to finish (running 40 s)**. The first export after the texture library changed
+  builds the shared textures first (**Building the shared textures**), a few seconds for most libraries.
 - **Cancel export** stops it at the next tile. Nothing changes: the last export's module and hak stay as they were. The page
   in a browser has no **Cancel**, as its engine can't be reached until the export ends, and counts one thread.
 

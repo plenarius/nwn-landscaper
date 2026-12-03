@@ -144,6 +144,8 @@ struct State {
     /// An export is under way (`begin`, until `end`).
     active: bool,
     step: &'static str,
+    /// When it came to this step.
+    step_at: Instant,
     started: Instant,
     threads: usize,
     speed: Speed,
@@ -198,6 +200,8 @@ impl State {
             "cached": cached,
             "threads": self.threads,
             "elapsed": round1(self.started.elapsed().as_secs_f64()),
+            // (how long it has been at this step: one that stops moving says how long)
+            "step_for": round1(self.step_at.elapsed().as_secs_f64()),
             "estimate": self.estimate.map(round1),
             "left": self.left.map(round1),
         })
@@ -220,6 +224,7 @@ fn fresh() -> State {
     State {
         active: false,
         step: "",
+        step_at: Instant::now(),
         started: Instant::now(),
         threads: 1,
         speed: Speed::DEFAULT,
@@ -236,6 +241,29 @@ fn fresh() -> State {
     }
 }
 
+/// Moves the export on to `step`.
+fn to_step(s: &mut State, step: &'static str) {
+    if s.step != step {
+        s.step = step;
+        s.step_at = Instant::now();
+        logged(s);
+    }
+}
+
+/// Whether each step an export comes to is printed with the time ([`log_steps`]).
+static LOG_STEPS: AtomicBool = AtomicBool::new(false);
+
+/// `landscaper serve` prints each export's steps with the time, so its log shows where an export spent its time.
+pub(crate) fn log_steps() {
+    LOG_STEPS.store(true, Ordering::Relaxed);
+}
+
+fn logged(s: &State) {
+    if LOG_STEPS.load(Ordering::Relaxed) {
+        eprintln!("{} export: {} at {:.1} s", crate::clock::now(), s.step, s.started.elapsed().as_secs_f64());
+    }
+}
+
 /// Prints the state for the browser page (`LS_PROGRESS`).
 fn tell(s: &State) {
     if std::env::var_os("LS_PROGRESS").is_some() {
@@ -247,6 +275,7 @@ fn tell(s: &State) {
 pub(crate) fn begin() {
     with(|s| {
         *s = State { active: true, step: "preparing", ..fresh() };
+        logged(s);
         tell(s);
     });
 }
@@ -261,7 +290,7 @@ pub(crate) fn end(ok: bool) {
         }
         s.active = false;
         CANCEL.store(false, Ordering::Relaxed);
-        s.step = if ok { "done" } else { "failed" };
+        to_step(s, if ok { "done" } else { "failed" });
         s.left = Some(0.0);
         tell(s);
         s.tiles_end.map(|e| (s.speed, e.elapsed().as_secs_f64() / scaled, s.tiles.len(), s.ktri())).filter(|_| ok)
@@ -280,11 +309,12 @@ pub(crate) fn end(ok: bool) {
     }
 }
 
-/// The export is at `step` (`hak`, `routes`, `installing`); stops it here if it was cancelled.
+/// The export is at `step` (`textures`: the shared hak's, `preparing`, `hak`, `routes`, `installing`); stops it here if it was
+/// cancelled.
 pub(crate) fn step(step: &'static str) -> anyhow::Result<()> {
     with(|s| {
         if s.active {
-            s.step = step;
+            to_step(s, step);
             s.left = s.left_now();
             tell(s);
         }
@@ -304,7 +334,7 @@ pub(crate) fn tiles(work: Vec<TileWork>, threads: usize) {
         s.tiles_wall = s.speed.tiles_wall(&work, s.threads);
         s.after = s.speed.after_wall(work.len(), work.iter().map(|t| t.ktri).sum(), s.threads);
         s.tiles = work;
-        s.step = "tiles";
+        to_step(s, "tiles");
         s.tiles_at = Some(Instant::now());
         s.estimate = Some(s.started.elapsed().as_secs_f64() + s.tiles_wall + s.after);
         if std::env::var_os("LS_TIMING").is_some() {

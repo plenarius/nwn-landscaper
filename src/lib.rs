@@ -20,6 +20,7 @@ mod blueprints;
 mod canvas;
 mod canvas_publish;
 mod cli;
+mod clock;
 mod config;
 mod cut;
 mod dds;

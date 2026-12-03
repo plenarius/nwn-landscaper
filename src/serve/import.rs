@@ -10,7 +10,7 @@ use tiny_http::{Method, Response};
 
 use super::areas::{Denied, Taken, area_exists, area_lock, guard_assignment};
 use super::query::{Query, area_name_ok, percent_decode, short_name_ok};
-use super::{Answer, Ask, Paced, fail, job, json_response, refuse, response_header, stalled};
+use super::{Answer, Ask, Paced, fail, json_response, refuse, response_header, stalled};
 use crate::workspace::{areas_dir, exports_dir};
 
 /// Answers the import routes; `None` for any other request.
@@ -83,7 +83,7 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
             // (For the log; the re-import itself stops on a note that can't be read.)
             let from = crate::import::recorded(&name).ok().flatten();
             let res = {
-                let _job = job();
+                let _job = super::job_as("an import");
                 reimport_request(&name)
             };
             match res {
@@ -104,7 +104,7 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                 return Some(refuse(413, &full.to_string()));
             }
             let res = {
-                let _job = job();
+                let _job = super::job_as("an import");
                 import_request(query.get("area"), query.get("source"), query.text("name"), query.get("upload"))
             };
             crate::quota::forget();

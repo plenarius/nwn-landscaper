@@ -51,9 +51,13 @@ pub fn ensure(hak_dir: &Path) -> Result<bool> {
     let mut hak = ErfWriter::new(*b"HAK ");
     let mut owned: Vec<(ResRef, ResType, Vec<u8>)> = Vec::new();
     let ids = library_ids()?;
-    let library = paint::load_library(&ids)?;
-    for id in &ids {
-        owned.push((ResRef::from_str(&paint::resref(id))?, ResType::DDS, paint::dds(&library[id].image)));
+    // (Each texture read and compressed on its own thread: one after another took minutes for a big library.)
+    let compressed = crate::generator::in_parallel(&ids.iter().collect::<Vec<_>>(), |id| -> Result<Vec<u8>> {
+        let library = paint::load_library(std::slice::from_ref(id))?;
+        Ok(paint::dds(&library[id].image))
+    });
+    for (id, dds) in ids.iter().zip(compressed) {
+        owned.push((ResRef::from_str(&paint::resref(id))?, ResType::DDS, dds?));
     }
     owned.push((ResRef::from_str(BLACK)?, ResType::DDS, paint::dds(&paint::picture(4, 4, |_, _| [0.0, 0.0, 0.0]))));
     let fade = paint::picture(FADE_WIDTH, 4, |x, _| [chasm_fade(x as f32 / (FADE_WIDTH - 1) as f32); 3]);

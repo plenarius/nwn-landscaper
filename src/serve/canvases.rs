@@ -218,7 +218,7 @@ fn error_json(e: &anyhow::Error) -> (u16, serde_json::Value) {
 /// meanwhile), each piece named to `piece` as it starts; the answer's status and JSON, recorded when an export.
 fn export_answer(name: &str, only: &[String], check: bool, turn: &dyn Fn() -> bool, piece: &dyn Fn(&str)) -> (u16, serde_json::Value) {
     let done = {
-        let _job = super::job();
+        let _job = super::job_as(format!("the {} of canvas {name}", if check { "path check" } else { "export" }));
         if turn() { export(name, only, check, piece) } else { Err(crate::generator::Cancelled.into()) }
     };
     if !check {
