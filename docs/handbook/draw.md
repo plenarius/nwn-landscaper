@@ -154,19 +154,23 @@ ground under it**) and the road dips through every stream it crosses instead, an
   **Width** of the line (1 to 100 m). The line is the top of the cliff's face. The face runs down and out from it across a
   quarter of its height (at least about a metre): a 7 m cliff's face is 1.75 m across, about 76 degrees. A face from one ground
   sample to the next, as it was, came out in stair steps and notches along its top in the game.
-- **Falloff**: behind its top the raised ground eases back down over this many metres, and over both ends of the line. Left
+- **Falloff**: behind its top the raised ground eases back down over this many metres. Left
   empty, it is three times the height: a slope you can walk (about 27 degrees at its steepest), so a line cliff reads as one
   face with ground running back from its top. That slope reaches as far as it needs, past the width if the width is shorter.
   A short falloff makes the back a second steep slope, a raised slab; 0 makes it sheer, a second face. **Both** raises both
   sides, half the width each: a ridge, easing down on each side.
+- **Ends**: a line cliff comes down to the ground over twice its height at each end (at most half its length), whatever its
+  falloff, so its top falls no steeper than about 37 degrees. Its face lies back as it gets lower, and its roughness fades,
+  so the low end is a grass slope and the rock begins at about a third of its height: the cliff dies into the slope.
 - **Height** is 0.25 to 50 m; below zero it lowers the side instead, a step down.
 - **Rough** (0 to 1, 1 unless you change it) makes the top edge wander and dip, so the face isn't one smooth wall: it is
   steeper in some places than others. The cliff's foot keeps to the line, so the ground beside it stays easy to walk. The same
   cliff comes out the same every time; 0 gives a smooth, even wall.
-- **By the area's edge**: a cliff that would leave a strip of ground less than 5 m wide between itself and the area's edge
+- **By the area's edge**: a line cliff that would leave a strip of ground less than 5 m wide between itself and the area's edge
   runs on to the edge instead, as the game's paths can't use a strip that narrow: its top runs to the edge where a steep back
   would, and where its face looks onto the edge, the ground below it is raised too, so the face lies past the edge. A walkable
-  back is left as drawn.
+  back is left as drawn. A closed outline keeps the shape you drew, near the edge too: running a plateau on to the edge
+  changed its outline into a neck and a step at its corner.
 - **Closed outline**: the points go round an outline instead, and its inside is raised, a plateau. Left empty or 0, its face
   runs out from the outline as a line cliff's does; with a longer **Falloff**, the ground rises from the outline over that
   many metres inward. Side and width don't apply. A closed outline has 3 points at least, and the curve runs smoothly round
