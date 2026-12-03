@@ -133,8 +133,11 @@ them, and changing or deleting one lays the ones over it again over the ground a
   Paint's texture or mix. A gentle falloff isn't painted. The cliff owns that paint as a road owns its own.
 - A cliff that runs off the area goes on into the scenery band, raised the same way.
 - Click a cliff's line in Draw to open it: move its points, change its side, height or falloff, or delete it. The ground it
-  leaves comes back, except where you changed a height since with any tool: that stays yours. A cliff drawn over another
-  raises the ground on top of it.
+  leaves comes back, except where you changed a height since with any tool: that stays yours.
+- A cliff stacks its heights as roads and streams do (see [Roads across streams](#roads-across-streams)): drawn over a
+  levelled road or another cliff, it raises them with the ground; a road levelled or a stream cut over a cliff lies on it. A
+  cliff you change keeps its place in the stack, as a stream does: the roads and streams drawn over it are laid again over
+  the ground as it now is.
 - Trees and other objects keep their height when a cliff is drawn under them: draw the cliff first, or open the forest edge
   and press Enter to plant it again on the new ground.
 
