@@ -289,8 +289,8 @@ Baked ground drew the same (the bake reads `soft.rs`'s `colour`).
   bake cache's key reads the flags only where there are some.
 - **Left.** A fade is read from the 0.625 m grid, bilinearly: a fade of 1 m shows faint kinks along the grid lines in a high
   contrast plot. Where three textures meet in a fade (a mix's two patches and the ground at its rim), each sample keeps the two
-  heaviest, and the third's edge shows the grid there. The east end of a road past the area's edge, cut flat in game, is not in the exported data (the cap is round
-  there): not explained.
+  heaviest, and the third's edge shows the grid there. The east end of a road past the area's edge, cut flat in game, is not
+  in the exported data (the cap is round there): not explained.
 
 ## What this design could not check
 
