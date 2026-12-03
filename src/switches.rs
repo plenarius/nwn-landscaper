@@ -32,6 +32,11 @@ pub const SWITCHES: &[(&str, &str, Effect)] = {
         ("LS_NO_OPENING", "keep thin walkable slivers that the walkmesh normally closes", X),
         ("LS_OLD_SEAMS", "the older way of matching tile edges and choosing path nodes", X),
         ("LS_UNTANGLE", "an experimental pass that untangles path node choices (slow)", X),
+        (
+            "LS_OLD_CROSSINGS",
+            "measure a tile's crossings from its exit points as they are, even where no creature has room to stand (the older too-winding check)",
+            X,
+        ),
         ("LS_NO_PRUNE", "keep walkable faces that no path node layout reaches", X),
         ("LS_KEEP_UNREPRESENTED", "keep walkable faces at tile edges that the chosen path node layouts don't represent", X),
         ("LS_KEEP_HOLES", "keep small holes in tile walkmeshes instead of filling them", X),

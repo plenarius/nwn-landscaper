@@ -29,6 +29,7 @@ A switch is on when it is set to anything (`LS_TIMING=1`); one that takes a valu
 | `LS_NO_OPENING` | Keep thin walkable slivers that the walkmesh normally closes | *differs* |
 | `LS_OLD_SEAMS` | The older way of matching tile edges and choosing path nodes | *differs* |
 | `LS_UNTANGLE` | An experimental pass that untangles path node choices (slow) | *differs* |
+| `LS_OLD_CROSSINGS` | Measure a tile's crossings from its exit points as they are, even where no creature has room to stand (the older too-winding check) | *differs* |
 | `LS_NO_PRUNE` | Keep walkable faces that no path node layout reaches | *differs* |
 | `LS_KEEP_UNREPRESENTED` | Keep walkable faces at tile edges that the chosen path node layouts don't represent | *differs* |
 | `LS_KEEP_HOLES` | Keep small holes in tile walkmeshes instead of filling them | *differs* |
