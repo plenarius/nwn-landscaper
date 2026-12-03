@@ -158,6 +158,17 @@ fn an_export_posted_during_a_check_says_what_it_waits_for_then_finishes() {
             std::thread::sleep(Duration::from_millis(50));
         }
         std::thread::sleep(Duration::from_millis(300));
+        // While it runs, the editor's other requests are answered at once: a job's status, a live session's, a save.
+        let save = br#"{"name":"quick","tiles":4,"heights":""}"#;
+        for (method, target, body) in
+            [("GET", "/api/export/job", &b""[..]), ("GET", "/api/session?area=held", b""), ("POST", "/api/save?name=quick", save)]
+        {
+            let asked = Instant::now();
+            let (status, answer) = ask(&s, method, target, body);
+            assert_eq!(status, 200, "{method} {target}: {answer}");
+            assert!(asked.elapsed() < Duration::from_secs(1), "{method} {target} took {:?} during the check", asked.elapsed());
+        }
+        assert!(!check.is_finished(), "the check ended before the requests: they show nothing");
         let (job, seen) = follow(&s, "jobw", 4, false);
         let (status, report) = check.join().unwrap();
         assert_eq!(status, 200, "{report}");
