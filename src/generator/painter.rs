@@ -372,18 +372,21 @@ impl Painter {
     }
 
     /// `used`, the texture covering most of square (i, j) first, then by cover (ties by palette index). The game reads a
-    /// material's texture0 as it reads a tile of one texture, its other slots blurrier on ground seen at a slant (no anisotropic
-    /// filtering, xora 2026-11-29), so the texture most of the tile shows goes in texture0 and meets its one-texture neighbours
-    /// without a seam.
+    /// material's texture0 as it reads a tile of one texture, its other slots blurrier and lighter on ground seen at a slant (no
+    /// anisotropic filtering, xora 2026-11-29), so the texture most of the tile shows goes in texture0 and meets its one-texture
+    /// neighbours without a seam. Ground under water counts only to break a tie: a pool's bed covering most of a tile would
+    /// otherwise take texture0 and turn the dry banks' grass off-colour, square to the tile, at a slant.
     fn most_first(&self, i: i64, j: i64, mut used: Vec<u8>) -> Vec<u8> {
         let k = self.samples_per_tile();
-        let mut cover = [0u32; 256];
+        let (mut dry, mut cover) = ([0u32; 256], [0u32; 256]);
         for y in j * k..=(j + 1) * k {
             for x in i * k..=(i + 1) * k {
-                cover[self.soft.sample(x, y)[0] as usize] += 1;
+                let m = self.soft.sample(x, y)[0] as usize;
+                cover[m] += 1;
+                dry[m] += u32::from(self.hm.water_level(x, y).is_none());
             }
         }
-        used.sort_by_key(|&m| (std::cmp::Reverse(cover[m as usize]), m));
+        used.sort_by_key(|&m| (std::cmp::Reverse(dry[m as usize]), std::cmp::Reverse(cover[m as usize]), m));
         used
     }
 
@@ -1130,6 +1133,27 @@ mod tests {
             }));
         });
         assert!(imported.baked(1, 0) && imported.blend_paints(1, 0).is_none());
+    }
+
+    #[test]
+    fn a_pool_s_bed_does_not_take_texture0_from_its_dry_banks() {
+        if std::env::var_os("LS_BLEND_GROUND").is_some() {
+            return; // (the switch overrides the area's choice)
+        }
+        // Tile 1: dirt over four of its five columns, grass over one. Dry, dirt goes first; under water, the grass the tile shows.
+        let blended = |hm: &mut heightmap::Heightmap| hm.export = Some(serde_json::json!({ "ground": "blended" }));
+        assert_eq!(painter(|hm, _| blended(hm)).blend_paints(1, 0).unwrap(), [1, 0]);
+        let pool = painter(|hm, _| {
+            blended(hm);
+            hm.water = (0..hm.width * hm.height).map(|k| if k % hm.width > 4 { 4.0 } else { f32::NAN }).collect();
+        });
+        assert_eq!(pool.blend_paints(1, 0).unwrap(), [0, 1], "grass in texture0: the game draws the other slots off-colour at a slant");
+        // Shallows under WET_DEPTH read as dry ground: dirt first again.
+        let shallow = painter(|hm, _| {
+            blended(hm);
+            hm.water = (0..hm.width * hm.height).map(|k| if k % hm.width > 4 { hm.data[k] + 0.05 } else { f32::NAN }).collect();
+        });
+        assert_eq!(shallow.blend_paints(1, 0).unwrap(), [1, 0]);
     }
 
     /// Dirt's share (the shader's weighing: softmax of the scores at the tile's tau, light and dark left out) along row `py` of a
