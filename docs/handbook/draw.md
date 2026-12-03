@@ -180,8 +180,9 @@ ground under it**) and the road dips through every stream it crosses instead, an
   many metres inward. Side and width don't apply. A closed outline has 3 points at least, and the curve runs smoothly round
   them, so four clicks make a rounded square.
 - **Paint its face** paints the cliff's face with Paint's texture or mix, every corner of it, so no grass runs down into it.
-  The slope behind its top isn't painted, steep or not; a sheer back or a plateau's slope is a face and is. The cliff owns that
-  paint as a road owns its own.
+  The slope behind its top isn't painted, steep or not; a sheer back or a plateau's slope is a face and is, and so are a
+  ridge's sides wherever they are steep (any falloff under one and a half times its height), its ends as a line cliff's. The
+  cliff owns that paint as a road owns its own.
 - A cliff that runs off the area goes on into the scenery band, raised the same way.
 - Click a cliff's line in Draw to open it: move its points, change its side, height, falloff or roughness, or delete it. The ground it
   leaves comes back, except where you changed a height since with any tool: that stays yours.
