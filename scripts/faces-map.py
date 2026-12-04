@@ -5,8 +5,10 @@
 faces (their own paint, brown), steep faces drawn by the score maps (orange), the rest grey. Where the walkable and the steep
 meet is the edge a cliff's foot shows in the game; a face with two sides on that edge is a spike, the tip of a tooth (a sliver isn't), and is
 filled red. With the export's feet.txt (the foot samples the smoothing repainted), each is a blue dot, and only spikes within a
-metre of one are counted. Two more faults, counted everywhere: a face steeper than walkable drawn as ground (magenta: grass up a
-face, a bay in its foot), and a steep face its texture's blend takes from above at a corner (yellow: smeared down the face).
+metre of one are counted. Four more, counted everywhere: a face steeper than walkable drawn as ground (magenta: grass up a
+face, a bay in its foot), a steep face its texture's blend takes from above at a corner (yellow: smeared down the face), gentle
+ground (under 40 degrees) drawn as rock (cyan: rock spilt onto the flat), and walkable ground of 40 to 50 degrees above a steep
+face within 1.25 m of a repainted foot (white: grass up a wall, a tooth the foot's paint shows; without feet.txt, anywhere).
 
 Usage: scripts/faces-map.py EXPORT OUT.svg [--box X0,Y0,X1,Y1] [--scale PX] [--feet FILE]
   EXPORT   an export's folder made with LS_DUMP=1 (each tile's *.mdl.txt), as the game gets it (LS_FULL_GROUND=1 adds every face
@@ -28,6 +30,7 @@ TILE = 10.0
 MIN_SPIKE = 0.01
 COLOURS = {"ground": "#6f9440", "rock": "#7a5a44", "blended": "#d08a3a", "other": "#808080"}
 WALKABLE_NZ = 0.64  # the export's walkable limit: a face's unit normal's up part
+REACH = 1.25  # foot_cut.rs REACH: how far from a repainted foot its paint and cut reach
 GENTLE_NZ = 0.766  # soft.rs FOOT_GENTLE_NZ: gentler than this is no slope a foot's rock may reach onto
 
 
@@ -121,13 +124,13 @@ def main():
         for fx, fy in feet:
             cell.setdefault((math.floor(fx), math.floor(fy)), []).append((fx, fy))
 
-        def near(n):
+        def near(n, reach=1.0):
             cx = sum(v[0] for v in faces[n][1]) / 3
             cy = sum(v[1] for v in faces[n][1]) / 3
             return any(
-                (fx - cx) ** 2 + (fy - cy) ** 2 <= 1.0
-                for i in (-1, 0, 1)
-                for j in (-1, 0, 1)
+                (fx - cx) ** 2 + (fy - cy) ** 2 <= reach * reach
+                for i in (-2, -1, 0, 1, 2)
+                for j in (-2, -1, 0, 1, 2)
                 for fx, fy in cell.get((math.floor(cx) + i, math.floor(cy) + j), [])
             )
 
@@ -142,6 +145,20 @@ def main():
     lost = [n for n, (k, f, _) in enumerate(faces) if k == "ground" and nz(f) < WALKABLE_NZ - 1e-3]
     smear = [n for n, (k, f, up) in enumerate(faces) if steep(k) and nz(f) < WALKABLE_NZ - 1e-3 and any(u >= WALKABLE_NZ for u in up)]
     apron = [n for n, (k, f, _) in enumerate(faces) if steep(k) and nz(f) >= GENTLE_NZ]
+    middle_z = lambda f: sum(v[2] for v in f) / 3
+    wall_grass = [
+        n
+        for n, (k, f, _) in enumerate(faces)
+        if k == "ground"
+        and WALKABLE_NZ <= nz(f) < GENTLE_NZ
+        and (not feet or near(n, REACH))
+        and any(
+            steep(faces[o][0]) and middle_z(faces[o][1]) < middle_z(f) - 0.05
+            for s in range(3)
+            for o in sides[tuple(sorted((key(f[s]), key(f[(s + 1) % 3]))))]
+            if o != n
+        )
+    ]
 
     def size(f):
         p0, p1, p2 = f
@@ -160,7 +177,7 @@ def main():
     for n in spikes:
         if inside(faces[n][1]):
             out.append(f'<polygon points="{" ".join(px(v) for v in faces[n][1])}" fill="#ff2020" fill-opacity="0.7"/>')
-    for marked, colour in ((lost, "#e040e0"), (smear, "#f0e020"), (apron, "#40d0d0")):
+    for marked, colour in ((lost, "#e040e0"), (smear, "#f0e020"), (apron, "#40d0d0"), (wall_grass, "#ffffff")):
         for n in marked:
             if inside(faces[n][1]):
                 out.append(f'<polygon points="{" ".join(px(v) for v in faces[n][1])}" fill="{colour}" fill-opacity="0.85"/>')
@@ -175,13 +192,15 @@ def main():
     lost_in = [n for n in lost if inside(faces[n][1])]
     smear_in = [n for n in smear if inside(faces[n][1])]
     apron_in = [n for n in apron if inside(faces[n][1])]
+    wall_grass_in = [n for n in wall_grass if inside(faces[n][1])]
     print(
         f"faces-map: {len(lost)} steep face(s) drawn as ground, {len(lost_in)} in the box; "
         f"{len(smear)} steep face(s) textured from above at a corner, {len(smear_in)} in the box; "
         f"{sum(size(faces[n][1]) for n in apron):.1f} m² of gentle ground drawn as rock, "
-        f"{sum(size(faces[n][1]) for n in apron_in):.1f} m² in the box"
+        f"{sum(size(faces[n][1]) for n in apron_in):.1f} m² in the box; "
+        f"{len(wall_grass)} face(s) of grass up a wall by a repainted foot, {len(wall_grass_in)} in the box"
     )
-    for label, marked in (("steep as ground", lost_in), ("smeared", smear_in)):
+    for label, marked in (("steep as ground", lost_in), ("smeared", smear_in), ("grass up a wall", wall_grass_in)):
         for n in marked[:10]:
             cx = sum(v[0] for v in faces[n][1]) / 3
             cy = sum(v[1] for v in faces[n][1]) / 3
