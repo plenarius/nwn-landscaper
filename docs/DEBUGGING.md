@@ -109,3 +109,15 @@ A switch is on when it is set to anything (`LS_TIMING=1`); one that takes a valu
 | `LS_ORACLE_SECONDS` | `oracle`: how long the server walks each route (default 40) | the same |
 | `LS_CW` | `validate-pathnodes`: read tile orientations clockwise | the same |
 | `LS_ROTATED` | `validate-pathnodes`: only tiles turned a quarter or three quarters | the same |
+
+## Before and after in the game
+
+`scripts/film-compare.sh` exports an area twice, before and after a change, and takes stills of both in the game client at the
+same spots, with what changed side by side: for a change only the game shows (the editor's view draws steep faces from their
+paint, never from a brush's fade, for one). `--before-ref master` builds master for "before"; `--before-env LS_X=1` exports
+"before" with a switch instead. It needs `NWN_ROOT` and [nwn-director](https://github.com/plenarius/nwn-director); the script's
+header lists its options.
+
+```sh
+NWN_ROOT=~/nwn scripts/film-compare.sh --before-ref master area.json out --spot myarea@22,14/90 --spot myarea@40,30
+```
