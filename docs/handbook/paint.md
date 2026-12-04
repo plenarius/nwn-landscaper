@@ -86,8 +86,9 @@ ground steep faces still take one texture each.
 - A line of hard paint one point wide, or a patch of up to about two points by two, is smoothed away. Paint narrow lines with
   some Softness, or at least two points wide.
 - The sample landscapes write their edges by weight too: the snowy pass's snow ends where the slope passes about 60 degrees.
-- Steep ground's paint stops where the ground can be walked again: at a cliff's foot and top the ground beside it is smoothed
-  with its own paint, so a cliff's rock doesn't spread onto the grass before it.
+- Steep ground's paint stops at its foot: the ground in front of a cliff or bank is smoothed with its own paint, so the cliff's
+  rock doesn't spread onto the grass before it (except within about 2.5 m of paint faded with a soft brush, as at a cliff's
+  ends, which is drawn as it was painted).
 - The editor draws the same edges, so what you paint is what the game shows.
 
 ## How large a texture is drawn

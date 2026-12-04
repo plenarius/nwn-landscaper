@@ -5,8 +5,8 @@
 //! (docs: the soft paint design, plenarius/nwn-landscaper#88). The editor (nwn-landscaper-web) draws the same edges and must
 //! follow this file to the letter: every constant and step its view needs is here.
 //!
-//! 0. **At steep ground's edge.** A sample at a corner of both steep and walkable cells takes the walkable ground's paint beside
-//!    it ([`foot_paint`]; `LS_OLD_FOOT_PAINT=1` skips it), so a face's texture stops at its foot and top.
+//! 0. **At a face's foot.** A sample at a corner of both steep and walkable cells, the steep ones rising from it, takes the
+//!    walkable ground's paint beside it ([`foot_paint`]; `LS_OLD_FOOT_PAINT=1` skips it), so a face's texture stops at its foot.
 //! 1. **Weights.** Each palette entry's samples (1 where it is painted, 0 elsewhere, the halo's beyond the area and the nearest
 //!    sample's past that) are smoothed by a Gaussian of [`SIGMA`] metres: separable, taps `d` = -R..=R samples with
 //!    R = ceil(3 [`SIGMA`] / spacing) + 1, each `exp(-d² / (2 s²))` with s = [`SIGMA`] / spacing, divided by their sum; first
@@ -232,7 +232,7 @@ fn own_weights(top: &mut [[u8; 3]], mats: &[u8], blend: &[[u8; 2]], w: usize, re
     faded
 }
 
-/// Whether steep faces' paint is smoothed onto the ground at their foot and top as it was before 2026-12-04 (`LS_OLD_FOOT_PAINT=1`).
+/// Whether steep faces' paint is smoothed onto the ground at their foot as it was before 2026-12-04 (`LS_OLD_FOOT_PAINT=1`).
 fn old_foot_paint() -> bool {
     std::env::var_os("LS_OLD_FOOT_PAINT").is_some_and(|v| v == "1")
 }
@@ -248,11 +248,13 @@ fn steep_cell(h: &[f32], nx: usize, spacing: f32, i: usize, j: usize) -> bool {
 }
 
 /// The paint the ground's smoothing reads in place of steep ground's at its edge: `[(sample, paint)]` over the area's samples
-/// (`mats`, `heights`, `nx` by `ny`, rows from the south; `layered`: a brush gave it weights, kept as they are). A sample that is
-/// a corner of both steep and walkable cells, painted otherwise than the walkable ground beside it (its eight neighbours that
-/// are corners of no steep cell), takes that ground's paint: the most of them, a tie to the lower palette index. The face keeps
-/// its own (split.rs reads the paint itself), so the ground's edge lands at the face's foot and top. Smoothed as it was, a
-/// cliff's rock reached 0.3 m onto the grass before its foot, lying flat: a kerb along every face in the game.
+/// (`mats`, `heights`, `nx` by `ny`, rows from the south; `layered`: a brush gave it weights). A sample at a face's foot (a
+/// corner of both steep and walkable cells, each steep cell rising from it), with no brushed sample within the smoothing's
+/// reach, painted otherwise than the walkable ground beside it (its eight neighbours that are corners of no steep cell), takes
+/// that ground's paint: the most of them, a tie to the lower palette index. The face keeps its own (split.rs reads the paint
+/// itself), so the ground's edge lands at its foot. Smoothed as it was, a cliff's rock reached 0.3 m onto the grass before its
+/// foot, lying flat: a kerb along every face in the game. Not at a face's top, where the ground rolls over into it and grass
+/// read as a dark band, nor near a brush's fade (a cliff's ends), whose faces are drawn from the smoothed paint.
 pub(super) fn foot_paint(mats: &[u8], heights: &[f32], layered: &[bool], nx: usize, ny: usize, spacing: f32) -> Vec<(usize, u8)> {
     if nx < 2 || ny < 2 {
         return Vec::new();
@@ -270,7 +272,25 @@ pub(super) fn foot_paint(mats: &[u8], heights: &[f32], layered: &[bool], nx: usi
     for j in 0..ny {
         for i in 0..nx {
             let k = j * nx + i;
-            if !(steep[k] && walk[k]) || layered[k] {
+            if !(steep[k] && walk[k]) {
+                continue;
+            }
+            // (a foot: each steep cell it is a corner of rises from it, its highest corner further above it than its lowest below)
+            let h0 = f64::from(heights[k]);
+            let rises = |cx: usize, cy: usize| {
+                let c = [(cx, cy), (cx + 1, cy), (cx, cy + 1), (cx + 1, cy + 1)].map(|(x, y)| f64::from(heights[y * nx + x]));
+                let (hi, lo) = (c.iter().copied().fold(f64::MIN, f64::max), c.iter().copied().fold(f64::MAX, f64::min));
+                hi - h0 > h0 - lo
+            };
+            let foot = (j.saturating_sub(1)..=j.min(ny - 2))
+                .flat_map(|cy| (i.saturating_sub(1)..=i.min(nx - 2)).map(move |cx| (cx, cy)))
+                .filter(|&(cx, cy)| steep_cell(heights, nx, spacing, cx, cy))
+                .all(|(cx, cy)| rises(cx, cy));
+            // (none where a brush gave weights within the smoothing's reach: its fade is drawn as painted)
+            let r = reach(spacing);
+            let brushed = (j.saturating_sub(r)..=(j + r).min(ny - 1))
+                .any(|y| (i.saturating_sub(r)..=(i + r).min(nx - 1)).any(|x| layered[y * nx + x]));
+            if !foot || brushed {
                 continue;
             }
             let mut count = [0u8; 256];
@@ -498,8 +518,8 @@ mod tests {
     }
 
     /// 14 by 10 samples: a 3 m step up between columns 5 and 6 (one further east from row 5), rock from the sample before the step
-    /// to column 9, grass (0) beside it and on the top past column 9, a gravel (2) patch in front at rows 0 and 1; sample (5, 3)
-    /// brushed. The editor's tests/softpaint.test.js builds the same and expects the same list.
+    /// to column 9, grass (0) beside it and on the top past column 9, a gravel (2) patch in front at rows 0 and 1; samples (11, 1)
+    /// and (2, 9) brushed. The editor's tests/softpaint.test.js builds the same and expects the same list.
     fn stepped() -> (Vec<u8>, Vec<f32>, Vec<bool>, usize, usize) {
         let (nx, ny) = (14usize, 10usize);
         let step = |j: usize| if j >= 5 { 7 } else { 6 };
@@ -517,17 +537,17 @@ mod tests {
                 }
             })
             .collect();
-        let layered = (0..nx * ny).map(|k| k == 3 * nx + 5).collect();
+        let layered = (0..nx * ny).map(|k| k == nx + 11 || k == 9 * nx + 2).collect();
         (mats, heights, layered, nx, ny)
     }
 
     #[test]
     fn steep_grounds_paint_stops_at_its_foot_for_the_ground_beside_it() {
         let (mats, heights, layered, nx, ny) = stepped();
-        // The step's foot takes the ground's paint in front (gravel where that is most), the brushed sample keeps its own, the
-        // top keeps the rock the plateau carries on in; the plateau's own edge (column 9 to 10, walkable) is untouched.
+        // The step's foot takes the ground's paint in front (gravel where that is most) but within four samples of the brushed
+        // (2, 9); the top keeps its rock; the plateau's own edge (column 9 to 10, walkable) is untouched.
         let out = foot_paint(&mats, &heights, &layered, nx, ny, 0.625);
-        assert_eq!(out, [(5, 2), (19, 2), (33, 0), (61, 0), (76, 0), (90, 0), (104, 0), (118, 0), (132, 0)]);
+        assert_eq!(out, [(5, 2), (19, 2), (33, 0), (47, 0), (61, 0)]);
         // Smoothed, rock weighs under half on the walkable cell before the foot (it weighed 0.71 at the foot sample itself).
         let mut soft_mats = mats.clone();
         for (k, m) in out {
@@ -552,7 +572,7 @@ mod tests {
             return; // (the switch keeps the old smoothing)
         }
         let (mats, heights, layered, nx, ny) = stepped();
-        let hm = crate::heightmap::Heightmap {
+        let hm = Heightmap {
             spacing: 0.625,
             width: nx,
             height: ny,
