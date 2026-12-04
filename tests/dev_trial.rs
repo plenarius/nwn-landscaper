@@ -148,6 +148,16 @@ fn ext(f: &str, e: &str) -> bool {
     Path::new(f).extension().is_some_and(|x| x.eq_ignore_ascii_case(e))
 }
 
+/// The shared hak's shaders, as `landscaper shaders` builds them from the game's: their file names, sorted.
+fn shaders(root: &Path) -> Vec<String> {
+    let out = root.join("shaders");
+    let made = Command::new(env!("CARGO_BIN_EXE_landscaper")).arg("shaders").arg(&out).stdout(Stdio::null()).status().unwrap();
+    assert!(made.success(), "landscaper shaders");
+    let mut names: Vec<String> = std::fs::read_dir(&out).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    names
+}
+
 /// The file names in a zip.
 fn zip_names(data: &[u8]) -> Vec<String> {
     zip::ZipArchive::new(std::io::Cursor::new(data)).unwrap().file_names().map(str::to_string).collect()
@@ -200,7 +210,9 @@ fn a_trial_sends_the_publish_form_with_the_texture_library() {
     assert!(zip_names(&field("module_trl")).iter().any(|f| f.contains(".are.") && ext(f, "json")));
     assert!(zip_names(&field("hak_trl")).iter().any(|f| ext(f, "set")));
     let library = zip_names(&field("library_files"));
-    assert_eq!(library.iter().filter(|f| ext(f, "shd")).count(), 2, "both shaders: {library:?}");
+    let mut sent: Vec<String> = library.iter().filter(|f| ext(f, "shd")).cloned().collect();
+    sent.sort();
+    assert_eq!(sent, shaders(&root), "every shader of the shared hak: {library:?}");
     assert!(library.iter().any(|f| ext(f, "dds")), "no textures in {library:?}");
 
     let (status, a) = request(&s, "GET", "/api/dev-trial", b"");

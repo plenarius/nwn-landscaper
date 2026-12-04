@@ -628,7 +628,7 @@ fn patch_fade(ls_lm_fs: &str, top: bool) -> Result<String> {
     replace_line(&s, "fslit", "gl_FragColor = FragmentColor;", &with)
 }
 
-/// `landscaper shaders <out>`: writes the three shaders as [`shaders`] makes them, to compare them with what a release had.
+/// `landscaper shaders <out>`: writes the shaders as [`shaders`] makes them, to compare them with what a release had.
 pub fn write_shaders(out: &Path) -> Result<()> {
     std::fs::create_dir_all(out)?;
     for (name, text) in shaders()? {
