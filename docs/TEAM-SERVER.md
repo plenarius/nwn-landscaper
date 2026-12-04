@@ -262,11 +262,13 @@ conversations and scripts the area names (`src/areafile.rs`).
   from, and the opening Landscaper imports that area again, with the assignment a builder needs for it. One that can't (the file
   it came from was the builder's upload, or the module hasn't the area) is said in the notes, and the ground painted from it is
   missing until it is imported again.
-- **Textures travel, but the starter set's.** A texture the library has with the same id and picture is used as it is. Any other is
-  added to the *team's* library in the palette group "Brought in", never over an existing id (it gets a new one, and the area is
-  painted with that). The library is the whole team's, so a brought texture records who brought it and with which area, is logged
-  (`texture_brought`), and an admin takes it out again, one at a time, in Get more textures (`POST
-  /api/textures/brought/remove?id=`), refused while an area paints with it.
+- **Textures travel, but the starter set's.** The file leaves out a starter texture made from the game; one the opening
+  library lacks (a library built before it, or curated) is made there from the game as the starter set makes it, and logged
+  (`texture_starter`). With no game's files to make it from, the notes name it. A texture the library has with the same id and
+  picture is used as it is. Any other is added to the *team's* library in the palette group "Brought in", never over an
+  existing id (it gets a new one, and the area is painted with that). The library is the whole team's, so a brought texture
+  records who brought it and with which area, is logged (`texture_brought`), and an admin takes it out again, one at a time,
+  in Get more textures (`POST /api/textures/brought/remove?id=`), refused while an area paints with it.
 - **The builder's own blueprints, conversations and scripts** are added where the workspace has none of that name and neither the
   module nor the game has one; the workspace's own stay as they are, and what isn't added is listed in the answer's `notes`. On a
   team server only an admin writes scripts.

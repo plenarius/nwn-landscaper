@@ -32,7 +32,8 @@ Only one copy runs: starting it again brings its window forward. Close the windo
 - **Your areas, workspaces and texture library:** the data folder, `%LOCALAPPDATA%\landscaper`. **Help > Open the data folder**
   opens it.
 - **Exports:** your game user folder's `hak` and `modules` folders, as before (`Documents\Neverwinter Nights`).
-- **Package for your module…** saves its zip in your Downloads folder.
+- **Save area file** and **Package for your module…** ask where to save their file, starting in your Downloads folder, then
+  say where it went, with **Show folder** to open it.
 
 A Landscaper you ran from the zip archive before uses the same data folder, so the app opens your areas as they were.
 

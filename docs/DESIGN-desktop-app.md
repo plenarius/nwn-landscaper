@@ -382,6 +382,9 @@ About 29 hours of agent time after the prototype, and 4 hours of the maintainer'
 - **The updater,** which needs a published release and the key.
 - **Downloads and new windows in each webview:** the editor's Publish package (an `<a download>` of a blob) and its `target=_blank`
   links. Tauri hands both to the shell, which must save or open them itself (step 2); the prototype didn't exercise them.
+  Step 2 saved every download in the Downloads folder unasked, and a builder couldn't tell where an area file had gone. Since,
+  the editor sends its area file and packages to the app instead (`POST /api/app/save`): the system's Save dialog, starting
+  in Downloads, then the editor says where the file went. The Downloads folder stays for an older editor's downloads.
 - **Closing the window** on a desktop: the prototype's runners have no window manager on Linux, so only killing was tried there.
 
 ## For the maintainer

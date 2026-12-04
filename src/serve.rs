@@ -234,7 +234,7 @@ pub fn serve(bind: &str, port: u16, web: &Path, reload_on_rebuild: bool) -> Resu
     // On your own machine requests are answered one at a time, in order; a live session's (`serve/session.rs`) on a thread of
     // their own, also in order, so a path check or an export in one editor doesn't hold up everyone's edits. And those that take
     // the heavy jobs' turn on another: one waiting for it (a check behind an export job) stopped every other request, the job's
-    // progress polls among them, until it was done.
+    // progress polls among them, until it was done. The app's Save dialog waits on the person on a thread of its own too.
     let lane = |name: &str| -> Result<std::sync::mpsc::Sender<tiny_http::Request>> {
         let (tx, rx) = std::sync::mpsc::channel::<tiny_http::Request>();
         let (web, gate) = (web.to_path_buf(), gate.clone());
@@ -245,10 +245,14 @@ pub fn serve(bind: &str, port: u16, web: &Path, reload_on_rebuild: bool) -> Resu
         })?;
         Ok(tx)
     };
-    let (live, heavy) = (lane("live-sessions")?, lane("heavy-jobs")?);
+    let (live, heavy, saves) = (lane("live-sessions")?, lane("heavy-jobs")?, lane("app-saves")?);
     while let Ok(req) = server.recv() {
         if req.url().starts_with("/api/session") {
             let _ = live.send(req);
+            continue;
+        }
+        if req.url().starts_with("/api/app/save") {
+            let _ = saves.send(req);
             continue;
         }
         if takes_turn(req.method(), req.url().split('?').next().unwrap_or("")) {
@@ -552,6 +556,9 @@ mod body_max {
     pub const FIELDS: usize = 256 << 10;
     /// An area's underlay picture (`/api/underlay`): a battlemat or a scanned map page.
     pub const UNDERLAY: usize = 16 << 20;
+    /// A file the app saves where the person chooses (`/api/app/save`): an area file (at most 128 MB) or a package, which
+    /// carries the area's haks.
+    pub const SAVE: usize = 1 << 30;
 }
 
 /// The body of `req`, up to `max` bytes, or the 413 that refuses it. A body that stops arriving or comes too slowly

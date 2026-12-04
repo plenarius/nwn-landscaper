@@ -3,9 +3,10 @@
 
 //! Textures an area brings with it in an area file (`src/areafile.rs`, docs/TEAM-SERVER.md "Area files").
 //!
-//! - **What a file carries:** every library texture the area paints with, but the starter set's, which every library makes from
-//!   its own copy of the game ([`to_carry`]). A pack's texture, a tileset's picked one and the builder's own pictures may be
-//!   missing where the file goes.
+//! - **What a file carries:** every library texture the area paints with, but the starter set's as the game makes it
+//!   ([`to_carry`]): a library lacking one (built before it existed, or curated) makes it from its own copy of the game where the
+//!   file opens ([`starter_among`]). A pack's texture, a tileset's picked one and the builder's own pictures may be missing
+//!   where the file goes.
 //! - **What a library keeps:** a texture it has already, the same id and the same picture, is used as it is; so is one it
 //!   brought in before under another id (its `original` is `brought:<hash of the picture>`). Anything else is added, in the
 //!   palette's "Brought in" group, and is never written over a texture of the library: an id that is taken by another picture,
@@ -131,7 +132,7 @@ pub fn to_carry(palette: &[Value], materials: Option<&str>, blend: Option<&str>)
             out.missing.push(id);
             continue;
         };
-        // (The starter set's, made from the game where it is: carried only when the builder replaced it with another picture.)
+        // (The starter set's, made from the game where the file opens: carried only when the builder replaced it with another picture.)
         if starter.get(&id.to_ascii_lowercase()).is_some_and(|o| e["original"].as_str() == Some(o.as_str())) {
             continue;
         }
@@ -168,6 +169,13 @@ pub fn missing(palette: &[Value], materials: Option<&str>, blend: Option<&str>) 
     out.sort();
     out.dedup();
     Ok(out)
+}
+
+/// The starter set's ids among `ids` (any case). A library lacking one makes it from the game where the area opens, as its own
+/// first run would have, rather than the file carrying it.
+pub fn starter_among(ids: &[String]) -> Vec<String> {
+    let starter = super::starter_ids();
+    ids.iter().filter(|id| starter.iter().any(|s| s.eq_ignore_ascii_case(id))).cloned().collect()
 }
 
 /// What bringing an area's textures in did.

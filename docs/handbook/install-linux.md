@@ -58,4 +58,5 @@ app with `LANDSCAPER_WEBVIEW_SAFE=1` in front, which turns off more of it. If th
 - **Your areas, workspaces and texture library:** the data folder, `~/.local/share/landscaper` (or `landscaper` in
   `$XDG_DATA_HOME`), the same folder the program in the archive uses. **Help > Open the data folder** opens it.
 - **Exports:** your game user folder's `hak` and `modules` folders.
-- **Package for your module…** saves its zip in your Downloads folder.
+- **Save area file** and **Package for your module…** ask where to save their file, starting in your Downloads folder, then
+  say where it went, with **Show folder** to open it.
