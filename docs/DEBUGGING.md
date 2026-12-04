@@ -47,6 +47,7 @@ A switch is on when it is set to anything (`LS_TIMING=1`); one that takes a valu
 |---|---|---|
 | `LS_BAKE` | Pixels a side of each tile's baked texture (a power of two), whatever the area chose (its Export dialog's ground picture size; default 512) | *differs* |
 | `LS_BLEND_GROUND` | `1` or `0`: every area's ground where textures meet blended in the game's shader, or baked, whatever the area chose (its Export dialog's ground setting) | *differs* |
+| `LS_OLD_FOOT_PAINT` | `1`: a steep face's paint smoothed onto the walkable ground at its foot, as before 2026-12-04 | *differs* |
 | `LS_TREE_PLACEABLES` | `1` or `0`: every area's trees (objects over 4 m tall) written as placeables, or baked, whatever the area chose (its Export dialog's trees as placeables) | *differs* |
 | `LS_WALK_DEEP_WATER` | `1`, `swim` or `0`: every area's deep water walked ground on its bed or at swimming depth (still the deep-water surface), or closed, whatever the area chose (its Export dialog's deep water) | *differs* |
 | `LS_RDO` | `1` or `0`: every area's baked pictures encoded for a smaller download, or not, whatever the area chose (its Export dialog's smaller download) | *differs* |
@@ -69,7 +70,7 @@ A switch is on when it is set to anything (`LS_TIMING=1`); one that takes a valu
 | `LS_REBUILD_ALL` | An imported area's every tile rebuilt, the ones left as they were too, whatever the area chose (its Export dialog's imported tiles) | *differs* |
 | `LS_ONLOAD` | The test module runs its route test from OnModuleLoad (for tracing under a debugger) | *differs* |
 | `LS_CASE` | With LS_ONLOAD: the one route the test runs (default `detour`) | *differs* |
-| `LS_DUMP` | Also write each tile's baked texture as a PNG and each tile's model as text (`.mdl.txt`) beside the export | the same |
+| `LS_DUMP` | Also write each tile's baked texture as a PNG and each tile's model as text (`.mdl.txt`) beside the export, and the feet whose paint the smoothing changed (`feet.txt`, for `scripts/faces-map.py`) | the same |
 
 ## Imports
 

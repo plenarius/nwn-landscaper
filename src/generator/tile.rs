@@ -83,7 +83,31 @@ pub(super) fn tile_model(
         };
         rock_paint = Some(split::split(&mut g, (tx, ty), &mut parts, Part::Rock as usize, &area));
     }
-    let [ground, rock, void, walls] = parts;
+    let [mut ground, mut rock, void, walls] = parts;
+    // Beside a foot the smoothing repainted, the faces cut where the ground turns too steep to walk (foot_cut.rs).
+    if let Some(p) = painter.filter(|p| p.has_feet()) {
+        let mut paints = rock_paint.take().filter(|r| r.len() == rock.len()).unwrap_or_else(|| {
+            rock.iter()
+                .map(|t| {
+                    let c = t.map(|v| g.verts[v as usize]);
+                    p.nearest((c[0][0] + c[1][0] + c[2][0]) / 3.0 + ox, (c[0][1] + c[1][1] + c[2][1]) / 3.0 + oy)
+                })
+                .collect()
+        });
+        let point = |x: f32, y: f32| render_point(x, y, RENDER_STEP).0;
+        let slope = super::foot_cut::FaceSlope::new(RENDER_STEP, &point);
+        let foot = super::foot_cut::Foot {
+            origin: [ox, oy, base],
+            reach: &|x, y| p.foot_distance(x, y, super::foot_cut::REACH),
+            up: &|x, y| slope.up(x, y),
+            gentle: super::soft::FOOT_GENTLE_NZ,
+            walkable: WALKABLE_NZ,
+            steep_round: &|x, y, limit| slope.steep_round(x, y, limit),
+            paint: &|x, y| p.nearest(x, y),
+        };
+        super::foot_cut::cut(&mut g, &mut ground, &mut rock, &mut paints, &foot);
+        rock_paint = Some(paints);
+    }
     let mut s = format!(
         "newmodel {name}\nsetsupermodel {name} NULL\nclassification tile\nsetanimationscale 1\n\
          beginmodelgeom {name}\nnode dummy {name}\n  parent NULL\nendnode\n"
@@ -174,6 +198,9 @@ pub(super) fn tile_model(
         let text = super::painter::blend_mtr(p, tx, ty, &paints, &maps, shadow.then_some(shadow_map.as_str()));
         Some((paints, text))
     });
+    // (beside a foot the smoothing repainted, a steep face's corners blend as steep: mdl.rs terrain_mesh)
+    let near = |x: f32, y: f32| painter.is_some_and(|p| p.foot_distance(x, y, super::foot_cut::REACH) < super::foot_cut::REACH);
+    let near_foot: Option<&dyn Fn(f32, f32) -> bool> = painter.is_some_and(Painter::has_feet).then_some(&near);
     // (`ground`: walkable ground, its grass; `blended`: drawn by the tile's blend material when it has one)
     let mut lit = |s: &mut String, node: String, bitmap: &str, faces: &[[u32; 3]], mapping: Mapping<'_>, ground: bool, blended: bool| {
         if faces.is_empty() {
@@ -195,7 +222,7 @@ pub(super) fn tile_model(
             String::new()
         };
         let surfaces = if ground { surfaces(faces) } else { Vec::new() };
-        terrain_mesh(s, &node, name, bitmap, &props, &g, faces, origin, mapping, shadow.then_some(&shadow_uv), &surfaces);
+        terrain_mesh(s, &node, name, bitmap, &props, &g, faces, origin, mapping, shadow.then_some(&shadow_uv), &surfaces, near_foot);
     };
     match painter {
         None => {
@@ -238,7 +265,8 @@ pub(super) fn tile_model(
             // Steep faces: each one's texture from split.rs, else the texture painted nearest the face's middle. On blended ground
             // a face where a brush faded the paint (soft.rs, step 7) is drawn as the ground is, by the score maps (each paint from
             // three sides by the slope), so a bank's paint fades as painted instead of split.rs's cut along the paint's samples.
-            // (Not every steep face: on a cliff the score maps, read from above, would streak down the face.)
+            // (Not every steep face: on a cliff the score maps, read from above, would streak down the face. Nor one at a foot the
+            // smoothing gave the ground's paint (soft.rs foot_paint): there it would draw the ground's up the face.)
             let mut by_material: std::collections::BTreeMap<u8, Vec<[u32; 3]>> = Default::default();
             let mut blended_rock = Vec::new();
             for (k, &t) in rock.iter().enumerate() {
@@ -246,7 +274,11 @@ pub(super) fn tile_model(
                     let c = t.map(|v| g.verts[v as usize]);
                     p.nearest((c[0][0] + c[1][0] + c[2][0]) / 3.0 + ox, (c[0][1] + c[1][1] + c[2][1]) / 3.0 + oy)
                 });
-                if blend.is_some() && !p.imported(m) && t.iter().any(|&v| p.faded(g.verts[v as usize][0] + ox, g.verts[v as usize][1] + oy))
+                let at = |v: u32| (g.verts[v as usize][0] + ox, g.verts[v as usize][1] + oy);
+                if blend.is_some()
+                    && !p.imported(m)
+                    && t.iter().any(|&v| p.faded(at(v).0, at(v).1))
+                    && !t.iter().any(|&v| p.near_foot(at(v).0, at(v).1))
                 {
                     blended_rock.push(t);
                 } else {
@@ -328,6 +360,7 @@ pub(super) fn tile_model(
             mapping,
             Some(&fade),
             &[],
+            None,
         );
     }
     // Entrances whose mouth is in this tile: the roof's top in the hill's paint, its rock (underside and lip; shadowed, so dark

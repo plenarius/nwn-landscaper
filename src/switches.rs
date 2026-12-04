@@ -58,6 +58,7 @@ pub const SWITCHES: &[(&str, &str, Effect)] = {
             "`1` or `0`: every area's ground where textures meet blended in the game's shader, or baked, whatever the area chose (its Export dialog's ground setting)",
             X,
         ),
+        ("LS_OLD_FOOT_PAINT", "`1`: a steep face's paint smoothed onto the walkable ground at its foot, as before 2026-12-04", X),
         (
             "LS_TREE_PLACEABLES",
             "`1` or `0`: every area's trees (objects over 4 m tall) written as static placeables, or baked, whatever the area chose (its Export dialog's trees as placeables)",

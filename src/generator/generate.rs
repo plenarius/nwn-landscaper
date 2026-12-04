@@ -225,6 +225,11 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
     let timing = std::env::var_os("LS_TIMING").is_some();
     // LS_DUMP: each baked texture as a PNG and each model's text beside the export, to look at.
     let dump = std::env::var_os("LS_DUMP").is_some();
+    // (and the feet the smoothing repainted, for scripts/faces-map.py)
+    if let Some(p) = painter.as_ref().filter(|_| dump) {
+        let feet: String = p.feet().iter().map(|(x, y)| format!("{x:.3} {y:.3}\n")).collect();
+        std::fs::write(out_dir.join("feet.txt"), feet)?;
+    }
     // Each tile's files are its own, so every tile is made side by side and the hak is put together in tile order after (the result
     // is the same as one after another).
     let tiles: Vec<(usize, usize)> = (0..tiles_y()).flat_map(|ty| (0..tiles_x()).map(move |tx| (tx, ty))).collect();

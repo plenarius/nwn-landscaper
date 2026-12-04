@@ -16,6 +16,7 @@ mod analyse;
 mod cards;
 mod edge;
 mod entrance;
+mod foot_cut;
 mod generate;
 mod hops;
 mod install;

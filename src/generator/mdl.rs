@@ -353,6 +353,7 @@ pub(super) fn terrain_mesh(
     mapping: Mapping<'_>,
     uv1: Option<&dyn Fn([f32; 3]) -> [f32; 2]>,
     surfaces: &[u32],
+    near_foot: Option<&dyn Fn(f32, f32) -> bool>,
 ) {
     if faces.is_empty() {
         return;
@@ -388,24 +389,33 @@ pub(super) fn terrain_mesh(
     };
     let tverts1 = uv1.map(|f| tvert_of.iter().map(|&v| f(verts[v as usize])).collect::<Vec<_>>());
     // A library texture's blend normal ([`triplanar::blend_normal`]) in the third coordinates, for the shader: walkable ground
-    // takes the gentler slope at each vertex, a steep face the steeper, so neither takes the other's projection at the crease.
+    // takes the gentler slope at each vertex, a steep face the steeper, so neither takes the other's projection at the crease. A
+    // vertex of a steep face is steep, however many gentler faces share it, and near a foot the smoothing repainted (`near_foot`;
+    // elsewhere as before), where the ground's slopes there are gentle (a corner on the foot), takes the steepest face's own
+    // normal: else the face is drawn from above there, smeared down it.
     let tverts2 = matches!(mapping, Mapping::Boxed(_)).then(|| {
-        let mut nz = vec![(0.0f32, 0u32); verts.len()];
+        let mut steepest: Vec<Option<[f32; 3]>> = vec![None; verts.len()];
         for f in &local {
             let n = face_normal(f.map(|v| verts[v as usize]));
-            let z = n[2].abs() / (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-12);
+            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-12);
+            let n = n.map(|c| c / len * n[2].signum());
             for &v in f {
-                nz[v as usize].0 += z;
-                nz[v as usize].1 += 1;
+                let s = &mut steepest[v as usize];
+                if n[2] < WALKABLE_NZ && s.is_none_or(|s| n[2] < s[2]) {
+                    *s = Some(n);
+                }
             }
         }
         let blend: Vec<[f32; 2]> = verts
             .iter()
-            .zip(&nz)
-            .map(|(v, (z, k))| {
+            .zip(&steepest)
+            .map(|(v, s)| {
                 let a = area(*v);
-                let n = triplanar::blend_normal(height, a[0], a[1], BLEND_STEP, z / ((*k).max(1) as f32) < WALKABLE_NZ);
-                blend_uv(n)
+                let n = triplanar::blend_normal(height, a[0], a[1], BLEND_STEP, s.is_some());
+                blend_uv(match s {
+                    Some(f) if n[2] >= WALKABLE_NZ && near_foot.is_some_and(|near| near(a[0], a[1])) => *f,
+                    _ => n,
+                })
             })
             .collect();
         tvert_of.iter().map(|&v| blend[v as usize]).collect::<Vec<_>>()
@@ -563,6 +573,7 @@ mod tests {
             Mapping::Boxed(crate::paint::Repeat::PLAIN),
             Some(&|v: [f32; 3]| [v[0], v[1]]),
             &[],
+            None,
         );
         assert_eq!(list(&s, "verts").len(), 4);
         assert_eq!(list(&s, "normals").len(), 4, "the ground's own normals, one a vertex");
@@ -584,7 +595,7 @@ mod tests {
     fn a_vertex_mapping_keeps_one_texture_vertex_a_vertex() {
         let g = Grid { verts: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 3.0]], tris: vec![[0, 1, 2]] };
         let mut s = String::new();
-        terrain_mesh(&mut s, "t", "r", "pic", "", &g, &g.tris, [0.0; 3], Mapping::Vertex(&|v| [v[0], v[1]]), None, &[]);
+        terrain_mesh(&mut s, "t", "r", "pic", "", &g, &g.tris, [0.0; 3], Mapping::Vertex(&|v| [v[0], v[1]]), None, &[], None);
         assert_eq!(list(&s, "tverts").len(), 3);
         assert!(list(&s, "tverts1").is_empty());
         assert_eq!(list(&s, "faces")[0], ["0", "1", "2", "1", "0", "1", "2", "0"]);
@@ -648,6 +659,40 @@ mod tests {
     }
 
     #[test]
+    fn every_corner_of_a_steep_face_blends_as_steep_however_many_gentle_pieces_share_it() {
+        // A wall rising from flat ground (the test terrain is flat here, so the ground's slopes at its foot are gentle), its foot
+        // shared by small flat pieces, as a cut along a foot leaves them (foot_cut.rs): no corner of the wall blends from above.
+        let g = Grid {
+            verts: vec![[0.0, 0.0, 0.0], [0.0, 4.0, 0.0], [0.0, 0.0, 4.0], [0.3, 0.0, 0.0], [0.3, 0.2, 0.0], [0.3, 0.4, 0.0]],
+            tris: vec![[0, 1, 2], [0, 3, 4], [0, 4, 5], [0, 5, 1]],
+        };
+        let mut node = String::new();
+        terrain_mesh(
+            &mut node,
+            "r_rck0",
+            "r",
+            "ttr01_dirt01",
+            "",
+            &g,
+            &g.tris,
+            [2.0, 2.0, 0.0],
+            Mapping::Boxed(crate::paint::Repeat::PLAIN),
+            None,
+            &[],
+            Some(&|_, _| true),
+        );
+        let blend = list(&node, "tverts2");
+        let up = |t: &str| {
+            let n: Vec<f32> = blend[t.parse::<usize>().unwrap()][..2].iter().map(|c| c.parse::<f32>().unwrap() - 2.0).collect();
+            (1.0 - n[0] * n[0] - n[1] * n[1]).max(0.0).sqrt()
+        };
+        let wall = &list(&node, "faces")[0];
+        for t in &wall[4..7] {
+            assert!(up(t) < WALKABLE_NZ, "a corner of the wall blends from above (up {})", up(t));
+        }
+    }
+
+    #[test]
     fn a_box_mapped_mesh_without_shadow_coordinates_counts_every_uv_set_the_game_reads() {
         // A rock drawn from three sides in an export without shadows (#174's kept tiles' default): its blend normals are UV set 2.
         let g = Grid { verts: vec![[0.0, 0.0, 0.0], [0.0, 4.0, 0.0], [0.0, 0.0, 4.0], [4.0, 0.0, 0.0]], tris: vec![[0, 1, 2], [0, 2, 3]] };
@@ -664,6 +709,7 @@ mod tests {
             Mapping::Boxed(crate::paint::Repeat::PLAIN),
             None,
             &[],
+            None,
         );
         let model = format!("newmodel r\nbeginmodelgeom r\nnode dummy r\n  parent NULL\nendnode\n{node}endmodelgeom r\ndonemodel r\n");
         let bin = mg_mdl::compile::compile(model.as_bytes(), &Default::default()).unwrap().binary;
