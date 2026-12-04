@@ -219,6 +219,9 @@ packages in both module layouts (`tests/package_layouts.rs`), a conversation and
 run them too with `NWN_ROOT=<the game> cargo test --workspace --locked -- --include-ignored` (about ten minutes in a debug
 build; the package test also needs `nwn_gff` on the `PATH`).
 
+For a change only the game shows, `scripts/film-compare.sh` exports an area before and after it (`--before-ref master`) and
+takes stills of both in the game client at the same spots, side by side ([docs/DEBUGGING.md](docs/DEBUGGING.md#before-and-after-in-the-game)).
+
 [nwn-bake](https://github.com/plenarius/nwn-bake), the library that reads the game's files and draws the pictures, is a
 repository of its own; `Cargo.toml` takes it as a git dependency at a release tag. Changes to it go through pull requests there,
 and reach the Landscaper with the next release. To work on both at once, point Cargo at a local checkout of nwn-bake with a
