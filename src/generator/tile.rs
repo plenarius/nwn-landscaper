@@ -83,7 +83,30 @@ pub(super) fn tile_model(
         };
         rock_paint = Some(split::split(&mut g, (tx, ty), &mut parts, Part::Rock as usize, &area));
     }
-    let [ground, rock, void, walls] = parts;
+    let [mut ground, mut rock, void, walls] = parts;
+    // Beside a foot the smoothing repainted, the faces cut where the ground turns too steep to walk (foot_cut.rs).
+    if let Some(p) = painter.filter(|p| p.has_feet()) {
+        let mut paints = rock_paint.take().filter(|r| r.len() == rock.len()).unwrap_or_else(|| {
+            rock.iter()
+                .map(|t| {
+                    let c = t.map(|v| g.verts[v as usize]);
+                    p.nearest((c[0][0] + c[1][0] + c[2][0]) / 3.0 + ox, (c[0][1] + c[1][1] + c[2][1]) / 3.0 + oy)
+                })
+                .collect()
+        });
+        let point = |x: f32, y: f32| render_point(x, y, RENDER_STEP).0;
+        let slope = super::foot_cut::FaceSlope::new(RENDER_STEP, &point);
+        let foot = super::foot_cut::Foot {
+            origin: [ox, oy, base],
+            reach: &|x, y| p.foot_distance(x, y, super::foot_cut::REACH),
+            up: &|x, y| slope.up(x, y),
+            gentle: super::soft::FOOT_GENTLE_NZ,
+            walkable: WALKABLE_NZ,
+            paint: &|x, y| p.nearest(x, y),
+        };
+        super::foot_cut::cut(&mut g, &mut ground, &mut rock, &mut paints, &foot);
+        rock_paint = Some(paints);
+    }
     let mut s = format!(
         "newmodel {name}\nsetsupermodel {name} NULL\nclassification tile\nsetanimationscale 1\n\
          beginmodelgeom {name}\nnode dummy {name}\n  parent NULL\nendnode\n"

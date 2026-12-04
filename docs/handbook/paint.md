@@ -89,7 +89,8 @@ ground steep faces still take one texture each.
 - Steep ground's paint stops at its foot: the ground in front of a cliff or bank is smoothed with its own paint, so the cliff's
   rock doesn't spread onto the grass before it. Where a soft brush faded the ground there (a cliff's ends), the fade runs on to
   the foot as the brush left it beside the foot. Where the ground in front is steeper than about 40 degrees, the cliff's paint
-  still runs onto it, so the face's foot doesn't end in a ragged edge.
+  still runs onto it, so the face's foot doesn't end in a ragged edge. Along a foot whose paint stops, the game's faces are cut
+  where the ground turns steep, so the rock ends in a line along the foot, also where it runs at a slant.
 - The editor draws the same edges, so what you paint is what the game shows.
 
 ## How large a texture is drawn

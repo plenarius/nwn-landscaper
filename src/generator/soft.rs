@@ -141,6 +141,41 @@ impl Soft {
         (1.0 - ty) * ((1.0 - tx) * f(ix, iy) + tx * f(ix + 1, iy)) + ty * ((1.0 - tx) * f(ix, iy + 1) + tx * f(ix + 1, iy + 1))
     }
 
+    /// Whether [`foot_paint`] gave any foot the ground's paint.
+    pub(super) fn has_feet(&self) -> bool {
+        self.feet.iter().any(|&f| f)
+    }
+
+    /// How far area point (x, y) is from the nearest foot [`foot_paint`] gave the ground's paint, looking `samples` round it
+    /// (infinite past them).
+    pub(super) fn foot_distance(&self, x: f32, y: f32, samples: i64) -> f32 {
+        let (fx, fy) = (x / self.spacing - self.i0 as f32, y / self.spacing - self.j0 as f32);
+        let (ci, cj) = (fx.round() as i64, fy.round() as i64);
+        let mut best = f32::INFINITY;
+        for j in cj - samples..=cj + samples {
+            for i in ci - samples..=ci + samples {
+                if i < 0
+                    || j < 0
+                    || i >= self.w as i64
+                    || j >= self.h as i64
+                    || !self.feet.get(j as usize * self.w + i as usize).copied().unwrap_or(false)
+                {
+                    continue;
+                }
+                best = best.min(((i as f32 - fx).powi(2) + (j as f32 - fy).powi(2)).sqrt() * self.spacing);
+            }
+        }
+        best
+    }
+
+    /// The feet [`foot_paint`] gave the ground's paint, in area metres (for LS_DUMP's feet.txt).
+    pub(super) fn feet(&self) -> Vec<(f32, f32)> {
+        (0..self.feet.len())
+            .filter(|&k| self.feet[k])
+            .map(|k| ((self.i0 + (k % self.w) as i64) as f32 * self.spacing, (self.j0 + (k / self.w) as i64) as f32 * self.spacing))
+            .collect()
+    }
+
     /// Whether one of the four samples round (x, y) is a face's foot that [`foot_paint`] gave the ground's paint: a steep face
     /// there is drawn from the paint itself, as outside a brush's fade, since the smoothed paint has the ground's at its foot.
     pub(super) fn near_foot(&self, x: f32, y: f32) -> bool {

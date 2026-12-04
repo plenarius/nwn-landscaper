@@ -211,6 +211,22 @@ impl Painter {
         self.soft.fade(x, y) > 0.0
     }
 
+    /// How far (x, y) is from the nearest foot the smoothing gave the ground's paint, within `reach` m ([`soft::Soft::foot_distance`]).
+    pub(super) fn foot_distance(&self, x: f32, y: f32, reach: f32) -> f32 {
+        let d = self.soft.foot_distance(x, y, (reach / self.hm.spacing).ceil() as i64 + 1);
+        if d < reach { d } else { f32::INFINITY }
+    }
+
+    /// Whether the smoothing gave any foot the ground's paint.
+    pub(super) fn has_feet(&self) -> bool {
+        self.soft.has_feet()
+    }
+
+    /// The feet the smoothing gave the ground's paint, in area metres ([`soft::Soft::feet`]).
+    pub(super) fn feet(&self) -> Vec<(f32, f32)> {
+        self.soft.feet()
+    }
+
     /// Whether (x, y) is beside a face's foot the smoothing gave the ground's paint ([`soft::Soft::near_foot`]).
     pub(super) fn near_foot(&self, x: f32, y: f32) -> bool {
         self.soft.near_foot(x, y)
