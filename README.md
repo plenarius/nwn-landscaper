@@ -219,6 +219,9 @@ packages in both module layouts (`tests/package_layouts.rs`), a conversation and
 run them too with `NWN_ROOT=<the game> cargo test --workspace --locked -- --include-ignored` (about ten minutes in a debug
 build; the package test also needs `nwn_gff` on the `PATH`).
 
+For a change only the game shows, `scripts/film-compare.sh` exports an area before and after it (`--before-ref master`) and
+takes stills of both in the game client at the same spots, side by side ([docs/DEBUGGING.md](docs/DEBUGGING.md#before-and-after-in-the-game)).
+
 `scripts/faces-map.py` draws an export's ground faces from above, walkable or steep as the game draws them, with the teeth
 along a cliff's foot marked ([docs/DEBUGGING.md](docs/DEBUGGING.md#the-grounds-faces-from-above)).
 
