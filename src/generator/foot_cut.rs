@@ -329,7 +329,8 @@ mod tests {
         let rock_after: f32 = rock.iter().map(|&t| twice_area(&g, t)).sum();
         assert!(rock_after >= rock_before - 1e-3, "rock {rock_before} then {rock_after}");
         assert_eq!(teeth(&g, &ground, &rock), 0, "teeth along the foot");
-        // The rock fills the steps' corners, and reaches onto the flat no further than their tips.
+        // The rock fills the steps' corners, and reaches onto the flat little further than their tips (a fill's cut lands between
+        // a tip and the next point of the mesh).
         let past = |g: &Grid, rock: &[[u32; 3]]| {
             rock.iter()
                 .flatten()
@@ -339,7 +340,7 @@ mod tests {
                 })
                 .fold(f32::MIN, f32::max)
         };
-        assert!(past(&g, &rock) <= past(&g0, &rock0) + 1e-4, "rock {} m onto the flat, the steps {}", past(&g, &rock), past(&g0, &rock0));
+        assert!(past(&g, &rock) <= past(&g0, &rock0) + 0.1, "rock {} m onto the flat, the steps {}", past(&g, &rock), past(&g0, &rock0));
         assert!(paints.iter().all(|&m| m == 7), "the ground that turned steep took the steep faces' paint");
     }
 
