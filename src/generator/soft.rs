@@ -326,6 +326,57 @@ pub const FOOT_CLEAN: usize = 2;
 /// render faces interleave walkable and steep up the slope, and the ground's paint there cut grass teeth into it.
 pub const FOOT_WALL_NZ: f32 = 0.42;
 
+/// How far along a foot (samples) [`foot_paint`] eases its paint in from a foot that keeps the smoothed paint: 1.9 m, so the
+/// face's skirt there fades into the repainted foot's clean edge instead of ending in a step.
+pub const FOOT_TAPER: usize = 3;
+
+/// The share of the ground's paint repainted foot (i, j) takes (`kind` as [`foot_paint`] marks the samples): its distance
+/// along the foot (through feet, 8 ways, a diagonal step √2) to the nearest foot that keeps the smoothed paint, over
+/// [`FOOT_TAPER`]; 1 at that or further.
+fn foot_taper(kind: &[u8], nx: usize, ny: usize, i: usize, j: usize) -> f64 {
+    let r = FOOT_TAPER as i64;
+    let side = (2 * r + 1) as usize;
+    let at = |dx: i64, dy: i64| {
+        let (x, y) = (i as i64 + dx, j as i64 + dy);
+        if x < 0 || y < 0 || x >= nx as i64 || y >= ny as i64 { 0 } else { kind[y as usize * nx + x as usize] }
+    };
+    let mut d = vec![f64::INFINITY; side * side];
+    d[(r * side as i64 + r) as usize] = 0.0;
+    let mut best = r as f64;
+    // (a few rounds of relaxing the window's steps settle every path inside it)
+    for _ in 0..side * 2 {
+        for dy in -r..=r {
+            for dx in -r..=r {
+                let here = ((dy + r) as usize) * side + (dx + r) as usize;
+                if at(dx, dy) == 0 || (dx, dy) == (0, 0) {
+                    continue;
+                }
+                for (sx, sy) in [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)] {
+                    let (fx, fy) = (dx + sx, dy + sy);
+                    if fx.abs() > r || fy.abs() > r || (at(fx, fy) == 0 && (fx, fy) != (0, 0)) {
+                        continue;
+                    }
+                    let step = if sx != 0 && sy != 0 { std::f64::consts::SQRT_2 } else { 1.0 };
+                    let from = d[((fy + r) as usize) * side + (fx + r) as usize];
+                    // (through feet that are repainted only: a foot that keeps it ends the path)
+                    if (fx, fy) != (0, 0) && at(fx, fy) != 2 {
+                        continue;
+                    }
+                    d[here] = d[here].min(from + step);
+                }
+            }
+        }
+    }
+    for dy in -r..=r {
+        for dx in -r..=r {
+            if at(dx, dy) == 1 {
+                best = best.min(d[((dy + r) as usize) * side + (dx + r) as usize]);
+            }
+        }
+    }
+    best / r as f64
+}
+
 /// The paint and blend layer the ground's smoothing reads in place of steep ground's at its edge: `[(sample, paint, layer)]`
 /// over the area's samples (`mats`, `blend` (empty: none), `heights`, `nx` by `ny`, rows from the south). A sample at a face's
 /// foot (a corner of both steep and walkable cells, each steep cell rising from it, each walkable one gentler than
@@ -352,7 +403,8 @@ pub(super) fn foot_paint(mats: &[u8], blend: &[[u8; 2]], heights: &[f32], nx: us
     let layer = |k: usize| blend.get(k).copied().unwrap_or([0, 0]);
     // (a brush's two textures, as own_weights fades them: a second texture of some weight but not all)
     let two = |k: usize| matches!(layer(k), [b, 1..=254] if b != mats[k]);
-    let mut out = Vec::new();
+    // (each sample: 0 no foot, 1 a foot that keeps the smoothed paint, 2 one repainted)
+    let mut kind = vec![0u8; nx * ny];
     for j in 0..ny {
         for i in 0..nx {
             let k = j * nx + i;
@@ -382,7 +434,16 @@ pub(super) fn foot_paint(mats: &[u8], blend: &[[u8; 2]], heights: &[f32], nx: us
                 .map(|(cx, cy)| cell_up(heights, nx, spacing, cx, cy))
                 .filter(|&u| u < f64::from(super::WALKABLE_NZ))
                 .all(|u| u < f64::from(FOOT_WALL_NZ));
-            if !foot || !gentle || !wall {
+            if foot {
+                kind[k] = if gentle && wall { 2 } else { 1 };
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for j in 0..ny {
+        for i in 0..nx {
+            let k = j * nx + i;
+            if kind[k] != 2 {
                 continue;
             }
             let (mut weight, mut brushed) = ([0u32; 256], false);
@@ -412,7 +473,14 @@ pub(super) fn foot_paint(mats: &[u8], blend: &[[u8; 2]], heights: &[f32], nx: us
                     let q = ((510 * b + a + b) / (2 * (a + b))) as u8;
                     (first as u8, if q == 0 { [0, 0] } else { [s as u8, q] })
                 }
-                None => (first as u8, [0, 0]),
+                // (near a foot that keeps the smoothed paint, the face's paint at FOOT_TAPER's share: its skirt fades out)
+                None => match foot_taper(&kind, nx, ny, i, j) {
+                    t if t < 1.0 && mats[k] != first as u8 => {
+                        let w = (255.0 * (1.0 - t)).round() as u8;
+                        (first as u8, if w == 0 { [0, 0] } else { [mats[k], w] })
+                    }
+                    _ => (first as u8, [0, 0]),
+                },
             };
             // (unchanged where the foot already has the ground's paint and no brush's two textures of its own)
             if (got.0 == mats[k] && !two(k) && !brushed) || got == (mats[k], layer(k)) {
@@ -722,6 +790,36 @@ mod tests {
         }
         assert!(!steep_cell(&heights, nx, 0.625, 2, 2) && cell_up(&heights, nx, 0.625, 2, 2) < f64::from(FOOT_GENTLE_NZ));
         assert_eq!(foot_paint(&mats, &blend, &heights, nx, ny, 0.625), []);
+    }
+
+    /// [`stepped`] on a 3.9 m plateau, its step's first sample 0.9 m up (a sloped lower part) in rows 0 to 2: those feet keep the
+    /// smoothed paint, the straight wall's beyond them are repainted.
+    fn half_sloped() -> (Vec<u8>, Vec<[u8; 2]>, Vec<f32>, usize, usize) {
+        let (mats, blend, mut heights, nx, ny) = stepped();
+        let step = |j: usize| if j >= 5 { 7 } else { 6 };
+        for (k, h) in heights.iter_mut().enumerate() {
+            let (i, j) = (k % nx, k / nx);
+            *h = if i > step(j) || (i == step(j) && j > 2) {
+                3.9
+            } else if i == step(j) {
+                0.9
+            } else {
+                0.02 * i as f32
+            };
+        }
+        (mats, blend, heights, nx, ny)
+    }
+
+    #[test]
+    fn a_repainted_run_eases_in_from_a_foot_that_keeps_the_smoothed_paint() {
+        // Rows 0 to 3 keep it (row 3 has the sloped part within FOOT_CLEAN); the next foot, a sample on, takes the face's rock (1)
+        // under the ground's paint at 170, the one after, a diagonal step on (1 + √2), at 50, the rest none: the skirt fades over
+        // FOOT_TAPER samples instead of ending in a step.
+        let (mats, blend, heights, nx, ny) = half_sloped();
+        assert_eq!(
+            foot_paint(&mats, &blend, &heights, nx, ny, 0.625),
+            [(61, 0, [1, 170]), (76, 0, [1, 50]), (90, 0, [0, 0]), (104, 0, [0, 0]), (118, 0, [0, 0]), (132, 0, [0, 0])]
+        );
     }
 
     #[test]
