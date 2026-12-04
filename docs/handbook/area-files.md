@@ -5,7 +5,9 @@ you, then move it to the team's Forge to build on together and try on dev.
 
 ## Move an area to the Forge
 
-1. In the Landscaper on your computer, open the area and choose **File**, **Save area file**. It downloads as `<name>.lsarea`.
+1. In the Landscaper on your computer, open the area and choose **File**, **Save area file**. The app asks where to save
+   `<name>.lsarea`, starting in your Downloads folder, and the line under the view then says where it went; **Show folder**
+   opens that folder. In a browser it downloads as `<name>.lsarea` where the browser keeps downloads.
 2. On the Forge, choose **File**, **Open area file…** and pick it. The area opens, as yours.
 3. A box lists anything that didn't come along. Read it: it says what to do about each.
 
