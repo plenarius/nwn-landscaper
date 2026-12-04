@@ -5,6 +5,8 @@
 //! scratch data folder. The exports are written by hand (no game files needed); the area files of a real export, and the `export`
 //! id Publish sends, are checked by the ignored test at the end: `NWN_ROOT=<the game> cargo test --test service_routes -- --ignored`.
 
+mod common;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -111,16 +113,12 @@ impl Got {
 
 /// `method target` with only `headers` (no Host, no `X-Landscaper`: a service sends neither), the body read to its length.
 fn send(s: &Server, method: &str, target: &str, headers: &[(&str, &str)]) -> Got {
-    let mut c = TcpStream::connect(("127.0.0.1", s.port)).unwrap();
-    c.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
     let mut req = format!("{method} {target} HTTP/1.1\r\nConnection: close\r\nContent-Length: 0\r\n");
     for (k, v) in headers {
         req.push_str(&format!("{k}: {v}\r\n"));
     }
     req.push_str("\r\n");
-    c.write_all(req.as_bytes()).unwrap();
-    let mut out = Vec::new();
-    let _ = c.read_to_end(&mut out);
+    let out = common::exchange(s.port, &req, b"", Duration::from_secs(60));
     let split = out.windows(4).position(|w| w == b"\r\n\r\n").expect("an answer");
     let head = String::from_utf8_lossy(&out[..split]).to_ascii_lowercase();
     let status = head.split(' ').nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
@@ -343,13 +341,11 @@ fn a_real_export_is_fetched_with_its_area_files_and_publish_sends_the_same_expor
     body.extend(vec![0u8; n * n]);
     body.extend(br#"{"palette":["grassMedium"]}"#);
     let editor = |method: &str, target: &str, body: &[u8]| {
-        let mut c = TcpStream::connect(("127.0.0.1", s.port)).unwrap();
-        c.set_read_timeout(Some(Duration::from_secs(900))).unwrap();
-        write!(c, "{method} {target} HTTP/1.1\r\nHost: landscaper.test\r\nX-Landscaper: 1\r\nX-Forwarded-User: bob\r\nConnection: close\r\nContent-Length: {}\r\n\r\n", body.len()).unwrap();
-        c.write_all(body).unwrap();
-        let mut out = String::new();
-        let _ = c.read_to_string(&mut out);
-        out
+        let head = format!(
+            "{method} {target} HTTP/1.1\r\nHost: landscaper.test\r\nX-Landscaper: 1\r\nX-Forwarded-User: bob\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        );
+        String::from_utf8_lossy(&common::exchange(s.port, &head, body, Duration::from_secs(900))).into_owned()
     };
     let out = editor("POST", "/api/export?name=fga&tiles=3", &body);
     assert!(out.starts_with("HTTP/1.1 200"), "export: {out:.600}");

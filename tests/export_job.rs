@@ -6,7 +6,8 @@
 //! default, as it needs the game's files: `NWN_ROOT=<the game> cargo test --test export_job -- --ignored`. It works in scratch
 //! folders.
 
-use std::io::{Read, Write};
+mod common;
+
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -65,19 +66,13 @@ const CHECK_WAIT: Duration = Duration::from_secs(600);
 
 /// [`ask`], waiting at most `wait` for the answer.
 fn ask_within(s: &Server, method: &str, target: &str, body: &[u8], wait: Duration) -> (u16, serde_json::Value) {
-    let mut c = TcpStream::connect(("127.0.0.1", s.port)).unwrap();
-    c.set_read_timeout(Some(wait)).unwrap();
     let host = format!("127.0.0.1:{}", s.port);
-    write!(
-        c,
+    let head = format!(
         "{method} {target} HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\nX-Landscaper: 1\r\nConnection: close\r\n\
          Content-Length: {}\r\n\r\n",
         body.len()
-    )
-    .unwrap();
-    c.write_all(body).unwrap();
-    let mut out = String::new();
-    c.read_to_string(&mut out).unwrap();
+    );
+    let out = String::from_utf8(common::exchange(s.port, &head, body, wait)).unwrap();
     let (head, json) = out.split_once("\r\n\r\n").unwrap();
     let status = head.split(' ').nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
     (status, serde_json::from_str(json).unwrap_or_else(|_| json.into()))
