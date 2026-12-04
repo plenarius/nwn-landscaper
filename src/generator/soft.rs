@@ -293,7 +293,7 @@ fn own_weights(top: &mut [[u8; 3]], mats: &[u8], blend: &[[u8; 2]], w: usize, re
 }
 
 /// Whether steep faces' paint is smoothed onto the ground at their foot as it was before 2026-12-04 (`LS_OLD_FOOT_PAINT=1`).
-fn old_foot_paint() -> bool {
+pub(super) fn old_foot_paint() -> bool {
     std::env::var_os("LS_OLD_FOOT_PAINT").is_some_and(|v| v == "1")
 }
 

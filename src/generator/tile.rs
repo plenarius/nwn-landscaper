@@ -102,6 +102,7 @@ pub(super) fn tile_model(
             up: &|x, y| slope.up(x, y),
             gentle: super::soft::FOOT_GENTLE_NZ,
             walkable: WALKABLE_NZ,
+            steep_round: &|x, y, limit| slope.steep_round(x, y, limit),
             paint: &|x, y| p.nearest(x, y),
         };
         super::foot_cut::cut(&mut g, &mut ground, &mut rock, &mut paints, &foot);

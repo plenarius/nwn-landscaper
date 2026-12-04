@@ -26,18 +26,22 @@ pub(super) struct Foot<'a> {
     pub(super) up: &'a dyn Fn(f32, f32) -> f32,
     pub(super) gentle: f32,
     pub(super) walkable: f32,
+    /// How many of the six faces that meet at area point (x, y), a point of the grid, are steeper than a limit
+    /// ([`FaceSlope::steep_round`]). A point with no more than half of them steep is on the foot, and the line passes through
+    /// it: along a straight foot the rock ends at its edge, not past it, and across steps it cuts only their corners.
+    pub(super) steep_round: &'a dyn Fn(f32, f32, f32) -> usize,
     /// The paint steep ground takes at area point (x, y) when no steep face beside it gives one.
     pub(super) paint: &'a dyn Fn(f32, f32) -> u8,
 }
 
-/// The faces' own slope, smooth across the mesh's squares: at each point of the grid, the up part of the normals of the eight faces
-/// round it, averaged; between them, blended bilinearly. Where it crosses the walkable limit runs along the edge the faces' slopes
-/// make, through the middle of its steps (the smooth normal of the terrain is taken wider, and stood off it at a ridge's end).
+/// The faces' own slope: at each point of the grid, the up part of the normal of the steepest of the six faces that meet there;
+/// between them, blended bilinearly. Ground turns steep only where it crosses the limit, so the line keeps outside every steep
+/// face ([`Foot::steep_round`] then pulls it back onto a straight foot).
 pub(super) struct FaceSlope<'a> {
     step: f32,
     /// The mesh's vertex for an area point ([`super::render_point`]).
     point: &'a dyn Fn(f32, f32) -> [f32; 3],
-    at: std::cell::RefCell<HashMap<(i64, i64), f32>>,
+    at: std::cell::RefCell<HashMap<(i64, i64), [f32; 6]>>,
 }
 
 impl<'a> FaceSlope<'a> {
@@ -45,22 +49,38 @@ impl<'a> FaceSlope<'a> {
         FaceSlope { step, point, at: Default::default() }
     }
 
-    fn vertex(&self, i: i64, j: i64) -> f32 {
+    /// The up part of the six faces that meet at grid point (i, j).
+    fn round(&self, i: i64, j: i64) -> [f32; 6] {
         if let Some(&u) = self.at.borrow().get(&(i, j)) {
             return u;
         }
         let p = |a: i64, b: i64| (self.point)(a as f32 * self.step, b as f32 * self.step);
-        let mut sum = 0.0;
-        for (a, b) in [(i - 1, j - 1), (i, j - 1), (i - 1, j), (i, j)] {
-            for t in [[p(a, b), p(a + 1, b), p(a + 1, b + 1)], [p(a, b), p(a + 1, b + 1), p(a, b + 1)]] {
-                let n = super::face_normal(t);
-                let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-                sum += if len > 0.0 { n[2] / len } else { 1.0 };
-            }
-        }
-        let u = sum / 8.0;
+        let up = |t: [[f32; 3]; 3]| {
+            let n = super::face_normal(t);
+            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            if len > 0.0 { n[2] / len } else { 1.0 }
+        };
+        let (a, b) = (i - 1, j - 1);
+        let u = [
+            up([p(a, b), p(i, b), p(i, j)]),
+            up([p(a, b), p(i, j), p(a, j)]),
+            up([p(i, b), p(i + 1, j), p(i, j)]),
+            up([p(a, j), p(i, j), p(i, j + 1)]),
+            up([p(i, j), p(i + 1, j), p(i + 1, j + 1)]),
+            up([p(i, j), p(i + 1, j + 1), p(i, j + 1)]),
+        ];
         self.at.borrow_mut().insert((i, j), u);
         u
+    }
+
+    fn vertex(&self, i: i64, j: i64) -> f32 {
+        self.round(i, j).into_iter().fold(f32::INFINITY, f32::min)
+    }
+
+    /// How many of the six faces that meet at the grid point nearest (x, y) are steeper than `limit`.
+    pub(super) fn steep_round(&self, x: f32, y: f32, limit: f32) -> usize {
+        let (i, j) = ((x / self.step).round() as i64, (y / self.step).round() as i64);
+        self.round(i, j).iter().filter(|&&u| u < limit).count()
     }
 
     pub(super) fn up(&self, x: f32, y: f32) -> f32 {
@@ -82,8 +102,8 @@ pub(super) const REACH: f32 = 1.25;
 type Key = (i64, i64);
 
 /// Cuts the faces of `ground` and `rock` (tile faces of `g`, `paints` the texture of each of `rock`) beside a repainted foot where
-/// the ground turns too steep to walk, and gives each piece the side it lies on; a piece of ground that turns steep takes the
-/// paint of a steep face it touches. Faces away from a foot are left as they are.
+/// the ground turns too steep to walk: a piece of ground on the steep side turns steep, taking the paint of a steep face it
+/// touches; a steep face is cut only so its edges meet the ground's, and stays steep. Faces away from a foot are left as they are.
 pub(super) fn cut(g: &mut Grid, ground: &mut Vec<[u32; 3]>, rock: &mut Vec<[u32; 3]>, paints: &mut Vec<u8>, foot: &Foot<'_>) {
     let o = foot.origin;
     let area = |v: [f32; 3]| (v[0] + o[0], v[1] + o[1]);
@@ -102,14 +122,22 @@ pub(super) fn cut(g: &mut Grid, ground: &mut Vec<[u32; 3]>, rock: &mut Vec<[u32;
     if !ground.iter().chain(rock.iter()).any(|t| t.iter().any(|&v| is_near(g, v))) {
         return;
     }
-    // How far each vertex is above the walkable limit (never on it: a cut lands between two ends, not on one).
+    // How far each vertex is above the walkable limit: 0 on the foot ([`Foot::steep_round`]), where the line passes through it;
+    // else never on it, so a cut lands between two ends, not on one.
     let mut side: HashMap<u32, f32> = HashMap::new();
     let mut lead = |g: &Grid, v: u32| {
         *side.entry(v).or_insert_with(|| {
             let (x, y) = area(g.verts[v as usize]);
             let d = ((foot.reach)(x, y) / REACH).clamp(0.0, 1.0);
-            let s = (foot.up)(x, y) - (foot.gentle + d * (foot.walkable - foot.gentle));
-            if s.abs() < 1e-5 { 1e-5 } else { s }
+            let limit = foot.gentle + d * (foot.walkable - foot.gentle);
+            let s = (foot.up)(x, y) - limit;
+            if s < 0.0 && (foot.steep_round)(x, y, limit) <= 3 {
+                0.0
+            } else if s.abs() < 1e-5 {
+                1e-5
+            } else {
+                s
+            }
         })
     };
     // The steep faces' paint by their corners, for ground that turns steep.
@@ -128,7 +156,7 @@ pub(super) fn cut(g: &mut Grid, ground: &mut Vec<[u32; 3]>, rock: &mut Vec<[u32;
         let s = t.map(|v| lead(g, v));
         let mid: [Option<u32>; 3] = std::array::from_fn(|e| {
             let (a, b) = (t[e], t[(e + 1) % 3]);
-            if (s[e] > 0.0) == (s[(e + 1) % 3] > 0.0) || !(is_near(g, a) || is_near(g, b)) {
+            if s[e] * s[(e + 1) % 3] >= 0.0 || !(is_near(g, a) || is_near(g, b)) {
                 return None;
             }
             // (from the lower point, so both faces on the edge put it in the same place)
@@ -144,7 +172,8 @@ pub(super) fn cut(g: &mut Grid, ground: &mut Vec<[u32; 3]>, rock: &mut Vec<[u32;
         });
         let in_zone = t.iter().any(|&v| is_near(g, v));
         let mut put = |g: &Grid, piece: [u32; 3], steep: bool| {
-            if !steep {
+            // (a steep face stays steep, all of it: only ground turns steep here, so no face loses its rock to the cut)
+            if !steep && was.is_none() {
                 new_ground.push(piece);
                 return;
             }
@@ -165,6 +194,13 @@ pub(super) fn cut(g: &mut Grid, ground: &mut Vec<[u32; 3]>, rock: &mut Vec<[u32;
                 put(g, [after, t[b], t[c]], s[b] <= 0.0);
                 put(g, [after, t[c], before], s[b] <= 0.0);
             }
+            // Across the line from a corner on it: in two at the cut.
+            None if (0..3).any(|e| mid[e].is_some() && s[(e + 2) % 3] == 0.0) => {
+                let e = (0..3).find(|&e| mid[e].is_some()).unwrap_or_default();
+                let (a, b, c, m) = (t[e], t[(e + 1) % 3], t[(e + 2) % 3], mid[e].unwrap_or_default());
+                put(g, [a, m, c], s[e] < 0.0);
+                put(g, [m, b, c], s[(e + 1) % 3] < 0.0);
+            }
             None if mid.iter().any(Option::is_some) => {
                 // Cut on one edge only (the other end of the line is away from a foot): fanned, as it was drawn.
                 let poly: Vec<u32> = (0..3).flat_map(|e| std::iter::once(t[e]).chain(mid[e])).collect();
@@ -179,8 +215,8 @@ pub(super) fn cut(g: &mut Grid, ground: &mut Vec<[u32; 3]>, rock: &mut Vec<[u32;
                     put(g, [id, poly[e], poly[(e + 1) % poly.len()]], was.is_some());
                 }
             }
-            // Whole: beside a foot, by its side (all its corners on one); elsewhere as it was drawn.
-            None => put(g, t, if in_zone { s[0] <= 0.0 } else { was.is_some() }),
+            // Whole: beside a foot, by its side (all its corners on one, or on the line); elsewhere as it was drawn.
+            None => put(g, t, if in_zone && s.iter().any(|&v| v != 0.0) { s.iter().any(|&v| v < 0.0) } else { was.is_some() }),
         }
     }
     *ground = new_ground;
@@ -195,22 +231,48 @@ mod tests {
     const N: u32 = 20;
     const STEP: f32 = 0.5;
 
-    /// A tile's grid as [`super::super::grid`] makes it, over flat ground, its faces in two by `steep` at their middles.
-    fn tile(steep: &dyn Fn(f32, f32) -> bool) -> (Grid, Vec<[u32; 3]>, Vec<[u32; 3]>, Vec<u8>) {
+    fn up_of(c: [[f32; 3]; 3]) -> f32 {
+        let n = super::super::face_normal(c);
+        n[2] / (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt()
+    }
+
+    /// A tile's grid as [`super::super::grid`] makes it over ground of height `h` (area metres; the tile's middle at 5, 5), its
+    /// faces steep or walkable by their own slope, as the export draws them.
+    fn tile(h: &dyn Fn(f32, f32) -> f32) -> (Grid, Vec<[u32; 3]>, Vec<[u32; 3]>, Vec<u8>) {
         let at = |i: u32, j: u32| j * (N + 1) + i;
-        let verts = (0..=N).flat_map(|j| (0..=N).map(move |i| [i as f32 * STEP - 5.0, j as f32 * STEP - 5.0, 0.0])).collect();
+        let verts = (0..=N)
+            .flat_map(|j| (0..=N).map(move |i| (i as f32 * STEP, j as f32 * STEP)))
+            .map(|(x, y)| [x - 5.0, y - 5.0, h(x, y)])
+            .collect();
         let g = Grid { verts, tris: Vec::new() };
         let (mut ground, mut rock) = (Vec::new(), Vec::new());
         for j in 0..N {
             for i in 0..N {
                 for t in [[at(i, j), at(i + 1, j), at(i + 1, j + 1)], [at(i, j), at(i + 1, j + 1), at(i, j + 1)]] {
-                    let c = t.map(|v| g.verts[v as usize]);
-                    let (x, y) = ((c[0][0] + c[1][0] + c[2][0]) / 3.0 + 5.0, (c[0][1] + c[1][1] + c[2][1]) / 3.0 + 5.0);
-                    if steep(x, y) { rock.push(t) } else { ground.push(t) }
+                    if up_of(t.map(|v| g.verts[v as usize])) < 0.64 { rock.push(t) } else { ground.push(t) }
                 }
             }
         }
         let paints = vec![7; rock.len()];
+        (g, ground, rock, paints)
+    }
+
+    /// The faces of `h`'s tile cut beside a foot everywhere (`reach` 0: the limit is the foot's gentle one, as at the foot).
+    fn cut_beside_a_foot(h: &dyn Fn(f32, f32) -> f32) -> (Grid, Vec<[u32; 3]>, Vec<[u32; 3]>, Vec<u8>) {
+        let (mut g, mut ground, mut rock, mut paints) = tile(h);
+        let point = |x: f32, y: f32| [x, y, h(x, y)];
+        let slope = FaceSlope::new(STEP, &point);
+        let foot = Foot {
+            origin: [5.0, 5.0, 0.0],
+            reach: &|_, _| 0.0,
+            up: &|x, y| slope.up(x, y),
+            gentle: 0.766,
+            walkable: 0.64,
+            steep_round: &|x, y, limit| slope.steep_round(x, y, limit),
+            paint: &|_, _| 3,
+        };
+        cut(&mut g, &mut ground, &mut rock, &mut paints, &foot);
+        assert_eq!(paints.len(), rock.len());
         (g, ground, rock, paints)
     }
 
@@ -224,70 +286,103 @@ mod tests {
         (c[1][0] - c[0][0]) * (c[2][1] - c[0][1]) - (c[2][0] - c[0][0]) * (c[1][1] - c[0][1])
     }
 
-    /// How far off the line a cut may land: it stays 1% of an edge from its ends, 5 mm, which is 0.0005 of UP here.
-    const SLIVER: f32 = 1e-3;
-
-    /// A foot along a slant (x + 0.6 y = 7): steep beyond it.
-    const UP: fn(f32, f32) -> f32 = |x, y| 0.64 - 0.1 * (x + 0.6 * y - 7.0);
-
-    #[test]
-    fn at_a_slanted_foot_each_piece_lies_on_its_side_of_the_line_and_the_edge_runs_along_it() {
-        // The faces as their slope cut them: in steps along the squares.
-        let (mut g, mut ground, mut rock, mut paints) = tile(&|x, y| UP(x, y) < 0.64);
-        let foot = Foot { origin: [5.0, 5.0, 0.0], reach: &|_, _| 0.0, up: &UP, gentle: 0.64, walkable: 0.64, paint: &|_, _| 3 };
-        let before: f32 = ground.iter().chain(&rock).map(|&t| twice_area(&g, t)).sum();
-        cut(&mut g, &mut ground, &mut rock, &mut paints, &foot);
-        assert_eq!(paints.len(), rock.len());
-        let after: f32 = ground.iter().chain(&rock).map(|&t| twice_area(&g, t)).sum();
-        assert!((before - after).abs() < 1e-3, "the ground's area: {before} then {after}");
-        assert!(ground.iter().chain(&rock).all(|&t| twice_area(&g, t) > 0.0), "a piece turned over or flat");
-        for &t in &ground {
-            let (x, y) = middle(&g, t);
-            assert!(UP(x, y) >= 0.64 - SLIVER, "ground beyond the foot at ({x}, {y})");
-        }
-        for &t in &rock {
-            let (x, y) = middle(&g, t);
-            assert!(UP(x, y) < 0.64 + SLIVER, "rock before the foot at ({x}, {y})");
-        }
-        // Where ground meets rock, both ends of the side are on the line: no steps.
-        let mut sides: HashMap<(u32, u32), (usize, usize)> = HashMap::new();
-        for (list, k) in [(&ground, 0), (&rock, 1)] {
+    /// The faces with two or more sides where ground meets rock, bigger than a sliver: a tooth's tip (faces-map.py's spikes).
+    fn teeth(g: &Grid, ground: &[[u32; 3]], rock: &[[u32; 3]]) -> usize {
+        let key = |v: u32| {
+            let p = g.verts[v as usize];
+            ((p[0] * 1e4).round() as i64, (p[1] * 1e4).round() as i64)
+        };
+        let mut sides: HashMap<(Key, Key), [usize; 2]> = HashMap::new();
+        let side = |t: &[u32; 3], e: usize| {
+            let (a, b) = (key(t[e]), key(t[(e + 1) % 3]));
+            (a.min(b), a.max(b))
+        };
+        for (list, k) in [(ground, 0), (rock, 1)] {
             for t in list {
                 for e in 0..3 {
-                    let (a, b) = (t[e].min(t[(e + 1) % 3]), t[e].max(t[(e + 1) % 3]));
-                    let s = sides.entry((a, b)).or_default();
-                    if k == 0 { s.0 += 1 } else { s.1 += 1 }
+                    sides.entry(side(t, e)).or_default()[k] += 1;
                 }
             }
         }
-        let edge: Vec<_> = sides.iter().filter(|(_, (gr, ro))| *gr > 0 && *ro > 0).map(|(&e, _)| e).collect();
-        assert!(edge.len() > 20, "{} sides on the edge", edge.len());
-        for (a, b) in edge {
-            for v in [a, b] {
-                let p = g.verts[v as usize];
-                assert!((UP(p[0] + 5.0, p[1] + 5.0) - 0.64).abs() < SLIVER, "a side of the edge off the line at {p:?}");
-            }
+        [(ground, 1), (rock, 0)]
+            .iter()
+            .flat_map(|&(list, other)| list.iter().map(move |t| (t, other)))
+            .filter(|&(t, other)| twice_area(g, *t) >= 0.02 && (0..3).filter(|&e| sides[&side(t, e)][other] > 0).count() >= 2)
+            .count()
+    }
+
+    /// A cliff rising from flat ground along a slant (x + 0.6 y = 7): the faces across its foot step from square to square.
+    fn slanted(x: f32, y: f32) -> f32 {
+        4.0 * (x + 0.6 * y - 7.0).max(0.0)
+    }
+
+    #[test]
+    fn at_a_slanted_foot_the_rock_keeps_every_steep_face_and_ends_without_teeth() {
+        let (g0, _, rock0, _) = tile(&slanted);
+        let rock_before: f32 = rock0.iter().map(|&t| twice_area(&g0, t)).sum();
+        let (g, ground, rock, paints) = cut_beside_a_foot(&slanted);
+        // No face loses its rock: every piece drawn as ground is walkable (else grass up the face, a bay in its foot).
+        for &t in &ground {
+            let up = up_of(t.map(|v| g.verts[v as usize]));
+            assert!(up >= 0.64, "a steep piece drawn as ground at {:?} (up {up})", middle(&g, t));
         }
-        // Each side inside the tile has a face on both: no vertex in the middle of a side (it shows the sky through as specks).
-        for (&(a, b), &(gr, ro)) in &sides {
-            let on_border = [a, b].iter().all(|&v| {
-                let p = g.verts[v as usize];
-                [p[0], p[1]].iter().any(|c| (c.abs() - 5.0).abs() < 1e-4)
-            }) && {
-                let (p, q) = (g.verts[a as usize], g.verts[b as usize]);
-                (p[0] - q[0]).abs() < 1e-4 || (p[1] - q[1]).abs() < 1e-4
-            };
-            assert!(on_border || gr + ro == 2, "side {a}-{b} has {} faces", gr + ro);
+        let rock_after: f32 = rock.iter().map(|&t| twice_area(&g, t)).sum();
+        assert!(rock_after >= rock_before - 1e-3, "rock {rock_before} then {rock_after}");
+        assert_eq!(teeth(&g, &ground, &rock), 0, "teeth along the foot");
+        // The rock fills the steps' corners, and reaches onto the flat no further than their tips.
+        let past = |g: &Grid, rock: &[[u32; 3]]| {
+            rock.iter()
+                .flatten()
+                .map(|&v| {
+                    let p = g.verts[v as usize];
+                    (7.0 - (p[0] + 5.0) - 0.6 * (p[1] + 5.0)) / 1.36f32.sqrt()
+                })
+                .fold(f32::MIN, f32::max)
+        };
+        assert!(past(&g, &rock) <= past(&g0, &rock0) + 1e-4, "rock {} m onto the flat, the steps {}", past(&g, &rock), past(&g0, &rock0));
+        assert!(paints.iter().all(|&m| m == 7), "the ground that turned steep took the steep faces' paint");
+    }
+
+    #[test]
+    fn along_a_straight_foot_the_rock_ends_at_it() {
+        // A cliff rising from x = 6, along the mesh's squares: nothing to smooth, and no rock onto the flat.
+        let cliff = |x: f32, _: f32| 4.0 * (x - 6.0).max(0.0);
+        let (_, ground0, rock0, _) = tile(&cliff);
+        let (g, ground, rock, _) = cut_beside_a_foot(&cliff);
+        assert_eq!((ground.len(), rock.len()), (ground0.len(), rock0.len()));
+        assert!(rock.iter().all(|&t| middle(&g, t).0 > 6.0), "rock onto the flat");
+    }
+
+    #[test]
+    fn beside_a_foot_a_face_near_50_degrees_keeps_its_rock_and_one_near_45_turns_steep() {
+        // Flat, then 45 degrees from x = 3, then 52 from x = 6: walkable, then the lower slope the foot rule leaves the face's.
+        let slopes = |x: f32, _: f32| (x - 3.0).clamp(0.0, 3.0) + 1.28 * (x - 6.0).max(0.0);
+        let (g, ground, rock, _) = cut_beside_a_foot(&slopes);
+        for &t in &ground {
+            assert!(middle(&g, t).0 < 3.0, "ground on the slope at {:?}", middle(&g, t));
         }
-        // The ground that turned steep took the steep faces' paint beside it.
-        assert!(paints.iter().all(|&m| m == 7));
+        for &t in &rock {
+            assert!(middle(&g, t).0 > 3.0, "rock on the flat at {:?}", middle(&g, t));
+        }
+        let rock_area: f32 = rock.iter().map(|&t| twice_area(&g, t)).sum();
+        assert!((rock_area - 2.0 * 7.0 * 10.0).abs() < 1e-2, "the slope's rock: {rock_area} of {}", 2.0 * 7.0 * 10.0);
     }
 
     #[test]
     fn away_from_a_foot_the_faces_are_left_as_they_are() {
-        let (mut g, mut ground, mut rock, mut paints) = tile(&|x, y| UP(x, y) < 0.64);
+        let (mut g, mut ground, mut rock, mut paints) = tile(&slanted);
         let (g0, ground0, rock0, paints0) = (g.verts.clone(), ground.clone(), rock.clone(), paints.clone());
-        let foot = Foot { origin: [5.0, 5.0, 0.0], reach: &|_, _| f32::INFINITY, up: &UP, gentle: 0.64, walkable: 0.64, paint: &|_, _| 3 };
+        let point = |x: f32, y: f32| [x, y, slanted(x, y)];
+        let slope = FaceSlope::new(STEP, &point);
+        let foot = Foot {
+            origin: [5.0, 5.0, 0.0],
+            reach: &|_, _| f32::INFINITY,
+            up: &|x, y| slope.up(x, y),
+            gentle: 0.766,
+            walkable: 0.64,
+            steep_round: &|x, y, limit| slope.steep_round(x, y, limit),
+            paint: &|_, _| 3,
+        };
         cut(&mut g, &mut ground, &mut rock, &mut paints, &foot);
         assert_eq!((g.verts, ground, rock, paints), (g0, ground0, rock0, paints0));
     }
@@ -295,19 +390,24 @@ mod tests {
     #[test]
     fn beside_a_foot_only_the_faces_near_it_are_cut() {
         // The foot runs only across the tile's south half: the north half keeps its steps.
-        let (mut g, mut ground, mut rock, mut paints) = tile(&|x, y| UP(x, y) < 0.64);
-        let rock_north = rock.iter().filter(|&&t| middle(&g, t).1 > 6.0).count();
+        let (mut g, mut ground, mut rock, mut paints) = tile(&slanted);
+        let north = |g: &Grid, list: &[[u32; 3]]| list.iter().filter(|&&t| middle(g, t).1 > 6.0).count();
+        let (ground_north, rock_north) = (north(&g, &ground), north(&g, &rock));
+        let point = |x: f32, y: f32| [x, y, slanted(x, y)];
+        let slope = FaceSlope::new(STEP, &point);
         let foot = Foot {
             origin: [5.0, 5.0, 0.0],
             reach: &|_, y| if y < 4.0 { 0.0 } else { f32::INFINITY },
-            up: &UP,
-            gentle: 0.64,
+            up: &|x, y| slope.up(x, y),
+            gentle: 0.766,
             walkable: 0.64,
+            steep_round: &|x, y, limit| slope.steep_round(x, y, limit),
             paint: &|_, _| 3,
         };
         cut(&mut g, &mut ground, &mut rock, &mut paints, &foot);
-        assert_eq!(rock.iter().filter(|&&t| middle(&g, t).1 > 6.0).count(), rock_north);
-        let south_off = ground.iter().filter(|&&t| middle(&g, t).1 < 3.0 && UP(middle(&g, t).0, middle(&g, t).1) < 0.64 - SLIVER).count();
-        assert_eq!(south_off, 0, "ground before the foot in the south half");
+        assert_eq!((north(&g, &ground), north(&g, &rock)), (ground_north, rock_north));
+        let south: Vec<_> = ground.iter().filter(|&&t| middle(&g, t).1 < 3.0).copied().collect();
+        let south_rock: Vec<_> = rock.iter().filter(|&&t| middle(&g, t).1 < 3.0).copied().collect();
+        assert_eq!(teeth(&g, &south, &south_rock), 0, "teeth in the south half");
     }
 }
