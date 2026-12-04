@@ -77,8 +77,11 @@ mod=$(basename "$(find "$out/after/modules" -name "*.mod" | head -n 1)")
 diff "$out/before.sums" "$out/after.sums" | sed -n 's/^> [0-9a-f]* *//p' > "$out/files.txt" || true
 echo "film-compare: $(wc -l < "$out/files.txt") of $(wc -l < "$out/after.sums") files differ (files.txt)"
 for side in before after; do
-    python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print(f"film-compare: {sys.argv[2]}: routes {r[\"routes\"][\"ok\"]}/{r[\"routes\"][\"total\"]}, {len(r[\"warnings\"])} warning(s)")' \
-        "$out/$side/report.json" "$side"
+    python3 - "$out/$side/report.json" "$side" << 'EOF'
+import json, sys
+r = json.load(open(sys.argv[1]))
+print(f"film-compare: {sys.argv[2]}: routes {r['routes']['ok']}/{r['routes']['total']}, {len(r['warnings'])} warning(s)")
+EOF
 done
 for side in before after; do
     echo "film-compare: filming $side"
