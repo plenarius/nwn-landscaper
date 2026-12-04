@@ -293,7 +293,7 @@ fn own_weights(top: &mut [[u8; 3]], mats: &[u8], blend: &[[u8; 2]], w: usize, re
 }
 
 /// Whether steep faces' paint is smoothed onto the ground at their foot as it was before 2026-12-04 (`LS_OLD_FOOT_PAINT=1`).
-pub(super) fn old_foot_paint() -> bool {
+fn old_foot_paint() -> bool {
     std::env::var_os("LS_OLD_FOOT_PAINT").is_some_and(|v| v == "1")
 }
 
@@ -316,6 +316,15 @@ fn steep_cell(h: &[f32], nx: usize, spacing: f32, i: usize, j: usize) -> bool {
 /// near the walkable limit the render grid's walkable and steep faces interleave along the foot, and the ground's paint there
 /// cut grass teeth into the face.
 pub const FOOT_GENTLE_NZ: f32 = 0.766;
+
+/// How far round a foot (samples, each way) [`foot_paint`] looks at the face: 1.25 m, the reach of the cut along it
+/// (foot_cut.rs).
+pub const FOOT_CLEAN: usize = 2;
+
+/// The up part every steep cell within [`FOOT_CLEAN`] of a foot has for [`foot_paint`] to repaint it: steeper than 65 degrees.
+/// A face whose lower part slopes up gently (a mound's flank: 50 to 65 degrees there) keeps the smoothed paint, as before: its
+/// render faces interleave walkable and steep up the slope, and the ground's paint there cut grass teeth into it.
+pub const FOOT_WALL_NZ: f32 = 0.42;
 
 /// The paint and blend layer the ground's smoothing reads in place of steep ground's at its edge: `[(sample, paint, layer)]`
 /// over the area's samples (`mats`, `blend` (empty: none), `heights`, `nx` by `ny`, rows from the south). A sample at a face's
@@ -367,7 +376,13 @@ pub(super) fn foot_paint(mats: &[u8], blend: &[[u8; 2]], heights: &[f32], nx: us
                 .map(|(cx, cy)| cell_up(heights, nx, spacing, cx, cy))
                 .filter(|&u| u >= f64::from(super::WALKABLE_NZ))
                 .all(|u| u >= f64::from(FOOT_GENTLE_NZ));
-            if !foot || !gentle {
+            // (and a straight wall: each steep cell within FOOT_CLEAN samples of it steeper than FOOT_WALL_NZ)
+            let wall = (j.saturating_sub(FOOT_CLEAN)..=(j + FOOT_CLEAN - 1).min(ny - 2))
+                .flat_map(|cy| (i.saturating_sub(FOOT_CLEAN)..=(i + FOOT_CLEAN - 1).min(nx - 2)).map(move |cx| (cx, cy)))
+                .map(|(cx, cy)| cell_up(heights, nx, spacing, cx, cy))
+                .filter(|&u| u < f64::from(super::WALKABLE_NZ))
+                .all(|u| u < f64::from(FOOT_WALL_NZ));
+            if !foot || !gentle || !wall {
                 continue;
             }
             let (mut weight, mut brushed) = ([0u32; 256], false);
@@ -706,6 +721,27 @@ mod tests {
             *h = if k % nx >= step(k / nx) { 8.0 } else { 0.6 * (k % nx) as f32 };
         }
         assert!(!steep_cell(&heights, nx, 0.625, 2, 2) && cell_up(&heights, nx, 0.625, 2, 2) < f64::from(FOOT_GENTLE_NZ));
+        assert_eq!(foot_paint(&mats, &blend, &heights, nx, ny, 0.625), []);
+    }
+
+    #[test]
+    fn a_wall_whose_lower_part_slopes_gently_is_left_as_it_was() {
+        // [`stepped`] with the step's first sample 0.9 m up (55 degrees: steep, but no straight wall), the rest 3 m above that:
+        // a mound's flank, whose render faces interleave walkable and steep up it. No foot is repainted: the smoothing as before.
+        let (mats, blend, mut heights, nx, ny) = stepped();
+        let step = |j: usize| if j >= 5 { 7 } else { 6 };
+        for (k, h) in heights.iter_mut().enumerate() {
+            let (i, j) = (k % nx, k / nx);
+            *h = if i > step(j) {
+                3.9
+            } else if i == step(j) {
+                0.9
+            } else {
+                0.02 * i as f32
+            };
+        }
+        let u = cell_up(&heights, nx, 0.625, 5, 2);
+        assert!(u < f64::from(super::super::WALKABLE_NZ) && u >= f64::from(FOOT_WALL_NZ), "the lower part: up {u}");
         assert_eq!(foot_paint(&mats, &blend, &heights, nx, ny, 0.625), []);
     }
 

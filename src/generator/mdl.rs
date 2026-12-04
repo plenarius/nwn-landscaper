@@ -353,6 +353,7 @@ pub(super) fn terrain_mesh(
     mapping: Mapping<'_>,
     uv1: Option<&dyn Fn([f32; 3]) -> [f32; 2]>,
     surfaces: &[u32],
+    near_foot: Option<&dyn Fn(f32, f32) -> bool>,
 ) {
     if faces.is_empty() {
         return;
@@ -389,8 +390,9 @@ pub(super) fn terrain_mesh(
     let tverts1 = uv1.map(|f| tvert_of.iter().map(|&v| f(verts[v as usize])).collect::<Vec<_>>());
     // A library texture's blend normal ([`triplanar::blend_normal`]) in the third coordinates, for the shader: walkable ground
     // takes the gentler slope at each vertex, a steep face the steeper, so neither takes the other's projection at the crease. A
-    // vertex of a steep face is steep, however many gentler faces share it, and where the ground's slopes there are gentle (a
-    // corner on the foot) takes the steepest face's own normal: else the face is drawn from above there, smeared down it.
+    // vertex of a steep face is steep, however many gentler faces share it, and near a foot the smoothing repainted (`near_foot`;
+    // elsewhere as before), where the ground's slopes there are gentle (a corner on the foot), takes the steepest face's own
+    // normal: else the face is drawn from above there, smeared down it.
     let tverts2 = matches!(mapping, Mapping::Boxed(_)).then(|| {
         let mut steepest: Vec<Option<[f32; 3]>> = vec![None; verts.len()];
         for f in &local {
@@ -404,7 +406,6 @@ pub(super) fn terrain_mesh(
                 }
             }
         }
-        let old = super::soft::old_foot_paint();
         let blend: Vec<[f32; 2]> = verts
             .iter()
             .zip(&steepest)
@@ -412,7 +413,7 @@ pub(super) fn terrain_mesh(
                 let a = area(*v);
                 let n = triplanar::blend_normal(height, a[0], a[1], BLEND_STEP, s.is_some());
                 blend_uv(match s {
-                    Some(f) if !old && n[2] >= WALKABLE_NZ => *f,
+                    Some(f) if n[2] >= WALKABLE_NZ && near_foot.is_some_and(|near| near(a[0], a[1])) => *f,
                     _ => n,
                 })
             })
@@ -572,6 +573,7 @@ mod tests {
             Mapping::Boxed(crate::paint::Repeat::PLAIN),
             Some(&|v: [f32; 3]| [v[0], v[1]]),
             &[],
+            None,
         );
         assert_eq!(list(&s, "verts").len(), 4);
         assert_eq!(list(&s, "normals").len(), 4, "the ground's own normals, one a vertex");
@@ -593,7 +595,7 @@ mod tests {
     fn a_vertex_mapping_keeps_one_texture_vertex_a_vertex() {
         let g = Grid { verts: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 3.0]], tris: vec![[0, 1, 2]] };
         let mut s = String::new();
-        terrain_mesh(&mut s, "t", "r", "pic", "", &g, &g.tris, [0.0; 3], Mapping::Vertex(&|v| [v[0], v[1]]), None, &[]);
+        terrain_mesh(&mut s, "t", "r", "pic", "", &g, &g.tris, [0.0; 3], Mapping::Vertex(&|v| [v[0], v[1]]), None, &[], None);
         assert_eq!(list(&s, "tverts").len(), 3);
         assert!(list(&s, "tverts1").is_empty());
         assert_eq!(list(&s, "faces")[0], ["0", "1", "2", "1", "0", "1", "2", "0"]);
@@ -677,6 +679,7 @@ mod tests {
             Mapping::Boxed(crate::paint::Repeat::PLAIN),
             None,
             &[],
+            Some(&|_, _| true),
         );
         let blend = list(&node, "tverts2");
         let up = |t: &str| {
@@ -706,6 +709,7 @@ mod tests {
             Mapping::Boxed(crate::paint::Repeat::PLAIN),
             None,
             &[],
+            None,
         );
         let model = format!("newmodel r\nbeginmodelgeom r\nnode dummy r\n  parent NULL\nendnode\n{node}endmodelgeom r\ndonemodel r\n");
         let bin = mg_mdl::compile::compile(model.as_bytes(), &Default::default()).unwrap().binary;

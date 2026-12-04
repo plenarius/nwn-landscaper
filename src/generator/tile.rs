@@ -198,6 +198,9 @@ pub(super) fn tile_model(
         let text = super::painter::blend_mtr(p, tx, ty, &paints, &maps, shadow.then_some(shadow_map.as_str()));
         Some((paints, text))
     });
+    // (beside a foot the smoothing repainted, a steep face's corners blend as steep: mdl.rs terrain_mesh)
+    let near = |x: f32, y: f32| painter.is_some_and(|p| p.foot_distance(x, y, super::foot_cut::REACH) < super::foot_cut::REACH);
+    let near_foot: Option<&dyn Fn(f32, f32) -> bool> = painter.is_some_and(Painter::has_feet).then_some(&near);
     // (`ground`: walkable ground, its grass; `blended`: drawn by the tile's blend material when it has one)
     let mut lit = |s: &mut String, node: String, bitmap: &str, faces: &[[u32; 3]], mapping: Mapping<'_>, ground: bool, blended: bool| {
         if faces.is_empty() {
@@ -219,7 +222,7 @@ pub(super) fn tile_model(
             String::new()
         };
         let surfaces = if ground { surfaces(faces) } else { Vec::new() };
-        terrain_mesh(s, &node, name, bitmap, &props, &g, faces, origin, mapping, shadow.then_some(&shadow_uv), &surfaces);
+        terrain_mesh(s, &node, name, bitmap, &props, &g, faces, origin, mapping, shadow.then_some(&shadow_uv), &surfaces, near_foot);
     };
     match painter {
         None => {
@@ -357,6 +360,7 @@ pub(super) fn tile_model(
             mapping,
             Some(&fade),
             &[],
+            None,
         );
     }
     // Entrances whose mouth is in this tile: the roof's top in the hill's paint, its rock (underside and lip; shadowed, so dark
