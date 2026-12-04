@@ -348,3 +348,138 @@ fn a_damaged_or_hostile_file_writes_nothing() {
     assert_eq!(st, 200, "{v}");
     assert!(v["notes"].to_string().contains("grassMedium"), "the library hasn't got it: {v}");
 }
+
+/// Area `name` painting every texture of `palette` (each sample the next one).
+fn painted(name: &str, palette: &[&str]) -> Vec<u8> {
+    use base64::Engine;
+    let mut v: Value = serde_json::from_slice(&area(name, palette)).unwrap();
+    let k = palette.len();
+    v["materials"] = base64::engine::general_purpose::STANDARD.encode((0..49 * 49).map(|i| (i % k) as u8).collect::<Vec<u8>>()).into();
+    v.to_string().into_bytes()
+}
+
+/// An area file holding `area` and the textures `carried`, as (id, picture).
+fn file_with(area: &[u8], carried: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    let textures: Vec<Value> = carried
+        .iter()
+        .map(|(id, _)| json!({ "id": id, "name": id, "category": "Rock", "surface": 4, "file": format!("textures/{id}.png") }))
+        .collect();
+    let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let o = zip::write::SimpleFileOptions::default();
+    z.start_file("manifest.json", o).unwrap();
+    z.write_all(json!({ "format": 1, "textures": textures }).to_string().as_bytes()).unwrap();
+    z.start_file("area.json", o).unwrap();
+    z.write_all(area).unwrap();
+    for (id, p) in carried {
+        z.start_file(format!("textures/{id}.png"), o).unwrap();
+        z.write_all(p).unwrap();
+    }
+    z.finish().unwrap().into_inner()
+}
+
+impl Server {
+    /// Puts the starter set's `rockGrey` in the library as a picture of the team's own (`rgb`), as a curated library may hold it.
+    fn own_rock_grey(&self, rgb: [u8; 3]) {
+        let tex = self.data().join("textures");
+        std::fs::write(tex.join("rockGrey.png"), png(rgb, 16)).unwrap();
+        std::fs::write(tex.join("rockGrey_128.png"), png(rgb, 16)).unwrap();
+        let mut c: Value = serde_json::from_slice(&std::fs::read(tex.join("catalog.json")).unwrap()).unwrap();
+        c["textures"].as_array_mut().unwrap().push(json!({
+            "id": "rockGrey", "name": "Grey rock", "category": "Rock", "source": "ours", "file": "rockGrey.png", "render": "rockGrey.png",
+            "swatch": "rockGrey_128.png", "surface": 4, "edge": "broken", "size": [16, 16], "original": "rockGrey.png",
+        }));
+        std::fs::write(tex.join("catalog.json"), c.to_string()).unwrap();
+    }
+
+    fn saved(&self, user: &str, name: &str) -> Value {
+        serde_json::from_slice(&std::fs::read(self.data().join(format!("workspaces/{user}/areas/{name}.json"))).unwrap()).unwrap()
+    }
+}
+
+const TEAM: [(&str, &str); 3] = [("LANDSCAPER_AUTH", "headers"), ("LANDSCAPER_ALLOWED_GROUPS", "*"), ("LANDSCAPER_INSECURE", "1")];
+
+#[test]
+fn a_starter_texture_the_library_lacks_is_named_where_there_is_no_game_to_make_it() {
+    let mut env = TEAM.to_vec();
+    env.push(("LANDSCAPER_GAME", "none"));
+    let team = Server::start("starter-nogame", true, Some([0, 160, 0]), &env);
+    team.own_rock_grey([90, 90, 90]);
+    let grey = std::fs::read(team.data().join("textures/rockGrey.png")).unwrap();
+    let file = file_with(&painted("cliff", &["rockPale", "rockGrey"]), &[]);
+
+    // No game: rockPale is named, and why it wasn't made; the library's own rockGrey is used as it is.
+    let (st, v) = team.json("bob", "POST", "/api/area-file", &file);
+    assert_eq!(st, 200, "{v}");
+    let notes = v["notes"].to_string();
+    assert!(notes.contains("neither the file nor the library has: rockPale."), "{v}");
+    assert!(notes.contains("The starter set's rockPale wasn't made from the game: this Landscaper has none of the game's files"), "{v}");
+    assert!(team.catalog().iter().all(|e| e["id"] != "rockPale"));
+    assert_eq!(std::fs::read(team.data().join("textures/rockGrey.png")).unwrap(), grey);
+    assert!(!team.audit().iter().any(|l| l["action"] == "texture_starter"));
+
+    // A file carrying its own rockPale (the builder's picture in its place) brings that in, as before: under a new id, as a
+    // starter id is never taken, and nothing is made from the game.
+    let carried = file_with(&painted("crag", &["rockPale"]), &[("rockPale", png([200, 0, 0], 8))]);
+    let (st, v) = team.json("bob", "POST", "/api/area-file", &carried);
+    assert_eq!(st, 200, "{v}");
+    assert!(!v["notes"].to_string().contains("neither") && !v["notes"].to_string().contains("starter set"), "{v}");
+    assert_eq!(team.saved("bob", "crag")["palette"][0].as_str(), Some("rockPale2"));
+    assert!(team.catalog().iter().any(|e| e["id"] == "rockPale2" && e["category"] == "Brought in"));
+
+    // A game set but not readable: named likewise, with what went wrong.
+    let unreadable = Server::start("starter-badgame", true, Some([0, 160, 0]), &TEAM);
+    unreadable.own_rock_grey([90, 90, 90]);
+    let (st, v) = unreadable.json("bob", "POST", "/api/area-file", &file);
+    assert_eq!(st, 200, "{v}");
+    assert!(v["notes"].to_string().contains("rockPale wasn't made from the game: the game's files couldn't be read here"), "{v}");
+    assert!(unreadable.catalog().iter().all(|e| e["id"] != "rockPale"));
+}
+
+#[test]
+#[ignore = "needs the game's files: NWN_ROOT=<the game> cargo test --test area_file -- --ignored"]
+fn a_starter_texture_the_library_lacks_is_made_from_the_game_where_the_file_opens() {
+    let game = std::env::var("NWN_ROOT").expect("NWN_ROOT: this test needs the game's files");
+    let mut env = TEAM.to_vec();
+    env.push(("NWN_ROOT", game.as_str()));
+    let team = Server::start("starter-game", true, Some([0, 160, 0]), &env);
+    team.own_rock_grey([90, 90, 90]);
+    let grey = std::fs::read(team.data().join("textures/rockGrey.png")).unwrap();
+
+    // A file saved where the library has rockPale from the game carries none of it; the team's library lacks it, so it's made.
+    let file = file_with(&painted("cliff", &["rockPale", "rockGrey"]), &[]);
+    let (st, v) = team.json("bob", "POST", "/api/area-file", &file);
+    assert_eq!(st, 200, "{v}");
+    let notes = v["notes"].to_string();
+    assert!(notes.contains("Added to the texture library, made from the game's files as the starter set makes them: rockPale."), "{v}");
+    assert!(!notes.contains("neither") && !notes.contains("wasn't made"), "{v}");
+    assert_eq!(team.saved("bob", "cliff")["palette"], json!(["rockPale", "rockGrey"]));
+    let made = team.catalog().into_iter().find(|e| e["id"] == "rockPale").expect("rockPale in the library");
+    assert_eq!((made["original"].as_str(), made["category"].as_str()), (Some("game:ttf02_stone06"), Some("Rock")), "{made}");
+    assert!(made.get("brought").is_none(), "the starter set's, not brought in: {made}");
+    // The library's own rockGrey is untouched.
+    assert_eq!(std::fs::read(team.data().join("textures/rockGrey.png")).unwrap(), grey);
+    let line = team.audit().into_iter().find(|l| l["action"] == "texture_starter").expect("an activity line");
+    assert_eq!((line["user"].as_str(), line["area"].as_str(), line["ok"].as_bool()), (Some("bob"), Some("cliff"), Some(true)), "{line}");
+    assert!(line["detail"].as_str().unwrap().contains("rockPale"), "{line}");
+
+    // Its picture is the starter set's: the same as `landscaper textures add` makes from rockPale's line of the starter list.
+    let list: Value = serde_json::from_str(include_str!("../src/starter_textures.json")).unwrap();
+    let line = list["textures"].as_array().unwrap().iter().find(|t| t["id"] == "rockPale").unwrap().clone();
+    let scratch = team.root.join("add");
+    std::fs::create_dir_all(&scratch).unwrap();
+    std::fs::write(scratch.join("list.json"), json!({ "textures": [line] }).to_string()).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_landscaper"))
+        .args(["textures", "add"])
+        .arg(scratch.join("list.json"))
+        .env("XDG_DATA_HOME", &scratch)
+        .env("HOME", &scratch)
+        .env("NWN_ROOT", &game)
+        .env("NWN_HOME", team.root.join("nogame"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    for f in ["rockPale.png", "rockPale_128.png"] {
+        let theirs = std::fs::read(scratch.join("landscaper/textures").join(f)).unwrap();
+        assert!(std::fs::read(team.data().join("textures").join(f)).unwrap() == theirs, "{f} differs from the starter set's");
+    }
+}
