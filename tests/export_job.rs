@@ -57,13 +57,22 @@ fn start(root: &Path) -> Server {
 
 /// `method` `target` with `body`: the answer's status and JSON.
 fn ask(s: &Server, method: &str, target: &str, body: &[u8]) -> (u16, serde_json::Value) {
+    ask_within(s, method, target, body, Duration::from_secs(60))
+}
+
+/// How long the 32 tile path check may take to answer: it took 201 to 219 s in a debug build on a slow machine (8 cores at
+/// about a third of a desktop's speed a thread), so 600 s leaves room for a slower one and still ends a hung test.
+const CHECK_WAIT: Duration = Duration::from_secs(600);
+
+/// [`ask`], waiting at most `wait` for the answer.
+fn ask_within(s: &Server, method: &str, target: &str, body: &[u8], wait: Duration) -> (u16, serde_json::Value) {
     let host = format!("127.0.0.1:{}", s.port);
     let head = format!(
         "{method} {target} HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\nX-Landscaper: 1\r\nConnection: close\r\n\
          Content-Length: {}\r\n\r\n",
         body.len()
     );
-    let out = String::from_utf8(common::exchange(s.port, &head, body, Duration::from_secs(60))).unwrap();
+    let out = String::from_utf8(common::exchange(s.port, &head, body, wait)).unwrap();
     let (head, json) = out.split_once("\r\n\r\n").unwrap();
     let status = head.split(' ').nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
     (status, serde_json::from_str(json).unwrap_or_else(|_| json.into()))
@@ -145,7 +154,7 @@ fn an_export_posted_during_a_check_says_what_it_waits_for_then_finishes() {
     let (target, body) = area("held", 32);
     let target = target.replace("/api/export/job", "/api/check");
     std::thread::scope(|scope| {
-        let check = scope.spawn(|| ask(&s, "POST", &target, &body));
+        let check = scope.spawn(|| ask_within(&s, "POST", &target, &body, CHECK_WAIT));
         // (once its request is in, the check has the engine's turn: a 32 tile check takes a while)
         let posted = Instant::now();
         while !std::fs::read_to_string(root.join("serve.log")).unwrap_or_default().contains("POST /api/check?name=held") {
