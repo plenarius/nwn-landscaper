@@ -17,9 +17,11 @@ saves.
 ## What comes with it
 
 - **The area:** its ground, paint, water, things, lights, sky and settings, and its underlay picture.
-- **The textures it paints with,** except the starter set's, which every library has. Those the Forge lacks are added to the
-  team's library, in the group **Brought in**; an admin can take one out again in **Get more textures**, if no area paints with it.
-  A texture with a name the Forge already uses for another picture comes in under a new name, and your area is painted with it.
+- **The textures it paints with,** except the starter set's, which each Landscaper makes from its own copy of the game. A
+  starter texture the Forge's library lacks is made there from the game when the area opens, and the box says so. The others
+  the Forge lacks are added to the team's library, in the group **Brought in**; an admin can take one out again in **Get more
+  textures**, if no area paints with it. A texture with a name the Forge already uses for another picture comes in under a new
+  name, and your area is painted with it.
 - **Your own blueprints, conversations and scripts** the area uses, where the Forge has none of that name. Yours that are there
   already stay as they are. On the Forge only an admin writes scripts.
 
@@ -28,7 +30,8 @@ saves.
 - **An area you imported from the module** (its ground, objects and a copy to rework): the file only names it. The Forge imports
   that area again for you if you are assigned it, as for any import. Without the assignment the open stops and says so.
 - **An import from a file you uploaded** can't come along. Upload that file on the Forge and import the area again.
-- **Textures the file lacks** (the one that was missing already where it was made) are named in the box.
+- **Textures the file lacks** (the one that was missing already where it was made) are named in the box, and so is a
+  starter texture where the Forge has no game files to make it from.
 
 ## A name that is taken
 

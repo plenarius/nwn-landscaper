@@ -7,8 +7,9 @@
 //! - `POST /api/area-file?[as=][&replace=1]`: an area file (or an area's plain JSON) opened into the workspace. The checks are
 //!   those of the routes that would make the same things one by one: the area's name, a name taken (409, with a free one to
 //!   offer), the assignment of every existing area of the module it was imported from (403), the workspace's quota (413). Only
-//!   then is anything written: its imports made again from the module, its textures brought into the library, the builder's
-//!   own blueprints, conversations and scripts it names, its underlay, and last the area itself.
+//!   then is anything written: its imports made again from the module, its textures brought into the library (and the starter
+//!   set's it paints with that the library lacks made from the game), the builder's own blueprints, conversations and scripts
+//!   it names, its underlay, and last the area itself.
 //!
 //! An invitee never reaches either in someone else's workspace (`invites::guest_request` lets neither through), and an admin's
 //! read-only view of another workspace refuses the open as it does every request that isn't a read.
@@ -252,12 +253,48 @@ fn open(file: AreaFile, target: &str, replace: bool) -> Result<Value> {
         }
     }
     let palette = v["palette"].as_array().cloned().unwrap_or_default();
-    let missing = crate::textures::brought::missing(&palette, v["materials"].as_str(), v["blend"].as_str())?;
+    let painted_missing = || crate::textures::brought::missing(&palette, v["materials"].as_str(), v["blend"].as_str());
+    let mut missing = painted_missing()?;
+    // The starter set's a library lacks (one built before them, or curated): made from the game, as its first run makes them.
+    let starter = crate::textures::brought::starter_among(&missing);
+    let mut not_made = None;
+    if !starter.is_empty() {
+        if crate::config::has_game() {
+            match crate::textures::add_starter(&starter) {
+                Ok(r) => {
+                    missing = painted_missing()?;
+                    let made: Vec<String> = starter.iter().filter(|id| !missing.contains(id)).cloned().collect();
+                    if !made.is_empty() {
+                        crate::audit::log("texture_starter", Some(target), true, &format!("added {}, for an area file", made.join(", ")));
+                        notes.push(format!(
+                            "Added to the texture library, made from the game's files as the starter set makes them: {}.",
+                            made.join(", ")
+                        ));
+                        log.push(format!("starter textures: added {}", made.join(", ")));
+                    }
+                    if !r.problems.is_empty() {
+                        not_made = Some(crate::workspace::scrub(&r.problems.join("; ")));
+                    }
+                }
+                Err(e) => {
+                    crate::audit::log("texture_starter", Some(target), false, &format!("adding {}: {e:#}", starter.join(", ")));
+                    not_made = Some(format!("the game's files couldn't be read here ({})", crate::workspace::scrub(&format!("{e:#}"))));
+                }
+            }
+        } else {
+            not_made = Some("this Landscaper has none of the game's files to make them from".to_string());
+        }
+    }
     if !missing.is_empty() {
         notes.push(format!(
             "Textures it paints with that neither the file nor the library has: {}. Swap them for library textures, or ask an admin.",
             missing.join(", ")
         ));
+        let unmade = crate::textures::brought::starter_among(&missing);
+        if let Some(why) = not_made.filter(|_| !unmade.is_empty()) {
+            let was = if unmade.len() == 1 { "wasn't" } else { "weren't" };
+            notes.push(format!("The starter set's {} {was} made from the game: {why}.", unmade.join(", ")));
+        }
     }
 
     // The builder's own blueprints, conversations and scripts.
