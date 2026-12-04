@@ -122,3 +122,19 @@ header lists its options.
 ```sh
 NWN_ROOT=~/nwn scripts/film-compare.sh --before-ref master area.json out --spot myarea@22,14/90 --spot myarea@40,30
 ```
+
+## The ground's faces from above
+
+`scripts/faces-map.py` draws an export's ground faces from above, each in how the game draws it: walkable ground in the
+ground's paint (green), steep ground in its own paint (brown) or by the score maps (orange). The edge between the walkable and
+the steep is the line a cliff's foot shows in the game, and a face with two sides on it, the tip of a tooth, is drawn red and
+listed. It also marks, and counts everywhere, a face steeper than walkable drawn as ground (magenta: grass up a face, a bay in
+its foot) and a steep face whose texture blend is taken from above at a corner (yellow: smeared down the face). Export with
+`LS_DUMP=1` (each tile's model as text, as the game gets it; `LS_FULL_GROUND=1` adds every face of the 0.5 m grid, before the
+ground is simplified); where the export writes `feet.txt` (the feet whose paint the smoothing changed), they are blue dots and
+only teeth near them count.
+
+```sh
+LS_DUMP=1 landscaper export area.json
+scripts/faces-map.py ~/.local/share/landscaper/exports/area_nwn feet.svg --box 40,20,60,35
+```
