@@ -5,6 +5,8 @@
 //! more participants, their commands, event streams, reports and snapshots. The editors' JavaScript isn't run: the commands
 //! are opaque JSON to the engine, so plain ones do.
 
+mod common;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -98,18 +100,12 @@ impl Server {
 
     /// A request as the editor sends it: (status, headers in lower case, body).
     fn send(&self, method: &str, target: &str, body: &[u8]) -> (u16, String, String) {
-        let mut s = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
-        s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
         let host = format!("127.0.0.1:{}", self.port);
-        write!(
-            s,
+        let head = format!(
             "{method} {target} HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\nX-Landscaper: 1\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
             body.len()
-        )
-        .unwrap();
-        s.write_all(body).unwrap();
-        let mut out = Vec::new();
-        let _ = s.read_to_end(&mut out);
+        );
+        let out = common::exchange(self.port, &head, body, Duration::from_secs(30));
         let text = String::from_utf8_lossy(&out).into_owned();
         let status = text.split(' ').nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
         let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));

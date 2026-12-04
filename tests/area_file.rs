@@ -13,6 +13,8 @@
 //! - What the engine doesn't read in an area (the editor's Draw curves) comes back as saved, and an area without them byte for
 //!   byte.
 
+mod common;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -135,19 +137,13 @@ impl Server {
 
     /// A request (from `user` through the sign-in proxy, on a team server): status, headers in lower case and body.
     fn send(&self, user: &str, method: &str, target: &str, body: &[u8]) -> (u16, String, Vec<u8>) {
-        let mut s = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
-        s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
         let host = if self.team { "landscaper.test".to_string() } else { format!("127.0.0.1:{}", self.port) };
         let who = if self.team { format!("X-Forwarded-User: {user}\r\n") } else { String::new() };
-        write!(
-            s,
+        let head = format!(
             "{method} {target} HTTP/1.1\r\nHost: {host}\r\nX-Landscaper: 1\r\n{who}Connection: close\r\nContent-Length: {}\r\n\r\n",
             body.len()
-        )
-        .unwrap();
-        s.write_all(body).unwrap();
-        let mut out = Vec::new();
-        let _ = s.read_to_end(&mut out);
+        );
+        let out = common::exchange(self.port, &head, body, Duration::from_secs(60));
         let split = out.windows(4).position(|w| w == b"\r\n\r\n").unwrap_or(out.len());
         let head = String::from_utf8_lossy(&out[..split]).to_ascii_lowercase();
         let status = head.split(' ').nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);

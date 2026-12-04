@@ -6,7 +6,8 @@
 //! default, as it needs the game's files: `NWN_ROOT=<the game> cargo test --test export_settings -- --ignored`. It works in
 //! scratch folders.
 
-use std::io::{Read, Write};
+mod common;
+
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -63,19 +64,13 @@ fn export(s: &Server, name: &str, settings: serde_json::Value) -> serde_json::Va
     let mut body: Vec<u8> = (0..n * n).flat_map(|k| (((k % n) as f32 * 0.21).sin() * 2.0 + 4.0).to_le_bytes()).collect();
     body.extend((0..n * n).map(|k| u8::from((k % n) / 5 % 2 == 1)));
     body.extend(serde_json::json!({ "palette": ["grassMedium", "dirt"], "export": settings }).to_string().into_bytes());
-    let mut c = TcpStream::connect(("127.0.0.1", s.port)).unwrap();
-    c.set_read_timeout(Some(Duration::from_secs(900))).unwrap();
     let host = format!("127.0.0.1:{}", s.port);
-    write!(
-        c,
+    let head = format!(
         "POST /api/export?name={name}&tiles={tiles} HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\nX-Landscaper: 1\r\n\
          Connection: close\r\nContent-Length: {}\r\n\r\n",
         body.len()
-    )
-    .unwrap();
-    c.write_all(&body).unwrap();
-    let mut out = String::new();
-    c.read_to_string(&mut out).unwrap();
+    );
+    let out = String::from_utf8(common::exchange(s.port, &head, &body, Duration::from_secs(900))).unwrap();
     let (head, json) = out.split_once("\r\n\r\n").unwrap();
     assert!(head.starts_with("HTTP/1.1 200"), "{head}\n{json}");
     serde_json::from_str(json).unwrap()

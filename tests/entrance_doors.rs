@@ -5,7 +5,8 @@
 //! door: one a builder placed by hand stays. Through `landscaper serve`'s export, as the editor does it. Ignored by default, as it
 //! needs the game's files: `NWN_ROOT=<the game> cargo test --test entrance_doors -- --ignored`. It works in scratch folders.
 
-use std::io::{Read, Write};
+mod common;
+
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -83,19 +84,13 @@ fn send(s: &Server, route: &str, ids: &[u32], shift: u32) -> (u16, serde_json::V
         .collect();
     body.extend(serde_json::json!({ "palette": ["grassMedium"], "entrances": entrances }).to_string().into_bytes());
     let target = format!("/api/{route}?name=ent&tiles=3");
-    let mut c = TcpStream::connect(("127.0.0.1", s.port)).unwrap();
-    c.set_read_timeout(Some(Duration::from_secs(900))).unwrap();
     let host = format!("127.0.0.1:{}", s.port);
-    write!(
-        c,
+    let head = format!(
         "POST {target} HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\nX-Landscaper: 1\r\nConnection: close\r\n\
          Content-Length: {}\r\n\r\n",
         body.len()
-    )
-    .unwrap();
-    c.write_all(&body).unwrap();
-    let mut out = String::new();
-    c.read_to_string(&mut out).unwrap();
+    );
+    let out = String::from_utf8(common::exchange(s.port, &head, &body, Duration::from_secs(900))).unwrap();
     let (head, json) = out.split_once("\r\n\r\n").unwrap();
     let status = head.split(' ').nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
     (status, serde_json::from_str(json).unwrap_or_else(|_| json.into()))
