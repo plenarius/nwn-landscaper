@@ -116,7 +116,10 @@ A switch is on when it is set to anything (`LS_TIMING=1`); one that takes a valu
 same spots, with what changed side by side: for a change only the game shows (the editor's view draws steep faces from their
 paint, never from a brush's fade, for one). `--before-ref master` builds master for "before"; `--before-env LS_X=1` exports
 "before" with a switch instead. It needs `NWN_ROOT` and [nwn-director](https://github.com/plenarius/nwn-director); the script's
-header lists its options.
+header lists its options. Each still is filmed as a spot of its own, its camera stepped back along its view line until the
+ground and the area's objects (their sizes from [nwn-bake](https://github.com/plenarius/nwn-bake) when it is installed) are
+1.5 m from it, and the spot kept off a tree's trunk (`scripts/film-spots.py`; `spots.txt` in OUT lists where each was taken).
+In a wood with no clear place it takes the clearest within 8 m and says so.
 
 ```sh
 NWN_ROOT=~/nwn scripts/film-compare.sh --before-ref master area.json out --spot myarea@22,14/90 --spot myarea@40,30

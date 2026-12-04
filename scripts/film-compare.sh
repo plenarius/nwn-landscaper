@@ -12,12 +12,14 @@
 #   --before-env V=X    an environment variable for the "before" export, such as LS_FULL_GROUND=1 (repeatable)
 #   --after-bin PATH    a landscaper to export "after" with (default: this working tree, built with cargo build --release)
 #   --after-env V=X     an environment variable for the "after" export (repeatable)
-#   --stills N          stills a spot, one every 360/N degrees (default 4)
+#   --stills N          stills a spot, one every 360/N degrees (default 4); each camera stepped back along its view line
+#                       until nothing within 1.5 m blocks it, the ground or the area's trees and objects (scripts/film-spots.py)
 #   --spot S            a spot, as nwn-director's --spot (repeatable; AREA is the area's resref, `nwn-director areas MOD.mod`)
 # Environment: NWN_ROOT, the game install (required: its models and textures); JOBS, export threads (default 4).
-# Needs nwn-director (plenarius/nwn-director) on PATH: it runs the game client off screen, one at a time per machine.
+# Needs nwn-director (plenarius/nwn-director) on PATH: it runs the game client off screen, one at a time per machine; and
+# nwn-bake (plenarius/nwn-bake) for the objects' sizes the cameras keep clear of (without it every object is a large tree's).
 # OUT gets before/ and after/ (each export's modules/, hak/, report.json and stills/) and compare/ (side by sides and
-# report.json, most changed first), and files.txt: the export's files that differ.
+# report.json, most changed first), files.txt: the export's files that differ, and spots.txt: where each still was taken.
 set -euo pipefail
 usage() {
     sed -n '/^# Usage/,/^set /p' "$0" | sed '$d' >&2
@@ -33,7 +35,7 @@ while (($#)); do
         --after-bin) after_bin=$(realpath "$2") && shift 2 ;;
         --after-env) after_env+=("$2") && shift 2 ;;
         --stills) stills=$2 && shift 2 ;;
-        --spot) spots+=(--spot "$2") && shift 2 ;;
+        --spot) spots+=("$2") && shift 2 ;;
         -h | --help) usage ;;
         -*) echo "film-compare: unknown option $1" >&2 && usage ;;
         *) args+=("$1") && shift ;;
@@ -83,9 +85,20 @@ r = json.load(open(sys.argv[1]))
 print(f"film-compare: {sys.argv[2]}: routes {r['routes']['ok']}/{r['routes']['total']}, {len(r['warnings'])} warning(s)")
 EOF
 done
+# Each still a spot of its own, placed clear of hills and trees (a still from inside one shows nothing), by the objects' sizes
+# from nwn-bake when it is on PATH.
+sizes=()
+if command -v nwn-bake > /dev/null &&
+    nwn-bake placeables --root "$NWN_ROOT" --user "$out/after" --module "$out/after/modules/$mod" "$out/placeables.json" > /dev/null 2>&1; then
+    sizes=(--sizes "$out/placeables.json")
+fi
+mapfile -t placed < <(python3 scripts/film-spots.py "${sizes[@]}" "$area" "$stills" "${spots[@]}")
+shots=()
+for s in "${placed[@]}"; do shots+=(--spot "$s"); done
+printf '%s\n' "${placed[@]}" > "$out/spots.txt"
 for side in before after; do
     echo "film-compare: filming $side"
-    nwn-director film "$out/$side/modules/$mod" --local --stills "$stills" "${spots[@]}" --hak-dir "$out/$side/hak" \
+    nwn-director film "$out/$side/modules/$mod" --local --stills 1 "${shots[@]}" --hak-dir "$out/$side/hak" \
         --out "$out/$side/stills" --time-limit 1200 > "$out/$side/film.log" 2>&1 || { tail -n 20 "$out/$side/film.log" >&2 && exit 1; }
 done
 nwn-director compare "$out/before/stills" "$out/after/stills" --out "$out/compare"
