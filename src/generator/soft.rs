@@ -5,9 +5,9 @@
 //! (docs: the soft paint design, plenarius/nwn-landscaper#88). The editor (nwn-landscaper-web) draws the same edges and must
 //! follow this file to the letter: every constant and step its view needs is here.
 //!
-//! 0. **At a face's foot.** A sample at a corner of both steep and walkable cells, the steep ones rising from it, takes the
-//!    walkable ground's paint beside it, and inside a brush's fade its weights there too ([`foot_paint`]; `LS_OLD_FOOT_PAINT=1`
-//!    skips it), so a face's texture stops at its foot.
+//! 0. **At a face's foot.** A sample at a corner of both steep and walkable cells, the steep ones rising from it and the
+//!    walkable ones gentle ([`FOOT_GENTLE_NZ`]), takes the walkable ground's paint beside it, and inside a brush's fade its
+//!    weights there too ([`foot_paint`]; `LS_OLD_FOOT_PAINT=1` skips it), so a face's texture stops at its foot.
 //! 1. **Weights.** Each palette entry's samples (1 where it is painted, 0 elsewhere, the halo's beyond the area and the nearest
 //!    sample's past that) are smoothed by a Gaussian of [`SIGMA`] metres: separable, taps `d` = -R..=R samples with
 //!    R = ceil(3 [`SIGMA`] / spacing) + 1, each `exp(-d² / (2 s²))` with s = [`SIGMA`] / spacing, divided by their sum; first
@@ -262,25 +262,36 @@ fn old_foot_paint() -> bool {
     std::env::var_os("LS_OLD_FOOT_PAINT").is_some_and(|v| v == "1")
 }
 
-/// Whether cell (i, j) of heights `h` (`nx` a row, `spacing` apart) is too steep to walk: either of its triangles, split as the
-/// render grid splits its cells, with a unit normal's up part under [`super::WALKABLE_NZ`]. In f64, as the editor reckons it.
-fn steep_cell(h: &[f32], nx: usize, spacing: f32, i: usize, j: usize) -> bool {
+/// The lesser up part of cell (i, j)'s two unit normals (heights `h`, `nx` a row, `spacing` apart), its triangles split as the
+/// render grid splits its cells. In f64, as the editor reckons it.
+fn cell_up(h: &[f32], nx: usize, spacing: f32, i: usize, j: usize) -> f64 {
     let z = |i: usize, j: usize| f64::from(h[j * nx + i]);
-    let (s, limit) = (f64::from(spacing), f64::from(super::WALKABLE_NZ));
+    let s = f64::from(spacing);
     let (h00, h10, h11, h01) = (z(i, j), z(i + 1, j), z(i + 1, j + 1), z(i, j + 1));
     let up = |a: f64, b: f64| s / (a * a + b * b + s * s).sqrt();
-    up(h10 - h00, h11 - h10) < limit || up(h11 - h01, h01 - h00) < limit
+    up(h10 - h00, h11 - h10).min(up(h11 - h01, h01 - h00))
 }
+
+/// Whether cell (i, j) is too steep to walk: either triangle's up part under [`super::WALKABLE_NZ`].
+fn steep_cell(h: &[f32], nx: usize, spacing: f32, i: usize, j: usize) -> bool {
+    cell_up(h, nx, spacing, i, j) < f64::from(super::WALKABLE_NZ)
+}
+
+/// The up part every walkable cell at a foot has for [`foot_paint`] to repaint it: ground under about 40 degrees. On ground
+/// near the walkable limit the render grid's walkable and steep faces interleave along the foot, and the ground's paint there
+/// cut grass teeth into the face.
+pub const FOOT_GENTLE_NZ: f32 = 0.766;
 
 /// The paint and blend layer the ground's smoothing reads in place of steep ground's at its edge: `[(sample, paint, layer)]`
 /// over the area's samples (`mats`, `blend` (empty: none), `heights`, `nx` by `ny`, rows from the south). A sample at a face's
-/// foot (a corner of both steep and walkable cells, each steep cell rising from it) takes the walkable ground's beside it (its
-/// eight neighbours that are corners of no steep cell): where none of them has a brush's two textures, the paint most of them
-/// have (a tie to the lower palette index) and no layer; else their textures' weights together (each 255 a sample: a layered
-/// one `255 - w` its paint's and `w` its second's), the heaviest its paint and the next its layer at its share, so a fade runs
-/// on to the foot as the brush gave it beside it. The face keeps its own (split.rs reads the paint itself), so the ground's edge
-/// lands at its foot. Smoothed as it was, a cliff's rock reached 0.3 m onto the grass before its foot, lying flat: a kerb along
-/// every face in the game. Not at a face's top, where the ground rolls over into it and grass read as a dark band.
+/// foot (a corner of both steep and walkable cells, each steep cell rising from it, each walkable one gentler than
+/// [`FOOT_GENTLE_NZ`]) takes the walkable ground's beside it (its eight neighbours that are corners of no steep cell): where
+/// none of them has a brush's two textures, the paint most of them have (a tie to the lower palette index) and no layer; else
+/// their textures' weights together (each 255 a sample: a layered one `255 - w` its paint's and `w` its second's), the heaviest
+/// its paint and the next its layer at its share, so a fade runs on to the foot as the brush gave it beside it. The face keeps
+/// its own (split.rs reads the paint itself), so the ground's edge lands at its foot. Smoothed as it was, a cliff's rock
+/// reached 0.3 m onto the grass before its foot, lying flat: a kerb along every face in the game. Not at a face's top, where
+/// the ground rolls over into it and grass read as a dark band.
 pub(super) fn foot_paint(mats: &[u8], blend: &[[u8; 2]], heights: &[f32], nx: usize, ny: usize, spacing: f32) -> Vec<(usize, u8, [u8; 2])> {
     if nx < 2 || ny < 2 {
         return Vec::new();
@@ -315,7 +326,13 @@ pub(super) fn foot_paint(mats: &[u8], blend: &[[u8; 2]], heights: &[f32], nx: us
                 .flat_map(|cy| (i.saturating_sub(1)..=i.min(nx - 2)).map(move |cx| (cx, cy)))
                 .filter(|&(cx, cy)| steep_cell(heights, nx, spacing, cx, cy))
                 .all(|(cx, cy)| rises(cx, cy));
-            if !foot {
+            // (and the ground before it gentle: each walkable cell it is a corner of)
+            let gentle = (j.saturating_sub(1)..=j.min(ny - 2))
+                .flat_map(|cy| (i.saturating_sub(1)..=i.min(nx - 2)).map(move |cx| (cx, cy)))
+                .map(|(cx, cy)| cell_up(heights, nx, spacing, cx, cy))
+                .filter(|&u| u >= f64::from(super::WALKABLE_NZ))
+                .all(|u| u >= f64::from(FOOT_GENTLE_NZ));
+            if !foot || !gentle {
                 continue;
             }
             let (mut weight, mut brushed) = ([0u32; 256], false);
@@ -642,6 +659,19 @@ mod tests {
             assert!(w < 0.5, "rock weighs {w} on the ground {d} m before the foot");
         }
         assert!(rock(3.125 + 0.625, 0.9375) > 0.5, "the face");
+    }
+
+    #[test]
+    fn near_the_walkable_limit_the_ground_before_a_foot_is_left_alone() {
+        // [`stepped`] with the ground before the step rising 0.6 m a sample (44 degrees: walkable, not gentle) to a step up to
+        // 8 m: no foot is repainted, so the render grid's walkable and steep faces along it keep one paint.
+        let (mats, blend, mut heights, nx, ny) = stepped();
+        let step = |j: usize| if j >= 5 { 7 } else { 6 };
+        for (k, h) in heights.iter_mut().enumerate() {
+            *h = if k % nx >= step(k / nx) { 8.0 } else { 0.6 * (k % nx) as f32 };
+        }
+        assert!(!steep_cell(&heights, nx, 0.625, 2, 2) && cell_up(&heights, nx, 0.625, 2, 2) < f64::from(FOOT_GENTLE_NZ));
+        assert_eq!(foot_paint(&mats, &blend, &heights, nx, ny, 0.625), []);
     }
 
     /// [`stepped`] with a brush's fade at the foot in rows 6 to 8: the ground before it (column 5) grass with rock at 40, the
