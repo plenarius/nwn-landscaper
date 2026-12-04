@@ -79,6 +79,8 @@ pub(super) struct Soft {
     top: Vec<[u8; 3]>,
     /// Per sample, whether a brush faded it (step 7); empty when none is.
     faded: Vec<bool>,
+    /// Per sample, whether [`foot_paint`] gave it the ground's paint; empty when it gave none.
+    feet: Vec<bool>,
 }
 
 impl Soft {
@@ -92,6 +94,7 @@ impl Soft {
         let mut mats: Vec<u8> = (0..w * h).map(|k| hm.material(at(k).0, at(k).1)).collect();
         let mut blend: Vec<[u8; 2]> =
             if hm.blend.is_empty() { Vec::new() } else { (0..w * h).map(|k| hm.blend(at(k).0, at(k).1)).collect() };
+        let mut feet = Vec::new();
         if !old_foot_paint() {
             let (nx, ny) = (hm.width, hm.height);
             let area = |k: usize| ((k % nx) as i64, (k / nx) as i64);
@@ -102,6 +105,8 @@ impl Soft {
             for (k, m, b) in foot_paint(&area_mats, &area_blend, &heights, nx, ny, sp) {
                 let (i, j) = (area(k).0 - i0, area(k).1 - j0);
                 let g = j as usize * w + i as usize;
+                feet.resize(w * h, false);
+                feet[g] = true;
                 mats[g] = m;
                 if let Some(o) = blend.get_mut(g) {
                     *o = b;
@@ -113,7 +118,7 @@ impl Soft {
         if !blend.is_empty() {
             faded = own_weights(&mut top, &mats, &blend, w, reach(sp));
         }
-        Soft { spacing: sp, i0, j0, w, h, top, faded }
+        Soft { spacing: sp, i0, j0, w, h, top, faded, feet }
     }
 
     /// Sample (i, j)'s [first, second, share], clamped to the grid.
@@ -134,6 +139,18 @@ impl Soft {
         let (tx, ty) = (fx - ix as f32, fy - iy as f32);
         let f = |i: usize, j: usize| f32::from(u8::from(self.faded[j * self.w + i]));
         (1.0 - ty) * ((1.0 - tx) * f(ix, iy) + tx * f(ix + 1, iy)) + ty * ((1.0 - tx) * f(ix, iy + 1) + tx * f(ix + 1, iy + 1))
+    }
+
+    /// Whether one of the four samples round (x, y) is a face's foot that [`foot_paint`] gave the ground's paint: a steep face
+    /// there is drawn from the paint itself, as outside a brush's fade, since the smoothed paint has the ground's at its foot.
+    pub(super) fn near_foot(&self, x: f32, y: f32) -> bool {
+        if self.feet.is_empty() {
+            return false;
+        }
+        let fx = (x / self.spacing - self.i0 as f32).clamp(0.0, (self.w - 1) as f32);
+        let fy = (y / self.spacing - self.j0 as f32).clamp(0.0, (self.h - 1) as f32);
+        let (ix, iy) = ((fx.floor() as usize).min(self.w - 2), (fy.floor() as usize).min(self.h - 2));
+        [(ix, iy), (ix + 1, iy), (ix, iy + 1), (ix + 1, iy + 1)].iter().any(|&(i, j)| self.feet[j * self.w + i])
     }
 
     /// Whether sample (i, j) is faded (step 7), clamped to the grid.
@@ -536,7 +553,7 @@ mod tests {
     use super::*;
 
     fn soft(mats: Vec<u8>, w: usize, h: usize) -> Soft {
-        Soft { spacing: 0.625, i0: 0, j0: 0, w, h, top: top_two(&mats, w, h, 0.625), faded: Vec::new() }
+        Soft { spacing: 0.625, i0: 0, j0: 0, w, h, top: top_two(&mats, w, h, 0.625), faded: Vec::new(), feet: Vec::new() }
     }
 
     fn looks(edge: Edge) -> Vec<Look> {
@@ -584,7 +601,8 @@ mod tests {
             soft_mats[k] = m;
         }
         let rock = |mats: &[u8], x: f32, y: f32| {
-            let s = Soft { spacing: 0.625, i0: 0, j0: 0, w: nx, h: ny, top: top_two(mats, nx, ny, 0.625), faded: Vec::new() };
+            let s =
+                Soft { spacing: 0.625, i0: 0, j0: 0, w: nx, h: ny, top: top_two(mats, nx, ny, 0.625), faded: Vec::new(), feet: Vec::new() };
             let m = s.mix(x, y);
             m.0[..m.1].iter().find(|e| e.0 == 1).map_or(0.0, |e| e.1)
         };
@@ -683,6 +701,8 @@ mod tests {
             assert!((w - 40.0 / 255.0).abs() < 0.01, "rock weighs {w} on the ground {d} m before the foot");
         }
         assert!(rock(3.75 + 0.625, 4.375) > 0.9, "the face");
+        // The faces touching the foot are drawn from the paint itself (tile.rs), not the smoothed paint's ground there.
+        assert!(s.near_foot(3.75 + 0.3, 4.375) && !s.near_foot(1.0, 4.375) && !s.near_foot(3.75 + 1.3, 4.375));
     }
 
     #[test]
@@ -974,7 +994,7 @@ mod tests {
         let blend = brush(&mut mats, nx, 1, [2.0, 1.0], [17.0, 7.0], 0.6, 0.9);
         let mut top = top_two(&mats, nx, ny, sp);
         let faded = own_weights(&mut top, &mats, &blend, nx, reach(sp));
-        let s = Soft { spacing: sp, i0: 0, j0: 0, w: nx, h: ny, top: top.clone(), faded };
+        let s = Soft { spacing: sp, i0: 0, j0: 0, w: nx, h: ny, top: top.clone(), faded, feet: Vec::new() };
         let looks = |edges: [Edge; 3]| -> Vec<Look> {
             (0..3).map(|m| Look { edge: edges[m], seed: seed(ids[m]), mean: luminance(base[m]), range: 0.12 }).collect()
         };

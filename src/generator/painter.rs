@@ -211,6 +211,11 @@ impl Painter {
         self.soft.fade(x, y) > 0.0
     }
 
+    /// Whether (x, y) is beside a face's foot the smoothing gave the ground's paint ([`soft::Soft::near_foot`]).
+    pub(super) fn near_foot(&self, x: f32, y: f32) -> bool {
+        self.soft.near_foot(x, y)
+    }
+
     /// The texture of the sample nearest (x, y).
     pub(super) fn nearest(&self, x: f32, y: f32) -> u8 {
         let sp = self.hm.spacing;

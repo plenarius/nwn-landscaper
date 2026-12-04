@@ -238,7 +238,8 @@ pub(super) fn tile_model(
             // Steep faces: each one's texture from split.rs, else the texture painted nearest the face's middle. On blended ground
             // a face where a brush faded the paint (soft.rs, step 7) is drawn as the ground is, by the score maps (each paint from
             // three sides by the slope), so a bank's paint fades as painted instead of split.rs's cut along the paint's samples.
-            // (Not every steep face: on a cliff the score maps, read from above, would streak down the face.)
+            // (Not every steep face: on a cliff the score maps, read from above, would streak down the face. Nor one at a foot the
+            // smoothing gave the ground's paint (soft.rs foot_paint): there it would draw the ground's up the face.)
             let mut by_material: std::collections::BTreeMap<u8, Vec<[u32; 3]>> = Default::default();
             let mut blended_rock = Vec::new();
             for (k, &t) in rock.iter().enumerate() {
@@ -246,7 +247,11 @@ pub(super) fn tile_model(
                     let c = t.map(|v| g.verts[v as usize]);
                     p.nearest((c[0][0] + c[1][0] + c[2][0]) / 3.0 + ox, (c[0][1] + c[1][1] + c[2][1]) / 3.0 + oy)
                 });
-                if blend.is_some() && !p.imported(m) && t.iter().any(|&v| p.faded(g.verts[v as usize][0] + ox, g.verts[v as usize][1] + oy))
+                let at = |v: u32| (g.verts[v as usize][0] + ox, g.verts[v as usize][1] + oy);
+                if blend.is_some()
+                    && !p.imported(m)
+                    && t.iter().any(|&v| p.faded(at(v).0, at(v).1))
+                    && !t.iter().any(|&v| p.near_foot(at(v).0, at(v).1))
                 {
                     blended_rock.push(t);
                 } else {
