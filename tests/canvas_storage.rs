@@ -109,6 +109,9 @@ impl Server {
         req.push_str("\r\n");
         s.write_all(req.as_bytes()).unwrap();
         s.write_all(body).unwrap();
+        // Closing our side first keeps the closed connection's TIME_WAIT here, not on the server. Windows hands a later connect a
+        // local port the server still holds in TIME_WAIT, and that connect then times out after 21 s.
+        s.shutdown(std::net::Shutdown::Write).unwrap();
         let mut out = Vec::new();
         let _ = s.read_to_end(&mut out);
         let split = out.windows(4).position(|w| w == b"\r\n\r\n").map_or(out.len(), |k| k + 4);
