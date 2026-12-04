@@ -938,6 +938,8 @@ mod pool_tests {
         let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
         s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
         s.write_all(format!("GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").as_bytes()).unwrap();
+        // (Our side closes first, so the server never holds a TIME_WAIT a later connect collides with: tests/common/mod.rs.)
+        s.shutdown(std::net::Shutdown::Write).unwrap();
         let mut out = String::new();
         let _ = s.read_to_string(&mut out);
         let status = out.split(' ').nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);

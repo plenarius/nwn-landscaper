@@ -13,6 +13,8 @@
 //! - A team server's records and names: an import can't take a saved area's name, a revoke keeps what another assignment
 //!   covers, a damaged `assignments.json` is never written over, and a hung review service costs one call, not one a request.
 
+mod common;
+
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -139,17 +141,12 @@ impl Server {
 
     /// As [`Server::raw`], with the answer's headers too (in lower case).
     fn exchange(&self, method: &str, target: &str, headers: &[(&str, &str)], body: &[u8]) -> (u16, String, String) {
-        let mut s = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
-        s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
         let mut req = format!("{method} {target} HTTP/1.1\r\nConnection: close\r\nContent-Length: {}\r\n", body.len());
         for (k, v) in headers {
             req.push_str(&format!("{k}: {v}\r\n"));
         }
         req.push_str("\r\n");
-        s.write_all(req.as_bytes()).unwrap();
-        s.write_all(body).unwrap();
-        let mut out = Vec::new();
-        let _ = s.read_to_end(&mut out);
+        let out = common::exchange(self.port, &req, body, Duration::from_secs(60));
         let text = String::from_utf8_lossy(&out).into_owned();
         let status = text.split(' ').nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
         let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
@@ -178,12 +175,9 @@ fn every_answer_carries_the_pages_policy_and_refuses_frames_and_sniffing() {
     // The page, an API answer and a refusal: each with every header (read from the raw answer: `raw` keeps only the body).
     let host = format!("127.0.0.1:{}", s.port);
     for (target, api) in [("/", false), ("/api/me", true), ("/api/nothing-here", true), ("/../etc/passwd", false)] {
-        let mut c = TcpStream::connect(("127.0.0.1", s.port)).unwrap();
-        c.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
         let extra = if api { "X-Landscaper: 1\r\n" } else { "" };
-        write!(c, "GET {target} HTTP/1.1\r\nHost: {host}\r\n{extra}Connection: close\r\n\r\n").unwrap();
-        let mut out = String::new();
-        let _ = c.read_to_string(&mut out);
+        let req = format!("GET {target} HTTP/1.1\r\nHost: {host}\r\n{extra}Connection: close\r\n\r\n");
+        let out = String::from_utf8_lossy(&common::exchange(s.port, &req, b"", Duration::from_secs(60))).into_owned();
         let head = out.split("\r\n\r\n").next().unwrap_or_default().to_ascii_lowercase();
         for want in [
             format!("content-security-policy: {policy}; frame-ancestors 'none'").to_ascii_lowercase(),

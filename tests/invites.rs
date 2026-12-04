@@ -10,6 +10,8 @@
 //! - Invites outlive a restart; a damaged `invites.json` stops the server and is never written over.
 //! - An area built from an existing one: an invite stands while the owner's assignment does, or when an admin made it.
 
+mod common;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -109,19 +111,13 @@ impl Server {
 
     /// A request from `user`, as the sign-in proxy passes it: (status, headers in lower case, body).
     fn send(&self, user: &str, method: &str, target: &str, body: &[u8]) -> (u16, String, String) {
-        let mut s = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
-        s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
         let name = format!("{}{} B", user[..1].to_ascii_uppercase(), &user[1..]);
-        write!(
-            s,
+        let head = format!(
             "{method} {target} HTTP/1.1\r\nHost: landscaper.test\r\nX-Landscaper: 1\r\nX-Forwarded-User: {user}\r\n\
              X-Forwarded-Preferred-Username: {name}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
             body.len()
-        )
-        .unwrap();
-        s.write_all(body).unwrap();
-        let mut out = Vec::new();
-        let _ = s.read_to_end(&mut out);
+        );
+        let out = common::exchange(self.port, &head, body, Duration::from_secs(30));
         let text = String::from_utf8_lossy(&out).into_owned();
         let status = text.split(' ').nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
         let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
@@ -448,15 +444,9 @@ fn an_area_built_from_an_existing_one_needs_the_owners_assignment_or_an_admins_i
     // An admin's invite stands for the assignment (an admin may assign the area outright), from a read-only view too.
     let (st, _, b) = s.send("root", "POST", "/api/view-as?user=alice", b"");
     assert_eq!(st, 200, "{b}");
-    let mut c = TcpStream::connect(("127.0.0.1", s.port)).unwrap();
-    write!(
-        c,
-        "POST /api/invites?area=chs&user=carol&owner=alice HTTP/1.1\r\nHost: landscaper.test\r\nX-Landscaper: 1\r\n\
-         X-Forwarded-User: root\r\nCookie: ls_as=alice\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
-    )
-    .unwrap();
-    let mut out = String::new();
-    let _ = c.read_to_string(&mut out);
+    let head = "POST /api/invites?area=chs&user=carol&owner=alice HTTP/1.1\r\nHost: landscaper.test\r\nX-Landscaper: 1\r\n\
+                X-Forwarded-User: root\r\nCookie: ls_as=alice\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
+    let out = String::from_utf8(common::exchange(s.port, head, b"", Duration::from_secs(30))).unwrap();
     assert!(out.starts_with("HTTP/1.1 200"), "{out}");
     assert_eq!(s.join("carol", "area=chs&in=alice").0, 200, "the admin's invite needs no assignment of alice's");
     assert_eq!(s.join("bob", "area=chs&in=alice").0, 403, "alice's own invite still needs hers");

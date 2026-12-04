@@ -6,7 +6,9 @@
 //! default, as it needs the game's files (and `nwn_gff` on the `PATH`): `NWN_ROOT=<the game> cargo test --test package_layouts
 //! -- --ignored`. It works in scratch folders.
 
-use std::io::{Read, Write};
+mod common;
+
+use std::io::Read;
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -64,19 +66,13 @@ fn start(root: &Path, layout: &str, ifo: &str) -> Server {
 
 /// `method target` with `body`, as the editor sends it; the status line and the body.
 fn request(s: &Server, method: &str, target: &str, body: &[u8]) -> (String, Vec<u8>) {
-    let mut c = TcpStream::connect(("127.0.0.1", s.port)).unwrap();
-    c.set_read_timeout(Some(Duration::from_secs(900))).unwrap();
     let host = format!("127.0.0.1:{}", s.port);
-    write!(
-        c,
+    let head = format!(
         "{method} {target} HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\nX-Landscaper: 1\r\nConnection: close\r\n\
          Content-Length: {}\r\n\r\n",
         body.len()
-    )
-    .unwrap();
-    c.write_all(body).unwrap();
-    let mut out = Vec::new();
-    c.read_to_end(&mut out).unwrap();
+    );
+    let out = common::exchange(s.port, &head, body, Duration::from_secs(900));
     let split = out.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
     let head = String::from_utf8_lossy(&out[..split]).into_owned();
     let mut body = out[split + 4..].to_vec();

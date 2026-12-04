@@ -9,6 +9,8 @@
 //! - A damaged or unreadable block or header: named, never read as flat ground, never written over.
 //! - A team: a builder without the assignment of an area the canvas is built from can't save it; an admin reads it only.
 
+mod common;
+
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -91,8 +93,6 @@ impl Server {
     /// Sends a request as the editor does (as `user` on a team server, else on your own machine): status, headers in lower
     /// case, body.
     fn ask(&self, user: Option<&str>, method: &str, target: &str, extra: &[(&str, &str)], body: &[u8]) -> (u16, String, Vec<u8>) {
-        let mut s = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
-        s.set_read_timeout(Some(Duration::from_secs(120))).unwrap();
         let mut req = format!(
             "{method} {target} HTTP/1.1\r\nConnection: close\r\nContent-Length: {}\r\nHost: {}\r\nX-Landscaper: 1\r\n",
             body.len(),
@@ -107,13 +107,7 @@ impl Server {
             req.push_str(&format!("{k}: {v}\r\n"));
         }
         req.push_str("\r\n");
-        s.write_all(req.as_bytes()).unwrap();
-        s.write_all(body).unwrap();
-        // Closing our side first keeps the closed connection's TIME_WAIT here, not on the server. Windows hands a later connect a
-        // local port the server still holds in TIME_WAIT, and that connect then times out after 21 s.
-        s.shutdown(std::net::Shutdown::Write).unwrap();
-        let mut out = Vec::new();
-        let _ = s.read_to_end(&mut out);
+        let out = common::exchange(self.port, &req, body, Duration::from_secs(120));
         let split = out.windows(4).position(|w| w == b"\r\n\r\n").map_or(out.len(), |k| k + 4);
         let head = String::from_utf8_lossy(&out[..split]).to_ascii_lowercase();
         let status = head.split(' ').nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
