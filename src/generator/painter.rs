@@ -1054,11 +1054,18 @@ pub(super) fn tile_mtr(bitmap: &str, texture7: Option<&str>, triplanar: Option<p
     s
 }
 
-/// The resref of model `model`'s `k`th material: the model's plus `m` and one character (0-9, then a-z), as a tile's name (14
-/// characters at most) leaves room for one only. Past 36 it is too long, and the hak's writer says so.
+/// Letters a material's name puts after its model's: `m` for the first 36, then the next for each 36 more. No other name the
+/// export makes puts these after a model's and one character more.
+const MTR_LETTERS: &[u8] = b"mnopqrs";
+
+/// The resref of model `model`'s `k`th material: the model's plus a letter and one character (0-9, then a-z), as a tile's name
+/// (14 characters at most) leaves room for two only: `m0` to `mz`, then `n0` and on, so a tile drawing many textures (an import's
+/// cliffs, entrances) stays within 16. Past 252 it is too long, and the hak's writer says so.
 pub(super) fn mtr_name(model: &str, k: usize) -> String {
-    let c = char::from_digit(k as u32, 36).map_or_else(|| k.to_string(), String::from);
-    format!("{model}m{c}")
+    match (MTR_LETTERS.get(k / 36), char::from_digit((k % 36) as u32, 36)) {
+        (Some(&l), Some(c)) => format!("{model}{}{c}", char::from(l)),
+        _ => format!("{model}m{k}"),
+    }
 }
 
 #[cfg(test)]
@@ -1070,6 +1077,11 @@ mod tests {
         assert_eq!(mtr_name("abcdefghi_0102", 0), "abcdefghi_0102m0");
         assert_eq!(mtr_name("abcdefghi_0102", 10), "abcdefghi_0102ma");
         assert_eq!(mtr_name("abcdefghi_0102", 35), "abcdefghi_0102mz");
+        // More than 36 in a tile: still a resref, and none the same.
+        assert_eq!(mtr_name("abcdefghi_0102", 36), "abcdefghi_0102n0");
+        let names: std::collections::HashSet<String> = (0..MTR_LETTERS.len() * 36).map(|k| mtr_name("abcdefghi_0102", k)).collect();
+        assert_eq!(names.len(), MTR_LETTERS.len() * 36);
+        assert!(names.iter().all(|n| mg_core::ResRef::from_str(n).is_ok()));
     }
 
     #[test]

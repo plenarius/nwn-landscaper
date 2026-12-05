@@ -356,6 +356,14 @@ fn halvings(img: &Rgba) -> Vec<Rgba> {
     }
 }
 
+/// An import's cliff texture each tile (`cliffs.json`), by the names the game finds them by: an import before 0.8.3 kept names past
+/// 16 characters, and the export stopped on them ("resref ... is longer than 16 bytes").
+fn read_cliffs(dir: &Path) -> Vec<Option<String>> {
+    let cliffs: Vec<Option<String>> =
+        std::fs::read(dir.join("cliffs.json")).ok().and_then(|d| serde_json::from_slice(&d).ok()).unwrap_or_default();
+    cliffs.into_iter().map(|c| c.map(|c| nwn_bake::texture::game_name(&c))).collect()
+}
+
 /// An import's pictures as a texture (its mean colour over them all).
 fn load_import(name: &str) -> Result<Texture> {
     let dir = import_dir(name);
@@ -399,7 +407,7 @@ fn load_import(name: &str) -> Result<Texture> {
     anyhow::ensure!(width > 0 && !pictures.is_empty(), "no imported pictures in {}", dir.display());
     let mean = [(sum[0] / count) as f32, (sum[1] / count) as f32, (sum[2] / count) as f32];
     let image = pictures[0].clone();
-    let cliffs = std::fs::read(dir.join("cliffs.json")).ok().and_then(|d| serde_json::from_slice(&d).ok()).unwrap_or_default();
+    let cliffs = read_cliffs(&dir);
     Ok(Texture {
         image,
         smaller: std::sync::Arc::default(),
@@ -480,6 +488,22 @@ pub fn picture(width: u32, height: u32, colour: impl Fn(u32, u32) -> [f32; 3]) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_old_imports_cliff_names_are_cut_to_the_games() {
+        let dir = std::env::temp_dir().join(format!("ls-old-cliffs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("cliffs.json"), r#"["wsf01_fieldstne44", null, "tdm01_rock"]"#).unwrap();
+        let cliffs = read_cliffs(&dir);
+        assert_eq!(cliffs, [Some("wsf01_fieldstne4".to_string()), None, Some("tdm01_rock".to_string())]);
+        assert!(cliffs.iter().flatten().all(|c| mg_core::ResRef::from_str(c).is_ok()));
+        // What the export said, uncut (R-265).
+        assert_eq!(
+            mg_core::ResRef::from_str("wsf01_fieldstne44").unwrap_err().to_string(),
+            r#"resref "wsf01_fieldstne44" is longer than 16 bytes"#
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn the_missing_textures_are_named_together() {
