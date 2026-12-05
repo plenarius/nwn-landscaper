@@ -504,10 +504,7 @@ pub(crate) fn read(json_path: &Path) -> Result<Arc<Heightmap>> {
             let bodies: Vec<Body> = bodies
                 .iter()
                 .map(|b| {
-                    let bounds = b["bounds"].as_array().filter(|a| a.len() == 4).and_then(|a| {
-                        let v: Vec<usize> = a.iter().filter_map(|x| x.as_u64().map(|x| x as usize)).collect();
-                        (v.len() == 4).then(|| [v[0], v[1], v[2], v[3]])
-                    });
+                    let bounds = bounds_of(&b["bounds"]);
                     Some(Body { i: b["i"].as_u64()? as usize, j: b["j"].as_u64()? as usize, level: b["level"].as_f64()?, bounds })
                 })
                 .collect::<Option<_>>()
@@ -712,6 +709,13 @@ pub fn falls_of(list: &serde_json::Value) -> Result<Vec<Fall>> {
             Ok(Fall { lip, height, sound: f["sound"].as_bool().unwrap_or(true) })
         })
         .collect()
+}
+
+/// A water body's `bounds` (`[i0, j0, i1, j1]`), if it has four. A coast's sea may run out past the area's edge, its bounds
+/// then below 0: they stop at the grid's edge.
+pub fn bounds_of(v: &serde_json::Value) -> Option<[usize; 4]> {
+    let v: Vec<usize> = v.as_array().filter(|a| a.len() == 4)?.iter().filter_map(|x| x.as_i64().map(|x| x.max(0) as usize)).collect();
+    (v.len() == 4).then(|| [v[0], v[1], v[2], v[3]])
 }
 
 /// Each sample's water level (NaN: dry): each body floods from its sample through 4-connected samples lower than its level (within its
@@ -1633,6 +1637,14 @@ mod tests {
         // Bounded to the first column: only it, however high.
         let b = Body { bounds: Some([0, 0, 0, 2]), ..Body::new(0, 0, 6.0) };
         assert_eq!(flood(&h, 3, &[b]).iter().filter(|l| !l.is_nan()).count(), 3);
+    }
+
+    #[test]
+    fn a_sea_s_bounds_below_0_stop_at_the_edge_and_still_bound_it() {
+        // Low ground all over; a sea out past the west edge bounded to the first 10 columns: the rest stays dry.
+        let water = serde_json::json!({ "water": [{ "i": 2, "j": 2, "level": 3.0, "bounds": [-80, -80, 10, 128] }] });
+        let hm = read(&area("sea", water, None)).unwrap();
+        assert!(hm.water_at(1.0, 10.0).is_some() && hm.water_at(15.0, 10.0).is_none());
     }
 
     #[test]

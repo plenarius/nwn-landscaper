@@ -101,7 +101,8 @@ it. The bed is deepest along its line (**Depth**, 0.25 to 10 m) and shallows to 
 
 **Draw** > **Lake** cuts a lake's bed inside an outline you click round, its depth falling from the shore by a profile you
 pick. **Draw** > **Coast** cuts a sea bed on one side of a shore line: a shallow shelf, then deeper. Both are dry or hold
-water, and follow a stream's rules. See [Lakes](draw.md#lakes) and [Coasts](draw.md#coasts).
+water, and follow a stream's rules, except that a coast's sea runs on past the area's edge into the scenery band, its water
+too. See [Lakes](draw.md#lakes) and [Coasts](draw.md#coasts).
 
 ## Chasms
 
