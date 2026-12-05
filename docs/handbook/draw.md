@@ -205,8 +205,12 @@ through them and back to the first. Enter cuts it.
 - Its ends are square, not rounded: the sea bed stops straight across. Turning **Sea** the other way cuts the other side.
 - A coast may not cross or touch itself.
 - The cross-section (shore on the left, sea to the right) and the blue dots show it before Enter, as a lake's do.
-- Dry, or with **Water**, as a lake. Its water may not reach the area's edge. A dry coast running out to the area's edge
-  stops there; the scenery band past the edge keeps its height.
+- Dry, or with **Water**, as a lake.
+- It runs on past the area's edge into the scenery band round it, as roads and cliffs do, so no wall shows at the edge: the
+  band's sea bed follows the same profile out to the coast's width, then carries straight on as deep as it got. Its water may
+  reach the edge, unlike a stream's or a lake's (that is what a sea is), and runs on over the band past it. It still may not
+  spill: landward past its shore, into other water or into a chasm, in the area or in the band. Changed with its water in, it
+  needs no draining first.
 - It follows a stream's and a lake's rules in everything else: roads, paint, hand changes, undo.
 
 ## Cliffs

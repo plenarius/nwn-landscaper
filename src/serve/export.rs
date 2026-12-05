@@ -624,10 +624,11 @@ fn into_halo_water(water: &serde_json::Value, halo: usize) -> serde_json::Value 
                 b[k] = (v + halo as u64).into();
             }
         }
+        // (a coast's sea may run out past the edge: its bounds then reach below 0)
         if let Some(bounds) = b["bounds"].as_array_mut() {
             for v in bounds.iter_mut() {
-                if let Some(x) = v.as_u64() {
-                    *v = (x + halo as u64).into();
+                if let Some(x) = v.as_i64() {
+                    *v = (x + halo as i64).max(0).into();
                 }
             }
         }
@@ -939,6 +940,9 @@ mod tests {
         let moved = into_halo_water(&water, 16);
         assert_eq!(moved, serde_json::json!([{ "i": 19, "j": 20, "level": 2.5, "bounds": [16, 17, 26, 28] }]));
         assert_eq!(into_halo_water(&water, 0), water);
+        // A coast's sea out past the edge: its bounds below 0 stop at the grid's edge.
+        let sea = serde_json::json!([{ "i": 3, "j": 4, "level": 2.5, "bounds": [-80, -80, 144, 40] }]);
+        assert_eq!(into_halo_water(&sea, 16)[0]["bounds"], serde_json::json!([0, 0, 160, 56]));
         // A 4 by 3 grid: a run from the end of row 0 into row 1 splits at the row's end.
         let runs = serde_json::json!([[2, 4], [11, 1]]);
         let fw = 4 + 2 * 16;
