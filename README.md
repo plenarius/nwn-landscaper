@@ -213,14 +213,18 @@ A change a builder sees also updates the handbook page that covers it (`docs/han
 screenshot when the old one no longer shows it. In a pull request's CI, `scripts/changelog.sh check` warns (and doesn't fail)
 when the pull request adds a `changelog.d/` file but changes nothing under `docs/`.
 
-The tests that need the game's files are ignored by default, as CI has no game: the export, re-export and import cycle
-(`tests/game_cycle.rs`), an import into a folder of its own (`tests/import_dir.rs`), entrance doors (`tests/entrance_doors.rs`),
-packages in both module layouts (`tests/package_layouts.rs`), a conversation and a blueprint's fields. Where there is an install,
-run them too with `NWN_ROOT=<the game> cargo test --workspace --locked -- --include-ignored` (about ten minutes in a debug
-build; the package test also needs `nwn_gff` on the `PATH`).
+The tests that need the game's files are ignored by default, as CI has no game (this repository is public: no runner of ours
+may hold it): the export, re-export and import cycle (`tests/game_cycle.rs`), export jobs and settings, entrance doors, chasms,
+deep water, bridges, packages in both module layouts, Try on dev, a conversation and a blueprint's fields, among others. Where
+there is an install, `NWN_ROOT=<the game> scripts/game-tests.sh` runs every one of them and no other ignored test; run it before
+a change to the export, the import or what they read from the game, and now and then besides, as nothing else notices when one
+stops passing (about 45 minutes in a debug build on a slow 8 core machine; the package test also needs `nwn_gff` on the `PATH`).
 
 For a change only the game shows, `scripts/film-compare.sh` exports an area before and after it (`--before-ref master`) and
 takes stills of both in the game client at the same spots, side by side ([docs/DEBUGGING.md](docs/DEBUGGING.md#before-and-after-in-the-game)).
+
+`scripts/faces-map.py` draws an export's ground faces from above, walkable or steep as the game draws them, with the teeth
+along a cliff's foot marked ([docs/DEBUGGING.md](docs/DEBUGGING.md#the-grounds-faces-from-above)).
 
 [nwn-bake](https://github.com/plenarius/nwn-bake), the library that reads the game's files and draws the pictures, is a
 repository of its own; `Cargo.toml` takes it as a git dependency at a release tag. Changes to it go through pull requests there,
