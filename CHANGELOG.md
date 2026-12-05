@@ -8,6 +8,8 @@ released yet wait in `changelog.d/`, a file each, until the release puts them in
 
 ## 0.11.0
 
+- **report.json lists every route the export checked** (`checked_routes`): its ends, where the game's pathfinding stops it and
+  whether it gets there, so an outside run (a robot walking the routes in the game) can compare each one, not only the failures.
 - **An area file opens with every starter texture it paints with**: a library that lacks one (built before it existed, or
   curated) makes it from the game's files when the file opens, instead of naming it as missing and refusing to export the area.
   Without the game's files the box still names it, and says why ([area files](docs/handbook/area-files.md)).
