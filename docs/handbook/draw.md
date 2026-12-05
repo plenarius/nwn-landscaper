@@ -248,7 +248,7 @@ heights they left.
 
 - Trees, rocks and other objects standing on the ground move up or down with it when a road, stream or cliff changes it under
   them, as you draw, change or delete the curve; Ctrl+Z puts them back. An object above the ground (on a bridge, hung on a
-  wall) stays where it is, and a forest edge's trees stay its own.
+  wall) keeps its height above it, and a forest edge's trees stay its own.
 - **Stream** cuts a bed: see [Streams](terrain.md#streams).
 - The AI tools have `draw_road` (with `fade`, `level`, `ford` and sections) and `remove_road`, `draw_stream` (with sections) and
   `remove_stream`, `draw_cliff` and `remove_cliff`, `draw_forest_edge` and `remove_forest_edge` (see
