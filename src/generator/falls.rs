@@ -296,7 +296,7 @@ pub fn found(hm: &heightmap::Heightmap, i: i64, j: i64, d: (i64, i64)) -> Option
 }
 
 /// A drawn fall's lip, a point every `spacing` m along it, with the way it falls there (unit): to the side whose ground is
-/// lower, the same side all along; and its water's level: the water's at the lip, else just over the ground's.
+/// lower, the same side all along; and its water's level: the water's at the lip, else 4 cm over the ground's.
 pub fn lip_points(t: &dyn Terrain, fall: &heightmap::Fall, spacing: f32) -> Vec<([f32; 2], [f32; 2], f32)> {
     let mut pts = Vec::new();
     for w in fall.lip.windows(2) {
