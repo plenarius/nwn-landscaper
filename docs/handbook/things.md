@@ -17,6 +17,8 @@ upper floors** hides what is above a height, so you can see inside.
 
 An imported area's own objects show greyed. Click one to move it, turn it, take it out or change its properties.
 
+To move, turn or delete several things at once, use [Select](scatter.md#select-several).
+
 ## What you can set
 
 - tag, name, scripts and local variables, on every kind;

@@ -64,6 +64,8 @@ In Draw, the area's roads show as faint lines. Click one to open it: its points 
 - **Delete road** (or the Delete key) takes it away and puts back the ground under it, paint and heights.
 - **Escape** leaves an open road as it was.
 
+The [Select](scatter.md#select-several) tool's **Lines** shows every curve and body of water at once, to open or delete one.
+
 ## Sections
 
 Part of a road or a stream can have its own width, so a road widens into a square or narrows through a gate, and a stream
