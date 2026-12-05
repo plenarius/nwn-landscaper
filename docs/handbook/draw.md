@@ -213,7 +213,9 @@ through them and back to the first. Enter cuts it.
 - The cross-section (shore on the left, sea to the right) and the blue dots show it before Enter, as a lake's do.
 - Dry, or with **Water**, as a lake.
 - It runs on past the area's edge into the scenery band round it, as roads and cliffs do, so no wall shows at the edge: the
-  band's sea bed follows the same profile out to the coast's width, then carries straight on as deep as it got. Its water may
+  band's sea bed follows the same profile out to the coast's width, then carries straight on as deep as it got. Past an end
+  that reaches the edge, the shore opens out the further the sea goes from the area, curving away from the line, so the band
+  holds open sea rather than a channel the coast's length. Its water may
   reach the edge, unlike a stream's or a lake's (that is what a sea is), and runs on over the band past it. It still may not
   spill: landward past its shore, into other water or into a chasm, in the area or in the band. Changed with its water in, it
   needs no draining first.
