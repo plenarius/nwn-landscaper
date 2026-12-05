@@ -704,7 +704,7 @@ pub fn falls_of(list: &serde_json::Value) -> Result<Vec<Fall>> {
         .enumerate()
         .map(|(k, f)| {
             let lip: Option<Vec<[f32; 2]>> =
-                f["lip"].as_array().map(|a| a.iter().map(|p| Some([p[0].as_f64()? as f32, p[1].as_f64()? as f32])).collect()).flatten();
+                f["lip"].as_array().and_then(|a| a.iter().map(|p| Some([p[0].as_f64()? as f32, p[1].as_f64()? as f32])).collect());
             let lip = lip.filter(|l| l.len() >= 2 && l.iter().all(|p| p.iter().all(|v| v.is_finite())));
             let lip = lip.with_context(|| format!("waterfall {k}: its lip needs two or more points [x, y]"))?;
             let height = f["height"].as_f64().unwrap_or(0.0) as f32;
