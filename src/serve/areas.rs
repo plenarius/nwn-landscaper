@@ -735,7 +735,8 @@ fn headers() -> std::collections::BTreeMap<String, Header> {
     let mut by_name = std::collections::BTreeMap::new();
     for e in std::fs::read_dir(areas_dir()).into_iter().flatten().flatten() {
         let file = e.file_name().to_string_lossy().into_owned();
-        if file.ends_with(".json")
+        // (as the list takes them: `.json` only)
+        if e.path().extension().and_then(|x| x.to_str()) == Some("json")
             && let Ok((name, h)) = working_copy(&e.path(), &file)
         {
             by_name.insert(name, h);
