@@ -260,6 +260,8 @@ pub struct Heightmap {
     pub bridges: Vec<Bridge>,
     /// Particle placements baked into the tiles (see `ambience`).
     pub ambience: Vec<crate::ambience::Placement>,
+    /// Waterfalls drawn by hand (Draw > Waterfall; generator/falls.rs).
+    pub falls: Vec<Fall>,
     /// A cave or an interior: no sky; rock tops at `roof` and above are void (drawn black).
     pub underground: bool,
     /// An interior (rooms): flagged interior only, not underground or natural.
@@ -588,6 +590,7 @@ pub(crate) fn read(json_path: &Path) -> Result<Arc<Heightmap>> {
                 .collect()
         }),
         ambience: crate::ambience::placements_of(&j["ambience"])?,
+        falls: falls_of(&j["falls"])?,
         halo,
         tag_prefix,
         serial: SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
@@ -676,6 +679,35 @@ pub struct Body {
     pub level: f64,
     /// The samples it may fill (i0, j0, i1, j1, inclusive); None: as far as it flows.
     pub bounds: Option<[usize; 4]>,
+}
+
+/// A waterfall drawn by hand (Draw > Waterfall): its lip, a line of area points; how far it falls at most (m; 0: until it lands);
+/// whether it gets a sound at its foot.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fall {
+    pub lip: Vec<[f32; 2]>,
+    pub height: f32,
+    pub sound: bool,
+}
+
+/// The waterfalls in an area header's `falls` list (`[{ "lip": [[x, y], ...], "height": 6, "sound": true }]`); none without one.
+pub fn falls_of(list: &serde_json::Value) -> Result<Vec<Fall>> {
+    let Some(items) = list.as_array() else { return Ok(Vec::new()) };
+    items
+        .iter()
+        .enumerate()
+        .map(|(k, f)| {
+            let lip: Option<Vec<[f32; 2]>> = f["lip"]
+                .as_array()
+                .map(|a| a.iter().map(|p| Some([p[0].as_f64()? as f32, p[1].as_f64()? as f32])).collect())
+                .flatten();
+            let lip = lip.filter(|l| l.len() >= 2 && l.iter().all(|p| p.iter().all(|v| v.is_finite())));
+            let lip = lip.with_context(|| format!("waterfall {k}: its lip needs two or more points [x, y]"))?;
+            let height = f["height"].as_f64().unwrap_or(0.0) as f32;
+            anyhow::ensure!(height.is_finite() && (0.0..=200.0).contains(&height), "waterfall {k}: its height is 0 to 200 m");
+            Ok(Fall { lip, height, sound: f["sound"].as_bool().unwrap_or(true) })
+        })
+        .collect()
 }
 
 /// Each sample's water level (NaN: dry): each body floods from its sample through 4-connected samples lower than its level (within its
@@ -1463,6 +1495,7 @@ mod tests {
             entrances: vec![],
             objects: vec![],
             ambience: vec![],
+            falls: vec![],
             underground: false,
             interior: false,
             roof: None,
@@ -1562,6 +1595,7 @@ mod tests {
             entrances: vec![],
             objects: vec![],
             ambience: vec![],
+            falls: vec![],
             underground: false,
             interior: false,
             roof: None,

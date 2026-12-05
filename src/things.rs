@@ -770,6 +770,28 @@ pub fn instances(game: &GameData) -> Result<Vec<(&'static str, Struct)>> {
         .collect()
 }
 
+/// The stock waterfall sounds at the loaded area's falls (generator/falls.rs), as SoundList entries: none when the area turned
+/// them off; a fall with a sound the builder placed near its foot keeps that one.
+pub fn fall_sounds(game: &GameData) -> Result<Vec<Struct>> {
+    let Some(hm) = crate::heightmap::current() else { return Ok(Vec::new()) };
+    if !hm.export_settings().fall_sounds {
+        return Ok(Vec::new());
+    }
+    let own: Vec<[f32; 2]> = hm.things.iter().filter(|t| t.kind == ObjectKind::Sound).map(|t| [t.x, t.y]).collect();
+    let item = |r: ResRef| blueprint(game, ResType::UTI, &r.to_string()).ok().flatten();
+    let placing = mg_module::instances::Placing { game, item: &item };
+    let groups = crate::generator::falls::groups();
+    crate::generator::falls::sounds(&groups, hm.spacing, &own)
+        .into_iter()
+        .map(|(resref, at)| {
+            let mut bp = blueprint(game, ResType::UTS, resref)?.with_context(|| format!("no sound blueprint {resref} in the game"))?;
+            bp.set("TemplateResRef", Value::resref(ResRef::from_str(resref)?));
+            let at = mg_module::instances::Placement { position: at, rotation: 0.0 };
+            mg_module::instances::instance(&placing, ResType::UTS, &bp, at, &[]).with_context(|| format!("placing sound {resref}"))
+        })
+        .collect()
+}
+
 /// Whether an instance is one of the editor's (carries the mark), and its editor id.
 pub fn mark_of(s: &Struct) -> Option<i64> {
     s.list("VarTable")?.iter().find(|v| v.string("Name") == Some(MARK.as_bytes())).and_then(|v| v.integer("Value"))

@@ -697,6 +697,7 @@ fn previous_heights(dir: &Path, name: &str) -> Option<crate::heightmap::Heightma
         entrances: Vec::new(),
         objects: Vec::new(),
         ambience: Vec::new(),
+        falls: Vec::new(),
         underground: false,
         interior: false,
         roof: None,

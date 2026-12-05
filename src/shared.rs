@@ -70,6 +70,7 @@ pub fn ensure(hak_dir: &Path) -> Result<bool> {
     {
         use crate::generator::falls;
         owned.push((ResRef::from_str(falls::FLOW_VS)?, ResType::SHD, flow_shader()?.into_bytes()));
+        owned.push((ResRef::from_str(falls::FLOW_FS)?, ResType::SHD, flow_fs()?.into_bytes()));
         owned.push((ResRef::from_str(falls::FLOW_MTR)?, ResType::MTR, falls::flow_mtr(falls::FLOW_TEXTURE).into_bytes()));
         owned.push((ResRef::from_str(falls::FLOW_TEXTURE)?, ResType::TGA, falls::flow_texture(false)));
         owned.push((ResRef::from_str(falls::FRINGE_MTR)?, ResType::MTR, falls::flow_mtr(falls::FRINGE_TEXTURE).into_bytes()));
@@ -124,10 +125,11 @@ fn stamp() -> Result<String> {
         }
     }
     shaders()?.hash(&mut h);
-    (flow_shader()?, crate::generator::falls::flow_mtr(""), crate::generator::falls::flow_texture(false)).hash(&mut h);
+    (flow_shader()?, flow_fs()?, crate::generator::falls::flow_mtr(""), crate::generator::falls::flow_texture(false)).hash(&mut h);
+    crate::generator::falls::flow_texture(true).hash(&mut h);
     // (2: the chasm fade joined the black; 3: the triplanar shader; 4: the edge scenery's fade; 5: the blended ground's; 6: baked
     // objects' lsNoBounce; 7: falling water)
-    9u32.hash(&mut h);
+    10u32.hash(&mut h);
     Ok(format!("{:016x}", h.finish()))
 }
 
@@ -657,6 +659,33 @@ pub fn flow_shader() -> Result<String> {
             "    int lsMs = worldtimerTimeOfDay - (worldtimerTimeOfDay / 60000) * 60000;",
             "    vVertexTexCoords.y += float(lsMs) * 0.001 * lsFlow;",
             "}",
+        ],
+    )
+}
+
+/// Falling water's fragment shader, `ls_flf_fs`: `ls_lm_fs` with foam where the water leaves the lip and where it lands, and
+/// its apron on the water below fading out (the mesh's second texture coordinates: metres from the brink, and to the landing,
+/// negative on the apron; generator/falls.rs).
+pub fn flow_fs() -> Result<String> {
+    let game = crate::models::game()?;
+    let stock = game.resman.get_named("fslit", ResType::SHD).map_err(|e| anyhow::anyhow!("the game's fslit.shd: {e}"))?;
+    let fs = patch_fslit(&String::from_utf8_lossy(&stock))?;
+    replace_line(
+        &fs,
+        "fslit",
+        "gl_FragColor = FragmentColor;",
+        &[
+            "// The Landscaper's falling water (its generator/falls.rs): white foam at the lip and the foot, the apron fading out.",
+            "{",
+            "    float lsLip = smoothstep(-0.5, 0.05, vShadowUV.x) * (1.0 - smoothstep(0.2, 1.3, vShadowUV.x));",
+            "    float lsFoot = 1.0 - smoothstep(0.0, 1.4, abs(vShadowUV.y));",
+            "    float lsFoam = max(lsLip, lsFoot);",
+            "    float lsBright = max(max(FragmentColor.r, FragmentColor.g), FragmentColor.b);",
+            "    FragmentColor.rgb = mix(FragmentColor.rgb, vec3(lsBright * 1.1), lsFoam * 0.7);",
+            "    FragmentColor.a = min(1.0, FragmentColor.a + lsFoam * 0.3);",
+            "    if (vShadowUV.y < 0.0) FragmentColor.a *= 1.0 - smoothstep(0.3, 1.8, -vShadowUV.y);",
+            "}",
+            "gl_FragColor = FragmentColor;",
         ],
     )
 }

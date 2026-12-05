@@ -450,35 +450,17 @@ pub(super) fn tile_model(
     }
     // Falling water down its drops (falls.rs).
     {
-        let look = super::falls::look();
-        let c = super::falls::curtain(tx, ty, origin, look);
-        if !c.corners.is_empty() {
-            let bitmap = if look == super::falls::Look::Flow { super::falls::FLOW_MTR } else { super::falls::STOCK_TEXTURE };
-            mdl::trimesh_listed(
-                &mut s,
-                &format!("{name}_fall"),
-                name,
-                bitmap,
-                "  transparencyhint 2\n  selfillumcolor 0.35 0.37 0.38\n",
-                &c.corners,
-                &c.uvs,
-                None,
-                None,
-            );
-        }
-        if !c.fringe.is_empty() {
-            let props = "  transparencyhint 2\n  selfillumcolor 0.35 0.37 0.38\n";
-            mdl::trimesh_listed(
-                &mut s,
-                &format!("{name}_falf"),
-                name,
-                super::falls::FRINGE_MTR,
-                props,
-                &c.fringe,
-                &c.fringe_uvs,
-                None,
-                None,
-            );
+        use super::falls;
+        let look = falls::look();
+        let c = falls::curtain(tx, ty, origin, look);
+        let tint = hm.as_ref().and_then(|h| crate::atmosphere::water_look(h.atmosphere.as_ref()).ok().flatten()).and_then(|w| w.tint);
+        let props = falls::props(tint);
+        let main = if look == falls::Look::Flow { falls::FLOW_MTR } else { falls::STOCK_TEXTURE };
+        for (mesh, node, bitmap) in [(&c.main, "fall", main), (&c.fringe, "falf", falls::FRINGE_MTR)] {
+            if !mesh.corners.is_empty() {
+                let node = format!("{name}_{node}");
+                mdl::trimesh_listed(&mut s, &node, name, bitmap, &props, &mesh.corners, &mesh.uvs, Some(&mesh.normals), Some(&mesh.uvs1));
+            }
         }
     }
     // The halo's ground and trees beyond the area's edge, meeting this tile's outline.
