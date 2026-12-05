@@ -363,6 +363,11 @@ pub(crate) fn request(text: &str) -> Result<Request> {
         })
         .collect();
     extra.insert("ambience", if ambience.is_empty() { raw("null") } else { raw_of(&ambience) });
+    // Drawn waterfalls: the Draw tool's curves of that kind, by their lip (waterfalls.js fallsForExport).
+    let falls = falls_of(&o);
+    if !falls.is_empty() {
+        extra.insert("falls", raw_of(&falls));
+    }
     // Bridges (WalkLayers), as saved: no editor tool makes them yet.
     if o["bridges"].is_array()
         && let Some(b) = r.get("bridges")
@@ -525,6 +530,17 @@ fn valid_lights(v: &Value, tiles: usize) -> bool {
 }
 
 /// `area.js` validAmbience: each placement a kind and a point.
+/// The waterfalls of an area or canvas header: its `falls`, and its Draw tool curves of kind `waterfall` (a saved area keeps them
+/// so) as `{ lip, height, sound }` (waterfalls.js fallsForExport).
+pub fn falls_of(o: &Value) -> Vec<Value> {
+    let mut out: Vec<Value> = o["falls"].as_array().cloned().unwrap_or_default();
+    for c in o["curves"].as_array().into_iter().flatten().filter(|c| c["featureKind"] == "waterfall" && c["lip"].is_array()) {
+        let height = if c["height"].is_number() { c["height"].clone() } else { json!(0) };
+        out.push(json!({ "height": height, "lip": c["lip"], "sound": c["sound"].as_bool().unwrap_or(true) }));
+    }
+    out
+}
+
 fn valid_ambience(a: &[Value]) -> bool {
     a.iter().all(|p| p["kind"].as_str().is_some_and(|k| !k.is_empty()) && ["x", "y", "z"].iter().all(|k| p[*k].is_number()))
 }
@@ -1054,6 +1070,21 @@ mod tests {
         let before = request(&saved(json!({})).to_string()).unwrap();
         assert!(none.body == before.body, "no groups: the request as before, byte for byte");
         assert!(split(&before, w * w).2.get("groups").is_none());
+    }
+
+    #[test]
+    fn a_drawn_waterfall_goes_to_the_export_by_its_lip() {
+        let fall = json!([{ "id": 1, "featureKind": "waterfall", "anchors": [{ "x": 5.0, "y": 5.0 }, { "x": 9.0, "y": 5.0 }],
+            "lip": [[5, 5], [7, 5], [9, 5]], "height": 4.5, "sound": false }]);
+        let r = request(&saved(json!({ "curves": fall, "nextCurveId": 2 })).to_string()).unwrap();
+        let text = String::from_utf8_lossy(&r.body);
+        assert!(
+            text.contains(r#""falls":[{"height":4.5,"lip":[[5,5],[7,5],[9,5]],"sound":false}]"#),
+            "{}",
+            &text[text.len().saturating_sub(400)..]
+        );
+        let none = request(&saved(json!({})).to_string()).unwrap();
+        assert!(!String::from_utf8_lossy(&none.body).contains("falls"));
     }
 
     #[test]
