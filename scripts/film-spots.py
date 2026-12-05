@@ -86,16 +86,18 @@ def walkmesh(hak_dir):
         return tiles[(i, j)]
 
     def walkable(x, y):
+        # (a point on the edge between a walkable face and another is walkable: the server took one so, at 19.5,65.5 of a test
+        # area, a ring point of dir_load's search)
         i, j = int(x // 10), int(y // 10)
         lx, ly = x - (i * 10 + 5), y - (j * 10 + 5)
         for a, b, c, mat in faces(i, j):
             d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1])
-            if abs(d) < 1e-12:
+            if abs(d) < 1e-12 or mat not in WALKABLE:
                 continue
             u = ((b[1] - c[1]) * (lx - c[0]) + (c[0] - b[0]) * (ly - c[1])) / d
             v = ((c[1] - a[1]) * (lx - c[0]) + (a[0] - c[0]) * (ly - c[1])) / d
-            if min(u, v, 1 - u - v) >= -1e-6:
-                return mat in WALKABLE
+            if min(u, v, 1 - u - v) >= -1e-4:
+                return True
         return False
 
     return walkable
