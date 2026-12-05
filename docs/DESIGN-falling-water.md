@@ -65,9 +65,12 @@ single thin strand (a tri## Decisions
 ## How it works
 
 - **Found falls.** From each wet sample on its water's edge, the export walks outward (`march`): level over its shelf; past a
-  bank higher than the water, no fall. At the brink (dry ground 30 cm under the water) the water is thrown off at 1.1 m/s and
-  falls; where it meets rock or a ledge it runs on 12 cm off it, and is thrown on again from the next edge as fast as it ran
-  down the rock, so the line bends with no kink. It ends in water at least 1 m lower (a stream's step of less is no fall).
+  bank over 10 cm higher than the water, no fall (a lower rim spills over). The bank is read wherever the walk crosses a
+  line of samples too, so a sill a sample wide holds its pond every time. At the brink (dry ground 30 cm under the water) the water is thrown off at 1.1 m/s and
+  falls; where it meets rock or a ledge it runs on 12 cm off the highest rock across its width (85 cm each way, so the
+  sheet's sides stand off a side wall too), and is thrown on again from the next edge as fast as it ran
+  down the rock, so the line bends with no kink. It ends in water at least 1 m lower (a stream's step of less is no fall), where it reaches the water's
+  surface, not where it first passes over the water's edge.
   A dry ledge longer than 4 m, or water at the same level, ends the search: no fall. So a cascade of pools, or one drop
   with ledges and no pools between, falls step by step.
 - **Drawn falls** (`falls` in the area header, the editor's Draw > Waterfall): the lip, resampled a sample apart, falls to the
@@ -78,20 +81,27 @@ single thin strand (a tri## Decisions
   above, so each level's water stays its own; the found falls do the rest.
 - **The curtain.** 40 rows a column, a column a sample along the lip, neighbours joined into one sheet; 30 cm back over the
   upper water and 30 cm on into the lower, so neither join shows. Two-sided, with its normals each way, so it is seen from
-  behind. A 1.8 m foam apron lies on the water at its foot; a side with no neighbour gets a 50 cm fringe that fades out
+  behind, its normals smooth down the column, so the light turns with the water over a ledge. A 2.2 m foam apron lies on
+  the water at its foot (or on the ground a drawn fall lands on); a side with no neighbour gets a 50 cm fringe that fades out
   (`ls_fallf`). Render only: the walkmesh is unchanged.
 - **The flow.** `ls_fl_vs` is the Landscaper's vertex shader with v += time × `lsFlow` (1.5 repeats a second), the clock taken
   a minute at a time so a float keeps its precision all day; v runs with the square root of the distance fallen, so the
-  streaks run about 3 m/s at the lip and 8 m/s at the foot. `ls_flf_fs` foams the lip and the foot (white, more opaque) from
-  the second texture coordinates (metres from the brink, and to the landing). The texture (`ls_fallw`) is white streaks over
+  streaks run about 3 m/s at the lip and 8 m/s at the foot. `ls_flf_fs` foams each edge the water leaves and each place it
+  lands, on a ledge or the water below, from the second texture coordinates (metres from the nearest edge, and to the
+  nearest landing). The foam is two layers of noise moving with the texture, one against the other, so it churns; there is
+  more of it nearer a landing, and on the apron it thins to nothing over 2 m, broken and soft at its edges (the apron's
+  sides fade out where no column is beyond). The texture (`ls_fallw`) is white streaks over
   pale grey, repeating both ways; its noise lattice shifted per column so no row lines up across. The material's diffuse is
   the area's water tint, lightened, with self-illumination so a face the sun doesn't reach isn't as dark as the rock.
 - **Spray and sound.** Each fall's foot gets the Ambience `waterfall` spray, one every 2.5 m of lip, through the same plan as
-  placed ambience; its columns' feet grouped into falls get one sound each at their middle.
+  placed ambience; its columns' feet grouped into falls get one sound each at their middle. A sound already in the area within 8 m stands
+  for a fall's (one the editor placed, an imported area's own, or one the toolset placed, at a re-export), and a drawn fall
+  turned silent keeps a fall it joins silent. The sounds carry their own local variable (`ls_fall_sound`), so a re-export
+  over an installed module takes the last export's out and puts this one's in.
 - **The shared hak** holds the shaders, materials and textures once; its stamp hashes every resource it makes, so a switch
   that changes one (`LS_FALL_DEBUG_BAR`) builds it again.
-- **The editor** shows each fall as a sheet whitening to its foot (`falls.js`, the same march ported), after every change to
-  the water and every waterfall drawn.
+- **The editor** shows each fall as a sheet whitening to its foot, with the same streaks scrolled down at the same speed as
+  the game's (`falls.js`, the same march ported), after every change to the water and every waterfall drawn.
 
 ## Checked
 

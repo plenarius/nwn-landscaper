@@ -95,7 +95,7 @@ pub const SOUND_LARGE: &str = "waterfalllarge";
 
 /// One column's line down the fall: `ROWS` points (area metres), each one's distance along it (m), where along it the water
 /// first leaves an edge and where it lands, where along it it leaves each ledge's edge (`launches`, the first the brink) and
-/// lands on each ledge (`ledges`), and where it lands (on water: `wet`).
+/// lands on each ledge (`ledges`), and where it lands (on water: `wet`; a drawn fall on level ground: `grounded`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Column {
     pub points: Vec<[f32; 3]>,
@@ -106,6 +106,7 @@ pub struct Column {
     pub ledges: Vec<f32>,
     pub foot: [f32; 3],
     pub wet: bool,
+    pub grounded: bool,
     /// The way it falls (unit, across the ground).
     pub dir: [f32; 2],
 }
@@ -180,6 +181,7 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
         d += STEP;
     }
     let (mut brink, mut land, mut foot) = (None, None, None);
+    let mut grounded = false;
     // The water: on its shelf until the first edge, then thrown, landing on rock or a ledge and thrown again from its edge.
     let mut z = top + 0.02;
     let mut flight: Option<(f32, f32)> = None;
@@ -258,6 +260,7 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
                         let [fx, fy] = at(back);
                         land = Some(back);
                         foot = Some(([fx, fy, t.ground(fx, fy)], false));
+                        grounded = true;
                         // (the line ends where it landed)
                         while dist.last().is_some_and(|&e| e > back + 1e-4) {
                             dist.pop();
@@ -340,7 +343,7 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
         points.push(std::array::from_fn(|c| line[k][c] + (line[k + 1][c] - line[k][c]) * f));
         at_rows.push(want);
     }
-    Some(Column { points, along: at_rows, brink: brink_along, land: land_along, launches, ledges, foot, wet, dir })
+    Some(Column { points, along: at_rows, brink: brink_along, land: land_along, launches, ledges, foot, wet, grounded, dir })
 }
 
 const DIRS: [(i64, i64); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
@@ -487,15 +490,16 @@ fn emit(
         }
     };
     strip(&mut c.main, &l, &r, &uv, origin, true);
-    // The foam apron on the water it lands in.
-    if me.wet && look == Look::Flow {
+    // The foam apron on the water it lands in (or on the ground a drawn fall lands on).
+    if (me.wet || me.grounded) && look == Look::Flow {
+        let lift = if me.wet { 0.03 } else { 0.05 };
         let foot_row = (0..ROWS).rev().find(|&k| me.along[k] <= me.land + 1e-4).unwrap_or(ROWS - 1);
         let ring = |e: &[[f32; 3]]| -> Vec<[f32; 3]> {
             (0..=APRON_ROWS)
                 .map(|k| {
                     let d = APRON * k as f32 / APRON_ROWS as f32;
                     let p = e[foot_row];
-                    [p[0] + me.dir[0] * d, p[1] + me.dir[1] * d, me.foot[2] + 0.03]
+                    [p[0] + me.dir[0] * d, p[1] + me.dir[1] * d, me.foot[2] + lift]
                 })
                 .collect()
         };
@@ -926,9 +930,13 @@ mod tests {
         };
         let dry = |_: f32, _: f32| None;
         let c = march(&T(ground, dry), [9.8, 0.0], [1.0, 0.0], 6.04, Ends::Drawn { height: 0.0 }).expect("lands");
-        assert!(!c.wet && (c.foot[2] - 1.0).abs() < 1e-3, "{:?}", c.foot);
+        assert!(!c.wet && c.grounded && (c.foot[2] - 1.0).abs() < 1e-3, "{:?}", c.foot);
+        // (foam where it lands, as a found fall's on its pool: white from above too)
+        let mut out = Curtain::default();
+        emit(&mut out, &c, None, None, 0.3125, 0.0, Look::Flow, [0.0; 3]);
+        assert_eq!(out.main.corners.len(), (ROWS - 1) * 12 + APRON_ROWS * 6);
         let c = march(&T(ground, dry), [9.8, 0.0], [1.0, 0.0], 6.04, Ends::Drawn { height: 2.0 }).expect("stops");
-        assert!((c.foot[2] - 4.04).abs() < 1e-3, "{:?}", c.foot);
+        assert!(!c.grounded && (c.foot[2] - 4.04).abs() < 1e-3, "{:?}", c.foot);
         // On level ground there is nothing to fall over.
         assert!(march(&T(|_, _| 6.0, dry), [9.8, 0.0], [1.0, 0.0], 6.04, Ends::Drawn { height: 0.0 }).is_none());
     }
@@ -995,6 +1003,7 @@ mod tests {
                     ledges: vec![],
                     foot: [x, 0.0, 1.0],
                     wet: true,
+                    grounded: false,
                     dir: [0.0, -1.0],
                 },
                 sound,
