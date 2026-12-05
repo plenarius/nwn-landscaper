@@ -6,6 +6,83 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.11.0
+
+- **report.json lists every route the export checked** (`checked_routes`): its ends, where the game's pathfinding stops it and
+  whether it gets there, so an outside run (a robot walking the routes in the game) can compare each one, not only the failures.
+- **An area file opens with every starter texture it paints with**: a library that lacks one (built before it existed, or
+  curated) makes it from the game's files when the file opens, instead of naming it as missing and refusing to export the area.
+  Without the game's files the box still names it, and says why ([area files](docs/handbook/area-files.md)).
+- **Blended ground: a pool's bed no longer turns its banks' grass off-colour.** A tile's main texture (the one the game draws
+  sharpest at a slant) is now picked from the dry ground it shows, not ground under water. Where a pool's bed covered most of a
+  tile, the grass on its banks had gone to a second slot and showed as a lighter, blurry square at eye level.
+- **Cliffs** in the handbook: [Draw > Cliff](docs/handbook/draw.md#cliffs) says what a cliff's line, face, falloff (blank: three
+  times its height) and Rough are, that a line cliff's ends come down over twice its height (a ridge's over one and a half
+  times), their rock thinning out from about half its height to a quarter, that its face stands up from the ground with no
+  shelf at its foot, that a ridge's steep sides are faces with a rounded crest, painted where steep, and
+  that a line cliff runs on to the area's edge rather than leave a sliver there, while a plateau keeps its outline.
+- **Cliffs and forest edges** in the handbook: [Draw > Cliff](docs/handbook/draw.md#cliffs) raises one side of a curve, both,
+  or a plateau inside an outline, easing back over a falloff, its steep face painted if you like;
+  [Draw > Forest edge](docs/handbook/draw.md#forest-edges) plants Scatter's mix of trees beside a curve or inside an outline.
+  Both can be changed or deleted later, giving the ground back and keeping the trees you moved.
+- **Draw:** [objects follow the ground](docs/handbook/draw.md#notes) a road, stream or cliff changes under them, and Ctrl+Z
+  puts them back.
+- **Handbook: Draw fords.** [Draw roads](docs/handbook/draw.md#fords) says how a levelled road dips through the streams it
+  crosses with **Ford the streams it crosses**: 0.3 m under the water (wading depth, which the export walks) or onto a dry bed,
+  ramps of 1 in 4, pools filled to wading depth under the road, and the same whichever is drawn first.
+- **Handbook: roads and streams stack their heights.** [Draw roads](docs/handbook/draw.md#roads-across-streams) says how a
+  levelled road and a stream lie over each other: in the order drawn, a road crossing a stream flat as a causeway with short
+  45-degree faces in the bed, the water running to their foot (a ford in the rare place it lies below the water), a stream
+  moved under a road staying under it, and what deleting either leaves.
+- **Handbook: Draw's panel.** [Draw roads](docs/handbook/draw.md#the-panel) lists each kind's fields and ticks, in the order
+  the tidied panel shows them, and the longer text the panel no longer carries. [Streams](docs/handbook/terrain.md#streams)
+  says how a dry stream's uphill bank is eased on a hillside so it leaves no walkable ground unwalkable. Two stale promises
+  are gone (lakes in a later version, streams joining), and the builder workflow says the mix and scenery reach the band.
+- **Draw roads, more**: the [Draw roads](docs/handbook/draw.md) page for roads with a soft edge, ground levelled under them,
+  points put in and taken out anywhere, paint on into the scenery band, and roads and streams on a canvas (kept in its header as
+  sent). It says which tools take a road's or a stream's ground from it, and how a road lies across a stream.
+- **Draw roads**: the handbook's new [Draw roads](docs/handbook/draw.md) page for the editor's Draw tool, a road along a curve
+  that you can reshape, re-texture or delete later. The engine keeps the roads in the area's file through saves, live sessions
+  and area files, and leaves them out of the export, which takes their paint as it is; tests say so.
+- **Handbook: Draw sections.** [Draw roads](docs/handbook/draw.md#sections) says how part of a road or a stream gets its
+  own width (a stream's its own depth and banks): a point's **Section from this point**, its **Ease** from the part before,
+  and what the AI tools take. Ported from ajh-finux's route sections.
+- **Streams** in the handbook: [Draw > Stream](docs/handbook/terrain.md#streams) cuts a bed along a curve, dry or holding
+  water at one level, and you can change or delete it later; [its bed painted](docs/handbook/draw.md#paint-a-streams-bed)
+  with a texture or mix, soft-edged if you like.
+- **`landscaper export` and `check` of an editor's file follow the editor again**: the editor now holds an area as its save
+  reads back (the edge band to the centimetre, objects to the millimetre); the command line sends the same.
+- **Export settings** in the handbook: a section for every option the dialog offers, with the measurements its notes used to
+  give ([Export settings](docs/handbook/export.md#export-settings)). The dialog now says one line an option and links here.
+- **An export no longer waits unseen**: a check, an export or an import waiting for its turn no longer stops the editor's
+  other requests (an export job's progress among them); a waiting export job says what it waits behind and for how long; the
+  shared texture hak is built on every core, as a step of its own; and `serve` logs each wait and step with the time.
+- **Export: a steep face's paint stops at its foot.** The ground's smoothed paint no longer carries a cliff's or bank's texture
+  onto the walkable ground at its foot: a strip about 0.3 m wide, drawn from above, that read in the game as a kerb along
+  every cliff. Where a soft brush faded the ground at the foot (a cliff's ends), the fade runs on to the foot as it is beside
+  it, and the steep faces touching such a foot take their own paint as faces elsewhere do (drawn from the smoothed paint they
+  would show the ground's up the face). The face and its top keep their own paint; only the ground at the foot of steep faces
+  changes, old areas included. Ground in front steeper than about 40 degrees keeps the face's paint: there the foot's edge
+  cut grass teeth into the face. Only a straight wall's foot changes: where the face's lower part slopes up
+  gently (50 to 65 degrees within 1.25 m, a mound's flank) the smoothed paint stays as it was, and a
+  repainted run eases in from it over about 1.9 m. Along such a foot the
+  ground's faces are cut where the ground turns too steep to walk, so the rock ends in a straight line along it, not in steps
+  across the 0.5 m mesh's squares (the strip hid those steps). The walkmesh doesn't change.
+  `LS_OLD_FOOT_PAINT=1` exports as before ([Paint](docs/handbook/paint.md#edges-in-the-game)).
+- **The app asks where to save a file**: File, Save area file and Package for your module… open the system's Save dialog,
+  starting in your Downloads folder, and the editor then says the folder and the name the file was written under, with
+  **Show folder** to open it; Cancel writes nothing. Before, the file went into Downloads unasked, numbered when the name was
+  taken, and the editor didn't say where ([area files](docs/handbook/area-files.md)).
+- **Soft edges in the game**: soft paint now fades in the export as wide as it was painted, with Blended or Baked ground: a
+  brush's Softness, a mix's Soft edge and a Draw road's or stream bed's Soft edge had shown nearly hard. With Blended ground a
+  stream's steep banks inside the fade fade too, without the 1 m staircase. See
+  [Edges in the game](docs/handbook/paint.md#edges-in-the-game).
+- **Too winding, measured where a creature can stand**: Check paths measured each way across a tile from its exit points
+  as they are, and an exit often lies right against a cliff foot or a tree, where no creature fits: that search never ends,
+  so a plain strip of grass could be called too winding, and the warning came and went with small changes. Each end is now
+  the nearest spot with room to stand. A warning also says what its worst way across costs: the search's work, line tests,
+  planning calls, the tile's walkable faces, and whether an end has no room.
+
 ## 0.10.2
 
 - **Report a problem on a team server** goes to the team: with `LANDSCAPER_REPORTS_URL` and `LANDSCAPER_REPORTS_KEY` set, the
