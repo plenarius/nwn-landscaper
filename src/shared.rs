@@ -59,23 +59,7 @@ pub fn ensure(hak_dir: &Path) -> Result<bool> {
     for (id, dds) in ids.iter().zip(compressed) {
         owned.push((ResRef::from_str(&paint::resref(id))?, ResType::DDS, dds?));
     }
-    owned.push((ResRef::from_str(BLACK)?, ResType::DDS, paint::dds(&paint::picture(4, 4, |_, _| [0.0, 0.0, 0.0]))));
-    let fade = paint::picture(FADE_WIDTH, 4, |x, _| [chasm_fade(x as f32 / (FADE_WIDTH - 1) as f32); 3]);
-    owned.push((ResRef::from_str(CHASM_FADE)?, ResType::DDS, paint::dds(&fade)));
-    owned.push((ResRef::from_str(CHASM_FADE)?, ResType::TXI, b"clamp 3\r\n".to_vec()));
-    for (name, text) in shaders()? {
-        owned.push((ResRef::from_str(name)?, ResType::SHD, text.into_bytes()));
-    }
-    // Falling water's flow look (generator/falls.rs): its vertex shader, material and texture.
-    {
-        use crate::generator::falls;
-        owned.push((ResRef::from_str(falls::FLOW_VS)?, ResType::SHD, flow_shader()?.into_bytes()));
-        owned.push((ResRef::from_str(falls::FLOW_FS)?, ResType::SHD, flow_fs()?.into_bytes()));
-        owned.push((ResRef::from_str(falls::FLOW_MTR)?, ResType::MTR, falls::flow_mtr(falls::FLOW_TEXTURE).into_bytes()));
-        owned.push((ResRef::from_str(falls::FLOW_TEXTURE)?, ResType::TGA, falls::flow_texture(false)));
-        owned.push((ResRef::from_str(falls::FRINGE_MTR)?, ResType::MTR, falls::flow_mtr(falls::FRINGE_TEXTURE).into_bytes()));
-        owned.push((ResRef::from_str(falls::FRINGE_TEXTURE)?, ResType::TGA, falls::flow_texture(true)));
-    }
+    owned.extend(made()?);
     for (r, t, d) in &owned {
         hak.add(*r, *t, d.as_slice())?;
     }
@@ -108,7 +92,48 @@ fn library_ids() -> Result<Vec<String>> {
         .collect())
 }
 
-/// What the shared hak is built from: the catalog, each texture file's size and time, the shaders and this format.
+/// A resource of the shared hak: its name, type and bytes.
+type Resource = (ResRef, ResType, Vec<u8>);
+
+/// What the shared hak holds besides the library's textures: the shaders, and what is drawn here (black, the chasm's fade,
+/// falling water's materials and textures), as the switches set now ask for them.
+fn made() -> Result<Vec<Resource>> {
+    use crate::generator::falls;
+    let mut out = pictures(falls::debug_bar())?;
+    for (name, text) in shaders()? {
+        out.push((ResRef::from_str(name)?, ResType::SHD, text.into_bytes()));
+    }
+    out.push((ResRef::from_str(falls::FLOW_VS)?, ResType::SHD, flow_shader()?.into_bytes()));
+    out.push((ResRef::from_str(falls::FLOW_FS)?, ResType::SHD, flow_fs()?.into_bytes()));
+    Ok(out)
+}
+
+/// The pictures and materials drawn here: black, the chasm's fade, falling water's (its texture a debug bar with `debug_bar`).
+fn pictures(debug_bar: bool) -> Result<Vec<Resource>> {
+    use crate::generator::falls;
+    let fade = paint::picture(FADE_WIDTH, 4, |x, _| [chasm_fade(x as f32 / (FADE_WIDTH - 1) as f32); 3]);
+    Ok(vec![
+        (ResRef::from_str(BLACK)?, ResType::DDS, paint::dds(&paint::picture(4, 4, |_, _| [0.0, 0.0, 0.0]))),
+        (ResRef::from_str(CHASM_FADE)?, ResType::DDS, paint::dds(&fade)),
+        (ResRef::from_str(CHASM_FADE)?, ResType::TXI, b"clamp 3\r\n".to_vec()),
+        (ResRef::from_str(falls::FLOW_MTR)?, ResType::MTR, falls::flow_mtr(falls::FLOW_TEXTURE).into_bytes()),
+        (ResRef::from_str(falls::FLOW_TEXTURE)?, ResType::TGA, falls::flow_texture(false, debug_bar)),
+        (ResRef::from_str(falls::FRINGE_MTR)?, ResType::MTR, falls::flow_mtr(falls::FRINGE_TEXTURE).into_bytes()),
+        (ResRef::from_str(falls::FRINGE_TEXTURE)?, ResType::TGA, falls::flow_texture(true, debug_bar)),
+    ])
+}
+
+/// A hash of resources `made` (names, types and bytes).
+fn made_hash(made: &[Resource]) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for (r, t, d) in made {
+        (r.to_string(), format!("{t:?}"), d).hash(&mut h);
+    }
+    h.finish()
+}
+
+/// What the shared hak is built from: the catalog, each texture file's size and time, and every other resource as the switches
+/// set now make it (so a switch that changes one, such as `LS_FALL_DEBUG_BAR`, builds it again), and this format.
 fn stamp() -> Result<String> {
     let dir = paint::texture_dir();
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -124,9 +149,7 @@ fn stamp() -> Result<String> {
             m.modified().ok().hash(&mut h);
         }
     }
-    shaders()?.hash(&mut h);
-    (flow_shader()?, flow_fs()?, crate::generator::falls::flow_mtr(""), crate::generator::falls::flow_texture(false)).hash(&mut h);
-    crate::generator::falls::flow_texture(true).hash(&mut h);
+    made_hash(&made()?).hash(&mut h);
     // (2: the chasm fade joined the black; 3: the triplanar shader; 4: the edge scenery's fade; 5: the blended ground's; 6: baked
     // objects' lsNoBounce; 7: falling water)
     10u32.hash(&mut h);
@@ -704,6 +727,14 @@ pub fn write_shaders(out: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_switch_that_changes_what_the_hak_holds_changes_its_stamp() {
+        // (LS_FALL_DEBUG_BAR draws falling water's texture as a bar: the hak must be built again for it, and again without it)
+        let (plain, bar) = (made_hash(&pictures(false).unwrap()), made_hash(&pictures(true).unwrap()));
+        assert_ne!(plain, bar);
+        assert_eq!(plain, made_hash(&pictures(false).unwrap()), "the same switches, the same stamp");
+    }
 
     /// The code lines of a shader: no comments or blank lines, spaces at the ends trimmed.
     fn code(text: &str) -> Vec<String> {

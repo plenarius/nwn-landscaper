@@ -57,6 +57,11 @@ const LARGE_SOUND: f32 = 4.0;
 /// A sound the builder placed within this far (m) of a fall's foot stands for its own.
 pub const OWN_SOUND_REACH: f32 = 8.0;
 
+/// Whether `LS_FALL_DEBUG_BAR` asks for the debug texture ([`flow_texture`]).
+pub fn debug_bar() -> bool {
+    std::env::var_os("LS_FALL_DEBUG_BAR").is_some()
+}
+
 /// The look of the curtains.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Look {
@@ -629,7 +634,8 @@ pub fn props(tint: Option<[f32; 3]>) -> String {
 
 /// The flow look's texture: white water streaks over a pale grey, repeating both ways with no seam, its alpha the streaks'
 /// density (a 32-bit TGA, bottom row first). `fringe`: the narrow texture of a fall's sides, thinning out to nothing at u = 0.
-pub fn flow_texture(fringe: bool) -> Vec<u8> {
+/// `debug`: one bright bar a repeat instead ([`debug_bar`]).
+pub fn flow_texture(fringe: bool, debug: bool) -> Vec<u8> {
     let w: usize = if fringe { 64 } else { 256 };
     const H: usize = 512;
     let hash = |x: i64, y: i64, seed: i64| -> f32 {
@@ -652,7 +658,6 @@ pub fn flow_texture(fringe: bool) -> Vec<u8> {
         };
         column(xi) + (column(xi + 1) - column(xi)) * q(x - xi as f32)
     };
-    let debug = std::env::var_os("LS_FALL_DEBUG_BAR").is_some();
     let mut out = vec![0u8; 18 + w * H * 4];
     out[2] = 2;
     out[12..14].copy_from_slice(&(w as u16).to_le_bytes());
@@ -918,14 +923,14 @@ mod tests {
 
     #[test]
     fn the_textures_repeat_without_a_seam_and_the_fringe_fades_out() {
-        let t = flow_texture(false);
+        let t = flow_texture(false, false);
         let (w, h) = (256usize, 512usize);
         assert_eq!(t.len(), 18 + w * h * 4);
         let a = |x: usize, y: usize| i32::from(t[18 + (y * w + x) * 4 + 3]);
         let seam_x: i32 = (0..h).map(|y| (a(0, y) - a(w - 1, y)).abs()).max().unwrap();
         let seam_y: i32 = (0..w).map(|x| (a(x, 0) - a(x, h - 1)).abs()).max().unwrap();
         assert!(seam_x < 40 && seam_y < 40, "{seam_x} {seam_y}");
-        let f = flow_texture(true);
+        let f = flow_texture(true, false);
         let fa = |x: usize, y: usize| f[18 + (y * 64 + x) * 4 + 3];
         assert!((0..h).all(|y| fa(0, y) == 0) && (0..h).map(|y| u32::from(fa(63, y))).sum::<u32>() > 100 * h as u32);
     }
