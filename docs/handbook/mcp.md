@@ -89,6 +89,7 @@ part it changed, the objects added).
 | `draw_stream`, `remove_stream` | A stream's bed cut along a curve, dry or holding water, with pools or narrows in sections; cut anew or removed by its id |
 | `draw_cliff`, `remove_cliff` | One side of a curve raised (or both, or a plateau inside an outline); redrawn or removed by its id |
 | `draw_forest_edge`, `remove_forest_edge` | Placeables planted beside a curve or inside an outline, by spacing, density and seed |
+| `draw_waterfall`, `remove_waterfall` | A waterfall poured over a line on the lip of a drop, to the ground or a height, with or without its sound |
 | `room`, `ramp`, `water_add`, `water_level`, `water_drain` | Rooms in a cave, ramps, and water |
 | `place_objects`, `scatter`, `remove_objects` | Objects one by one, or scattered along a stroke from a seed |
 | `add_things`, `edit_thing`, `remove_things` | Creatures, waypoints, triggers, doors and the rest |

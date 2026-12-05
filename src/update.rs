@@ -148,6 +148,8 @@ pub struct Updated {
     pub things_removed: usize,
     /// An imported area's original objects taken out, and moved back or elsewhere.
     pub originals_removed: usize,
+    /// Waterfall sounds the area has now.
+    pub fall_sounds: usize,
 }
 
 /// Moves `z` by the change in ground height at (x, y); true if it moved.
@@ -243,6 +245,15 @@ pub fn update_installed(
                 })
                 .collect()
         });
+    // The waterfalls' sounds as generated: they take the place of the last export's.
+    let fall_sounds: Vec<Struct> = generated
+        .gff(&ResKey { resref: gen_area, restype: ResType::GIT })
+        .and_then(Result::ok)
+        .and_then(|g| g.root.list("SoundList").map(<[_]>::to_vec))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(crate::things::is_fall_sound)
+        .collect();
     // The imported area's own objects, as they were.
     let orig_git = crate::import::original(tileset).and_then(|o| o.git);
     let (width, height) = (new.tiles as f32 * 10.0, new.tiles_y as f32 * 10.0);
@@ -259,6 +270,7 @@ pub fn update_installed(
         things_added: 0,
         things_removed: 0,
         originals_removed: 0,
+        fall_sounds: 0,
     };
     for area in m.areas()? {
         let are_key = ResKey { resref: area, restype: ResType::ARE };
@@ -379,6 +391,28 @@ pub fn update_installed(
                     git.root.set(list, Value::List(items));
                 }
             }
+            // The waterfalls' sounds: the last export's out, this one's in (a fall made, moved or gone, or its sound turned off).
+            {
+                let mut sounds = git.root.list_mut("SoundList").map_or_default(std::mem::take);
+                sounds.retain(|s| !crate::things::is_fall_sound(s));
+                // (one the toolset placed near a fall's foot stands for its own, as at the export)
+                let own = crate::things::own_sounds(&{
+                    let mut g = Struct::new(0);
+                    g.set("SoundList", Value::List(sounds.clone()));
+                    g
+                });
+                let reach = crate::generator::falls::OWN_SOUND_REACH;
+                let near = |f: &Struct| {
+                    let (x, y) = (f.float("XPosition").unwrap_or(0.0), f.float("YPosition").unwrap_or(0.0));
+                    own.iter().any(|o| (o[0] - x).hypot(o[1] - y) <= reach)
+                };
+                let before = sounds.len();
+                sounds.extend(fall_sounds.iter().filter(|f| !near(f)).cloned());
+                out.fall_sounds += sounds.len() - before;
+                if !sounds.is_empty() || git.root.contains("SoundList") {
+                    git.root.set("SoundList", Value::List(sounds));
+                }
+            }
             // An imported area's original objects: the editor decides where they stand and which are gone (what
             // the toolset changed about them otherwise stays).
             if let Some(og) = &orig_git {
@@ -496,6 +530,7 @@ mod tests {
             entrances: vec![],
             objects: vec![],
             ambience: vec![],
+            falls: vec![],
             underground: false,
             interior: false,
             roof: None,
@@ -624,6 +659,36 @@ mod tests {
         let (are, git) = area_of(&installed, "cave1");
         assert_eq!(are.integer("SunFogColor"), Some(0x0000ff), "red, as the game stores it (BGR)");
         assert_eq!(find(&git, "Placeable List", "chest").unwrap().float("Z"), Some(3.0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A waterfall's sound as the export places it, at `x`.
+    fn fall_sound(x: f32) -> Struct {
+        placed("SoundList", crate::things::FALL_MARK, [x, 5.0, 1.0])
+    }
+
+    #[test]
+    fn a_reexport_puts_the_waterfalls_sounds_where_the_falls_are_now() {
+        let dir = scratch("fall-sounds");
+        let (installed, fresh) = (dir.join("glen.mod"), dir.join("fresh.mod"));
+        // Installed: the last export's fall sound, and a sound of the builder's.
+        module(&installed, "glen", 1, &[], &[("SoundList", vec![fall_sound(5.0), placed("SoundList", "birds", [9.0, 9.0, 1.0])])]);
+        // The fall moved: its sound with it (and one beside a sound the builder placed in the toolset: theirs stands for it).
+        module(&fresh, "lsupdt", 2, &[], &[("SoundList", vec![fall_sound(20.0), fall_sound(10.0)])]);
+        let flat = ground(1.0);
+        let u = update_installed(&installed, &fresh, "lsupdt", "lsupdt", Some(&flat), &flat, &Changes::default()).unwrap();
+        assert_eq!(u.fall_sounds, 1);
+        let tags = |p: &Path| -> Vec<(String, f32)> {
+            let (_, git) = area_of(p, "glen");
+            let sounds = git.list("SoundList").unwrap();
+            sounds.iter().map(|s| (String::from_utf8_lossy(s.string("Tag").unwrap()).into_owned(), s.float("XPosition").unwrap())).collect()
+        };
+        let fall = crate::things::FALL_MARK.to_string();
+        assert_eq!(tags(&installed), [("birds".into(), 9.0), (fall, 20.0)]);
+        // The fall gone (or its sound turned off): its sound goes, the builder's stays.
+        module(&fresh, "lsupdt", 2, &[], &[]);
+        update_installed(&installed, &fresh, "lsupdt", "lsupdt", Some(&flat), &flat, &Changes::default()).unwrap();
+        assert_eq!(tags(&installed), [("birds".into(), 9.0)]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -758,6 +823,7 @@ mod entrance_door_tests {
             entrances: vec![],
             objects: vec![],
             ambience: vec![],
+            falls: vec![],
             underground: false,
             interior: false,
             roof: None,

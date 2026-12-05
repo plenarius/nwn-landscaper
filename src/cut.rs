@@ -8,7 +8,7 @@
 //! The canvas header carries, besides what `crate::canvas` checks, the landscape's lists in canvas terms (metres from the
 //! canvas's south-west corner; samples on the canvas's grid, 16 a tile plus one):
 //!
-//! - `palette` (the blocks' paint and blend layer index it), `water` (`[{ i, j, level, bounds? }]`), `objects`, `things`, `entrances`, `ambience`, `lights` (two a tile over
+//! - `palette` (the blocks' paint and blend layer index it), `water` (`[{ i, j, level, bounds? }]`), `objects`, `things`, `entrances`, `ambience`, `falls`, `lights` (two a tile over
 //!   the whole canvas, rows from the south), `shadow`, `settings` and `atmosphere` (each piece's own, `pieces[k].settings` and
 //!   `pieces[k].atmosphere`, merged over the canvas's);
 //! - `crossingsOff`: stretches the builder turned off, by their key `x<i>_<j>` (the stretch's middle sample);
@@ -70,6 +70,12 @@ impl Piece {
     fn holds(&self, x: f32, y: f32, canvas: [f32; 2]) -> bool {
         let [w, s, e, n] = self.metres();
         x >= w && y >= s && (x < e || (x == e && e == canvas[0])) && (y < n || (y == n && n == canvas[1]))
+    }
+
+    /// Whether canvas point (x, y) is inside it, not on its edges.
+    fn within(&self, x: f32, y: f32) -> bool {
+        let [w, s, e, n] = self.metres();
+        x > w && x < e && y > s && y < n
     }
 
     /// Whether canvas point (x, y) is in it or on its edges.
@@ -568,6 +574,29 @@ pub fn area(canvas: &str, header: &Header, g: &Ground, p: &Piece, crossings: &[C
     if !ambience.is_empty() {
         h["ambience"] = Value::Array(ambience);
     }
+    // Drawn waterfalls: those whose lip lies in the piece; one across its edge is refused, as an entrance is.
+    let mut falls = Vec::new();
+    for (k, w) in crate::editor_area::falls_of(&header.json).iter().enumerate() {
+        let lip: Vec<(f32, f32)> =
+            w["lip"].as_array().into_iter().flatten().filter_map(|q| Some((q[0].as_f64()? as f32, q[1].as_f64()? as f32))).collect();
+        let held = lip.iter().filter(|(x, y)| p.holds(*x, *y, canvas_m)).count();
+        if held == 0 {
+            continue;
+        }
+        if lip.iter().any(|(x, y)| !p.covers(*x, *y)) {
+            // (a lip in the next piece that only touches this one's edge is that piece's)
+            if !lip.iter().any(|(x, y)| p.within(*x, *y)) {
+                continue;
+            }
+            bail!("waterfall {k}'s lip crosses the edge of piece {}: move it inside one piece", p.name);
+        }
+        let mut w = w.clone();
+        w["lip"] = Value::Array(lip.iter().map(|(x, y)| moved(&json!([x, y]))).map(|[x, y]| json!([x, y])).collect());
+        falls.push(w);
+    }
+    if !falls.is_empty() {
+        h["falls"] = Value::Array(falls);
+    }
     if let Some(lights) = header.json["lights"].as_array().filter(|l| !l.is_empty()) {
         let tx = header.size.tiles_x;
         ensure!(
@@ -988,9 +1017,27 @@ mod tests {
         // A cave dug across the cut.
         j["things"] = json!([]);
         j["entrances"] = json!([{ "id": 1, "x": 95, "y": 50, "dir": 0, "width": 4, "depth": 8, "floor": 5 }]);
-        let h = header(j);
+        let h = header(j.clone());
         let e = format!("{:#}", area("rivl", &h, &g, &list[0], &[], 80).err().unwrap());
         assert!(e.contains("entrance 1's cave crosses the edge of piece rivl01"), "{e}");
+        // Drawn waterfalls: by their lip, in the piece's metres; one across the cut refused.
+        j["entrances"] = json!([]);
+        // (a canvas keeps them as the Draw tool's curves)
+        j["curves"] = json!([{ "id": 1, "featureKind": "waterfall", "anchors": [], "lip": [[120, 30], [124, 30]], "height": 3 }]);
+        let h = header(j.clone());
+        assert!(area("rivl", &h, &g, &list[0], &[], 80).unwrap().header["falls"].is_null());
+        let east = area("rivl", &h, &g, &list[1], &[], 80).unwrap();
+        assert_eq!(east.header["falls"], json!([{ "lip": [[20.0, 30.0], [24.0, 30.0]], "height": 3, "sound": true }]));
+        j["curves"] = Value::Null;
+        // One ending on the cut: the west piece's alone.
+        j["falls"] = json!([{ "lip": [[96, 30], [100, 30]] }]);
+        let h = header(j.clone());
+        assert_eq!(area("rivl", &h, &g, &list[0], &[], 80).unwrap().header["falls"][0]["lip"], json!([[96.0, 30.0], [100.0, 30.0]]));
+        assert!(area("rivl", &h, &g, &list[1], &[], 80).unwrap().header["falls"].is_null());
+        j["falls"] = json!([{ "lip": [[98, 30], [102, 30]] }]);
+        let h = header(j);
+        let e = format!("{:#}", area("rivl", &h, &g, &list[0], &[], 80).err().unwrap());
+        assert!(e.contains("waterfall 0's lip crosses the edge of piece rivl01"), "{e}");
     }
 
     #[test]

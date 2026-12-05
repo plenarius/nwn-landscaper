@@ -63,6 +63,8 @@ what the game shows beyond the area's edge, so the hills, the valley or the shor
 Creatures don't walk into deep water, and the path check treats it as closed, unless the area's export makes it
 [walkable](export.md#walkable-deep-water), on its bed or at swim depth, for a module that scripts swimming.
 
+Where water spills over a drop of 1 m or more into lower water, it falls: see [Waterfalls](draw.md#waterfalls).
+
 ### Streams
 
 **Draw** (`G`) > **Stream** cuts a stream's bed along a curve, drawn as a road is: click its points, drag to bend it, Enter cuts
@@ -87,7 +89,8 @@ it. The bed is deepest along its line (**Depth**, 0.25 to 10 m) and shallows to 
   except where you changed the height since (with a brush, a room or any other tool); a new bed over such ground isn't cut. A
   levelled road drawn over the bed lies on it, and stays on it when you move the stream, filling the new bed (see
   [Roads across streams](draw.md#roads-across-streams)).
-- Part of a stream can be wider, deeper or gentler at the banks, a pool on the way: see [Sections](draw.md#sections).
+- Part of a stream can be wider, deeper or gentler at the banks, a pool on the way: see [Sections](draw.md#sections). A section
+  with its own **Water** level steps the stream down, and it falls there: see [Waterfalls](draw.md#waterfalls).
 - Its water is the stream's: the Water tool leaves it alone. The AI tools have `draw_stream` and `remove_stream`.
 
 ## Chasms

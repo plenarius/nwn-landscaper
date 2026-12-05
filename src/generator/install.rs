@@ -84,6 +84,7 @@ pub(crate) fn install(json: &Path, before: &Before, report: &mut serde_json::Val
                 "things_removed": u.things_removed,
                 "placeables_added": u.placeables_added,
                 "placeables_removed": u.placeables_removed,
+                "fall_sounds": u.fall_sounds,
                 "moved": u.moved,
                 "ground_known": before.heights.is_some(),
                 "outside": u.outside.iter().map(|(tag, x, y)| serde_json::json!({ "tag": tag, "at": [x, y] })).collect::<Vec<_>>(),

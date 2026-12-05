@@ -59,13 +59,7 @@ pub fn ensure(hak_dir: &Path) -> Result<bool> {
     for (id, dds) in ids.iter().zip(compressed) {
         owned.push((ResRef::from_str(&paint::resref(id))?, ResType::DDS, dds?));
     }
-    owned.push((ResRef::from_str(BLACK)?, ResType::DDS, paint::dds(&paint::picture(4, 4, |_, _| [0.0, 0.0, 0.0]))));
-    let fade = paint::picture(FADE_WIDTH, 4, |x, _| [chasm_fade(x as f32 / (FADE_WIDTH - 1) as f32); 3]);
-    owned.push((ResRef::from_str(CHASM_FADE)?, ResType::DDS, paint::dds(&fade)));
-    owned.push((ResRef::from_str(CHASM_FADE)?, ResType::TXI, b"clamp 3\r\n".to_vec()));
-    for (name, text) in shaders()? {
-        owned.push((ResRef::from_str(name)?, ResType::SHD, text.into_bytes()));
-    }
+    owned.extend(made()?);
     for (r, t, d) in &owned {
         hak.add(*r, *t, d.as_slice())?;
     }
@@ -98,7 +92,48 @@ fn library_ids() -> Result<Vec<String>> {
         .collect())
 }
 
-/// What the shared hak is built from: the catalog, each texture file's size and time, the shaders and this format.
+/// A resource of the shared hak: its name, type and bytes.
+type Resource = (ResRef, ResType, Vec<u8>);
+
+/// What the shared hak holds besides the library's textures: the shaders, and what is drawn here (black, the chasm's fade,
+/// falling water's materials and textures), as the switches set now ask for them.
+fn made() -> Result<Vec<Resource>> {
+    use crate::generator::falls;
+    let mut out = pictures(falls::debug_bar())?;
+    for (name, text) in shaders()? {
+        out.push((ResRef::from_str(name)?, ResType::SHD, text.into_bytes()));
+    }
+    out.push((ResRef::from_str(falls::FLOW_VS)?, ResType::SHD, flow_shader()?.into_bytes()));
+    out.push((ResRef::from_str(falls::FLOW_FS)?, ResType::SHD, flow_fs()?.into_bytes()));
+    Ok(out)
+}
+
+/// The pictures and materials drawn here: black, the chasm's fade, falling water's (its texture a debug bar with `debug_bar`).
+fn pictures(debug_bar: bool) -> Result<Vec<Resource>> {
+    use crate::generator::falls;
+    let fade = paint::picture(FADE_WIDTH, 4, |x, _| [chasm_fade(x as f32 / (FADE_WIDTH - 1) as f32); 3]);
+    Ok(vec![
+        (ResRef::from_str(BLACK)?, ResType::DDS, paint::dds(&paint::picture(4, 4, |_, _| [0.0, 0.0, 0.0]))),
+        (ResRef::from_str(CHASM_FADE)?, ResType::DDS, paint::dds(&fade)),
+        (ResRef::from_str(CHASM_FADE)?, ResType::TXI, b"clamp 3\r\n".to_vec()),
+        (ResRef::from_str(falls::FLOW_MTR)?, ResType::MTR, falls::flow_mtr(falls::FLOW_TEXTURE).into_bytes()),
+        (ResRef::from_str(falls::FLOW_TEXTURE)?, ResType::TGA, falls::flow_texture(false, debug_bar)),
+        (ResRef::from_str(falls::FRINGE_MTR)?, ResType::MTR, falls::flow_mtr(falls::FRINGE_TEXTURE).into_bytes()),
+        (ResRef::from_str(falls::FRINGE_TEXTURE)?, ResType::TGA, falls::flow_texture(true, debug_bar)),
+    ])
+}
+
+/// A hash of resources `made` (names, types and bytes).
+fn made_hash(made: &[Resource]) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for (r, t, d) in made {
+        (r.to_string(), format!("{t:?}"), d).hash(&mut h);
+    }
+    h.finish()
+}
+
+/// What the shared hak is built from: the catalog, each texture file's size and time, and every other resource as the switches
+/// set now make it (so a switch that changes one, such as `LS_FALL_DEBUG_BAR`, builds it again), and this format.
 fn stamp() -> Result<String> {
     let dir = paint::texture_dir();
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -114,10 +149,10 @@ fn stamp() -> Result<String> {
             m.modified().ok().hash(&mut h);
         }
     }
-    shaders()?.hash(&mut h);
+    made_hash(&made()?).hash(&mut h);
     // (2: the chasm fade joined the black; 3: the triplanar shader; 4: the edge scenery's fade; 5: the blended ground's; 6: baked
-    // objects' lsNoBounce)
-    6u32.hash(&mut h);
+    // objects' lsNoBounce; 7: falling water)
+    7u32.hash(&mut h);
     Ok(format!("{:016x}", h.finish()))
 }
 
@@ -628,6 +663,72 @@ fn patch_fade(ls_lm_fs: &str, top: bool) -> Result<String> {
     replace_line(&s, "fslit", "gl_FragColor = FragmentColor;", &with)
 }
 
+/// Falling water's vertex shader, `ls_fl_vs`: `ls_lm_vs` with its texture coordinates moved down by the game's clock, at the
+/// material's `lsFlow` repeats a second. The clock is the time of day in milliseconds, taken a minute at a time, so a float keeps
+/// its precision all day.
+pub fn flow_shader() -> Result<String> {
+    let game = crate::models::game()?;
+    let stock = game.resman.get_named("vslit", ResType::SHD).map_err(|e| anyhow::anyhow!("the game's vslit.shd: {e}"))?;
+    let s = patch_vslit(&String::from_utf8_lossy(&stock))?;
+    let s = replace_line(&s, "vslit", "attribute vec2 vTcIn2;", &["attribute vec2 vTcIn2;", "uniform float lsFlow;"])?;
+    replace_line(
+        &s,
+        "vslit",
+        "vLsBlend = vTcIn2;",
+        &[
+            "vLsBlend = vTcIn2;",
+            "// The Landscaper's falling water (its generator/falls.rs): the texture runs down.",
+            "{",
+            "    int lsMs = worldtimerTimeOfDay - (worldtimerTimeOfDay / 60000) * 60000;",
+            "    vVertexTexCoords.y += float(lsMs) * 0.001 * lsFlow;",
+            "}",
+        ],
+    )
+}
+
+/// Smooth value noise (one line: a macro can't run on in every GLSL).
+const LS_NOISE: &str = "#define LS_N(p) mix(mix(LS_H(floor(p)), LS_H(floor(p) + vec2(1.0, 0.0)), smoothstep(0.0, 1.0, fract(p).x)), \
+    mix(LS_H(floor(p) + vec2(0.0, 1.0)), LS_H(floor(p) + vec2(1.0, 1.0)), smoothstep(0.0, 1.0, fract(p).x)), smoothstep(0.0, 1.0, fract(p).y))";
+
+/// Falling water's fragment shader, `ls_flf_fs`: `ls_lm_fs` with foam where the water leaves an edge and where it lands, on a
+/// ledge or the water below, and its apron on that water (the mesh's second texture coordinates: metres from the nearest edge
+/// it leaves, and to the nearest landing, negative on the apron, whose first is 100, or 101 at a fall's side; generator/falls.rs).
+/// The foam is noise moving with the texture (two layers, one against the other, so it churns), more of it near a landing,
+/// thinning to nothing over the apron and broken at its edges.
+pub fn flow_fs() -> Result<String> {
+    let game = crate::models::game()?;
+    let stock = game.resman.get_named("fslit", ResType::SHD).map_err(|e| anyhow::anyhow!("the game's fslit.shd: {e}"))?;
+    let fs = patch_fslit(&String::from_utf8_lossy(&stock))?;
+    replace_line(
+        &fs,
+        "fslit",
+        "gl_FragColor = FragmentColor;",
+        &[
+            "// The Landscaper's falling water (its generator/falls.rs): churning foam at its edges and landings, the apron fading out.",
+            "#define LS_H(p) fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453)",
+            LS_NOISE,
+            "{",
+            "    highp vec2 lsT = vVertexTexCoords;",
+            "    float lsNoise = 0.6 * LS_N(vec2(lsT.x * 24.0, lsT.y * 7.0)) + 0.4 * LS_N(vec2(lsT.x * 45.0 + 5.3, 3.1 - lsT.y * 5.0));",
+            "    bool lsApron = vShadowUV.x > 50.0;",
+            "    float lsLip = lsApron ? 0.0 : smoothstep(-0.5, 0.05, vShadowUV.x) * (1.0 - smoothstep(0.2, 1.3, vShadowUV.x));",
+            "    float lsFoot = 1.0 - smoothstep(0.0, lsApron ? 2.2 : 1.4, abs(vShadowUV.y));",
+            "    float lsCover = max(lsLip * 0.55, lsFoot * 0.8);",
+            "    float lsFoam = smoothstep(0.85 - lsCover, 1.2 - lsCover, lsNoise);",
+            "    float lsBright = max(max(FragmentColor.r, FragmentColor.g), FragmentColor.b);",
+            "    FragmentColor.rgb = mix(FragmentColor.rgb, vec3(min(1.0, lsBright * 1.15)), lsFoam * 0.85);",
+            "    if (lsApron)",
+            "        FragmentColor.a = lsFoam * 0.85 * (1.0 - smoothstep(0.0, 1.0, vShadowUV.x - 100.0));",
+            "    else",
+            "        FragmentColor.a = min(1.0, FragmentColor.a + lsFoam * 0.25);",
+            "    if (vShadowUV.y < 0.0 && !lsApron) FragmentColor.a *= 1.0 - smoothstep(0.0, 0.3, -vShadowUV.y);",
+            "    if (FragmentColor.a < 0.01) discard;",
+            "}",
+            "gl_FragColor = FragmentColor;",
+        ],
+    )
+}
+
 /// `landscaper shaders <out>`: writes the shaders as [`shaders`] makes them, to compare them with what a release had.
 pub fn write_shaders(out: &Path) -> Result<()> {
     std::fs::create_dir_all(out)?;
@@ -642,6 +743,14 @@ pub fn write_shaders(out: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_switch_that_changes_what_the_hak_holds_changes_its_stamp() {
+        // (LS_FALL_DEBUG_BAR draws falling water's texture as a bar: the hak must be built again for it, and again without it)
+        let (plain, bar) = (made_hash(&pictures(false).unwrap()), made_hash(&pictures(true).unwrap()));
+        assert_ne!(plain, bar);
+        assert_eq!(plain, made_hash(&pictures(false).unwrap()), "the same switches, the same stamp");
+    }
 
     /// The code lines of a shader: no comments or blank lines, spaces at the ends trimmed.
     fn code(text: &str) -> Vec<String> {

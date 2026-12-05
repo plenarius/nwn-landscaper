@@ -71,6 +71,8 @@ pub struct Settings {
     /// The surfacemat.2da row walked deep water's walkmesh faces take: deep water's own (17) unless the area chooses another, as a
     /// module whose row 17 also marks chasms or lava makes a row of its own walkable instead.
     pub deep_water_surface: u32,
+    /// Each waterfall gets the stock waterfall sound at its foot (generator/falls.rs), unless the area says `"fall_sounds": false`.
+    pub fall_sounds: bool,
     /// The debugging switches that overrode the area's choices.
     pub switched: Vec<&'static str>,
 }
@@ -93,6 +95,7 @@ impl Settings {
             "trees": if self.tree_placeables { "placeables" } else { "baked" },
             "deep_water": self.deep_water.name(),
             "deep_water_surface": self.deep_water_surface,
+            "fall_sounds": self.fall_sounds,
             "switches": self.switched,
         })
     }
@@ -169,6 +172,7 @@ fn choose(export: Option<&Json>, atmosphere: Option<&Json>, env: &dyn Fn(&str) -
         .and_then(|r| u32::try_from(r).ok())
         .filter(|r| *r <= 255)
         .unwrap_or(DEEP_WATER_SURFACE);
+    let fall_sounds = export.and_then(|e| e["fall_sounds"].as_bool()).unwrap_or(true);
     Settings {
         ground,
         smaller_download,
@@ -179,6 +183,7 @@ fn choose(export: Option<&Json>, atmosphere: Option<&Json>, env: &dyn Fn(&str) -
         tree_placeables,
         deep_water,
         deep_water_surface,
+        fall_sounds,
         switched,
     }
 }
@@ -206,6 +211,7 @@ mod tests {
                 tree_placeables: true,
                 deep_water: DeepWater::Blocked,
                 deep_water_surface: 17,
+                fall_sounds: true,
                 switched: vec![]
             }
         );
@@ -213,7 +219,7 @@ mod tests {
             s.report(),
             json!({
                 "ground": "blended", "download": "standard", "edge": "built", "border": "original", "tiles": "keep", "picture": 512,
-                "trees": "placeables", "deep_water": "blocked", "deep_water_surface": 17, "switches": []
+                "trees": "placeables", "deep_water": "blocked", "deep_water_surface": 17, "fall_sounds": true, "switches": []
             })
         );
     }
