@@ -66,6 +66,15 @@ pub fn ensure(hak_dir: &Path) -> Result<bool> {
     for (name, text) in shaders()? {
         owned.push((ResRef::from_str(name)?, ResType::SHD, text.into_bytes()));
     }
+    // Falling water's flow look (generator/falls.rs): its vertex shader, material and texture.
+    {
+        use crate::generator::falls;
+        owned.push((ResRef::from_str(falls::FLOW_VS)?, ResType::SHD, flow_shader()?.into_bytes()));
+        owned.push((ResRef::from_str(falls::FLOW_MTR)?, ResType::MTR, falls::flow_mtr(falls::FLOW_TEXTURE).into_bytes()));
+        owned.push((ResRef::from_str(falls::FLOW_TEXTURE)?, ResType::TGA, falls::flow_texture(false)));
+        owned.push((ResRef::from_str(falls::FRINGE_MTR)?, ResType::MTR, falls::flow_mtr(falls::FRINGE_TEXTURE).into_bytes()));
+        owned.push((ResRef::from_str(falls::FRINGE_TEXTURE)?, ResType::TGA, falls::flow_texture(true)));
+    }
     for (r, t, d) in &owned {
         hak.add(*r, *t, d.as_slice())?;
     }
@@ -115,9 +124,10 @@ fn stamp() -> Result<String> {
         }
     }
     shaders()?.hash(&mut h);
+    (flow_shader()?, crate::generator::falls::flow_mtr(""), crate::generator::falls::flow_texture(false)).hash(&mut h);
     // (2: the chasm fade joined the black; 3: the triplanar shader; 4: the edge scenery's fade; 5: the blended ground's; 6: baked
-    // objects' lsNoBounce)
-    6u32.hash(&mut h);
+    // objects' lsNoBounce; 7: falling water)
+    9u32.hash(&mut h);
     Ok(format!("{:016x}", h.finish()))
 }
 
@@ -626,6 +636,29 @@ fn patch_fade(ls_lm_fs: &str, top: bool) -> Result<String> {
     with.push("gl_FragColor = FragmentColor;".to_string());
     let with: Vec<&str> = with.iter().map(String::as_str).collect();
     replace_line(&s, "fslit", "gl_FragColor = FragmentColor;", &with)
+}
+
+/// Falling water's vertex shader, `ls_fl_vs`: `ls_lm_vs` with its texture coordinates moved down by the game's clock, at the
+/// material's `lsFlow` repeats a second. The clock is the time of day in milliseconds, taken a minute at a time, so a float keeps
+/// its precision all day.
+pub fn flow_shader() -> Result<String> {
+    let game = crate::models::game()?;
+    let stock = game.resman.get_named("vslit", ResType::SHD).map_err(|e| anyhow::anyhow!("the game's vslit.shd: {e}"))?;
+    let s = patch_vslit(&String::from_utf8_lossy(&stock))?;
+    let s = replace_line(&s, "vslit", "attribute vec2 vTcIn2;", &["attribute vec2 vTcIn2;", "uniform float lsFlow;"])?;
+    replace_line(
+        &s,
+        "vslit",
+        "vLsBlend = vTcIn2;",
+        &[
+            "vLsBlend = vTcIn2;",
+            "// The Landscaper's falling water (its generator/falls.rs): the texture runs down.",
+            "{",
+            "    int lsMs = worldtimerTimeOfDay - (worldtimerTimeOfDay / 60000) * 60000;",
+            "    vVertexTexCoords.y += float(lsMs) * 0.001 * lsFlow;",
+            "}",
+        ],
+    )
 }
 
 /// `landscaper shaders <out>`: writes the shaders as [`shaders`] makes them, to compare them with what a release had.

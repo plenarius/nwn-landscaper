@@ -448,6 +448,39 @@ pub(super) fn tile_model(
             [(v[0] + ox) / WATER_METRES, (v[1] + oy) / WATER_METRES]
         });
     }
+    // Falling water down its drops (falls.rs).
+    {
+        let look = super::falls::look();
+        let c = super::falls::curtain(tx, ty, origin, look);
+        if !c.corners.is_empty() {
+            let bitmap = if look == super::falls::Look::Flow { super::falls::FLOW_MTR } else { super::falls::STOCK_TEXTURE };
+            mdl::trimesh_listed(
+                &mut s,
+                &format!("{name}_fall"),
+                name,
+                bitmap,
+                "  transparencyhint 2\n  selfillumcolor 0.35 0.37 0.38\n",
+                &c.corners,
+                &c.uvs,
+                None,
+                None,
+            );
+        }
+        if !c.fringe.is_empty() {
+            let props = "  transparencyhint 2\n  selfillumcolor 0.35 0.37 0.38\n";
+            mdl::trimesh_listed(
+                &mut s,
+                &format!("{name}_falf"),
+                name,
+                super::falls::FRINGE_MTR,
+                props,
+                &c.fringe,
+                &c.fringe_uvs,
+                None,
+                None,
+            );
+        }
+    }
     // The halo's ground and trees beyond the area's edge, meeting this tile's outline.
     if let Some(o) = overhang {
         s.push_str(&o.nodes(name, tx, ty, &g, origin));

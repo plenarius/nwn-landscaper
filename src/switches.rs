@@ -87,6 +87,12 @@ pub const SWITCHES: &[(&str, &str, Effect)] = {
         ("LS_GROUND_ANGLE", "how far the simplified ground's normals may turn from the grid's, in degrees (default 3, 1 near water)", X),
         ("LS_SHADOW", "how dark baked shadows are, 0 to 1, over the editor's setting", X),
         ("LS_SHADOW_DEBUG", "`half` or `corner`: test patterns in the shadow maps, to see how the game lays them", X),
+        (
+            "LS_FALL_LOOK",
+            "`stock`: falling water drawn with the base game's waterfall flipbook instead of the scrolling shader (docs/DESIGN-falling-water.md)",
+            X,
+        ),
+        ("LS_FALL_DEBUG_BAR", "the falling-water texture as one bright bar a repeat, to see which way it runs", X),
         ("LS_MINIMAP", "`terrain`: the minimaps from the terrain alone, not the area drawn from above with what stands on it", X),
         ("LS_REUSE", "every tile uses one of the game's models and minimaps (ttr01_o01_01): to test the tileset alone", X),
         ("LS_NO_EDGE", "no scenery beyond the area's edge, whatever the area chose (its Export dialog's scenery past the edge)", X),
