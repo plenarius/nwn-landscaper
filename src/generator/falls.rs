@@ -128,6 +128,25 @@ pub trait Terrain {
     fn spacing(&self) -> Option<f32> {
         None
     }
+    /// The ground as the game draws it, which may stand over [`Terrain::ground`] between its vertices.
+    fn drawn(&self, x: f32, y: f32) -> f32 {
+        self.ground(x, y)
+    }
+}
+
+/// The ground as a tile's mesh draws it (mdl.rs `grid`): a vertex every [`super::RENDER_STEP`] at the ground's height, each
+/// square cut into two triangles from its south-west corner to its north-east. Where the ground bends between samples (a
+/// cliff's foot) its straight sides cut the corner, up to a few tenths of a metre over the samples' own slope.
+fn mesh_ground(t: &dyn Terrain, x: f32, y: f32) -> f32 {
+    let s = super::RENDER_STEP;
+    let (i, j) = ((x / s).floor(), (y / s).floor());
+    let (fx, fy) = (x / s - i, y / s - j);
+    let h = |a: f32, b: f32| t.ground((i + a) * s, (j + b) * s);
+    if fx >= fy {
+        h(0.0, 0.0) + (h(1.0, 0.0) - h(0.0, 0.0)) * fx + (h(1.0, 1.0) - h(1.0, 0.0)) * fy
+    } else {
+        h(0.0, 0.0) + (h(0.0, 1.0) - h(0.0, 0.0)) * fy + (h(1.0, 1.0) - h(0.0, 1.0)) * fx
+    }
 }
 
 /// The highest ground on the straight line from `a` to `b`: at both ends and wherever it crosses a line of samples, so a sill
@@ -158,16 +177,19 @@ impl Terrain for heightmap::Heightmap {
     fn spacing(&self) -> Option<f32> {
         Some(self.spacing)
     }
+    fn drawn(&self, x: f32, y: f32) -> f32 {
+        self.at(x, y).max(mesh_ground(self, x, y))
+    }
 }
 
 /// The column from area point `start` (on the water, or on a drawn lip) the way `dir` (unit), its water at `top`.
 pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: Ends) -> Option<Column> {
     let at = |d: f32| [start[0] + dir[0] * d, start[1] + dir[1] * d];
-    // The lowest the water may run at `d`: off the highest rock across its width.
+    // The lowest the water may run at `d`: off the highest rock across its width, as the game draws it.
     let side = [-dir[1], dir[0]];
     let floor = |d: f32| {
         let [x, y] = at(d);
-        [-1.0, -0.5, 0.0, 0.5, 1.0].iter().map(|k| t.ground(x + side[0] * k * BESIDE, y + side[1] * k * BESIDE)).fold(f32::MIN, f32::max)
+        [-1.0, -0.5, 0.0, 0.5, 1.0].iter().map(|k| t.drawn(x + side[0] * k * BESIDE, y + side[1] * k * BESIDE)).fold(f32::MIN, f32::max)
             + OFF_ROCK
     };
     let mut line: Vec<[f32; 3]> = Vec::new();
@@ -256,7 +278,12 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
                         return None;
                     }
                     if matches!(ends, Ends::Drawn { .. }) && top - z >= MIN_DROP && level_run >= LAND_RUN {
+                        // (where the level ground begins; on to where the water is down on it, past the rock the game
+                        // draws over a cliff's foot)
                         let back = d - LAND_RUN;
+                        let [bx, by] = at(back);
+                        let low = t.ground(bx, by) + OFF_ROCK + 0.05;
+                        let back = dist.iter().zip(&line).find(|(e, p)| **e >= back - 1e-4 && p[2] <= low).map_or(back, |(e, _)| *e);
                         let [fx, fy] = at(back);
                         land = Some(back);
                         foot = Some(([fx, fy, t.ground(fx, fy)], false));
@@ -939,6 +966,36 @@ mod tests {
         assert!(!c.grounded && (c.foot[2] - 4.04).abs() < 1e-3, "{:?}", c.foot);
         // On level ground there is nothing to fall over.
         assert!(march(&T(|_, _| 6.0, dry), [9.8, 0.0], [1.0, 0.0], 6.04, Ends::Drawn { height: 0.0 }).is_none());
+    }
+
+    #[test]
+    fn the_curtain_stays_off_the_rock_as_the_game_draws_it() {
+        // A cliff's foot between two of the mesh's vertices (13.5 and 14.0): its straight side stands over the samples' slope.
+        struct Mesh;
+        impl Terrain for Mesh {
+            fn ground(&self, _: f32, y: f32) -> f32 {
+                if y < 13.75 {
+                    1.0
+                } else if y < 16.25 {
+                    1.0 + (y - 13.75) * 2.6
+                } else {
+                    7.5
+                }
+            }
+            fn water(&self, _: f32, _: f32) -> Option<f32> {
+                None
+            }
+            fn drawn(&self, x: f32, y: f32) -> f32 {
+                self.ground(x, y).max(mesh_ground(self, x, y))
+            }
+        }
+        assert!(mesh_ground(&Mesh, 2.0, 13.8) > Mesh.ground(2.0, 13.8) + 0.2);
+        let c = march(&Mesh, [2.0, 16.6], [0.0, -1.0], 7.54, Ends::Drawn { height: 0.0 }).expect("lands");
+        for p in &c.points {
+            assert!(p[2] >= Mesh.drawn(p[0], p[1]) + 0.05, "in the drawn rock at {p:?}");
+        }
+        // (and on down to the level ground, no band of rock under it)
+        assert!(c.points[ROWS - 1][2] < 1.3, "{:?}", c.points[ROWS - 1]);
     }
 
     #[test]

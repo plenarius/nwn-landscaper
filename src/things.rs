@@ -32,8 +32,8 @@ pub use self::originals::*;
 
 /// The local variable that marks an instance as the editor's.
 pub const MARK: &str = "ls_thing";
-/// The local variable marking a waterfall's sound the export placed (generator/falls.rs): a re-export puts the area's
-/// current ones in their place.
+/// The tag of a waterfall's sound the export placed (generator/falls.rs): a re-export puts the area's current ones in their
+/// place. (A tag: a sound in a GIT keeps no local variables.)
 pub const FALL_MARK: &str = "ls_fall_sound";
 
 /// A thing the editor placed: a blueprint, where it stands, and what the builder changed on it.
@@ -798,7 +798,7 @@ pub fn fall_sounds(game: &GameData, own: &[[f32; 2]]) -> Result<Vec<Struct>> {
         .map(|(resref, at)| {
             let mut bp = blueprint(game, ResType::UTS, resref)?.with_context(|| format!("no sound blueprint {resref} in the game"))?;
             bp.set("TemplateResRef", Value::resref(ResRef::from_str(resref)?));
-            add_var(&mut bp, FALL_MARK, &serde_json::json!({ "type": "int", "value": 1 }));
+            bp.set("Tag", Value::String(FALL_MARK.as_bytes().to_vec()));
             let at = mg_module::instances::Placement { position: at, rotation: 0.0 };
             mg_module::instances::instance(&placing, ResType::UTS, &bp, at, &[]).with_context(|| format!("placing sound {resref}"))
         })
@@ -807,7 +807,7 @@ pub fn fall_sounds(game: &GameData, own: &[[f32; 2]]) -> Result<Vec<Struct>> {
 
 /// Whether an instance is a waterfall's sound the export placed.
 pub fn is_fall_sound(s: &Struct) -> bool {
-    s.list("VarTable").is_some_and(|l| l.iter().any(|v| v.string("Name") == Some(FALL_MARK.as_bytes())))
+    s.string("Tag") == Some(FALL_MARK.as_bytes())
 }
 
 /// Whether an instance is one of the editor's (carries the mark), and its editor id.
@@ -946,9 +946,7 @@ mod tests {
             let mut s = Struct::new(0);
             s.set("XPosition", Value::Float(x));
             s.set("YPosition", Value::Float(2.0));
-            if fall {
-                add_var(&mut s, FALL_MARK, &serde_json::json!({ "type": "int", "value": 1 }));
-            }
+            s.set("Tag", Value::String(if fall { FALL_MARK } else { "WaterfallSmall" }.as_bytes().to_vec()));
             s
         };
         // (an imported area's toolset sound has no mark of ours)

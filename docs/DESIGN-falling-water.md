@@ -96,7 +96,7 @@ single thin strand (a tri## Decisions
 - **Spray and sound.** Each fall's foot gets the Ambience `waterfall` spray, one every 2.5 m of lip, through the same plan as
   placed ambience; its columns' feet grouped into falls get one sound each at their middle. A sound already in the area within 8 m stands
   for a fall's (one the editor placed, an imported area's own, or one the toolset placed, at a re-export), and a drawn fall
-  turned silent keeps a fall it joins silent. The sounds carry their own local variable (`ls_fall_sound`), so a re-export
+  turned silent keeps a fall it joins silent. The sounds carry their own tag (`ls_fall_sound`), so a re-export
   over an installed module takes the last export's out and puts this one's in.
 - **The shared hak** holds the shaders, materials and textures once; its stamp hashes every resource it makes, so a switch
   that changes one (`LS_FALL_DEBUG_BAR`) builds it again.
