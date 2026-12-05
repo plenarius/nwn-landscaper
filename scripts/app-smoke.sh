@@ -136,7 +136,7 @@ page=$(curl -fsS "$url/?app")
 grep -q 'type="importmap"' <<<"$page" || { echo "app-smoke: /?app is not the editor's page" >&2; exit 1; }
 route=$(curl -sS -X POST -H "X-Landscaper: 1" -H "Content-Type: application/json" -d '{"what":"smoke"}' \
     -w ' %{http_code}' "$url/api/app/open")
-case "$route" in *"data, log or folders"*" 400") ;; *) echo "app-smoke: the app's route answered: $route" >&2; exit 1 ;; esac
+case "$route" in *"what: data, log"*" 400") ;; *) echo "app-smoke: the app's route answered: $route" >&2; exit 1 ;; esac
 # The updater's answer for the version menu (no newer release here: nothing to offer, or still asking).
 update=$(curl -fsS -H "X-Landscaper: 1" "$url/api/app/update")
 case "$update" in *'"state":"'*) echo "app-smoke: the updater says $update" ;; *) echo "app-smoke: /api/app/update answered: $update" >&2; exit 1 ;; esac
