@@ -333,6 +333,7 @@ fn routes() -> Vec<(&'static str, &'static str, Vec<u8>)> {
         p("GET", "/api/blueprint-fields?kind=door&resref={}"),
         p("GET", "/api/doors?module={}"),
         p("GET", "/api/links?module={}"),
+        p("GET", "/api/links?all=1&module={}"),
         p("GET", "/api/model/{}"),
         p("GET", "/api/texture/{}"),
         p("GET", "/api/waypoints?area={}"),
@@ -950,6 +951,67 @@ fn the_area_list_says_which_files_it_leaves_out_and_why() {
     }
     // What the list leaves out can't be opened either.
     assert_eq!(s.editor("GET", "/api/area?name=showcanyon", &[], b"").0, 404);
+}
+
+/// Each builder's area list and links on a team server: only their own areas, each with where it came from as its files
+/// recorded it (an import's note, the `origin` an area was made with), and the doors and waypoints a transition can lead to.
+#[test]
+fn a_team_builders_links_and_origins_are_their_own() {
+    let env = [("LANDSCAPER_AUTH", "headers"), ("LANDSCAPER_ALLOWED_GROUPS", "*"), ("LANDSCAPER_INSECURE", "1")];
+    let s = Server::start("origins", &env, true);
+    let area = |name: &str, extra: serde_json::Value| {
+        let mut a = serde_json::json!({ "name": name, "tiles": 3, "heights": "AAAA", "module": "world" });
+        for (k, v) in extra.as_object().unwrap() {
+            a[k] = v.clone();
+        }
+        a.to_string()
+    };
+    let put = |user: &str, name: &str, body: String| {
+        let dir = s.data().join(format!("workspaces/{user}/areas"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("{name}.json")), body).unwrap();
+    };
+    let things = serde_json::json!({ "created": "b1", "origin": { "kind": "showcase", "from": "lsforest" },
+        "things": [{ "kind": "waypoint", "tag": "wp_arrive" }, { "kind": "trigger", "tag": "exit" }],
+        "entrances": [{ "id": 3 }], "tagPrefix": "twn" });
+    put("bob", "town", area("town", things));
+    put("bob", "mine", area("mine", serde_json::json!({ "origin": { "kind": "sneaky", "from": "x" } })));
+    put("alice", "secret", area("secret", serde_json::json!({ "things": [{ "kind": "waypoint", "tag": "wp_arrive" }] })));
+    // bob's import of a file of his own.
+    let note = s.data().join("workspaces/bob/exports/mine.import");
+    std::fs::create_dir_all(&note).unwrap();
+    std::fs::write(note.join("source.json"), br#"{"area":"","by":"bob","at":1,"upload":{"file":"mine.mod","area":"cave01"}}"#).unwrap();
+    let bob = |target: &str| {
+        let (st, b) = s.raw("GET", target, &[("Host", "landscaper.test"), ("X-Landscaper", "1"), ("X-Forwarded-User", "bob")], b"");
+        assert_eq!(st, 200, "{b}");
+        serde_json::from_str::<serde_json::Value>(&b).unwrap()
+    };
+    let list = bob("/api/areas");
+    let origin = |n: &str| list["areas"].as_array().unwrap().iter().find(|a| a["name"] == n).unwrap()["origin"].clone();
+    assert_eq!(origin("town"), serde_json::json!({ "kind": "showcase", "from": "lsforest" }), "{list}");
+    assert_eq!(origin("mine"), serde_json::json!({ "kind": "upload", "file": "mine.mod", "area": "cave01" }), "{list}");
+    assert!(!list.to_string().contains("secret"), "{list}");
+    let links = bob("/api/links?all=1");
+    let mut got: Vec<String> = links["links"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| {
+            format!(
+                "{}:{}:{}:{}:{}",
+                l["area"].as_str().unwrap(),
+                l["kind"].as_str().unwrap(),
+                l["tag"].as_str().unwrap(),
+                l["module"],
+                l["created"]
+            )
+        })
+        .collect();
+    got.sort();
+    assert_eq!(got, [r#"town:door:twn_ent3:"world":"b1""#, r#"town:waypoint:wp_arrive:"world":"b1""#], "{links}");
+    // By module: the same, and none for another module.
+    assert_eq!(bob("/api/links?module=world")["links"].as_array().unwrap().len(), 2);
+    assert_eq!(bob("/api/links?module=other")["links"], serde_json::json!([]));
 }
 
 /// The most the server takes in a body that holds an area (serve.rs `body_max::AREA`).

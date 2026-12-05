@@ -38,9 +38,10 @@ pub struct Print {
 }
 
 /// Header keys that name files or are counted by the export, not the landscape.
-const NOT_SETTINGS: [&str; 22] = [
+const NOT_SETTINGS: [&str; 23] = [
     "name",
     "module",
+    "origin",
     "tagPrefix",
     "tiles",
     "tilesY",
