@@ -66,13 +66,13 @@ single thin strand (a tri## Decisions
 
 - **Found falls.** From each wet sample on its water's edge, the export walks outward (`march`): level over its shelf; past a
   bank over 10 cm higher than the water, no fall (a lower rim spills over). The bank is read wherever the walk crosses a
-  line of samples too, so a sill a sample wide holds its pond every time. At the brink (dry ground 30 cm under the water) the water is thrown off at 1.1 m/s and
-  falls; where it meets rock or a ledge it runs on 12 cm off the highest rock across its width (85 cm each way, so the
-  sheet's sides stand off a side wall too), and is thrown on again from the next edge as fast as it ran
-  down the rock, so the line bends with no kink. It ends in water at least 1 m lower (a stream's step of less is no fall), where it reaches the water's
-  surface, not where it first passes over the water's edge.
-  A dry ledge longer than 4 m, or water at the same level, ends the search: no fall. So a cascade of pools, or one drop
-  with ledges and no pools between, falls step by step.
+  line of samples too, so a sill a sample wide holds its pond every time. At the brink (dry ground 30 cm under the water)
+  the water is thrown off at 1.1 m/s and falls; where it meets rock or a ledge it runs on 12 cm off the highest rock across
+  its width as the game's mesh draws it (85 cm each way, so the sheet's sides stand off a side wall too), and is thrown on
+  again from the next edge as fast as it ran down the rock, so the line bends with no kink. It ends in water at least 1 m
+  lower (a stream's step of less is no fall), where it reaches the water's surface, not where it first passes over the
+  water's edge. A dry ledge longer than 4 m, or water at the same level, ends the search: no fall. So a cascade of pools,
+  or one drop with ledges and no pools between, falls step by step.
 - **Drawn falls** (`falls` in the area header, the editor's Draw > Waterfall): the lip, resampled a sample apart, falls to the
   side whose ground is lower, from the water's level there or 4 cm over the ground, down to level ground (1 m within a
   quarter metre of level) or its `height`.
