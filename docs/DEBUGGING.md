@@ -60,6 +60,8 @@ A switch is on when it is set to anything (`LS_TIMING=1`); one that takes a valu
 | `LS_GROUND_ANGLE` | How far the simplified ground's normals may turn from the grid's, in degrees (default 3, 1 near water) | *differs* |
 | `LS_SHADOW` | How dark baked shadows are, 0 to 1, over the editor's setting | *differs* |
 | `LS_SHADOW_DEBUG` | `half` or `corner`: test patterns in the shadow maps, to see how the game lays them | *differs* |
+| `LS_FALL_LOOK` | `stock`: falling water drawn with the base game's waterfall flipbook instead of the scrolling shader (docs/DESIGN-falling-water.md) | *differs* |
+| `LS_FALL_DEBUG_BAR` | the falling-water texture as one bright bar a repeat, to see which way it runs | *differs* |
 | `LS_MINIMAP` | `terrain`: the minimaps from the terrain alone, not the area drawn from above with what stands on it | *differs* |
 | `LS_REUSE` | Every tile uses one of the game's models and minimaps (ttr01_o01_01): to test the tileset alone | *differs* |
 | `LS_NO_EDGE` | No scenery beyond the area's edge, whatever the area chose (its Export dialog's scenery past the edge) | *differs* |

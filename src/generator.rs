@@ -16,6 +16,7 @@ mod analyse;
 mod cards;
 mod edge;
 mod entrance;
+pub(crate) mod falls;
 mod foot_cut;
 mod generate;
 mod hops;
@@ -130,7 +131,11 @@ const VOID_BELOW: f32 = 0.3;
 
 /// The loaded area's ambience sorted into its tiles, from the installed particle pack (see `ambience`).
 fn ambience_plan() -> crate::ambience::Plan {
-    let list = heightmap::current().map_or_default(|h| h.ambience.clone());
+    let mut list = heightmap::current().map_or_default(|h| h.ambience.clone());
+    // Spray at the foot of each fall (falls.rs), as the Ambience tool's waterfall kind.
+    for ([x, y, z], bearing) in falls::spray_points() {
+        list.push(crate::ambience::Placement { kind: "waterfall".into(), x, y, z, scale: 1.0, bearing, seed: 0 });
+    }
     crate::ambience::plan(&list, crate::ambience::installed(), (tiles_x(), tiles_y()), |tx, ty| tile_level(tx, ty) as f32 * transition())
 }
 

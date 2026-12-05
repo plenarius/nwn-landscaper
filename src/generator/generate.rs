@@ -765,6 +765,18 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
         }
         m.set_gff(git_key, &git)?;
     }
+    // The stock waterfall sounds at the falls' feet (falls.rs).
+    // (a sound already there, the editor's or an imported area's own, stands for a fall's)
+    let git_key = ResKey { resref: area, restype: ResType::GIT };
+    let own = m.gff(&git_key).and_then(Result::ok).map_or_default(|g| things::own_sounds(&g.root));
+    let sounds = things::fall_sounds(game, &own)?;
+    if !sounds.is_empty() {
+        let mut git = m.gff(&git_key).context("no GIT")??;
+        let mut list = git.root.list("SoundList").map_or_default(<[_]>::to_vec);
+        list.extend(sounds);
+        git.root.set("SoundList", Value::List(list));
+        m.set_gff(git_key, &git)?;
+    }
     // Entrances' doors, to link in the toolset.
     let doors = entrance::doors(game)?;
     if !doors.is_empty() {
