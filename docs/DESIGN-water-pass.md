@@ -18,7 +18,8 @@ more into one pass, built in three steps, each made of pieces that can ship alon
   ([DESIGN-ambience.md](DESIGN-ambience.md)). Day-only and night-only kinds switch with the tile's own animations.
 - **Falling water** (engine #270, being built): a sheet of water over a drop, its texture moved by a small shader, since the
   game's models have no animated UVs. Found automatically where water meets lower water, plus Draw > Waterfall; the stock
-  waterfall sound placed at the foot; coloured by the area's water tint ([its design](https://github.com/plenarius/nwn-landscaper/pull/270), on its branch).
+  waterfall sound placed at the foot; coloured by the area's water tint
+  ([its design](https://github.com/plenarius/nwn-landscaper/pull/270), on its branch).
 
 ## The building blocks
 
