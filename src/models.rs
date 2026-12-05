@@ -163,7 +163,64 @@ pub fn game_haks() -> Vec<String> {
 /// `tlk`: the one way the Landscaper opens it.
 pub fn open_game(haks: nwn_bake::game::Haks, tlk: nwn_bake::game::Tlk) -> Result<nwn_bake::game::Game> {
     let (root, user) = (crate::config::game_root(), crate::config::game_user());
-    nwn_bake::game::open(&nwn_bake::game::GameOptions { root, user, haks, tlk })
+    let mut game = nwn_bake::game::open(&nwn_bake::game::GameOptions { root, user, haks, tlk })?;
+    if std::env::var_os("LS_BLANK_ROWS").is_none() {
+        rows_as_the_game_counts(&mut game.data);
+    }
+    Ok(game)
+}
+
+/// The tables whose rows an area's objects name by number (`Appearance`): placeables, doors and creatures.
+const APPEARANCE_TABLES: [&str; 4] = ["placeables", "genericdoors", "doortypes", "appearance"];
+
+/// Lays [`APPEARANCE_TABLES`] without their blank lines over the game, where the winning copy has any between its rows. The game
+/// skips a blank (or blank but for spaces) line when it numbers a table's rows; Moonglow's reader counts it as an empty row, so
+/// every row after it was one number off: an import's placeables drew another row's model, and the Place panel wrote rows the
+/// game reads as the next one. (Checked in the game client of 2025-10-06: a placeables.2da with a blank line after row 1 and one of spaces and a tab
+/// after row 2 read rows 0-3 as its four models, `Get2DARowCount` 4.) `LS_BLANK_ROWS` keeps the old count, to compare.
+pub(crate) fn rows_as_the_game_counts(game: &mut GameData) {
+    let mut layer = mg_resman::MemContainer::new();
+    let mut any = false;
+    for name in APPEARANCE_TABLES {
+        let key = mg_resman::ResKey::parse(name, ResType::TWODA).expect("a valid resref");
+        if let Ok(bytes) = game.resman.get(&key)
+            && let Some(table) = without_blank_rows(&bytes)
+        {
+            layer.insert(key, table);
+            any = true;
+        }
+    }
+    if any {
+        game.resman.add(mg_resman::priority::TEMP, "2da rows as the game counts them", mg_resman::LayerClass::Directory, layer);
+        game.invalidate();
+    }
+}
+
+/// 2DA text `bytes` without the blank lines between its rows (the ones before its column names stay), or None when it has none
+/// or isn't a 2DA.
+fn without_blank_rows(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut lines = bytes.split_inclusive(|&b| b == b'\n');
+    let signature = lines.next().filter(|l| l.trim_ascii() == b"2DA V2.0")?;
+    // The head: the signature, any blank lines and `DEFAULT:`, and the column names.
+    let mut head = signature.len();
+    for line in lines.by_ref() {
+        head += line.len();
+        let text = line.trim_ascii();
+        if !text.is_empty() && !text.starts_with(b"DEFAULT:") {
+            break;
+        }
+    }
+    let rows: Vec<&[u8]> = lines.collect();
+    // (Blank lines after the last row are no rows to either reader.)
+    let last = rows.iter().rposition(|l| !l.trim_ascii().is_empty())?;
+    if !rows[..last].iter().any(|l| l.trim_ascii().is_empty()) {
+        return None;
+    }
+    let mut out = bytes[..head].to_vec();
+    for line in rows.iter().filter(|l| !l.trim_ascii().is_empty()) {
+        out.extend_from_slice(line);
+    }
+    Some(out)
 }
 
 /// The game install and user folder the Landscaper uses, as `--root`, `--user` or the game's own rule find them, without opening
@@ -587,6 +644,16 @@ mod tests {
         // Groups that don't match the meshes: none, rather than another mesh's.
         let other = nwn_bake::Flat { groups: vec![("leaves".into(), 0, 1)], ..flat };
         assert!(normals_of(&model, &other).is_empty());
+    }
+
+    /// Blank lines between rows go, spaces-only and CRLF ones too; the head and a table with none stay as they were.
+    #[test]
+    fn a_table_loses_the_blank_lines_between_its_rows_only() {
+        let t = b"2DA V2.0\nDEFAULT: ****\n\n Label ModelName\n0 A a0\r\n \t\r\n\n1 B b1\n2 C c2\n\n";
+        let out = super::without_blank_rows(t).unwrap();
+        assert_eq!(out, b"2DA V2.0\nDEFAULT: ****\n\n Label ModelName\n0 A a0\r\n1 B b1\n2 C c2\n");
+        assert_eq!(super::without_blank_rows(b"2DA V2.0\n\n Label\n0 A\n1 B\n\n\n"), None, "blank lines at the end only");
+        assert_eq!(super::without_blank_rows(b"not a table\n\n0 A\n\n1 B\n"), None);
     }
 
     /// A game of `layers` (label, files), the first highest, each a placeables.2da (its rows after the header) and models.

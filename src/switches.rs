@@ -105,6 +105,11 @@ pub const SWITCHES: &[(&str, &str, Effect)] = {
             "baked objects drawn by the game's own shader, not shaded as the ground under them (the old way): to compare",
             X,
         ),
+        (
+            "LS_BLANK_ROWS",
+            "count a blank line between a placeables, door or creature appearance table's rows as a row, as before 2026-12-05 (the game skips it)",
+            X,
+        ),
         ("LS_NO_ORIGINAL", "an imported area without the original's identity, scripts and objects: to test pathing alone", X),
         (
             "LS_REBUILD_ALL",
