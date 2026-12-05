@@ -418,7 +418,7 @@ pub fn area(canvas: &str, header: &Header, g: &Ground, p: &Piece, crossings: &[C
         if materials.is_empty() || g.blend.is_empty() { Vec::new() } else { src.iter().flat_map(|&k| g.blend[k]).collect() };
     let mut h = json!({
         "name": p.name, "tiles": p.w, "tilesY": p.h, "spacing": SPACING, "width": nx, "height": ny,
-        "tagPrefix": tag_prefix(canvas, header), "module": canvas,
+        "tagPrefix": tag_prefix(canvas, header), "module": canvas, "origin": { "kind": "canvas", "from": canvas },
     });
     if halo > 0 {
         h["halo"] = halo.into();

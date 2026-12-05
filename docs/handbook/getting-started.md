@@ -56,7 +56,9 @@ upload. An imported area keeps its tileset's own textures, and its placeables, c
 export. The tiles you leave as they were stay the original tileset's own tiles in the export: they look and walk exactly as
 before and cost nothing in the area's hak. Only the tiles you change are built again ([what goes into the
 game](export.md#an-imported-areas-tiles)). A file in your areas folder that can't be opened (a name longer than 9
-characters, a `name` that isn't its file's name, or broken JSON) is listed greyed below your areas, with the reason.
+characters, a `name` that isn't its file's name, or broken JSON) is listed greyed below your areas, with the reason. Each
+area's row says where it came from, when that was recorded: imported from the module (and which area), from your own file, made
+new, a copy of a showcase area, opened from an area file or cut from a canvas.
 
 The engine saves each change a moment after you make it, and the File menu says so at its top. There is no Save button: Ctrl+S
 (⌘S on a Mac) saves at once and says that too. On a team server, **File > Save version** keeps a named copy in the team's

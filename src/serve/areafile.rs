@@ -228,6 +228,8 @@ fn open(file: AreaFile, target: &str, replace: bool) -> Result<Value> {
     if !arrived.summary().is_empty() {
         log.push(format!("textures: {}", arrived.summary()));
     }
+    // Where it came from, for Open's list (whatever the file said of where it came from before).
+    v["origin"] = json!({ "kind": "file", "from": own });
     // The area under its new name: its own import's ids follow it.
     if target != own {
         v["name"] = target.into();

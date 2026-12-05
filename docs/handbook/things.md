@@ -25,6 +25,10 @@ An imported area's own objects show greyed. Click one to move it, turn it, take 
 - a trigger's or encounter's outline: drag, add and remove corners after drawing it;
 - where a door or transition **Leads to**, including a waypoint of another area.
 
+When a door or transition leads to a door or waypoint in another of your areas (the same tag, exactly), its panel has **Go to
+linked area**, which saves this area and opens that one. A cave entrance's door has it too, in the Entrance panel. When several
+of your areas have that tag, each gets a button. If the area was deleted and another made under its name since, it isn't opened.
+
 ## Your own blueprints, conversations and scripts
 
 - **Blueprints:** make a creature, item, placeable, door or store as a copy of an existing one, with its own name and resref, and

@@ -85,7 +85,11 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
             }
         }
         // The waypoints and doors the areas of a module have, for a transition or a door to lead to.
-        (Method::Get, "/api/links") => json_response(200, &serde_json::json!({ "links": module_links(&query.text("module")) })),
+        // (`all=1`: of every area, for the editor to go to the one a door or transition leads to)
+        (Method::Get, "/api/links") => {
+            let module = if query.one("all") { None } else { Some(query.text("module")) };
+            json_response(200, &serde_json::json!({ "links": module_links(module.as_deref()) }))
+        }
         // The version (`X-Landscaper-Version`) goes with the area, for its next save to send as `base`.
         (Method::Get, "/api/area") => match load_area(&query.text("name")) {
             Ok((a, version)) => tiny_http::Response::from_data(a)
@@ -501,6 +505,16 @@ struct Header {
     imported: serde_json::Value,
     #[serde(default)]
     things: serde_json::Value,
+    #[serde(default)]
+    entrances: serde_json::Value,
+    #[serde(default, rename = "tagPrefix")]
+    tag_prefix: serde_json::Value,
+    #[serde(default)]
+    originals: serde_json::Value,
+    #[serde(default)]
+    created: serde_json::Value,
+    #[serde(default)]
+    origin: serde_json::Value,
 }
 
 impl Header {
@@ -513,8 +527,41 @@ impl Header {
     fn row(&self, name: &str) -> serde_json::Value {
         serde_json::json!({
             "name": name, "tiles": self.tiles, "tilesY": self.tiles_y.as_u64().or(self.tiles.as_u64()),
-            "kind": self.kind.as_str().unwrap_or("surface"), "module": self.module.as_str().unwrap_or(name),
+            "kind": self.kind.as_str().unwrap_or("surface"), "module": self.module(name), "origin": origin(name, &self.origin),
         })
+    }
+
+    /// The module the area is exported into (its own name when it names none).
+    fn module<'a>(&'a self, name: &'a str) -> &'a str {
+        self.module.as_str().unwrap_or(name)
+    }
+}
+
+/// The ways an area made in the editor records it was made, in its file's `origin` ({ kind, from }): New area, a copy of a showcase
+/// area, an area file opened, a piece cut from a canvas.
+const MADE: [&str; 4] = ["new", "showcase", "file", "canvas"];
+
+/// Where area `name` came from, from what was recorded when it was made, never guessed: its import's note
+/// (`<name>.import/source.json`: `{ kind: "import", area, module }` for an area of the project's module, `{ kind: "upload", file,
+/// area }` for one of the builder's own module files), else the `origin` its file was given (`{ kind, from }`, see [`MADE`]). Null
+/// when neither says.
+fn origin(name: &str, made: &serde_json::Value) -> serde_json::Value {
+    let text = |v: &serde_json::Value| v.as_str().map(|s| s.chars().take(64).collect::<String>()).filter(|s| !s.is_empty());
+    let note = area_name_ok(name)
+        .then(|| crate::atomic::read(&crate::paint::import_dir(name).join("source.json")).ok())
+        .flatten()
+        .and_then(|d| serde_json::from_slice::<serde_json::Value>(&d).ok());
+    if let Some(n) = note {
+        if n["upload"].is_object() {
+            return serde_json::json!({ "kind": "upload", "file": text(&n["upload"]["file"]), "area": text(&n["upload"]["area"]) });
+        }
+        if let Some(area) = text(&n["area"]) {
+            return serde_json::json!({ "kind": "import", "area": area, "module": crate::config::project() });
+        }
+    }
+    match made["kind"].as_str() {
+        Some(kind) if MADE.contains(&kind) => serde_json::json!({ "kind": kind, "from": text(&made["from"]) }),
+        _ => serde_json::Value::Null,
     }
 }
 
@@ -641,25 +688,93 @@ pub(super) fn load_area(name: &str) -> Result<(Vec<u8>, String)> {
     Ok((serde_json::to_vec(&h)?, NO_COPY.to_string()))
 }
 
-/// The tags of the waypoints and doors placed in the editor's areas of `module`: [{ tag, area, kind }].
-fn module_links(module: &str) -> Vec<serde_json::Value> {
+/// The tags of the waypoints and doors in the editor's areas, for a transition or a door to lead to, and for the editor to go to
+/// the area one leads to: [{ tag, area, kind, module, created }]. Of the areas of `module`, or of every area (`None`). Each area's
+/// placed waypoints and doors, its entrance doors (`<tagPrefix>_ent<id>`, as the export tags them) and an imported area's
+/// original waypoints and doors that are still in it, with the tag the editor gave one. `created` is the area's identity
+/// (null for an area made before there were ids, or imported), for the editor to check it opens the area it was shown.
+fn module_links(module: Option<&str>) -> Vec<serde_json::Value> {
     let mut out = Vec::new();
-    if module.is_empty() || !module.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+    if module.is_some_and(|m| m.is_empty() || !m.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')) {
         return out;
     }
-    for e in std::fs::read_dir(areas_dir()).into_iter().flatten().flatten() {
-        if e.path().extension().is_none_or(|x| x != "json") {
+    for (name, a) in headers() {
+        let area_module = a.module(&name);
+        if module.is_some_and(|m| m != area_module) {
             continue;
         }
-        let Some(a) = Header::read(&e.path()) else { continue };
-        if a.module.as_str().unwrap_or(a.name.as_str().unwrap_or("")) != module {
-            continue;
-        }
+        let mut push = |tag: &str, kind: &str| {
+            if !tag.is_empty() {
+                out.push(serde_json::json!({ "tag": tag, "area": name, "kind": kind, "module": area_module, "created": a.created }));
+            }
+        };
         for t in a.things.as_array().into_iter().flatten() {
             let (kind, tag) = (t["kind"].as_str().unwrap_or(""), t["tag"].as_str().unwrap_or(""));
-            if !tag.is_empty() && matches!(kind, "waypoint" | "door") {
-                out.push(serde_json::json!({ "tag": tag, "area": a.name, "kind": kind }));
+            if matches!(kind, "waypoint" | "door") {
+                push(tag, kind);
             }
+        }
+        let prefix = a.tag_prefix.as_str().unwrap_or(&name).to_string();
+        for e in a.entrances.as_array().into_iter().flatten() {
+            if let Some(id) = e["id"].as_u64() {
+                push(&format!("{prefix}_ent{id}"), "door");
+            }
+        }
+        // (an import whose assignment has ended shows nothing of its original)
+        if guard_assignment(&name, &[]).is_ok() {
+            for (tag, kind) in original_links(&name, &a.originals) {
+                push(&tag, kind);
+            }
+        }
+    }
+    out
+}
+
+/// The headers of the editor's areas by name: each saved working copy, and each export that has none.
+fn headers() -> std::collections::BTreeMap<String, Header> {
+    let mut by_name = std::collections::BTreeMap::new();
+    for e in std::fs::read_dir(areas_dir()).into_iter().flatten().flatten() {
+        let file = e.file_name().to_string_lossy().into_owned();
+        if file.ends_with(".json")
+            && let Ok((name, h)) = working_copy(&e.path(), &file)
+        {
+            by_name.insert(name, h);
+        }
+    }
+    for e in std::fs::read_dir(exports_dir()).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.extension().is_none_or(|x| x != "json") || p.file_stem().and_then(|s| s.to_str()).is_none_or(|s| s.contains('.')) {
+            continue;
+        }
+        let Some(h) = Header::read(&p) else { continue };
+        let Some(name) = h.name.as_str().filter(|n| area_name_ok(n) && h.tiles.as_u64().is_some()).map(str::to_string) else { continue };
+        by_name.entry(name).or_insert(h);
+    }
+    by_name
+}
+
+/// The waypoints and doors of imported area `name`'s original ([tag, kind]), as its export puts them back: without those the
+/// editor took out (`edits`, the area's `originals`), with the tag the editor gave one.
+fn original_links(name: &str, edits: &serde_json::Value) -> Vec<(String, &'static str)> {
+    crate::atomic::read(&crate::paint::import_dir(name).join("area.git"))
+        .ok()
+        .and_then(|d| mg_gff::Gff::read(&d).ok())
+        .map_or_default(|git| links_of_original(&git.root, edits))
+}
+
+/// [`original_links`] of the original's GIT `git`.
+fn links_of_original(git: &mg_gff::Struct, edits: &serde_json::Value) -> Vec<(String, &'static str)> {
+    let mut out = Vec::new();
+    for (list, kind) in [("Door List", "door"), ("WaypointList", "waypoint")] {
+        for (i, s) in git.list(list).unwrap_or(&[]).iter().enumerate() {
+            let tag = s.string("Tag").map_or_default(|t| String::from_utf8_lossy(t).into_owned());
+            let key = crate::things::orig_key(list, i, &tag);
+            if edits["removed"].as_array().is_some_and(|r| r.iter().any(|k| k.as_str() == Some(key.as_str()))) {
+                continue;
+            }
+            // (the same test the export makes before it gives the original the tag: originals.rs apply_edit)
+            let edited = edits["edited"][&key]["tag"].as_str().filter(|t| t.len() <= 32 && !t.contains(char::is_whitespace));
+            out.push((edited.map_or(tag, str::to_string), kind));
         }
     }
     out
@@ -700,6 +815,30 @@ fn resref_ok(n: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_originals_links_are_those_its_export_keeps_with_the_tags_it_gives() {
+        let tagged = |tag: &str| {
+            let mut s = mg_gff::Struct::new(0);
+            s.set("Tag", mg_gff::Value::String(tag.as_bytes().to_vec()));
+            s
+        };
+        let mut git = mg_gff::Struct::new(0);
+        git.set("Door List", mg_gff::Value::List(vec![tagged("door_a"), tagged("door_b"), tagged("")]));
+        git.set("WaypointList", mg_gff::Value::List(vec![tagged("wp_in")]));
+        git.set("TriggerList", mg_gff::Value::List(vec![tagged("trap")]));
+        let edits = serde_json::json!({
+            "removed": ["Door List:0:door_a"],
+            "edited": { "Door List:1:door_b": { "tag": "door_c" }, "WaypointList:0:wp_in": { "tag": "has space" } },
+        });
+        assert_eq!(
+            links_of_original(&git, &edits),
+            [("door_c".to_string(), "door"), (String::new(), "door"), ("wp_in".to_string(), "waypoint")]
+        );
+        // (an origin a file claims that the editor doesn't make is no origin)
+        assert!(origin("nosuchimp", &serde_json::json!({ "kind": "admin" })).is_null());
+        assert_eq!(origin("nosuchimp", &serde_json::json!({ "kind": "new" })), serde_json::json!({ "kind": "new", "from": null }));
+    }
 
     #[test]
     fn resrefs_that_may_be_passed_on() {
