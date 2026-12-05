@@ -278,7 +278,11 @@ struct FlatFile {
 
 impl From<FlatFile> for Flat {
     fn from(f: FlatFile) -> Self {
-        let FlatFile { positions, uvs, groups, transparency, footprint, min, max, decal, fixed, glow } = f;
+        let FlatFile { positions, uvs, mut groups, transparency, footprint, min, max, decal, fixed, glow } = f;
+        // (An import before 0.8.3 kept texture names past 16 characters: cut, as nwn-bake cuts them now and the game finds them.)
+        for g in &mut groups {
+            g.0 = nwn_bake::texture::game_name(&g.0);
+        }
         Flat { mesh: nwn_bake::Flat { positions, uvs, groups, transparency, footprint, min, max }, decal, fixed, glow, normals: Vec::new() }
     }
 }
@@ -487,12 +491,30 @@ pub fn import_texture(name: &str) -> Option<(ResType, Vec<u8>)> {
             continue;
         }
         for (t, ext) in [(ResType::DDS, "dds"), (ResType::TGA, "tga")] {
-            if let Ok(d) = std::fs::read(tex.join(format!("{name}.{ext}"))) {
+            if let Some(d) = import_file(&tex, name, ext) {
                 return Some((t, d));
             }
         }
     }
     None
+}
+
+/// The file `<name>.<ext>` in an import's `tex` folder, else one whose name cuts to `name` ([`nwn_bake::texture::game_name`]): an
+/// import before 0.8.3 wrote textures under names past 16 characters, which the models now name cut.
+pub(crate) fn import_file(tex: &std::path::Path, name: &str, ext: &str) -> Option<Vec<u8>> {
+    if let Ok(d) = std::fs::read(tex.join(format!("{name}.{ext}"))) {
+        return Some(d);
+    }
+    if name.len() < mg_core::ResRef::MAX_LEN {
+        return None;
+    }
+    std::fs::read_dir(tex).ok()?.flatten().find_map(|e| {
+        let f = e.file_name().to_str()?.to_ascii_lowercase();
+        let stem = f.strip_suffix(&format!(".{ext}"))?;
+        (stem.len() > mg_core::ResRef::MAX_LEN && nwn_bake::texture::game_name(stem).eq_ignore_ascii_case(name))
+            .then(|| std::fs::read(e.path()).ok())
+            .flatten()
+    })
 }
 
 /// A texture as PNG (rows top first), from an import's copy of it, else the image the game means by it ([`nwn_bake::texture::png`]).
@@ -528,8 +550,26 @@ pub fn door_appearances(game: &GameData) -> Result<Vec<serde_json::Value>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Decal, EditorHaks, Flat, normals_of};
+    use super::{Decal, EditorHaks, Flat, import_file, normals_of};
     use crate::config::Haks;
+
+    #[test]
+    fn an_old_imports_long_texture_names_are_read_as_the_game_finds_them() {
+        // An import before 0.8.3: its objects and its copied textures named past 16 characters.
+        let obj = r#"{"positions":[],"uvs":[],"groups":[["wsf01_fieldstne44",0,0],["tdm01_rock",0,0]],"transparency":[0,0],
+            "footprint":[],"min":[0,0,0],"max":[0,0,0]}"#;
+        let f: Flat = serde_json::from_str(obj).unwrap();
+        let names: Vec<&str> = f.mesh.groups.iter().map(|g| g.0.as_str()).collect();
+        assert_eq!(names, ["wsf01_fieldstne4", "tdm01_rock"]);
+        let tex = std::env::temp_dir().join(format!("ls-old-import-tex-{}", std::process::id()));
+        std::fs::create_dir_all(&tex).unwrap();
+        std::fs::write(tex.join("wsf01_fieldstne44.dds"), b"long").unwrap();
+        std::fs::write(tex.join("tdm01_rock.dds"), b"short").unwrap();
+        assert_eq!(import_file(&tex, "wsf01_fieldstne4", "dds").as_deref(), Some(&b"long"[..]));
+        assert_eq!(import_file(&tex, "tdm01_rock", "dds").as_deref(), Some(&b"short"[..]));
+        assert_eq!(import_file(&tex, "wsf01_fieldstne4", "tga"), None);
+        let _ = std::fs::remove_dir_all(&tex);
+    }
 
     #[test]
     fn a_model_s_normals_are_turned_with_its_nodes_one_a_corner() {

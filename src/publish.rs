@@ -417,7 +417,11 @@ fn import_textures(name: &str) -> std::collections::HashSet<String> {
     }
     dirs.iter()
         .flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten())
-        .map(|e| e.file_name().to_string_lossy().to_lowercase())
+        .map(|e| {
+            // (as the hak names it: an import before 0.8.3 wrote names past 16 characters, which the export cuts)
+            let f = e.file_name().to_string_lossy().to_lowercase();
+            f.rsplit_once('.').map_or_else(|| f.clone(), |(stem, ext)| format!("{}.{ext}", nwn_bake::texture::game_name(stem)))
+        })
         .collect()
 }
 
