@@ -345,6 +345,12 @@ pub(crate) fn request(text: &str) -> Result<Request> {
     extra.insert("things", raw_of(&things_for_export(objects_of(r.get("things")).unwrap_or_default())));
     extra.insert("settings", if truthy(&o["settings"]) { r.get("settings").cloned().unwrap_or_else(|| raw("null")) } else { raw("null") });
     extra.insert("originals", originals(&o["originals"], r.get("originals")));
+    // (`export.js` sends the saved groups only when there are some)
+    if o["groups"].as_array().is_some_and(|g| !g.is_empty())
+        && let Some(g) = r.get("groups")
+    {
+        extra.insert("groups", g.clone());
+    }
     // The particles stand on the ground or the water as they are now (ambience.js ambienceForExport).
     let ambience = o["ambience"].as_array().filter(|a| valid_ambience(a)).and_then(|_| objects_of(r.get("ambience"))).unwrap_or_default();
     let water_level = area.water_level();
@@ -1036,6 +1042,18 @@ mod tests {
         let without = request(&saved(json!({})).to_string()).unwrap();
         assert_eq!(with.query, without.query);
         assert!(with.body == without.body, "the same request, byte for byte");
+    }
+
+    #[test]
+    fn saved_groups_go_with_the_objects_and_an_area_without_them_is_as_before() {
+        let groups = json!([{ "id": "inn", "name": "Inn", "members": ["object:1", "thing:2"] }]);
+        let with = request(&saved(json!({ "groups": groups })).to_string()).unwrap();
+        let w = 49 + 160;
+        assert_eq!(split(&with, w * w).2["groups"], groups);
+        let none = request(&saved(json!({ "groups": [] })).to_string()).unwrap();
+        let before = request(&saved(json!({})).to_string()).unwrap();
+        assert!(none.body == before.body, "no groups: the request as before, byte for byte");
+        assert!(split(&before, w * w).2.get("groups").is_none());
     }
 
     #[test]

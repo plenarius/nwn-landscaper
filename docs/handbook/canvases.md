@@ -39,6 +39,8 @@ What comes along:
 - **Its tags.** The canvas keeps the area's name as the start of every tag the engine gives, so the area's doors, objects and
   transitions keep their tags, and a link to one of them still works.
 - **Settings and atmosphere** stay with the piece; the canvas keeps them, without the area's tag, for pieces cut later.
+- **Its [groups](scatter.md#groups)**, but for the area's own imported objects. Each piece cut later keeps the members it holds;
+  a group cut down to one member there is no group in that piece.
 
 A cave or an interior has no band to grow from, so it can't become a canvas. The underlay picture stays with the area.
 
