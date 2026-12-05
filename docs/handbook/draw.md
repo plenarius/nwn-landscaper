@@ -99,7 +99,7 @@ opens into a pool. A stream's part can have its own depth and banks too.
 - **Width** at the top of the panel is the curve's own: changing it changes every part without a section of its own, and a
   section keeps its width. A road's **Soft edge** is the same all along, and at most half the part's width.
 - Roads and streams drawn before sections have none and stay exactly as they were. The AI tools' `draw_road` and
-  `draw_stream` take a `section` (`width`, `ease`, and for a stream `depth` and `bank`) on any anchor inside the curve.
+  `draw_stream` take a `section` (`width`, `ease`, and for a stream `depth`, `bank` and `level`) on any anchor inside the curve.
 - Cliffs and forest edges have no sections: Draw doesn't offer them, and `draw_cliff` and `draw_forest_edge` refuse one.
 
 ## Paint or shape over a road
@@ -281,7 +281,7 @@ heights they left.
 - **Stream** cuts a bed: see [Streams](terrain.md#streams).
 - **Waterfall** draws a fall's lip: see [Waterfalls](#waterfalls).
 - The AI tools have `draw_road` (with `fade`, `level`, `ford` and sections) and `remove_road`, `draw_stream` (with sections) and
-  `remove_stream`, `draw_cliff` and `remove_cliff`, `draw_forest_edge` and `remove_forest_edge` (see
+  `remove_stream`, `draw_cliff` and `remove_cliff`, `draw_forest_edge` and `remove_forest_edge`, `draw_waterfall` and `remove_waterfall` (see
   [An AI in the session](mcp.md)).
 - Cliffs and forest edges are ported from ajh-finux's regional terrain sections, re-expressed for one area.
 
