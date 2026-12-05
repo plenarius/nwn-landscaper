@@ -461,10 +461,15 @@ pub fn area(canvas: &str, header: &Header, g: &Ground, p: &Piece, crossings: &[C
     let f = |v: &Value, k: &str| v[k].as_f64().map(|x| x as f32);
     // Objects: those standing in it, and those on its halo (drawn only in its edge scenery).
     let reach = halo as f32 * SPACING;
+    // (what stands in the piece, as the editor names it: the saved groups keep those of their members)
+    let mut held = std::collections::HashSet::new();
     let mut objects = Vec::new();
     for o in header.json["objects"].as_array().into_iter().flatten() {
         let (Some(x), Some(y)) = (f(o, "x"), f(o, "y")) else { continue };
         let on_halo = x >= west - reach && x <= east + reach && y >= south - reach && y <= north + reach;
+        if p.holds(x, y, canvas_m) {
+            held.insert(format!("object:{}", o["id"]));
+        }
         if p.holds(x, y, canvas_m) || (on_halo && !p.covers(x, y)) {
             let mut o = o.clone();
             place(&mut o);
@@ -493,6 +498,7 @@ pub fn area(canvas: &str, header: &Header, g: &Ground, p: &Piece, crossings: &[C
             inside == outline.len() && p.holds(cx, cy, canvas_m)
         };
         if mine {
+            held.insert(format!("thing:{}", t["id"]));
             let mut t = t.clone();
             place(&mut t);
             if !outline.is_empty() {
@@ -575,6 +581,12 @@ pub fn area(canvas: &str, header: &Header, g: &Ground, p: &Piece, crossings: &[C
                 .map(|(x, ty)| lights[ty * tx + x].clone())
                 .collect::<Vec<_>>()
         );
+    }
+    // The saved groups (crate::groups), each with the members the piece holds; a group left with one is none.
+    if let Some(g) = header.json.get("groups").filter(|g| crate::groups::check(g).is_ok())
+        && let Some(kept) = crate::groups::kept(g, |m| held.contains(m))
+    {
+        h["groups"] = kept;
     }
     // An imported area's own objects as the editor changed them, in its own metres: the piece made from it carries them.
     if let Some(o) = p.json.get("originals").filter(|o| o.is_object()) {
@@ -901,6 +913,38 @@ mod tests {
                 assert_eq!(l.to_bits(), want.to_bits(), "{} sample {k}", p.name);
             }
         }
+    }
+
+    #[test]
+    fn a_piece_keeps_the_saved_groups_members_it_holds_and_a_group_of_one_is_none() {
+        let mut j = base(30, 10, json!([piece(1, 0, 0, 10, 10), piece(2, 10, 0, 10, 10)]));
+        j["objects"] = json!([
+            { "id": 1, "model": "house", "x": 50, "y": 50, "z": 5 },
+            { "id": 2, "model": "well", "x": 60, "y": 50, "z": 5 },
+            // On the halo of the west piece, standing in the east one.
+            { "id": 3, "model": "rock", "x": 120, "y": 30, "z": 5 },
+            { "id": 4, "model": "rock", "x": 40, "y": 40, "z": 5 },
+        ]);
+        j["things"] = json!([
+            { "id": 1, "kind": "door", "blueprint": "", "x": 52, "y": 50 },
+            { "id": 2, "kind": "waypoint", "blueprint": "", "x": 130, "y": 50 },
+        ]);
+        j["groups"] = json!([
+            { "id": "inn", "name": "Inn", "members": ["object:1", "thing:1", "object:2"] },
+            { "id": "split", "name": "Split", "members": ["object:3", "thing:2", "object:4"] },
+        ]);
+        let h = header(j.clone());
+        let g = flat(h.size, &Value::Null);
+        let list = pieces(&h);
+        let west = area("rivl", &h, &g, &list[0], &[], 80).unwrap();
+        let east = area("rivl", &h, &g, &list[1], &[], 80).unwrap();
+        assert_eq!(west.header["groups"], json!([{ "id": "inn", "name": "Inn", "members": ["object:1", "thing:1", "object:2"] }]));
+        assert_eq!(east.header["groups"], json!([{ "id": "split", "name": "Split", "members": ["object:3", "thing:2"] }]));
+        // Groups that aren't ones, and a canvas without any: no key.
+        j["groups"] = json!([{ "id": "a", "name": "A", "members": ["object:1", "object:1"] }]);
+        assert!(area("rivl", &header(j.clone()), &g, &list[0], &[], 80).unwrap().header.get("groups").is_none());
+        j.as_object_mut().unwrap().remove("groups");
+        assert!(area("rivl", &header(j), &g, &list[0], &[], 80).unwrap().header.get("groups").is_none());
     }
 
     #[test]

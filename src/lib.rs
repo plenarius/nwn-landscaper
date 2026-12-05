@@ -33,6 +33,7 @@ mod export_id;
 mod export_settings;
 mod generator;
 mod gitea;
+mod groups;
 mod haks;
 mod heightmap;
 mod import;

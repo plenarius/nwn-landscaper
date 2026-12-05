@@ -320,9 +320,24 @@ const IN_BODY: [&str; 4] = ["palette", "water", "entrances", "atmosphere"];
 /// `clearance`. The body is the heights (f32 a sample, rows from the south), then the paint (one byte a sample: an index into the
 /// palette), then JSON: `palette` (the paint's texture ids), `blend` (soft paint's second texture and weight, two bytes a sample
 /// in base64, see heightmap.rs; in the JSON so an older engine ignores it), `water`, `chasm`, `lights`, `entrances`, `atmosphere`, `objects`,
-/// `things`, `settings`, `originals` and `ambience`. A query string that still has one of [`IN_BODY`] (an editor older than this
-/// engine) is refused.
+/// `things`, `settings`, `originals`, `groups` (the editor's saved groups, kept in the header) and `ambience`. A query string that
+/// still has one of [`IN_BODY`] (an editor older than this engine) is refused.
 pub(super) fn export_request(query: &str, body: &[u8], check: bool) -> Result<serde_json::Value> {
+    let r = request_parts(query, body)?;
+    export_area(&r.name, r.header, r.heights, r.materials, r.blend.as_flattened(), &r.imports, check)
+}
+
+/// What [`export_request`] reads of a request, checked, before anything is written.
+struct Parts<'a> {
+    name: String,
+    header: serde_json::Value,
+    heights: &'a [u8],
+    materials: &'a [u8],
+    blend: Vec<[u8; 2]>,
+    imports: Vec<String>,
+}
+
+fn request_parts<'a>(query: &str, body: &'a [u8]) -> Result<Parts<'a>> {
     let query = Query::new(query);
     if let Some(key) = IN_BODY.iter().find(|k| query.raw(k).is_some()) {
         anyhow::bail!(
@@ -416,6 +431,13 @@ pub(super) fn export_request(query: &str, body: &[u8], check: bool) -> Result<se
     if let Some(entrances) = extra.get("entrances").filter(|e| !e.is_null()) {
         header["entrances"] = entrances.clone();
     }
+    // The editor's saved groups stay with its objects (crate::groups); the game gets nothing of them.
+    if let Some(groups) = extra.get("groups").filter(|g| !g.is_null()) {
+        crate::groups::check(groups)?;
+        if groups.as_array().is_some_and(|g| !g.is_empty()) {
+            header["groups"] = groups.clone();
+        }
+    }
     // (The editor gives the water's samples and the chasm's in the area's own grid; with a halo the header counts them in the
     // larger one.)
     if let Some(water) = extra.get("water") {
@@ -430,7 +452,7 @@ pub(super) fn export_request(query: &str, body: &[u8], check: bool) -> Result<se
     if let Some(a) = extra.get("atmosphere") {
         header["atmosphere"] = a.clone();
     }
-    export_area(&name, header, heights, materials, blend.as_flattened(), &imports, check)
+    Ok(Parts { name, header, heights, materials, blend, imports })
 }
 
 /// Exports (or with `check`, only analyses) area `name` from its `header` as the engine reads it (grids counted with its halo,
@@ -889,6 +911,26 @@ mod tests {
         for p in paths {
             crate::atomic::write(p, b"new").unwrap();
         }
+    }
+
+    #[test]
+    fn saved_groups_go_into_the_header_checked_and_an_area_without_them_has_no_key() {
+        let n = 49 * 49;
+        let body = |extra: serde_json::Value| {
+            let mut b = vec![0u8; n * 5];
+            b.extend(serde_json::to_vec(&extra).unwrap());
+            b
+        };
+        let groups = serde_json::json!([{ "id": "inn", "name": "Inn", "members": ["object:1", "thing:2", "original:Door List:4"] }]);
+        let with = body(serde_json::json!({ "palette": ["a"], "groups": groups }));
+        assert_eq!(request_parts("name=grp&tiles=3", &with).unwrap().header["groups"], groups);
+        for extra in [serde_json::json!({ "palette": ["a"] }), serde_json::json!({ "palette": ["a"], "groups": [] })] {
+            let b = body(extra);
+            assert!(request_parts("name=grp&tiles=3", &b).unwrap().header.get("groups").is_none());
+        }
+        let bad = body(serde_json::json!({ "groups": [{ "id": "a", "name": "A", "members": ["object:1"] }] }));
+        let e = format!("{:#}", request_parts("name=grp&tiles=3", &bad).err().unwrap());
+        assert!(e.contains("2 to 1024 members"), "{e}");
     }
 
     #[test]

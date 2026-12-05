@@ -86,6 +86,31 @@ menu, and scenery shows in Select even when **Show > Scenery** is unticked.
 - At most 1024 at a time.
 - The × at the top of the panel hides it while the tool stays on. **Select options** shows it again.
 
+### Groups
+
+A group keeps a selection under a name, such as a building with its doors and the waypoints players arrive at, so it selects,
+moves and turns as one.
+
+1. Click the building first: a group turns round its first member. Then add the rest with Shift and a drag, or Shift-clicks.
+2. Type a name under **Groups** (or leave **Group 1**) and click **Group**.
+
+| Button or click | Does |
+| --- | --- |
+| a click on any member | selects the whole group, also from a drag or **Same model** |
+| **Group** list | selects a group by its name |
+| **Rename** | gives the selected group the name typed above |
+| **Ungroup** | lets the group go; its members stay where they are |
+| right-click a member that isn't selected | its menu for it alone: **Delete** takes only it out, **Select group** takes them all |
+
+- A member is in one group at most: ungroup it before grouping it again.
+- Deleting a member takes it out of its group too. A group left with one member ends. **Ctrl+Z** puts back both.
+- Nothing joins a group by itself: not a door with the building's tag, and not a waypoint beside it.
+- Move, turn, rename and ungroup are each one change: one **Ctrl+Z**, and shared in a live session as any change is.
+- Groups are kept in the area's saves, in an [area file](area-files.md), and in a [canvas](canvases.md) made from the area,
+  whose pieces keep the members they hold. An imported area's own objects stay out of a canvas's groups. The game gets nothing
+  of them.
+- A selection that holds part of a group can't be moved: click a member to take the whole group, or ungroup it.
+
 **Lines** picks a [Draw](draw.md) curve or a body of water instead. Click one: it turns yellow. **Open in Draw** opens the
 curve as a click on it in Draw does; **Open in Water** goes to the Water tool. **Delete** (or the Delete key) deletes the
 curve, or drains the water. A stream's water goes with its stream.
