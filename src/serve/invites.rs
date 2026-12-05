@@ -547,6 +547,7 @@ mod tests {
             get("/api/canvases"),
             get("/api/canvas?name=town"),
             get("/api/links?module=x"),
+            get("/api/links?all=1"),
             get("/api/doors?module=x"),
             get("/api/waypoints?area=x"),
             get("/api/invites"),
