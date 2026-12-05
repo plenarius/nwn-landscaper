@@ -181,6 +181,11 @@ impl Pack {
             .flatten()
             .map(|t| {
                 let name = t["name"].as_str().context("a texture without a name")?.to_ascii_lowercase();
+                // (it goes in the area's hak under this name: refused here, not when an area using it is exported)
+                ensure!(
+                    mg_core::ResRef::from_str(&name).is_ok(),
+                    "texture {name:?}: a texture's name is at most 16 characters (the game's limit); rename it in pack.json"
+                );
                 let data = file(t["file"].as_str().with_context(|| format!("texture {name}: no file"))?)
                     .with_context(|| format!("texture {name}"))?;
                 Ok((name, data))
@@ -695,6 +700,11 @@ mod tests {
         assert!(err("columns", &|j| j["kinds"][0]["emitters"]["mist"]["day"]["colorStart"] = 1.into()).contains("takes 3 number(s)"));
         // A birth rate the client wouldn't draw.
         assert!(err("under1", &|j| j["kinds"][2]["emitters"]["motes"]["day"]["birthrate"] = 0.5.into()).contains("under 1 draws nothing"));
+        // A texture name the hak can't hold: refused when the pack is read, not when an area using it is exported.
+        assert!(
+            err("longtex", &|j| j["textures"] = serde_json::json!([{ "name": "lsp_seventeen_chr", "file": "pack.json" }]))
+                .contains("texture \"lsp_seventeen_chr\": a texture's name is at most 16 characters")
+        );
         assert!(edited("fine", |_: &mut serde_json::Value| {}).is_ok());
     }
 

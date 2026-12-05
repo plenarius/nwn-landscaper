@@ -80,3 +80,12 @@ history.
 Each tool has a key, shown under its button. The status bar shows the position, height and tile under the cursor, and whether
 creatures can walk there. **Walkable** (`W`), in the top bar beside the path check, tints ground too steep to walk in red, by
 the rule the export uses.
+
+### Your own keys
+
+**Help > Keyboard shortcuts…** (`F1`) lists every shortcut, and the fixed keys and mouse buttons under them. To give one other
+keys, type them in its box (`Ctrl+Shift+Z`, `G`, `Left`, `F2`, a comma between two) and press **Save**; an empty box leaves it
+without a key. A key that another shortcut uses in the same place is refused, with a line naming that shortcut: change that one
+first. The keys of a selected object (move, turn, remove) may share a key with a tool, as they win while one is selected. F1,
+F5, Ctrl+S, Enter, Escape and the browser's own keys (Ctrl+W, Ctrl+T, Ctrl+C...) can't be taken. **Defaults** puts every key
+back. Your keys are kept in your browser, for you alone: on a team server each person has their own.

@@ -66,6 +66,7 @@ A switch is on when it is set to anything (`LS_TIMING=1`); one that takes a valu
 | `LS_SCATTER_NODES` | Each baked object's each mesh its own node in a tile (the old way), not one node a texture and look: to compare | *differs* |
 | `LS_UNSHADED_TREES` | Trees as placeables lit by the game alone and static (the old way), not shaded as baked trees: to compare | *differs* |
 | `LS_UNSHADED_OBJECTS` | Baked objects drawn by the game's own shader, not shaded as the ground under them (the old way): to compare | *differs* |
+| `LS_BLANK_ROWS` | Count a blank line between a placeables, door or creature appearance table's rows as a row, as before 2026-12-05 (the game skips it) | *differs* |
 | `LS_NO_ORIGINAL` | An imported area without the original's identity, scripts and objects: to test pathing alone | *differs* |
 | `LS_REBUILD_ALL` | An imported area's every tile rebuilt, the ones left as they were too, whatever the area chose (its Export dialog's imported tiles) | *differs* |
 | `LS_ONLOAD` | The test module runs its route test from OnModuleLoad (for tracing under a debugger) | *differs* |

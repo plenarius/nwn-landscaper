@@ -511,8 +511,10 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
                     "txi" => ResType::TXI,
                     _ => continue,
                 };
-                if seen.insert((stem.to_string(), ext.to_string())) {
-                    owned.push((ResRef::from_str(stem)?, restype, std::fs::read(&path)?));
+                // (An import before 0.8.3 wrote names past 16 characters: the hak has them as the game finds them, cut.)
+                let stem = nwn_bake::texture::game_name(&stem.to_ascii_lowercase());
+                if seen.insert((stem.clone(), ext.to_string())) {
+                    owned.push((ResRef::from_str(&stem)?, restype, std::fs::read(&path)?));
                 }
             }
         }

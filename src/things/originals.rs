@@ -639,6 +639,43 @@ mod tests {
         assert_eq!(models, [serde_json::json!("door_iron"), serde_json::json!("tic01_d01"), Json::Null]);
     }
 
+    /// A hak's placeables.2da with blank lines between its rows: an original placeable's `Appearance` is the row the game counts
+    /// (blank lines skipped), so it draws the model the game shows.
+    #[test]
+    fn an_original_placeable_takes_the_row_the_game_counts() {
+        let mut stock = mg_resman::MemContainer::new();
+        let key = mg_resman::ResKey::parse("placeables", ResType::TWODA).unwrap();
+        stock.insert(key, b"2DA V2.0\n\n Label ModelName\n0 Stock plc_stock\n".to_vec());
+        let mut hak = mg_resman::MemContainer::new();
+        hak.insert(
+            key,
+            b"2DA V2.0\nDEFAULT: ****\n\n Label ModelName\n90 Stock plc_stock\r\n \t\r\n44 **** ****\n\n7 Custom hv_custom\n".to_vec(),
+        );
+        for (layer, m) in [(&mut stock, "plc_stock"), (&mut hak, "hv_custom")] {
+            layer.insert(mg_resman::ResKey::parse(m, ResType::MDL).unwrap(), b"model".to_vec());
+        }
+        let mut rm = mg_resman::ResMan::new();
+        rm.add(mg_resman::priority::KEY, "key:data", mg_resman::LayerClass::Key, stock);
+        rm.add(mg_resman::priority::HAK_USER, "hak:custom", mg_resman::LayerClass::Erf, hak);
+        let mut game = GameData::new(rm, mg_tlk::Tlk::new(mg_core::Language::ENGLISH));
+        let models = |game: &GameData| {
+            let mut git = Struct::new(0);
+            let list = (0..3)
+                .map(|a| {
+                    let mut s = placeable(1.0, 1.0, 0.0);
+                    s.set("Appearance", Value::Dword(a));
+                    s
+                })
+                .collect();
+            git.set("Placeable List", Value::List(list));
+            describe_originals(game, &git).iter().map(|o| o["model"].clone()).collect::<Vec<Json>>()
+        };
+        // Moonglow's reader alone counts the blank lines as rows: row 2 is the blank one with spaces.
+        assert_eq!(models(&game), [serde_json::json!("plc_stock"), Json::Null, Json::Null]);
+        crate::models::rows_as_the_game_counts(&mut game);
+        assert_eq!(models(&game), [serde_json::json!("plc_stock"), Json::Null, serde_json::json!("hv_custom")]);
+    }
+
     #[test]
     fn plain_vars_leave_out_the_marks() {
         let v = plain_vars(&creature());
