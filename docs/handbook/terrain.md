@@ -12,6 +12,10 @@ Pick a tool, set **Brush size** (0.5 to 50 m; `[` `]`) and **Strength**, and lef
 - **Smooth** (`3`) softens bumps and edges.
 - **Flatten** (`4`) levels the ground to the height where you first click: drag from a spot at the height you want.
 
+Trees, rocks and placeables standing on the ground move up or down with it as you brush, so none end up buried or floating; so
+do they under a ramp, a room, a descent, a cave mouth or an imported heightmap. One above the ground (on a bridge, hung on a
+wall) stays where it is. Ctrl+Z puts them back with the ground.
+
 Each tool remembers its own size and strength, so going from Raise to Smooth and back doesn't reset either. They are kept in your
 browser (on the Forge, one set for each person). Under the sliders, **Save…** names the current size and strength as a preset for
 that tool, the list brings one back, and **Delete** removes the chosen one.
