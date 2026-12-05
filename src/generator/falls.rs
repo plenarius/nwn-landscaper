@@ -7,7 +7,7 @@
 //! water does, hugs the rock where the rock stands further out, and ends a little into the lower water.
 //!
 //! Two looks, to compare in the game (`LS_FALL_LOOK`: `flow`, the default, or `stock`):
-//! - `flow`: the shared hak's `ls_fall` material: its own texture (repeating with no seam) scrolled down by the vertex shader `ls_fl_vs` (the
+//! - `flow`: the shared hak's `ls_fall` material: its own repeating texture scrolled down by the vertex shader `ls_fl_vs` (the
 //!   game's clock), its coordinates stretched with the square root of the distance fallen, so the streaks speed up as they fall.
 //! - `stock`: a base game waterfall texture (`trs02_wtfall01`, its TXI an eight-frame `cycle` at 12 frames a second), one strip
 //!   a column, stretched over the whole drop as the stock tiles do.
