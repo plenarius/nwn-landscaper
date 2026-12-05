@@ -358,9 +358,17 @@ fn analyse(json: &std::path::Path, build: bool) -> Result<serde_json::Value> {
         simulate_all(&area, plan_digest(&plan.0, &plan.1), &ends, i64::MAX)
     };
     let mut failed = Vec::new();
+    // Every route checked, with its ends and where the simulator stops it: an outside run (a robot walking them in the game) compares
+    // each one, not only the failures.
+    let mut checked = Vec::new();
     for (p, r) in pairs.iter().zip(routes) {
         total += 1;
-        if ((r.end.0 - p.to.0).powi(2) + (r.end.1 - p.to.1).powi(2)).sqrt() < 1.5 {
+        let arrived = ((r.end.0 - p.to.0).powi(2) + (r.end.1 - p.to.1).powi(2)).sqrt() < 1.5;
+        checked.push(serde_json::json!({
+            "from": [p.from.0, p.from.1], "to": [p.to.0, p.to.1], "end": [r.end.0, r.end.1], "arrived": arrived,
+            "outcome": describe(&r),
+        }));
+        if arrived {
             ok += 1;
         } else {
             failed.push((p, r));
@@ -454,6 +462,7 @@ fn analyse(json: &std::path::Path, build: bool) -> Result<serde_json::Value> {
         "coverage": covered as f32 / truly.max(1) as f32,
         "routes": { "ok": ok, "total": total, "long": long_routes.len() },
         "long_routes": long_routes,
+        "checked_routes": checked,
         "fixed": fixed,
         "start": start_point(),
         "warnings": warnings,
