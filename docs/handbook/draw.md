@@ -202,7 +202,8 @@ through them and back to the first. Enter cuts it.
   the land side stays as it is.
 - Out to sea, a shallow **Shelf** (at least 0.625 m, and 0.625 m less than the width) falls to a fifth of **Depth**, then the
   bed falls on to the full **Depth** (0.25 to 10 m) at **Width** (1.25 to 100 m) from the shore. The far edge is the deepest.
-- Its ends are square, not rounded: the sea bed stops straight across. Turning **Sea** the other way cuts the other side.
+- Past each end of the line the sea bed eases back up to the land over the shelf's width, a rounded end with no step, in the
+  area and in the band alike. Turning **Sea** the other way cuts the other side.
 - A coast may not cross or touch itself.
 - The cross-section (shore on the left, sea to the right) and the blue dots show it before Enter, as a lake's do.
 - Dry, or with **Water**, as a lake.
