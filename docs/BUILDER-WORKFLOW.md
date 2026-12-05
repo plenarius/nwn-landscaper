@@ -66,7 +66,7 @@ is never built into tiles.
 - Raise, Lower, Smooth, Flatten and Paint shape and paint it where the brush reaches past the edge, with undo. The area's water
   runs on into it where its ground is lower.
 - A new area's band, and an old area's when it is first opened, carries the area's edge straight out until you shape it.
-- The texture mix, chasms, Dig and objects don't reach into it yet.
+- The texture mix and scenery (Scatter, Place) reach into it; chasms, Dig, placeables and entrances don't.
 - The export draws it past the edge in the game out to 50 m, fading into the fog colour from 25 m, with trees farther than 25 m
   out as crossed pictures.
 - Caves and interiors have none.

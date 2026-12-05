@@ -65,7 +65,12 @@ Creatures don't walk into deep water, and the path check treats it as closed, un
 it. The bed is deepest along its line (**Depth**, 0.25 to 10 m) and shallows to nothing at its banks (**Width**, 1.25 to
 30 m apart). The ground only ever goes down.
 
-- Dry (the default), the bed follows the ground: each spot is cut its depth below where the ground was.
+- Dry (the default), the bed follows the ground: each spot is cut its depth below where the ground was. On a hillside the
+  bed's uphill bank is cut a little shallower where the hill's slope and the bank's together would pass 50 degrees, the
+  steepest ground creatures walk, so the bed leaves no walkable ground unwalkable. (Cut its full depth, it left thin lines
+  along the bank that Walkable showed red and the game's paths went round.) A bed you ask to be steeper than that on flat
+  ground, narrow and deep, is cut as you ask. A dry stream saved before 0.11.0 keeps the bed it was cut with until you change
+  it.
 - With **Water**, the bed is cut its depth below the **Level** you give, like a canal, and holds water to that level, only in
   its bed. The level starts at the lowest ground under the line: water higher than the ground at the stream's low end would
   run out of it. Downhill, a stream with water is a level cut through the slope; there is no flow. Above the water its banks
@@ -73,7 +78,7 @@ it. The bed is deepest along its line (**Depth**, 0.25 to 10 m) and shallows to 
 - **Paint its bed** paints the bed, dry or wet, with Paint's texture or mix, its edge as soft as you like: see
   [Paint a stream's bed](draw.md#paint-a-streams-bed).
 - A stream isn't cut, and nothing changes, when its water would spill out of the bed or reach the area's edge, or its bed
-  would cross another stream, a chasm or other water. Streams don't join yet; a road may cross one.
+  would cross another stream, a chasm or other water. Streams don't join; a road may cross one.
 - Click a stream in Draw to open it: move it, change its width, depth or water, or delete it. The ground it leaves comes back,
   except where you changed the height since (with a brush, a room or any other tool); a new bed over such ground isn't cut. A
   levelled road drawn over the bed lies on it, and stays on it when you move the stream, filling the new bed (see

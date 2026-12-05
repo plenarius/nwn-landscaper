@@ -8,7 +8,7 @@ road, widen it, give it another texture or delete it, and the ground under it co
 
 1. Pick **Draw** (`G`). The panel is Paint's: choose the road's texture or mix there, and at the top its **Width** in metres,
    its **Soft edge**, whether to **Level the ground under it** and, levelled, whether to
-   **[Ford the streams it crosses](#fords)**.
+   **[Ford the streams it crosses](#fords)**. See [The panel](#the-panel) for the other kinds' fields.
 2. Click the ground where the road starts, then at each point along it. The curve runs smoothly through the points.
 3. To bend it more, drag as you click: the point gets two handles, and the curve leaves it along them. Drag a point or a handle
    later to move it; the other handle of the point follows, so the curve stays smooth through it.
@@ -19,6 +19,25 @@ road, widen it, give it another texture or delete it, and the ground under it co
   (or **Cancel**) drops the road without painting.
 - The lines on the ground show where the road's middle and edges will be. The paint itself comes when you apply it.
 - A road has 2 to 64 points and is 1 to 30 m wide.
+
+## The panel
+
+Draw's box sits at the top of Paint's panel: the four kinds, one line on what to do (its **?** opens this page), the kind's
+fields, then **Apply**, **Cancel** and, for a curve you opened, **Delete**. Every kind lists its fields in the same order,
+each with its unit: **Width** first, then the kind's own, then **Side**, then **Soft edge**; its ticks come after them.
+
+| Kind | Fields | Ticks |
+|---|---|---|
+| Road | Width, Soft edge | Level the ground under it, Ford the streams it crosses |
+| Stream | Width, Depth, Water level, Soft edge | Water, Paint its bed |
+| Cliff | Width, Height, Falloff, Rough, Side | Closed outline, Paint its face |
+| Forest edge | Width, Spacing, Density, Side | Closed outline |
+
+A field that waits on a tick is greyed out until you tick it (a stream's **Water level** on **Water**, its **Soft edge** on
+**Paint its bed**, a road's **Ford** on **Level the ground under it**), and a closed outline greys out **Width** and **Side**.
+The box keeps one height whichever kind you pick, so its buttons and the textures below it stay where they are. Paint's
+textures show below it only when the kind paints: a road, a stream with **Paint its bed**, a cliff with **Paint its face**.
+Click a point inside an open road or stream and **Section from this point** shows under the fields (see [Sections](#sections)).
 
 ## Soft edge and level ground
 
@@ -187,7 +206,8 @@ ground under it**) and the road dips through every stream it crosses instead, an
   runs out from the outline as a line cliff's does; with a longer **Falloff**, the ground rises from the outline over that
   many metres inward. Side and width don't apply. A closed outline has 3 points at least, and the curve runs smoothly round
   them, so four clicks make a rounded square.
-- **Paint its face** paints the cliff's face with Paint's texture or mix, every corner of it, so no grass runs down into it.
+- **Paint its face** paints the cliff's face (the ground it made steeper than 45 degrees) with Paint's texture or mix, every
+  corner of it, so no grass runs down into it.
   The slope behind its top isn't painted, steep or not; a sheer back or a plateau's slope is a face and is, and so are a
   ridge's sides wherever they are steep (any falloff under one and a half times its height), its ends as a line cliff's. The
   cliff owns that paint as a road owns its own.
@@ -229,7 +249,7 @@ heights they left.
 - Trees, rocks and other objects standing on the ground move up or down with it when a road, stream or cliff changes it under
   them, as you draw, change or delete the curve; Ctrl+Z puts them back. An object above the ground (on a bridge, hung on a
   wall) stays where it is, and a forest edge's trees stay its own.
-- **Stream** cuts a bed: see [Streams](terrain.md#streams). Lakes and other kinds of line come in later versions.
+- **Stream** cuts a bed: see [Streams](terrain.md#streams).
 - The AI tools have `draw_road` (with `fade`, `level`, `ford` and sections) and `remove_road`, `draw_stream` (with sections) and
   `remove_stream`, `draw_cliff` and `remove_cliff`, `draw_forest_edge` and `remove_forest_edge` (see
   [An AI in the session](mcp.md)).
