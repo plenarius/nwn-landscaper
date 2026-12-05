@@ -38,8 +38,34 @@ Most ideas below are made of five parts. Building these well once is most of the
 
 Built straight after falling water, since it reuses its shader and its way of meshing.
 
-- **Flowing streams and rivers.** A stream's surface moves down its drawn line, faster where the bed falls more, with white
-  water where the bed narrows or steps down (the rapids spray placed there by rule). Still pools on the way stay still.
+### Flowing streams: water that runs downhill
+
+The lead item, and the one the rest of the step builds on. Today a stream with water is cut level through the slope at one
+**Level**: on a hillside it runs out of its low end or becomes a flat canal, so a brook that falls slowly over a long way
+can't be made. The engine already keeps a water level for every sample (`heightmap.rs`, `water_level`), so nothing in the
+format makes water flat; only the tools that fill it are (Water floods a hollow to one level, Stream takes one Level).
+
+- **Flowing**, a third choice for a stream beside Dry and Water: its surface lies a set depth over its bed all along its
+  line, falling as the bed falls. A brook that drops 6 m over 80 m has water that drops 6 m with it, with no level to pick
+  and nothing to spill.
+- **Runs and pools.** Real brooks fall in short steeper runs with calm pools between them. A **Stepped** slider gathers the
+  bed's fall into small drops with nearly level pools between, through the same [sections](handbook/draw.md#sections) a
+  stream has now: at 0 a smooth chute, higher a chain of pools.
+- **It moves.** The flow shader slides the surface's texture downhill, faster where the run is steeper, almost still in the
+  pools.
+- **White water** where it drops: a foam band across each steeper run and the Ambience rapids spray placed there by rule. A
+  step taller than about 1 m becomes a small fall through falling water's automatic rule.
+- **Sound** along its length: a soft babble, louder at the drops.
+- **In the game:** the bed stays the walkmesh, as for streams now, so a shallow brook is waded; the surface is drawn only.
+  The path check sees what it sees for a stream today. The stream's other rules (it only cuts down, its banks stay walkable)
+  are unchanged; only the water's top follows the bed.
+- **Risk, filmed first:** the game's water texture is made for flat water and may smear on a tilted surface. Gentle slopes
+  should look fine; on steep runs the foam band and the moving texture may have to stand in for the stock water.
+
+### The rest of moving water
+
+- **Rivers** are the same, wider: a stream's surface moves down its drawn line, with white water where the bed narrows or
+  steps down. Still pools on the way stay still.
 - **Spouts** (the maintainer's ruin). An arc of rushing water from an opening into a pool or onto the ground: a hole in a
   ruined wall, a gargoyle's mouth, a drain, a broken aqueduct. Placed with a new Draw kind, or on a placeable's opening;
   spray and sound at its foot.
