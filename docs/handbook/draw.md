@@ -2,7 +2,7 @@
 
 **Draw** lays a road along a curve you can change later: its points and their handles stay with the area, so you can move the
 road, widen it, give it another texture or delete it, and the ground under it comes back. The same curves make
-[streams](terrain.md#streams), [cliffs](#cliffs) and [forest edges](#forest-edges).
+[streams](terrain.md#streams), [lakes](#lakes), [coasts](#coasts), [cliffs](#cliffs) and [forest edges](#forest-edges).
 
 ## Draw a road
 
@@ -22,7 +22,7 @@ road, widen it, give it another texture or delete it, and the ground under it co
 
 ## The panel
 
-Draw's box sits at the top of Paint's panel: the four kinds, one line on what to do (its **?** opens this page), the kind's
+Draw's box sits at the top of Paint's panel: the six kinds, one line on what to do (its **?** opens this page), the kind's
 fields, then **Apply**, **Cancel** and, for a curve you opened, **Delete**. Every kind lists its fields in the same order,
 each with its unit: **Width** first, then the kind's own, then **Side**, then **Soft edge**; its ticks come after them.
 
@@ -30,13 +30,16 @@ each with its unit: **Width** first, then the kind's own, then **Side**, then **
 |---|---|---|
 | Road | Width, Soft edge | Level the ground under it, Ford the streams it crosses |
 | Stream | Width, Depth, Water level, Soft edge | Water, Paint its bed |
+| Lake | Depth, Bank, Profile, Floor, Water level, Soft edge | Water, Paint its bed |
+| Coast | Width, Depth, Shelf, Sea, Water level, Soft edge | Water, Paint its bed |
 | Cliff | Width, Height, Falloff, Rough, Side | Closed outline, Paint its face |
 | Forest edge | Width, Spacing, Density, Side | Closed outline |
 
 A field that waits on a tick is greyed out until you tick it (a stream's **Water level** on **Water**, its **Soft edge** on
 **Paint its bed**, a road's **Ford** on **Level the ground under it**), and a closed outline greys out **Width** and **Side**.
 The box keeps one height whichever kind you pick, so its buttons and the textures below it stay where they are. Paint's
-textures show below it only when the kind paints: a road, a stream with **Paint its bed**, a cliff with **Paint its face**.
+textures show below it only when the kind paints: a road, a stream, lake or coast with **Paint its bed**, a cliff with
+**Paint its face**.
 Click a point inside an open road or stream and **Section from this point** shows under the fields (see [Sections](#sections)).
 
 ## Soft edge and level ground
@@ -167,6 +170,52 @@ ground under it**) and the road dips through every stream it crosses instead, an
   level there again. Untick **Ford the streams it crosses** and the road crosses as a causeway again.
 - The AI tools take it as `draw_road`'s `ford` (with `level`).
 
+## Lakes
+
+**Lake** cuts a lake's bed inside a closed outline. Click points round its shore (3 at least); the outline runs smoothly
+through them and back to the first. Enter cuts it.
+
+- **Depth** (0.25 to 10 m) is how deep it is at its deepest. The bed falls from the shore by its **Profile**:
+  - **Smooth bell** (the default): a gentle shore, deepest only at the middle, however broad the lake.
+  - **Steep bank**: the shore drops to full depth within about a fifth of **Bank**; the rest is a flat floor.
+  - **Bell, flat floor**: the smooth bell, but no deeper than **Floor** (0.25 to 10 m): a flat floor in the middle.
+  - **Bowl**, **Shelf** and **Flat**: fixed curves over **Bank** metres from the shore. Shelf has a shallow ledge, then a
+    drop; Flat drops within a fifth of Bank.
+- **Bank** (0.1 to 100 m) is how far in from the shore the bed falls: shorter is steeper. A narrow lake fits the bell and the
+  steep bank to its real inside, so it still reaches full depth along its middle.
+- The panel shows the lake's cross-section through its deepest, in metres, as you draw. Blue dots on the ground show where it
+  will cut and how deep, pale where shallow, dark where deepest. Nothing is cut until Enter.
+- Dry, the bed follows the ground. With **Water**, it is cut below the **Level** and holds water to it, and its banks slope up
+  to the ground above the water, as a stream's do. The level starts at the lowest ground round the shore.
+- It follows a stream's rules: the ground only goes down; it isn't cut when its water would spill or reach the area's edge, or
+  its bed would cross a stream, another lake or coast, a chasm or other water; ground you changed by hand since stays yours; a
+  levelled road drawn over it lies on it as over a stream ([Roads across streams](#roads-across-streams)), or fords it.
+- **Paint its bed** paints the inside with Paint's texture or mix, fading in from the shore over **Soft edge** metres (up to
+  10 m).
+- Click its shore in Draw to open it: move its points, change its fields, or delete it.
+
+## Coasts
+
+**Coast** cuts a sea bed beside a shore line: click points along the shore, Enter cuts it.
+
+- **Sea** is the side the sea is on, left or right as you walk the line from its first point. The line is the shoreline:
+  the land side stays as it is.
+- Out to sea, a shallow **Shelf** (at least 0.625 m, and 0.625 m less than the width) falls to a fifth of **Depth**, then the
+  bed falls on to the full **Depth** (0.25 to 10 m) at **Width** (1.25 to 100 m) from the shore. The far edge is the deepest.
+- Past each end of the line the sea bed eases back up to the land over the shelf's width, a rounded end with no step, in the
+  area and in the band alike. Turning **Sea** the other way cuts the other side.
+- A coast may not cross or touch itself.
+- The cross-section (shore on the left, sea to the right) and the blue dots show it before Enter, as a lake's do.
+- Dry, or with **Water**, as a lake.
+- It runs on past the area's edge into the scenery band round it, as roads and cliffs do, so no wall shows at the edge: the
+  band's sea bed follows the same profile out to the coast's width, then carries straight on as deep as it got. Past an end
+  that reaches the edge, the shore opens out the further the sea goes from the area, curving away from the line, so the band
+  holds open sea rather than a channel the coast's length. Its water may
+  reach the edge, unlike a stream's or a lake's (that is what a sea is), and runs on over the band past it. It still may not
+  spill: landward past its shore, into other water or into a chasm, in the area or in the band. Changed with its water in, it
+  needs no draining first.
+- It follows a stream's and a lake's rules in everything else: roads, paint, hand changes, undo.
+
 ## Cliffs
 
 **Cliff** raises the ground beside a curve, drawn as a road is: click its points, drag to bend them, Enter raises it.
@@ -242,7 +291,7 @@ ground or water**. Pick them there first, then come back to Draw.
 
 ## On a canvas
 
-Draw works on a canvas as on an area, all four kinds. An area made into a canvas keeps its roads and streams, the
+Draw works on a canvas as on an area, all six kinds. An area made into a canvas keeps its roads and streams, the
 roads' parts in its scenery band now the canvas's own ground. They stay with the canvas; its pieces are cut with the paint and
 heights they left.
 
@@ -252,10 +301,11 @@ heights they left.
   them, as you draw, change or delete the curve; Ctrl+Z puts them back. An object above the ground (on a bridge, hung on a
   wall) keeps its height above it, and a forest edge's trees stay its own.
 - **Stream** cuts a bed: see [Streams](terrain.md#streams).
-- The AI tools have `draw_road` (with `fade`, `level`, `ford` and sections) and `remove_road`, `draw_stream` (with sections) and
-  `remove_stream`, `draw_cliff` and `remove_cliff`, `draw_forest_edge` and `remove_forest_edge` (see
-  [An AI in the session](mcp.md)).
-- Cliffs and forest edges are ported from ajh-finux's regional terrain sections, re-expressed for one area.
+- The AI tools have `draw_road` (with `fade`, `level`, `ford` and sections) and `remove_road`, `draw_stream` (with sections),
+  `draw_lake`, `draw_coast` and `remove_stream` (for all three), `draw_cliff` and `remove_cliff`, `draw_forest_edge` and
+  `remove_forest_edge` (see [An AI in the session](mcp.md)).
+- Cliffs and forest edges are ported from ajh-finux's regional terrain sections, re-expressed for one area. Lakes and coasts
+  are from his water depth profiles.
 
 The curves are kept in the area's file (`curves`), and in a canvas's header; an area or a canvas that has none saves exactly as
 before. A levelled road or a cliff keeps the heights it changed with it: about 11 bytes in the file for each ground point
