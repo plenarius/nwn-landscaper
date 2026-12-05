@@ -505,7 +505,7 @@ pub(crate) fn read(json_path: &Path) -> Result<Arc<Heightmap>> {
                 .iter()
                 .map(|b| {
                     let bounds = bounds_of(&b["bounds"]);
-                    Some(Body { i: b["i"].as_u64()? as usize, j: b["j"].as_u64()? as usize, level: b["level"].as_f64()?, bounds })
+                    Some(Body { i: seed_of(&b["i"])?, j: seed_of(&b["j"])?, level: b["level"].as_f64()?, bounds })
                 })
                 .collect::<Option<_>>()
                 .context("water: each body needs i, j and level")?;
@@ -709,6 +709,12 @@ pub fn falls_of(list: &serde_json::Value) -> Result<Vec<Fall>> {
             Ok(Fall { lip, height, sound: f["sound"].as_bool().unwrap_or(true) })
         })
         .collect()
+}
+
+/// A water body's seed sample index from `v`: a coast's sea past the area's edge is seeded there, below 0 without the halo, and
+/// floods nothing then (out of the grid).
+pub fn seed_of(v: &serde_json::Value) -> Option<usize> {
+    v.as_i64().map(|x| usize::try_from(x).unwrap_or(usize::MAX))
 }
 
 /// A water body's `bounds` (`[i0, j0, i1, j1]`), if it has four. A coast's sea may run out past the area's edge, its bounds
@@ -1645,6 +1651,10 @@ mod tests {
         let water = serde_json::json!({ "water": [{ "i": 2, "j": 2, "level": 3.0, "bounds": [-80, -80, 10, 128] }] });
         let hm = read(&area("sea", water, None)).unwrap();
         assert!(hm.water_at(1.0, 10.0).is_some() && hm.water_at(15.0, 10.0).is_none());
+        // A piece seeded past the edge, with no halo to flood: nothing, and no error.
+        let past = serde_json::json!({ "water": [{ "i": -5, "j": 2, "level": 3.0, "bounds": [-16, 0, -1, 15] }] });
+        let hm = read(&area("past", past, None)).unwrap();
+        assert!(hm.water_at(1.0, 10.0).is_none());
     }
 
     #[test]

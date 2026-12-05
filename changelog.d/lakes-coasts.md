@@ -4,3 +4,4 @@
   fork.
 - **A water body bounded out past the area's edge** (a coast's sea) is bounded at the edge in the export and the cut, where it
   flooded the whole area before.
+- **Water seeded past the area's edge** (a coast's sea in the band, in pieces of one tile each) is read and flooded in the halo.
