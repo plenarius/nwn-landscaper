@@ -44,7 +44,50 @@ Click a placed model to select it, then:
 | `Esc` | deselect, or cancel a move |
 
 After `G`, `R` or `S`, move the mouse and click, or type a number for an exact value. Ctrl snaps. You can also drag the handles
-on the model: the arrows move it, the ring turns it, the corner box sizes it.
+on the model: the arrows move it, the ring turns it, the corner box sizes it. To move or delete several at once, use
+[Select](#select-several).
+
+## Select several
+
+**Select** (`V`) takes many at once: trees and rocks from Place and Scatter, things, and an imported area's own objects. Then
+move, turn or delete them together.
+
+1. Choose **Box**, **Circle** or **Lasso** at the top of the panel. Box drags corner to corner; Circle drags out from its
+   middle; Lasso follows the pointer.
+2. Drag round what you want. A click takes the one under it.
+3. **Selection** says what a drag does to what is already selected: **Replace**, **Add** or **Subtract**. Shift adds and Alt
+   subtracts, whatever it says.
+4. **Takes** is **What it touches** or **What is wholly inside** the shape.
+
+The selection is outlined in yellow. It takes only what shows: things show outside the Things tool when ticked in the **Show**
+menu, and scenery shows in Select even when **Show > Scenery** is unticked.
+
+| Key or button | Does |
+| --- | --- |
+| **East**, **North**, **Turn** | how far to move it, in metres, and how far to turn it, in degrees. A dashed cyan outline shows where it goes |
+| `Enter` or **Apply** | moves and turns it, as one change |
+| **Nudge** and the arrows | add a step east, west, north or south to the move |
+| `Q`, `E` | turn it 15 degrees at once |
+| `Delete` | delete it |
+| `Shift+F` or **Focus** | bring the camera round it |
+| **Same model** | add every shown one with a model in the selection: the same tree, or for things the same blueprint |
+| **Same type** | add every shown one of a type in the selection: scenery, placeable, or a kind of thing such as waypoint |
+| `Esc` | clear the move, then the selection |
+
+- **Drag to: Move the selection** lets you drag on the ground to set the move instead of typing it.
+- **Axis** keeps a move east–west or north–south. **Snap the first one to a grid** puts the first selected one on a grid of
+  **Grid** metres; the others keep their places round it.
+- A selection turns round the middle of where its members stand. Each also turns by the same angle.
+- Moved models stand on the ground where they go, as Place stands them. A placeable, a thing or an imported object stays inside
+  the area; scenery may go onto the band past its edge. A move that would take one further stops there.
+- Right-click the selection for its menu. With one thing selected it has **Properties**, which opens it in Things.
+- **Ctrl+Z** takes back a whole move, turn or delete in one step. In a live session it goes to everyone, as any change does.
+- At most 1024 at a time.
+- The × at the top of the panel hides it while the tool stays on. **Select options** shows it again.
+
+**Lines** picks a [Draw](draw.md) curve or a body of water instead. Click one: it turns yellow. **Open in Draw** opens the
+curve as a click on it in Draw does; **Open in Water** goes to the Water tool. **Delete** (or the Delete key) deletes the
+curve, or drains the water. A stream's water goes with its stream.
 
 ## Walkable tops
 
