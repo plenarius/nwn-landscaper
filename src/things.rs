@@ -32,6 +32,9 @@ pub use self::originals::*;
 
 /// The local variable that marks an instance as the editor's.
 pub const MARK: &str = "ls_thing";
+/// The local variable marking a waterfall's sound the export placed (generator/falls.rs): a re-export puts the area's
+/// current ones in their place.
+pub const FALL_MARK: &str = "ls_fall_sound";
 
 /// A thing the editor placed: a blueprint, where it stands, and what the builder changed on it.
 #[derive(Clone, Debug, PartialEq)]
@@ -770,26 +773,41 @@ pub fn instances(game: &GameData) -> Result<Vec<(&'static str, Struct)>> {
         .collect()
 }
 
+/// Where the sounds in area GIT `git` stand, but for waterfalls' the export placed: the editor's, and an imported area's own.
+pub fn own_sounds(git: &Struct) -> Vec<[f32; 2]> {
+    git.list("SoundList")
+        .unwrap_or(&[])
+        .iter()
+        .filter(|s| !is_fall_sound(s))
+        .filter_map(|s| Some([s.float("XPosition")?, s.float("YPosition")?]))
+        .collect()
+}
+
 /// The stock waterfall sounds at the loaded area's falls (generator/falls.rs), as SoundList entries: none when the area turned
-/// them off; a fall with a sound the builder placed near its foot keeps that one.
-pub fn fall_sounds(game: &GameData) -> Result<Vec<Struct>> {
+/// them off; a fall with a sound already near its foot (`own`, [`own_sounds`]) keeps that one.
+pub fn fall_sounds(game: &GameData, own: &[[f32; 2]]) -> Result<Vec<Struct>> {
     let Some(hm) = crate::heightmap::current() else { return Ok(Vec::new()) };
     if !hm.export_settings().fall_sounds {
         return Ok(Vec::new());
     }
-    let own: Vec<[f32; 2]> = hm.things.iter().filter(|t| t.kind == ObjectKind::Sound).map(|t| [t.x, t.y]).collect();
     let item = |r: ResRef| blueprint(game, ResType::UTI, &r.to_string()).ok().flatten();
     let placing = mg_module::instances::Placing { game, item: &item };
     let groups = crate::generator::falls::groups();
-    crate::generator::falls::sounds(&groups, hm.spacing, &own)
+    crate::generator::falls::sounds(&groups, hm.spacing, own)
         .into_iter()
         .map(|(resref, at)| {
             let mut bp = blueprint(game, ResType::UTS, resref)?.with_context(|| format!("no sound blueprint {resref} in the game"))?;
             bp.set("TemplateResRef", Value::resref(ResRef::from_str(resref)?));
+            add_var(&mut bp, FALL_MARK, &serde_json::json!({ "type": "int", "value": 1 }));
             let at = mg_module::instances::Placement { position: at, rotation: 0.0 };
             mg_module::instances::instance(&placing, ResType::UTS, &bp, at, &[]).with_context(|| format!("placing sound {resref}"))
         })
         .collect()
+}
+
+/// Whether an instance is a waterfall's sound the export placed.
+pub fn is_fall_sound(s: &Struct) -> bool {
+    s.list("VarTable").is_some_and(|l| l.iter().any(|v| v.string("Name") == Some(FALL_MARK.as_bytes())))
 }
 
 /// Whether an instance is one of the editor's (carries the mark), and its editor id.
@@ -920,6 +938,23 @@ mod tests {
         assert!(set_field(&mut s, "ScriptOnEnter", 'r', &serde_json::json!("a_resref_that_is_much_too_long")).is_err());
         assert!(fields_of(ObjectKind::Waypoint).iter().any(|(l, _)| *l == "MapNote"));
         assert!(!fields_of(ObjectKind::Waypoint).iter().any(|(l, _)| *l == "Type"));
+    }
+
+    #[test]
+    fn a_sound_already_in_the_area_stands_for_a_falls_own_and_a_falls_sound_does_not() {
+        let sound = |x: f32, fall: bool| {
+            let mut s = Struct::new(0);
+            s.set("XPosition", Value::Float(x));
+            s.set("YPosition", Value::Float(2.0));
+            if fall {
+                add_var(&mut s, FALL_MARK, &serde_json::json!({ "type": "int", "value": 1 }));
+            }
+            s
+        };
+        // (an imported area's toolset sound has no mark of ours)
+        let mut git = Struct::new(0);
+        git.set("SoundList", Value::List(vec![sound(1.0, false), sound(5.0, true)]));
+        assert_eq!(own_sounds(&git), [[1.0, 2.0]]);
     }
 
     #[test]

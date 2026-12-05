@@ -72,6 +72,12 @@ impl Piece {
         x >= w && y >= s && (x < e || (x == e && e == canvas[0])) && (y < n || (y == n && n == canvas[1]))
     }
 
+    /// Whether canvas point (x, y) is inside it, not on its edges.
+    fn within(&self, x: f32, y: f32) -> bool {
+        let [w, s, e, n] = self.metres();
+        x > w && x < e && y > s && y < n
+    }
+
     /// Whether canvas point (x, y) is in it or on its edges.
     fn covers(&self, x: f32, y: f32) -> bool {
         let [w, s, e, n] = self.metres();
@@ -578,6 +584,10 @@ pub fn area(canvas: &str, header: &Header, g: &Ground, p: &Piece, crossings: &[C
             continue;
         }
         if lip.iter().any(|(x, y)| !p.covers(*x, *y)) {
+            // (a lip in the next piece that only touches this one's edge is that piece's)
+            if !lip.iter().any(|(x, y)| p.within(*x, *y)) {
+                continue;
+            }
             bail!("waterfall {k}'s lip crosses the edge of piece {}: move it inside one piece", p.name);
         }
         let mut w = w.clone();
@@ -1019,6 +1029,11 @@ mod tests {
         let east = area("rivl", &h, &g, &list[1], &[], 80).unwrap();
         assert_eq!(east.header["falls"], json!([{ "lip": [[20.0, 30.0], [24.0, 30.0]], "height": 3, "sound": true }]));
         j["curves"] = Value::Null;
+        // One ending on the cut: the west piece's alone.
+        j["falls"] = json!([{ "lip": [[96, 30], [100, 30]] }]);
+        let h = header(j.clone());
+        assert_eq!(area("rivl", &h, &g, &list[0], &[], 80).unwrap().header["falls"][0]["lip"], json!([[96.0, 30.0], [100.0, 30.0]]));
+        assert!(area("rivl", &h, &g, &list[1], &[], 80).unwrap().header["falls"].is_null());
         j["falls"] = json!([{ "lip": [[98, 30], [102, 30]] }]);
         let h = header(j);
         let e = format!("{:#}", area("rivl", &h, &g, &list[0], &[], 80).err().unwrap());

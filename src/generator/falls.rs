@@ -18,6 +18,7 @@
 
 use super::{TILE, heightmap};
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 /// A drop shorter than this (m) between two waters is a step in a stream, not a fall.
 pub const MIN_DROP: f32 = 1.0;
@@ -25,7 +26,7 @@ pub const MIN_DROP: f32 = 1.0;
 const REACH: f32 = 40.0;
 /// March step (m).
 const STEP: f32 = 0.05;
-/// Ground this far over the water (m) in its way is a bank: no fall there.
+/// Ground this far over the water (m) in its way is a bank: no fall there (a lower rim spills over).
 const BANK: f32 = 0.1;
 /// Where the ground drops this far under the water (m), the water leaves it and falls.
 const BRINK: f32 = 0.3;
@@ -37,6 +38,9 @@ const LEDGE_MAX: f32 = 4.0;
 /// A drawn fall lands where the ground stays within LAND_LEVEL a metre of level for [`LAND_RUN`] m.
 const LAND_LEVEL: f32 = 0.25;
 const LAND_RUN: f32 = 1.0;
+/// How far (m) either side of a column's line the rock it runs down is looked at: a sample's half width and the fringe, so
+/// the curtain's sides stand off a side wall too.
+const BESIDE: f32 = 0.85;
 /// How far (m) the curtain starts back over the upper water and runs on into the lower, hiding both joins.
 const OVERLAP: f32 = 0.3;
 /// Rows of a column.
@@ -45,7 +49,7 @@ pub const ROWS: usize = 40;
 const FLOW_ACROSS: f32 = 3.0;
 const FLOW_DOWN: f32 = 0.8;
 /// The foam apron on the water at a fall's foot: how far out (m), in how many rows, and how its texture slows (repeats a metre).
-const APRON: f32 = 1.8;
+const APRON: f32 = 2.2;
 const APRON_ROWS: usize = 4;
 const APRON_RUN: f32 = 1.4;
 /// How wide (m) the fringe fading out each side of a fall is.
@@ -90,13 +94,16 @@ pub const SOUND_SMALL: &str = "waterfallsmal";
 pub const SOUND_LARGE: &str = "waterfalllarge";
 
 /// One column's line down the fall: `ROWS` points (area metres), each one's distance along it (m), where along it the water
-/// first leaves an edge and where it lands, and where it lands (on water: `wet`).
+/// first leaves an edge and where it lands, where along it it leaves each ledge's edge (`launches`, the first the brink) and
+/// lands on each ledge (`ledges`), and where it lands (on water: `wet`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Column {
     pub points: Vec<[f32; 3]>,
     pub along: Vec<f32>,
     pub brink: f32,
     pub land: f32,
+    pub launches: Vec<f32>,
+    pub ledges: Vec<f32>,
     pub foot: [f32; 3],
     pub wet: bool,
     /// The way it falls (unit, across the ground).
@@ -116,6 +123,28 @@ pub enum Ends {
 pub trait Terrain {
     fn ground(&self, x: f32, y: f32) -> f32;
     fn water(&self, x: f32, y: f32) -> Option<f32>;
+    /// Metres between the ground's samples, if it has them (it runs straight between them).
+    fn spacing(&self) -> Option<f32> {
+        None
+    }
+}
+
+/// The highest ground on the straight line from `a` to `b`: at both ends and wherever it crosses a line of samples, so a sill
+/// a sample wide is never stepped over.
+fn peak(t: &dyn Terrain, a: [f32; 2], b: [f32; 2]) -> f32 {
+    let mut top = t.ground(a[0], a[1]).max(t.ground(b[0], b[1]));
+    if let Some(s) = t.spacing() {
+        for c in 0..2 {
+            let (lo, hi) = (a[c].min(b[c]), a[c].max(b[c]));
+            let mut k = (lo / s).ceil();
+            while k * s <= hi && hi > lo {
+                let f = (k * s - a[c]) / (b[c] - a[c]);
+                top = top.max(t.ground(a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f));
+                k += 1.0;
+            }
+        }
+    }
+    top
 }
 
 impl Terrain for heightmap::Heightmap {
@@ -125,11 +154,21 @@ impl Terrain for heightmap::Heightmap {
     fn water(&self, x: f32, y: f32) -> Option<f32> {
         self.surface_at(x, y)
     }
+    fn spacing(&self) -> Option<f32> {
+        Some(self.spacing)
+    }
 }
 
 /// The column from area point `start` (on the water, or on a drawn lip) the way `dir` (unit), its water at `top`.
 pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: Ends) -> Option<Column> {
     let at = |d: f32| [start[0] + dir[0] * d, start[1] + dir[1] * d];
+    // The lowest the water may run at `d`: off the highest rock across its width.
+    let side = [-dir[1], dir[0]];
+    let floor = |d: f32| {
+        let [x, y] = at(d);
+        [-1.0, -0.5, 0.0, 0.5, 1.0].iter().map(|k| t.ground(x + side[0] * k * BESIDE, y + side[1] * k * BESIDE)).fold(f32::MIN, f32::max)
+            + OFF_ROCK
+    };
     let mut line: Vec<[f32; 3]> = Vec::new();
     let mut dist: Vec<f32> = Vec::new();
     // Back over the upper water (or the lip), level.
@@ -145,41 +184,40 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
     let mut z = top + 0.02;
     let mut flight: Option<(f32, f32)> = None;
     let (mut ledge, mut level_run) = (0.0f32, 0.0f32);
+    let (mut launches, mut ledges) = (Vec::new(), Vec::new());
     let mut d = 0.0;
     while d <= REACH {
         let [x, y] = at(d);
         let g = t.ground(x, y);
         let water = t.water(x, y);
         if brink.is_none() {
-            if g > top + BANK {
+            if (if d > 0.0 { peak(t, at(d - STEP), [x, y]) } else { g }) > top + BANK {
                 return None;
             }
             // (on dry ground past the water's edge: the bed under the upper water is no brink)
             if g < top - BRINK && water.is_none_or(|l| l < top - MIN_DROP) {
                 brink = Some(d);
+                launches.push(d);
                 flight = Some((d, z));
             }
         } else {
-            // Landed in lower water.
-            if let Some(l) = water {
-                if l < top - MIN_DROP {
-                    land = Some(d);
-                    foot = Some(([x, y, l], true));
-                    line.push([x, y, l + 0.02]);
-                    dist.push(d);
-                    break;
-                }
-                if ends == Ends::Water {
-                    return None;
-                }
+            let lower = water.filter(|&l| l < top - MIN_DROP);
+            if water.is_some() && lower.is_none() && ends == Ends::Water {
+                return None;
             }
             match flight {
                 Some((d0, z0)) => {
                     let s = (d - d0) / LIP_SPEED;
                     z = z0 - 4.9 * s * s;
-                    if z < g + OFF_ROCK {
-                        z = g + OFF_ROCK;
+                    let f = floor(d);
+                    if z < f {
+                        z = f;
                         flight = None;
+                        // (landing on a ledge, not on the steep rock it then runs down)
+                        let [ax, ay] = at(d + STEP);
+                        if (t.ground(ax, ay) - g).abs() < STEP && lower.is_none() {
+                            ledges.push(d);
+                        }
                     }
                 }
                 None => {
@@ -187,16 +225,25 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
                     if g + OFF_ROCK > z + BANK {
                         return None;
                     }
-                    z = g + OFF_ROCK;
+                    let steep = z - floor(d) > STEP;
+                    z = floor(d);
                     let [ax, ay] = at(d + STEP);
                     let ahead = t.ground(ax, ay);
                     if ahead < g - STEP * 0.5 {
                         // (thrown on as fast as it ran down the rock behind, so the line bends smoothly, with no kink)
                         let [bx, by] = at(d - STEP);
-                        let lead = ((t.ground(bx, by) - g) / STEP).max(0.0) * LIP_SPEED * LIP_SPEED / 9.8;
+                        let behind = (t.ground(bx, by) - g) / STEP;
+                        let lead = behind.max(0.0) * LIP_SPEED * LIP_SPEED / 9.8;
                         flight = Some((d - lead, z + 4.9 * (lead / LIP_SPEED).powi(2)));
+                        // (the edge of a ledge: not the steep rock it runs down, where it leaves the rock at every step)
+                        if behind < 1.0 {
+                            launches.push(d);
+                        }
                     }
                     // A level stretch: a ledge (found falls), or where a drawn fall lands.
+                    if steep && (ahead - g).abs() < STEP * 0.5 && lower.is_none() {
+                        ledges.push(d);
+                    }
                     if (ahead - g).abs() < LAND_LEVEL * STEP {
                         ledge += STEP;
                         level_run += STEP;
@@ -219,6 +266,16 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
                         break;
                     }
                 }
+            }
+            // Landed in lower water: once down to it, not where it first passes over it.
+            if let Some(l) = lower
+                && (flight.is_none() || z <= l + 0.02)
+            {
+                land = Some(d);
+                foot = Some(([x, y, l], true));
+                line.push([x, y, l + 0.02]);
+                dist.push(d);
+                break;
             }
             if let Ends::Drawn { height } = ends
                 && height > 0.0
@@ -267,6 +324,9 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
         along[k]
     };
     let (brink_along, land_along) = (along_at(brink), along_at(land));
+    // (a ledge's landing the curtain's last rock: not the water it lands in)
+    let launches = launches.into_iter().map(along_at).collect();
+    let ledges = ledges.into_iter().filter(|&e| e < land - 1e-4).map(along_at).collect();
     let (first, total) = (along[0], *along.last()?);
     let mut points = Vec::with_capacity(ROWS);
     let mut at_rows = Vec::with_capacity(ROWS);
@@ -280,7 +340,7 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
         points.push(std::array::from_fn(|c| line[k][c] + (line[k + 1][c] - line[k][c]) * f));
         at_rows.push(want);
     }
-    Some(Column { points, along: at_rows, brink: brink_along, land: land_along, foot, wet, dir })
+    Some(Column { points, along: at_rows, brink: brink_along, land: land_along, launches, ledges, foot, wet, dir })
 }
 
 const DIRS: [(i64, i64); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
@@ -349,12 +409,20 @@ pub struct Curtain {
 /// Quads between two lines of points, `a` and `b` (in that order they face out from the rock, or up), each corner's coordinates
 /// from `uv` (whether it is on `a`, its row); both sides when `two`.
 fn strip(out: &mut Mesh, a: &[[f32; 3]], b: &[[f32; 3]], uv: &dyn Fn(bool, usize) -> ([f32; 2], [f32; 2]), origin: [f32; 3], two: bool) {
-    for r in 0..a.len() - 1 {
+    // Each row's normal from the rows either side of it, so the light changes smoothly where the water bends over a ledge.
+    let last = a.len() - 1;
+    let normals: Vec<[f32; 3]> = (0..=last)
+        .map(|r| {
+            let (p, q) = (r.saturating_sub(1), (r + 1).min(last));
+            let down = [0, 1, 2].map(|c| (a[q][c] + b[q][c] - a[p][c] - b[p][c]) / 2.0);
+            let n = normal(a[r], b[r], [0, 1, 2].map(|c| b[r][c] + down[c]));
+            if n == [0.0; 3] { [0.0, 0.0, 1.0] } else { n }
+        })
+        .collect();
+    for r in 0..last {
         let quad = [(a[r], true, r), (b[r], false, r), (b[r + 1], false, r + 1), (a[r + 1], true, r + 1)];
-        let n = normal(quad[0].0, quad[1].0, quad[2].0);
-        let n = if n == [0.0; 3] { normal(quad[0].0, quad[2].0, quad[3].0) } else { n };
-        let sides: &[([[usize; 3]; 2], [f32; 3])] = &[([[0, 1, 2], [0, 2, 3]], n), ([[0, 2, 1], [0, 3, 2]], n.map(|v| -v))];
-        for (tris, nn) in &sides[..if two { 2 } else { 1 }] {
+        let sides: &[([[usize; 3]; 2], f32)] = &[([[0, 1, 2], [0, 2, 3]], 1.0), ([[0, 2, 1], [0, 3, 2]], -1.0)];
+        for (tris, sign) in &sides[..if two { 2 } else { 1 }] {
             for tri in tris {
                 for &k in tri {
                     let (pt, on_a, row) = quad[k];
@@ -362,7 +430,7 @@ fn strip(out: &mut Mesh, a: &[[f32; 3]], b: &[[f32; 3]], uv: &dyn Fn(bool, usize
                     out.corners.push([pt[0] - origin[0], pt[1] - origin[1], pt[2] - origin[2]]);
                     out.uvs.push(t0);
                     out.uvs1.push(t1);
-                    out.normals.push(*nn);
+                    out.normals.push(normals[row].map(|v| v * sign));
                 }
             }
         }
@@ -404,7 +472,13 @@ fn emit(
     let (ul, ur) = (lateral + half, lateral - half);
     let total = me.along[ROWS - 1] - me.along[0];
     let v = |row: usize| -(me.along[row].max(0.0) + 0.25).sqrt() * FLOW_DOWN;
-    let second = |row: usize| [me.along[row] - me.brink, me.land - me.along[row]];
+    // (from the nearest edge it leaves, and to its landing or, nearer, a ledge it lands on: the shader's foam)
+    let second = |row: usize| {
+        let a = me.along[row];
+        let lip = me.launches.iter().map(|&l| a - l).min_by(|p, q| p.abs().total_cmp(&q.abs())).unwrap_or(a - me.brink);
+        let land = me.ledges.iter().map(|&l| (a - l).abs()).fold(me.land - a, f32::min);
+        [lip, land]
+    };
     let uv = |on_left: bool, row: usize| -> ([f32; 2], [f32; 2]) {
         let u = if on_left { ul } else { ur };
         match look {
@@ -427,10 +501,11 @@ fn emit(
         };
         let (la, ra) = (ring(&l), ring(&r));
         let v0 = v(foot_row);
+        // (its first coordinate 100 inside the fall and 101 at a side with no column beyond: the shader fades it out there)
         let apron_uv = |on_left: bool, row: usize| -> ([f32; 2], [f32; 2]) {
             let d = APRON * row as f32 / APRON_ROWS as f32;
-            let u = if on_left { ul } else { ur };
-            ([u / FLOW_ACROSS, v0 - d * APRON_RUN], [99.0, -d - 0.01])
+            let (u, open) = if on_left { (ul, left.is_none()) } else { (ur, right.is_none()) };
+            ([u / FLOW_ACROSS, v0 - d * APRON_RUN], [if open { 101.0 } else { 100.0 }, -d - 0.01])
         };
         // (seen from above the flow's left comes first)
         strip(&mut c.main, &la, &ra, &apron_uv, origin, false);
@@ -466,9 +541,9 @@ fn in_tile(p: [f32; 2], tx: usize, ty: usize) -> bool {
     p[0] >= x0 && p[0] < x0 + TILE && p[1] >= y0 && p[1] < y0 + TILE
 }
 
-/// A drawn fall's columns' neighbours: for column `k`, (left of its flow, right of it).
-fn drawn_sides(cols: &[([f32; 2], Option<Column>)], k: usize) -> (Option<&Column>, Option<&Column>) {
-    let Some(me) = cols[k].1.as_ref() else { return (None, None) };
+/// A drawn fall's columns' neighbours: for column `k`, (left of its flow, right of it, whether the lip runs to the left).
+fn drawn_sides(cols: &[([f32; 2], Option<Column>)], k: usize) -> (Option<&Column>, Option<&Column>, bool) {
+    let Some(me) = cols[k].1.as_ref() else { return (None, None, true) };
     let side = [-me.dir[1], me.dir[0]];
     let next = cols.get(k + 1).and_then(|c| c.1.as_ref());
     let prev = k.checked_sub(1).and_then(|k| cols.get(k)).and_then(|c| c.1.as_ref());
@@ -477,7 +552,31 @@ fn drawn_sides(cols: &[([f32; 2], Option<Column>)], k: usize) -> (Option<&Column
         let s = (o.0[0] - cols[k].0[0]) * side[0] + (o.0[1] - cols[k].0[1]) * side[1];
         if cols.get(k + 1).is_some() { s > 0.0 } else { s < 0.0 }
     });
-    if next_left { (next, prev) } else { (prev, next) }
+    if next_left { (next, prev, true) } else { (prev, next, false) }
+}
+
+/// A drawn fall's column `k` (of `cols`, a sample `s` apart) into `c`; its place along the lip counted to the flow's left, as
+/// [`emit`] takes it.
+fn emit_drawn(c: &mut Curtain, cols: &[([f32; 2], Option<Column>)], k: usize, s: f32, look: Look, origin: [f32; 3]) {
+    let Some(me) = cols[k].1.as_ref() else { return };
+    let (l, r, left) = drawn_sides(cols, k);
+    emit(c, me, l, r, s / 2.0, if left { k as f32 * s } else { -(k as f32) * s }, look, origin);
+}
+
+/// The columns of each of the loaded area's drawn falls, made once an area (every tile's curtain and the sounds use them).
+fn drawn_falls(hm: &Arc<heightmap::Heightmap>) -> Arc<Vec<Vec<([f32; 2], Option<Column>)>>> {
+    type Cache = Option<(u64, usize, Arc<Vec<Vec<([f32; 2], Option<Column>)>>>)>;
+    static CACHE: Mutex<Cache> = Mutex::new(None);
+    let key = (hm.serial, Arc::as_ptr(hm) as usize);
+    let mut cache = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((serial, at, cols)) = cache.as_ref()
+        && (*serial, *at) == key
+    {
+        return cols.clone();
+    }
+    let cols = Arc::new(hm.falls.iter().map(|f| drawn(hm.as_ref(), f, hm.spacing)).collect::<Vec<_>>());
+    *cache = Some((key.0, key.1, cols.clone()));
+    cols
 }
 
 /// Tile (tx, ty)'s curtain, its (0, 0, 0) at area point `origin`.
@@ -501,22 +600,18 @@ pub fn curtain(tx: usize, ty: usize, origin: [f32; 3], look: Look) -> Curtain {
             }
         }
     }
-    for fall in &hm.falls {
-        let cols = drawn(hm.as_ref(), fall, s);
+    for cols in drawn_falls(&hm).iter() {
         for k in 0..cols.len() {
-            let (p, Some(me)) = (&cols[k].0, cols[k].1.as_ref()) else { continue };
-            if !in_tile(*p, tx, ty) {
-                continue;
+            if in_tile(cols[k].0, tx, ty) {
+                emit_drawn(&mut c, cols, k, s, look, origin);
             }
-            let (l, r) = drawn_sides(&cols, k);
-            emit(&mut c, me, l, r, s / 2.0, k as f32 * s, look, origin);
         }
     }
     c
 }
 
 /// Every column of the area, found and drawn, with whether it wants a sound (a drawn fall may not).
-fn all_columns(hm: &heightmap::Heightmap) -> Vec<(Column, bool)> {
+fn all_columns(hm: &Arc<heightmap::Heightmap>) -> Vec<(Column, bool)> {
     let mut out = Vec::new();
     if !hm.water.is_empty() {
         for ty in 0..super::tiles_y() {
@@ -529,13 +624,13 @@ fn all_columns(hm: &heightmap::Heightmap) -> Vec<(Column, bool)> {
             }
         }
     }
-    for fall in &hm.falls {
-        out.extend(drawn(hm, fall, hm.spacing).into_iter().filter_map(|(_, c)| c).map(|c| (c, fall.sound)));
+    for (fall, cols) in hm.falls.iter().zip(drawn_falls(hm).iter()) {
+        out.extend(cols.iter().filter_map(|(_, c)| c.clone()).map(|c| (c, fall.sound)));
     }
     out
 }
 
-/// A fall: its columns' feet, the way it falls (a bearing, radians anticlockwise from east), whether it wants a sound.
+/// A fall: its columns' feet, the way it falls (a bearing, radians anticlockwise from east), whether it wants a sound (none when a drawn fall in it was turned silent).
 pub type Group = (Vec<[f32; 3]>, f32, bool);
 
 /// The loaded area's falls.
@@ -566,11 +661,12 @@ pub fn group(cols: &[(Column, bool)], spacing: f32) -> Vec<Group> {
     }
     let mut by: HashMap<usize, (Vec<[f32; 3]>, [f32; 2], bool)> = HashMap::new();
     for (k, (c, sound)) in cols.iter().enumerate() {
-        let e = by.entry(root(&mut parent, k)).or_insert_with(|| (Vec::new(), [0.0; 2], false));
+        let e = by.entry(root(&mut parent, k)).or_insert_with(|| (Vec::new(), [0.0; 2], true));
         e.0.push(c.foot);
         e.1[0] += c.dir[0];
         e.1[1] += c.dir[1];
-        e.2 |= *sound;
+        // (a drawn fall turned silent keeps the fall it joins silent too)
+        e.2 &= *sound;
     }
     let mut out: Vec<Group> = by.into_values().map(|(f, d, s)| (f, d[1].atan2(d[0]), s)).collect();
     out.sort_by(|a, b| a.0[0][0].total_cmp(&b.0[0][0]).then(a.0[0][1].total_cmp(&b.0[0][1])));
@@ -866,11 +962,22 @@ mod tests {
             for k in 0..cols.len() {
                 let me = cols[k].1.as_ref().unwrap();
                 let side = [-me.dir[1], me.dir[0]];
-                let (l, r) = drawn_sides(&cols, k);
+                let (l, r, _) = drawn_sides(&cols, k);
                 let on = |o: Option<&Column>| {
                     o.map(|o| (o.points[0][0] - me.points[0][0]) * side[0] + (o.points[0][1] - me.points[0][1]) * side[1])
                 };
                 assert!(on(l).is_none_or(|s| s > 0.0) && on(r).is_none_or(|s| s < 0.0), "column {k}");
+            }
+            // Where two columns meet, their texture meets too: one u at each shared corner.
+            let mut c = Curtain::default();
+            for k in 0..cols.len() {
+                emit_drawn(&mut c, &cols, k, 0.625, Look::Flow, [0.0; 3]);
+            }
+            let mut u: HashMap<(i64, i64, i64), f32> = HashMap::new();
+            for (p, t) in c.main.corners.iter().zip(&c.main.uvs) {
+                let key = (p.map(|v| (v * 100.0).round() as i64)).into();
+                let was = *u.entry(key).or_insert(t[0]);
+                assert!((was - t[0]).abs() < 1e-4, "u {was} and {} at {p:?}", t[0]);
             }
         }
     }
@@ -878,7 +985,20 @@ mod tests {
     #[test]
     fn falls_are_grouped_by_their_feet_with_one_sound_each() {
         let col = |x: f32, sound: bool| {
-            (Column { points: vec![], along: vec![], brink: 0.0, land: 0.0, foot: [x, 0.0, 1.0], wet: true, dir: [0.0, -1.0] }, sound)
+            (
+                Column {
+                    points: vec![],
+                    along: vec![],
+                    brink: 0.0,
+                    land: 0.0,
+                    launches: vec![],
+                    ledges: vec![],
+                    foot: [x, 0.0, 1.0],
+                    wet: true,
+                    dir: [0.0, -1.0],
+                },
+                sound,
+            )
         };
         // A 5 m fall (9 columns) and, 10 m off, a narrow one.
         let mut cols: Vec<_> = (0..9).map(|k| col(k as f32 * 0.625, true)).collect();
@@ -893,6 +1013,10 @@ mod tests {
         assert_eq!(sounds(&g, 0.625, &[[3.0, 2.0]]).len(), 1);
         let quiet: Vec<_> = cols.iter().map(|(c, _)| (c.clone(), false)).collect();
         assert!(sounds(&group(&quiet, 0.625), 0.625, &[]).is_empty());
+        // A silent drawn fall whose foot touches a found one's: the builder's choice holds for both.
+        let mut joined = cols.clone();
+        joined[0].1 = false;
+        assert_eq!(sounds(&group(&joined, 0.625), 0.625, &[]).len(), 1, "only the narrow fall's");
         // Spray: one every SPRAY_EVERY m along each.
         assert_eq!(spray_of(&g).len(), 3 + 1);
     }

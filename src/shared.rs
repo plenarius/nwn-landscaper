@@ -152,7 +152,7 @@ fn stamp() -> Result<String> {
     made_hash(&made()?).hash(&mut h);
     // (2: the chasm fade joined the black; 3: the triplanar shader; 4: the edge scenery's fade; 5: the blended ground's; 6: baked
     // objects' lsNoBounce; 7: falling water)
-    10u32.hash(&mut h);
+    7u32.hash(&mut h);
     Ok(format!("{:016x}", h.finish()))
 }
 
@@ -686,9 +686,15 @@ pub fn flow_shader() -> Result<String> {
     )
 }
 
-/// Falling water's fragment shader, `ls_flf_fs`: `ls_lm_fs` with foam where the water leaves the lip and where it lands, and
-/// its apron on the water below fading out (the mesh's second texture coordinates: metres from the brink, and to the landing,
-/// negative on the apron; generator/falls.rs).
+/// Smooth value noise (one line: a macro can't run on in every GLSL).
+const LS_NOISE: &str = "#define LS_N(p) mix(mix(LS_H(floor(p)), LS_H(floor(p) + vec2(1.0, 0.0)), smoothstep(0.0, 1.0, fract(p).x)), \
+    mix(LS_H(floor(p) + vec2(0.0, 1.0)), LS_H(floor(p) + vec2(1.0, 1.0)), smoothstep(0.0, 1.0, fract(p).x)), smoothstep(0.0, 1.0, fract(p).y))";
+
+/// Falling water's fragment shader, `ls_flf_fs`: `ls_lm_fs` with foam where the water leaves an edge and where it lands, on a
+/// ledge or the water below, and its apron on that water (the mesh's second texture coordinates: metres from the nearest edge
+/// it leaves, and to the nearest landing, negative on the apron, whose first is 100, or 101 at a fall's side; generator/falls.rs).
+/// The foam is noise moving with the texture (two layers, one against the other, so it churns), more of it near a landing,
+/// thinning to nothing over the apron and broken at its edges.
 pub fn flow_fs() -> Result<String> {
     let game = crate::models::game()?;
     let stock = game.resman.get_named("fslit", ResType::SHD).map_err(|e| anyhow::anyhow!("the game's fslit.shd: {e}"))?;
@@ -698,15 +704,25 @@ pub fn flow_fs() -> Result<String> {
         "fslit",
         "gl_FragColor = FragmentColor;",
         &[
-            "// The Landscaper's falling water (its generator/falls.rs): white foam at the lip and the foot, the apron fading out.",
+            "// The Landscaper's falling water (its generator/falls.rs): churning foam at its edges and landings, the apron fading out.",
+            "#define LS_H(p) fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453)",
+            LS_NOISE,
             "{",
-            "    float lsLip = smoothstep(-0.5, 0.05, vShadowUV.x) * (1.0 - smoothstep(0.2, 1.3, vShadowUV.x));",
-            "    float lsFoot = 1.0 - smoothstep(0.0, 1.4, abs(vShadowUV.y));",
-            "    float lsFoam = max(lsLip, lsFoot);",
+            "    highp vec2 lsT = vVertexTexCoords;",
+            "    float lsNoise = 0.6 * LS_N(vec2(lsT.x * 24.0, lsT.y * 7.0)) + 0.4 * LS_N(vec2(lsT.x * 45.0 + 5.3, 3.1 - lsT.y * 5.0));",
+            "    bool lsApron = vShadowUV.x > 50.0;",
+            "    float lsLip = lsApron ? 0.0 : smoothstep(-0.5, 0.05, vShadowUV.x) * (1.0 - smoothstep(0.2, 1.3, vShadowUV.x));",
+            "    float lsFoot = 1.0 - smoothstep(0.0, lsApron ? 2.2 : 1.4, abs(vShadowUV.y));",
+            "    float lsCover = max(lsLip * 0.55, lsFoot * 0.8);",
+            "    float lsFoam = smoothstep(0.85 - lsCover, 1.2 - lsCover, lsNoise);",
             "    float lsBright = max(max(FragmentColor.r, FragmentColor.g), FragmentColor.b);",
-            "    FragmentColor.rgb = mix(FragmentColor.rgb, vec3(lsBright * 1.1), lsFoam * 0.7);",
-            "    FragmentColor.a = min(1.0, FragmentColor.a + lsFoam * 0.3);",
-            "    if (vShadowUV.y < 0.0) FragmentColor.a *= 1.0 - smoothstep(0.3, 1.8, -vShadowUV.y);",
+            "    FragmentColor.rgb = mix(FragmentColor.rgb, vec3(min(1.0, lsBright * 1.15)), lsFoam * 0.85);",
+            "    if (lsApron)",
+            "        FragmentColor.a = lsFoam * 0.85 * (1.0 - smoothstep(0.0, 1.0, vShadowUV.x - 100.0));",
+            "    else",
+            "        FragmentColor.a = min(1.0, FragmentColor.a + lsFoam * 0.25);",
+            "    if (vShadowUV.y < 0.0 && !lsApron) FragmentColor.a *= 1.0 - smoothstep(0.0, 0.3, -vShadowUV.y);",
+            "    if (FragmentColor.a < 0.01) discard;",
             "}",
             "gl_FragColor = FragmentColor;",
         ],
