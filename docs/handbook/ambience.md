@@ -2,7 +2,8 @@
 
 **Ambience** (`a`) places particles: water mist, waterfall and rapids spray, fireflies, dust motes and pollen, falling leaves,
 light shafts, snow gusts, blowing sand, embers and ground fog. The export bakes them into the tiles, so they cost the game no
-objects and need no `placeables.2da` rows.
+objects and need no `placeables.2da` rows. Every [waterfall](draw.md#waterfalls) gets waterfall spray at its foot by itself,
+one every 2.5 m of its width: you don't place that.
 
 ![The Ambience tool after Fill and the brush: mist on the lake, ground fog over the meadow, past 1,500 particles at night](../assets/handbook/ambience.webp)
 

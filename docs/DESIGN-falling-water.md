@@ -1,7 +1,7 @@
 # Falling water
 
-How the Landscaper should make waterfalls and cascades, what the game itself does, and a prototype on the `falling-water`
-branch, filmed in the game client.
+How the Landscaper makes waterfalls and cascades, what the game itself does, the options weighed, and what was built
+(`generator/falls.rs`, the editor's `falls.js` and `waterfalls.js`), checked in the game client.
 
 ## What there is today
 
@@ -51,39 +51,52 @@ carry the spray the same way the Ambience tool does.
 
 **Recommendation: B.** It is the only one that makes a wide fall look like one sheet of water, it costs nothing per area
 beyond its triangles, and it uses the same shader route the Landscaper already ships. Keep A's stock texture in mind for a
-single thin strand (a trickle down a rock face) where its soft sides look right.
+single thin strand (a tri## Decisions
 
-## The prototype (branch `falling-water`)
+1. **Look:** the scrolling sheet (B) for every fall. The stock strand (A) stays as a switch (`LS_FALL_LOOK=stock`) for a
+   thin trickle.
+2. **Making falls:** all three ways. Found wherever water spills over a drop into lower water; Draw > Stream stepping down
+   (a section with its own water level); and Draw > Waterfall, a lip drawn by hand.
+3. **Sound:** the stock `waterfallsmal` or `waterfalllarge` at each fall's foot, by width; a builder's own sound near the
+   foot stands for it, and the export setting `fall_sounds` turns them off.
+4. **Colour:** the area's water tint from Atmosphere.
+5. **Speed:** one speed for every fall, faster lower down within a fall (the square-root texture coordinate).
 
-- **Found, not drawn.** A fall is wherever water at one level reaches, across dry ground, water at least 1 m lower
-  (`generator/falls.rs`, `column`): from each wet sample on its water's edge, the export walks outward; past a bank higher
-  than the water there is no fall. So a pond that spills over a cliff into a lower pool gets a fall with no new tool, and a
-  stepped cascade of pools gets one per step (guess: only the single drop was filmed).
-- **The curtain.** One column a sample along the lip, 24 rows: level over the lip, then thrown out at 1.1 m/s and falling,
-  never closer than 12 cm to the rock, down to the lower water and 30 cm into it (and 30 cm back over the upper water, so
-  neither join shows). Neighbouring columns share their edges. A side with no neighbour gets a 45 cm fringe whose texture
-  fades out (`ls_fallf`). The mesh is part of the tile model (`<tile>_fall`, `<tile>_falf`), render only: the walkmesh is
-  unchanged (the cliff under it is already not walkable).
-- **The flow.** `ls_fl_vs` is the Landscaper's `ls_lm_vs` with one change: v += time × `lsFlow` (1.5 repeats a second), the
-  clock taken a minute at a time so a float keeps its precision all day. The texture's v runs with the square root of the
-  distance fallen, so the streaks run about 3 m/s near the lip and 8 m/s near the foot. The fragment shader is the ground's
-  `ls_lm_fs`, so fog, keyholing and lights work as on the ground. `selfillumcolor 0.35` lifts it: a vertical face gets only
-  the area's ambient light, and the water read as dark as the rock.
-- **Spray.** Each fall's foot gets the Ambience `waterfall` kind, one every 2.5 m of lip, through the same plan as placed
-  ambience.
-- **Checked in the game client** (software rendering): both looks filmed with nwn-director, eye level and from a distance;
-  the direction of flow checked with a one-bar debug texture (`LS_FALL_DEBUG_BAR`), since at the software client's 5 frames a
-  second the streaks alias and seem to run either way.
+## How it works
 
-Not in the prototype: a sound object at the foot, the editor drawing the fall, cascades over dry steps (water with no
-pool between), water behind a fall (the curtain is one-sided), tests, and nwn-bake's previews (it may draw the material
-without its texture: not checked).
+- **Found falls.** From each wet sample on its water's edge, the export walks outward (`march`): level over its shelf; past a
+  bank higher than the water, no fall. At the brink (dry ground 30 cm under the water) the water is thrown off at 1.1 m/s and
+  falls; where it meets rock or a ledge it runs on 12 cm off it, and is thrown on again from the next edge as fast as it ran
+  down the rock, so the line bends with no kink. It ends in water at least 1 m lower (a stream's step of less is no fall).
+  A dry ledge longer than 4 m, or water at the same level, ends the search: no fall. So a cascade of pools, or one drop
+  with ledges and no pools between, falls step by step.
+- **Drawn falls** (`falls` in the area header, the editor's Draw > Waterfall): the lip, resampled a sample apart, falls to the
+  side whose ground is lower, from the water's level there or 4 cm over the ground, down to level ground (1 m within a
+  quarter metre of level) or its `height`.
+- **Stepped streams** (the editor's `streams.js`): a stream section's own water level is a step at its point. Down a fall's
+  face it cuts a groove its depth deep, not a canyon to its water; the first ground past the step stands 2 cm over the water
+  above, so each level's water stays its own; the found falls do the rest.
+- **The curtain.** 40 rows a column, a column a sample along the lip, neighbours joined into one sheet; 30 cm back over the
+  upper water and 30 cm on into the lower, so neither join shows. Two-sided, with its normals each way, so it is seen from
+  behind. A 1.8 m foam apron lies on the water at its foot; a side with no neighbour gets a 50 cm fringe that fades out
+  (`ls_fallf`). Render only: the walkmesh is unchanged.
+- **The flow.** `ls_fl_vs` is the Landscaper's vertex shader with v += time × `lsFlow` (1.5 repeats a second), the clock taken
+  a minute at a time so a float keeps its precision all day; v runs with the square root of the distance fallen, so the
+  streaks run about 3 m/s at the lip and 8 m/s at the foot. `ls_flf_fs` foams the lip and the foot (white, more opaque) from
+  the second texture coordinates (metres from the brink, and to the landing). The texture (`ls_fallw`) is white streaks over
+  pale grey, repeating both ways; its noise lattice shifted per column so no row lines up across. The material's diffuse is
+  the area's water tint, lightened, with self-illumination so a face the sun doesn't reach isn't as dark as the rock.
+- **Spray and sound.** Each fall's foot gets the Ambience `waterfall` spray, one every 2.5 m of lip, through the same plan as
+  placed ambience; its columns' feet grouped into falls get one sound each at their middle.
+- **The shared hak** holds the shaders, materials and textures once; its stamp hashes every resource it makes, so a switch
+  that changes one (`LS_FALL_DEBUG_BAR`) builds it again.
+- **The editor** shows each fall as a sheet whitening to its foot (`falls.js`, the same march ported), after every change to
+  the water and every waterfall drawn.
 
-## Open choices
+## Checked
 
-1. Look: the scrolling shader (B) as the one falls use (recommended), or the stock flipbook kept as a "thin strand" option.
-2. Making falls: automatic where water meets lower water (recommended), plus Draw > Stream able to step down at a cliff; or a
-   Draw > Waterfall line drawn on the lip.
-3. Sound: place the stock waterfall sound (`al_na_waterfall1`/`2` by width) at each fall's foot automatically (recommended).
-4. Colour: follow the area's water tint from Atmosphere (recommended), or one waterfall colour for every area.
-5. Speed: one speed for every fall, or faster for taller drops (the prototype: one `lsFlow`, faster lower down within a fall).
+In the game client (software rendering, nwn-director): a pond spilling through two notches into a pool, a cascade over two
+ledges into a pool, and a drawn fall onto dry ground, eye level and from a distance, beside the stock tile `trs02_v02_03` in
+the same light. The direction of flow was checked with a one-bar debug texture (`LS_FALL_DEBUG_BAR`), since at the software
+client's 5 frames a second the streaks alias and seem to run either way. The sounds were read back from the area's GIT. The
+editor was driven in a browser (`tests/browser/draw-waterfalls.js` in the editor's repository).

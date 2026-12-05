@@ -87,7 +87,12 @@ opens into a pool. A stream's part can have its own depth and banks too.
 - **Banks** is how steep a wet stream's banks rise from the water to the ground: metres up for each metre out, 0.25 to 4. 1,
   the stream's own, is 45 degrees; 0.5 is a gentle beach that reaches twice as far.
 - A section's width is 1 to 30 m for a road, 1.25 to 30 m for a stream; its depth 0.25 to 10 m. The stream's water stays at
-  its one **Level**: a deeper section is deeper water.
+  its one **Level** (a deeper section is deeper water) unless the section has its own **Water** level: then the stream steps
+  there, and falls where it steps down a drop of 1 m or more (see [Waterfalls](#waterfalls)).
+- A section's **Water** level is a step at its point, never eased. Down a cliff the section cuts a groove its depth deep into
+  the face rather than a canyon down to its water, and the first ground past the step stands 2 cm over the water above it, a
+  lip that holds it. Put the point at the top of the drop. A step where the ground is lower than the water above it is
+  refused: the water would run over it.
 - A point that starts a section has a circle round it. Untick **Section from this point** to give that part the values of the
   part before again. Points you put in or take out carry their section with them; a section left on the curve's first or last
   point (when you take the points past it out) starts nothing.
@@ -240,6 +245,28 @@ ground or water**. Pick them there first, then come back to Draw.
   the forest edge is changed or deleted, and new trees keep clear of it.
 - A forest edge plants at most 4,096 trees: space them further or lower the density for a larger one.
 
+## Waterfalls
+
+Water falls by itself wherever it spills over a drop into water at least 1 m lower: a pond over a cliff into a pool, a stream
+stepping down (a [section](#sections) with its own **Water** level), a cascade of pools down ledges. The editor shows each fall
+as a sheet; the export makes it a moving curtain of white water tinted by the area's water colour (see
+[Atmosphere](atmosphere.md)), foaming at its lip and its foot, seen from in front and behind, with spray at its foot and the
+game's waterfall sound.
+
+**Waterfall** pours one where nothing else would: over a dry cliff, from a spring, down a wall into a gorge.
+
+1. Click points along the lip, the top edge of the drop: the line's length is the fall's width. Enter pours it.
+2. It falls to the lower side of the line, down to level ground, or as far as **Drop** (empty: to the ground). It needs a drop
+   of 1 m or more; along a stretch of the line where the ground doesn't fall away, nothing falls.
+3. **Sound** puts the game's waterfall sound at its foot (the small one, the large one for a fall 4 m wide or more). Untick it
+   for none.
+
+- Click its line to open it: move its points, change its drop or sound, or **Delete waterfall**. Ctrl+Z takes it back.
+- A waterfall changes no ground or paint: it is only its line.
+- The sound of every fall, found or drawn, can be turned off for the area: Export's **Waterfall sounds**. A sound you place
+  yourself (Things) within 8 m of a fall's foot stands for its own, so move one there to move it.
+- On a canvas, a waterfall goes with the piece its lip is in; one whose lip crosses a cut is refused when the canvas is cut.
+
 ## On a canvas
 
 Draw works on a canvas as on an area, all four kinds. An area made into a canvas keeps its roads and streams, the
@@ -252,6 +279,7 @@ heights they left.
   them, as you draw, change or delete the curve; Ctrl+Z puts them back. An object above the ground (on a bridge, hung on a
   wall) keeps its height above it, and a forest edge's trees stay its own.
 - **Stream** cuts a bed: see [Streams](terrain.md#streams).
+- **Waterfall** draws a fall's lip: see [Waterfalls](#waterfalls).
 - The AI tools have `draw_road` (with `fade`, `level`, `ford` and sections) and `remove_road`, `draw_stream` (with sections) and
   `remove_stream`, `draw_cliff` and `remove_cliff`, `draw_forest_edge` and `remove_forest_edge` (see
   [An AI in the session](mcp.md)).
