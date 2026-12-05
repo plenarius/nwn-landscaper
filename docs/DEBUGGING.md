@@ -119,8 +119,11 @@ paint, never from a brush's fade, for one). `--before-ref master` builds master 
 "before" with a switch instead. It needs `NWN_ROOT` and [nwn-director](https://github.com/plenarius/nwn-director); the script's
 header lists its options. Each still is filmed as a spot of its own, its camera stepped back along its view line until the
 ground and the area's objects (their sizes from [nwn-bake](https://github.com/plenarius/nwn-bake) when it is installed) are
-1.5 m from it, and the spot kept off a tree's trunk (`scripts/film-spots.py`; `spots.txt` in OUT lists where each was taken).
-In a wood with no clear place it takes the clearest within 8 m and says so.
+1.5 m from it and its view of the pivot clear, and the pivot kept off a tree's trunk (`scripts/film-spots.py`; `spots.txt` in
+OUT lists where each was taken). The camera is placed as nwn-director puts it: off the walkmesh (a cliff) the pivot moves to the
+nearest walkable ground, by the export's own tile walkmeshes. In a wood with no clear place it takes the clearest within 8 m
+and says so. After filming, each still's camera log from the client is checked against that model (`cameras.txt` in each
+side's folder, with whether the real camera was clear): the script fails when a pivot or eye is 0.3 m or more off.
 
 ```sh
 NWN_ROOT=~/nwn scripts/film-compare.sh --before-ref master area.json out --spot myarea@22,14/90 --spot myarea@40,30

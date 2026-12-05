@@ -14,12 +14,16 @@
 #   --after-env V=X     an environment variable for the "after" export (repeatable)
 #   --stills N          stills a spot, one every 360/N degrees (default 4); each camera stepped back along its view line
 #                       until nothing within 1.5 m blocks it, the ground or the area's trees and objects (scripts/film-spots.py)
+#                       After filming, each still's camera log is checked against where film-spots.py put the camera: the
+#                       script fails when one is 0.3 m or more off, and says for each still whether its camera was clear.
 #   --spot S            a spot, as nwn-director's --spot (repeatable; AREA is the area's resref, `nwn-director areas MOD.mod`)
 # Environment: NWN_ROOT, the game install (required: its models and textures); JOBS, export threads (default 4).
-# Needs nwn-director (plenarius/nwn-director) on PATH: it runs the game client off screen, one at a time per machine; and
+# Needs nwn-director (plenarius/nwn-director, with its camera log and spot pivots: #35, #36) on PATH: it runs the game client
+# off screen, one at a time per machine; and
 # nwn-bake (plenarius/nwn-bake) for the objects' sizes the cameras keep clear of (without it every object is a large tree's).
 # OUT gets before/ and after/ (each export's modules/, hak/, report.json and stills/) and compare/ (side by sides and
-# report.json, most changed first), files.txt: the export's files that differ, and spots.txt: where each still was taken.
+# report.json, most changed first), files.txt: the export's files that differ, spots.txt: where each still was taken, and
+# cameras.txt in before/ and after/: each still's real camera against the model, and whether it was clear.
 set -euo pipefail
 usage() {
     sed -n '/^# Usage/,/^set /p' "$0" | sed '$d' >&2
@@ -92,7 +96,7 @@ if command -v nwn-bake > /dev/null &&
     nwn-bake placeables --root "$NWN_ROOT" --user "$out/after" --module "$out/after/modules/$mod" "$out/placeables.json" > /dev/null 2>&1; then
     sizes=(--sizes "$out/placeables.json")
 fi
-mapfile -t placed < <(python3 scripts/film-spots.py "${sizes[@]}" "$area" "$stills" "${spots[@]}")
+mapfile -t placed < <(python3 scripts/film-spots.py "${sizes[@]}" --hak-dir "$out/after/hak" "$area" "$stills" "${spots[@]}")
 shots=()
 for s in "${placed[@]}"; do shots+=(--spot "$s"); done
 printf '%s\n' "${placed[@]}" > "$out/spots.txt"
@@ -102,3 +106,11 @@ for side in before after; do
         --out "$out/$side/stills" --time-limit 1200 > "$out/$side/film.log" 2>&1 || { tail -n 20 "$out/$side/film.log" >&2 && exit 1; }
 done
 nwn-director compare "$out/before/stills" "$out/after/stills" --out "$out/compare"
+# Each still's real camera (nwn-director's camera log) against the model, so that the model can't drift from the client unseen.
+off=0
+for side in before after; do
+    echo "film-compare: $side's cameras"
+    python3 scripts/film-spots.py --check "${sizes[@]}" --hak-dir "$out/$side/hak" "$area" "$out/spots.txt" "$out/$side/stills" |
+        tee "$out/$side/cameras.txt" || off=1
+done
+((off == 0)) || { echo "film-compare: a still's camera is off the model (cameras.txt): fix scripts/film-spots.py" >&2 && exit 1; }
