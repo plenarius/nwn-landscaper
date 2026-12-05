@@ -199,7 +199,8 @@ module.
   in a browser has no **Cancel**, as its engine can't be reached until the export ends, and counts one thread.
 
 A module already there takes only the new tiles. The module before is kept as `<module>.mod.bak`, and a failed export leaves the
-module and the hak as they were. `report.json`, beside the module, holds the whole report.
+module and the hak as they were. `report.json`, beside the module, holds the whole report, with every route checked in
+`checked_routes`.
 
 ![Check paths on a wooded valley: every route gets there, and orange markers show the tiles too winding](../assets/handbook/export.webp)
 
