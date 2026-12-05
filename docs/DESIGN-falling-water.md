@@ -42,7 +42,7 @@ Read from the base game's own files (decompiled with cleanmodels).
 | | Look | Hak cost | Frame cost | Work |
 |---|---|---|---|---|
 | **A. Stock flipbook** (`trs02_wtfall01`, its `cycle` TXI) | one soft 1 m strand; side by side they make a comb of strands, not a sheet (filmed) | none: base game textures | 8 frames of a 128 px texture | done in the prototype (`LS_FALL_LOOK=stock`) |
-| **B. Scrolling shader** (prototype default) | a seamless sheet of any width, soft fringes at its sides, streaks that speed up as they fall | about 170 KB once in the shared hak (two textures, one shader, two materials); about 46 triangles per 0.6 m of lip | one blended mesh, same shader cost as the ground | done in the prototype |
+| **B. Scrolling shader** (prototype default) | one sheet of any width, its texture repeating with no seam, soft fringes at its sides, streaks that speed up as they fall | about 170 KB once in the shared hak (two textures, one shader, two materials); about 46 triangles per 0.6 m of lip | one blended mesh, same shader cost as the ground | done in the prototype |
 | **C. Our own flipbook** (a generated `cycle` texture, frames shifted) | as B but its v can't wrap inside a frame, so one frame stretches over the whole drop: coarse on tall falls | about 1 MB once (eight frames) | as A | small; a fallback if a shader is unwanted |
 | D. `animmesh` with `animtverts` | as C | per tile: every vertex's UV for every sample | animation per tile; tiles' animations already carry the ambience keys | large; no gain over B |
 
