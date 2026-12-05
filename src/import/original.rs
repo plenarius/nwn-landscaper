@@ -122,6 +122,108 @@ fn recorded_in(path: &std::path::Path, name: &str) -> anyhow::Result<Option<Stri
     Ok(Some(area.to_string()).filter(|a| !a.is_empty()))
 }
 
+/// The file an import writes its tile objects' keys to, in the order it gave them their ids (`<name>.import/legacy-tiles.json`).
+pub const LEGACY_TILES: &str = "legacy-tiles.json";
+
+/// What the editor's legacy tile purge needs to tell the original tiles' own objects from the builder's: the original's kind (from
+/// its ARE's flags), its size in tiles, and `keys`, the key the import gave each id (id `n` is `keys[n - 1]`). `keys` is null, so
+/// nothing is taken as the tiles', when the inventory is incomplete or disagrees with `legacy-tiles.json`; an import made before
+/// that file existed has its order rebuilt from its `obj_<key>.json` files, which the import numbered in the same order.
+pub fn legacy_tiles(name: &str) -> anyhow::Result<serde_json::Value> {
+    use anyhow::Context;
+    use serde_json::json;
+    let Some(o) = original(name) else {
+        return Ok(json!({ "name": name, "available": false, "note": "no kept original: this area wasn't imported" }));
+    };
+    let flags = o.are.integer("Flags").context("the kept original has no Flags")?;
+    let kind = if flags & 1 != 0 {
+        "interior"
+    } else if flags & 2 != 0 {
+        "underground"
+    } else {
+        "surface"
+    };
+    let width = usize::try_from(o.are.integer("Width").context("the kept original has no Width")?)?;
+    let height = usize::try_from(o.are.integer("Height").context("the kept original has no Height")?)?;
+    anyhow::ensure!((1..=32).contains(&width) && (1..=32).contains(&height), "the kept original is {width} by {height} tiles");
+    let dir = paint::import_dir(name);
+    let listed = || -> anyhow::Result<Vec<String>> {
+        let mut keys = Vec::new();
+        for e in std::fs::read_dir(&dir)? {
+            let e = e?;
+            let file = e.file_name();
+            if let Some(key) = file.to_str().and_then(|f| f.strip_prefix("obj_")).and_then(|f| f.strip_suffix(".json")) {
+                anyhow::ensure!(e.file_type()?.is_file(), "obj_{key}.json isn't a file");
+                keys.push(key.to_string());
+            }
+        }
+        ordered_keys(keys, width, height)
+    };
+    let recorded = std::fs::read(dir.join(LEGACY_TILES)).ok();
+    let keys = listed().and_then(|keys| {
+        if let Some(d) = &recorded {
+            let written: Vec<String> = serde_json::from_slice(d)?;
+            anyhow::ensure!(keys == written, "{LEGACY_TILES} disagrees with the objects' files");
+        }
+        Ok(keys)
+    });
+    let note = match (&keys, &recorded) {
+        (Err(e), _) => format!("the import's object list can't be read ({e}): no object is taken as the tiles'"),
+        (Ok(_), None) => "an import made before 0.12: the tiles' objects told by their files' order".into(),
+        (Ok(_), Some(_)) => String::new(),
+    };
+    Ok(json!({ "name": name, "available": true, "kind": kind, "tiles": width, "tilesY": height, "keys": keys.ok(), "note": note }))
+}
+
+/// Object keys (`<xx><yy>`: a tile's fixed object; `<xx><yy>_<k>`: its k-th standing one) in the order the import numbered them:
+/// tiles in rows from the south, each west to east, a tile's fixed object then its others by `k`. An error when one isn't a key of
+/// a tile of a `width` by `height` area, or a tile's `k`s have a gap.
+fn ordered_keys(keys: Vec<String>, width: usize, height: usize) -> anyhow::Result<Vec<String>> {
+    let mut ordered = Vec::with_capacity(keys.len());
+    for key in keys {
+        let (tile, k) = match key.split_once('_') {
+            Some((tile, k)) => {
+                let n: usize = k.parse()?;
+                anyhow::ensure!(n.to_string() == k, "{key}: not a key");
+                (tile, Some(n))
+            }
+            None => (key.as_str(), None),
+        };
+        anyhow::ensure!(tile.len() == 4 && tile.bytes().all(|b| b.is_ascii_digit()), "{key}: not a key");
+        let (x, y): (usize, usize) = (tile[..2].parse()?, tile[2..].parse()?);
+        anyhow::ensure!(x < width && y < height, "{key}: past the area's tiles");
+        ordered.push((y, x, k, key));
+    }
+    ordered.sort();
+    let mut at = None;
+    let mut next = 0;
+    for (y, x, k, key) in &ordered {
+        if at != Some((*y, *x)) {
+            at = Some((*y, *x));
+            next = 0;
+        }
+        if let Some(k) = k {
+            anyhow::ensure!(*k == next, "{key}: the tile's objects have a gap");
+            next += 1;
+        }
+    }
+    Ok(ordered.into_iter().map(|(.., key)| key).collect())
+}
+
+#[cfg(test)]
+#[test]
+fn legacy_keys_go_in_tile_rows_then_by_number() {
+    let mut keys = vec!["0100".to_string(), "0001".to_string(), "0000".to_string()];
+    keys.extend((0..12).rev().map(|k| format!("0000_{k}")));
+    let ordered = ordered_keys(keys, 2, 2).unwrap();
+    assert_eq!((ordered[0].as_str(), ordered[1].as_str(), ordered[11].as_str()), ("0000", "0000_0", "0000_10"));
+    assert_eq!((ordered[13].as_str(), ordered[14].as_str()), ("0100", "0001"));
+    assert!(ordered_keys(vec!["0000_1".into()], 2, 2).is_err(), "a gap");
+    assert!(ordered_keys(vec!["0200".into()], 2, 2).is_err(), "past the edge");
+    assert!(ordered_keys(vec!["0000_01".into()], 2, 2).is_err(), "not canonical");
+    assert!(ordered_keys(vec!["../x".into()], 2, 2).is_err(), "not a key");
+}
+
 /// Whether `name` is an existing area's resref or tag (new areas can't take those names: they'd collide when published). An
 /// error when the area list isn't available, so the name is refused rather than let through unchecked.
 pub fn production_name(name: &str) -> anyhow::Result<bool> {

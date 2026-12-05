@@ -117,6 +117,9 @@ pub(super) fn write(imp: &Imported, name: &str, dir: &Path) -> Result<()> {
             "bearing": 0.0, "scale": 1.0, "solid": true, "baked": true, "id": id + 1,
         }));
     }
+    // Which key each object's id was given (id = place + 1): what the editor's legacy tile purge tells the tiles' own objects by.
+    let keys: Vec<&str> = imp.objects.iter().map(|o| o.key.as_str()).collect();
+    std::fs::write(pics.join(super::original::LEGACY_TILES), serde_json::to_vec(&keys)?)?;
     std::fs::write(pics.join("cliffs.json"), serde_json::to_vec(&imp.cliffs)?)?;
     write_pick(&imp.pick, &pics)?;
     let header = serde_json::json!({
