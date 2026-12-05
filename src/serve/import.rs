@@ -165,6 +165,21 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                 Err(e) => fail(400, &e),
             }
         }
+        // Which of an imported area's objects are its original tiles' own (the editor's legacy tile purge). Read only.
+        (Method::Get, "/api/legacy-tiles") => {
+            let name = query.text("name");
+            if !area_name_ok(&name) {
+                refuse(400, "bad area name")
+            } else {
+                match guard_assignment(&name, &[]).and_then(|()| crate::import::legacy_tiles(&name)) {
+                    Ok(v) => json_response(200, &v).with_header(response_header("Cache-Control", "no-store")),
+                    Err(e) => match e.downcast_ref::<Denied>() {
+                        Some(_) => fail(403, &e),
+                        None => fail(400, &e),
+                    },
+                }
+            }
+        }
         (Method::Get, p) if p.starts_with("/api/import/") => {
             // An imported area's picture, for the editor.
             let name = percent_decode(p.trim_start_matches("/api/import/"));

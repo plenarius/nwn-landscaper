@@ -285,5 +285,18 @@ import found it. Shaping the band, or placing something on it, builds the band p
 scenery** does. An import made before this version has no record of its border: the Landscaper's scenery goes past its edge;
 import it again to keep the original's.
 
+### Clear the original tiles
+
+**Area > Clear the original tiles…** (an imported outdoor area only) paints the original tileset's ground picture over with a
+grass texture you pick, takes out the objects the import cut from its tiles (trees, rocks, walls and their ground patches), or
+both. **Preview** counts the ground points and lists each object that goes and each that stays, with why; **Apply** is one undo
+step, and works in a live session. Your paint stays, and so do roads and streams: the ground they keep under them becomes the
+grass too, so moving or removing one later shows grass, not the old picture. Heights, water, doors, things and your own objects
+stay. An object stays when the import's record can't prove it one of the tiles' own: a copy, one made a placeable, or an
+import with its record damaged. Interiors and underground areas keep their tiles. Every tile whose ground or objects changed is
+built again on export, and past an edge tile that changed the export draws the Landscaper's scenery, not the original border.
+**Show > Original ground only**, **Imported ground picture** and **Imported tile objects** show the picture over your paint,
+plain green in its place, or the area without the tiles' objects, in the view only.
+
 Each entrance's door is tagged `<area>_ent<id>`. On a re-export, the door of an entrance you took out is removed and listed in
 the report; doors placed by hand stay.

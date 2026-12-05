@@ -318,6 +318,7 @@ fn routes() -> Vec<(&'static str, &'static str, Vec<u8>)> {
         ("DELETE", "/api/canvas?name={}", br#"{"base":"none"}"#.to_vec()),
         p("DELETE", "/api/area?name={}&base=none"),
         p("GET", "/api/originals?name={}"),
+        p("GET", "/api/legacy-tiles?name={}"),
         ("PUT", "/api/underlay?name={}", b"\x89PNG\r\n\x1a\n".to_vec()),
         p("GET", "/api/underlay?name={}"),
         p("DELETE", "/api/underlay?name={}"),
