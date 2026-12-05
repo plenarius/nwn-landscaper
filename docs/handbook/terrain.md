@@ -90,6 +90,12 @@ it. The bed is deepest along its line (**Depth**, 0.25 to 10 m) and shallows to 
 - Part of a stream can be wider, deeper or gentler at the banks, a pool on the way: see [Sections](draw.md#sections).
 - Its water is the stream's: the Water tool leaves it alone. The AI tools have `draw_stream` and `remove_stream`.
 
+### Lakes and coasts
+
+**Draw** > **Lake** cuts a lake's bed inside an outline you click round, its depth falling from the shore by a profile you
+pick. **Draw** > **Coast** cuts a sea bed on one side of a shore line: a shallow shelf, then deeper. Both are dry or hold
+water, and follow a stream's rules. See [Lakes](draw.md#lakes) and [Coasts](draw.md#coasts).
+
 ## Chasms
 
 **Chasm** (`c`) opens a bottomless drop under the brush: the ground falls 20 m under the rim into the dark, and nobody walks into
