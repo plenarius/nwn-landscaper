@@ -163,6 +163,13 @@ impl AreaFile {
         })
     }
 
+    /// The pictures besides `main` an area opened from this file keeps: the area's most ([`crate::serve::PICTURES_MAX`]) with
+    /// `main` counted.
+    pub fn pictures_kept(&self) -> &[(String, Vec<u8>)] {
+        let room = crate::serve::PICTURES_MAX - usize::from(self.underlay.is_some());
+        &self.pictures[..self.pictures.len().min(room)]
+    }
+
     /// The manifest of this file for area `name`.
     fn manifest(&self, name: &str) -> Value {
         json!({
@@ -411,5 +418,16 @@ mod tests {
             (back.area, back.imports, back.underlay, back.pictures, back.blueprints),
             (f.area, f.imports, f.underlay, f.pictures, f.blueprints)
         );
+    }
+
+    #[test]
+    fn an_area_opened_from_a_file_keeps_at_most_16_pictures_main_counted() {
+        let many = |n: usize| (0..n).map(|k| (format!("p{k}"), vec![0u8])).collect::<Vec<_>>();
+        let f = AreaFile { underlay: Some(vec![0]), pictures: many(16), ..AreaFile::default() };
+        assert_eq!(f.pictures_kept().len(), 15);
+        let f = AreaFile { underlay: None, pictures: many(20), ..AreaFile::default() };
+        assert_eq!(f.pictures_kept().len(), 16);
+        let f = AreaFile { underlay: Some(vec![0]), pictures: many(3), ..AreaFile::default() };
+        assert_eq!(f.pictures_kept().len(), 3);
     }
 }

@@ -51,6 +51,25 @@ pub(crate) fn pictures_in(dir: &std::path::Path, name: &str) -> Vec<String> {
     out
 }
 
+/// The pictures area JSON `area` names: its `underlays`' ids, or `main` for the one `underlay` an area saved before them had.
+pub(crate) fn named(area: &serde_json::Value) -> Vec<String> {
+    match area["underlays"].as_array() {
+        Some(list) => list.iter().filter_map(|u| u["id"].as_str()).filter(|id| picture_ok(id)).map(str::to_string).collect(),
+        None if area["underlay"].is_object() => vec![MAIN.to_string()],
+        None => Vec::new(),
+    }
+}
+
+/// How long a picture file no saved record names is kept: an editor's undo may still bring its picture back, or another
+/// editor's edit placing it may not be saved yet.
+const GRACE: u64 = 3600;
+
+/// Of the pictures `had`, those to clear when the area is full: none of `named` names them, and `age` says they were written
+/// [`GRACE`] seconds ago or more.
+fn stale(had: &[String], named: &[String], age: impl Fn(&str) -> Option<u64>) -> Vec<String> {
+    had.iter().filter(|id| !named.contains(id) && age(id).is_some_and(|a| a >= GRACE)).cloned().collect()
+}
+
 /// Answers `/api/underlay`; `None` for any other request.
 pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
     if cx.path != "/api/underlay" {
@@ -157,9 +176,24 @@ fn save(name: &str, id: &str, picture: &[u8]) -> Result<()> {
     anyhow::ensure!(area_exists(name), "there is no area called {name}: save it first");
     let dir = areas_dir();
     std::fs::create_dir_all(&dir)?;
-    let had = pictures_in(&dir, name);
+    let mut had = pictures_in(&dir, name);
     if !had.iter().any(|h| h == id) && had.len() >= PICTURES_MAX {
-        return Err(TooMany.into());
+        // (full: the files the saved area names no picture of, and that nothing has written for an hour, make room)
+        if let Some(area) = crate::atomic::read(&dir.join(format!("{name}.json"))).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
+            let now = std::time::SystemTime::now();
+            let age = |id: &str| {
+                let at = std::fs::metadata(picture_path(&dir, name, id)).and_then(|m| m.modified()).ok()?;
+                Some(now.duration_since(at).map_or(0, |d| d.as_secs()))
+            };
+            for id in stale(&had, &named(&area), age) {
+                let _ = std::fs::remove_file(picture_path(&dir, name, &id));
+            }
+            crate::quota::forget();
+            had = pictures_in(&dir, name);
+        }
+        if had.len() >= PICTURES_MAX {
+            return Err(TooMany.into());
+        }
     }
     let path = picture_path(&dir, name, id);
     let before = std::fs::metadata(&path).map_or(0, |m| m.len());
@@ -199,5 +233,17 @@ mod tests {
             assert!(!picture_ok(bad), "{bad}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_pictures_an_area_names_and_the_unnamed_old_ones_a_full_area_clears() {
+        let pic = |id: &str| serde_json::json!({ "id": id });
+        assert_eq!(named(&serde_json::json!({ "underlays": [pic("main"), pic("p1"), pic("../x")] })), ["main", "p1"]);
+        assert_eq!(named(&serde_json::json!({ "underlay": { "x": 1 } })), ["main"]);
+        assert!(named(&serde_json::json!({ "underlay": null })).is_empty());
+        let had: Vec<String> = ["main", "p1", "p2", "p3"].map(String::from).to_vec();
+        let ages = |id: &str| Some(if id == "p3" { 10 } else { GRACE + 1 });
+        // p1 named; p3 unnamed but new (an undo, or another editor's picture not saved yet): kept.
+        assert_eq!(stale(&had, &["main".into(), "p1".into()], ages), ["p2"]);
     }
 }

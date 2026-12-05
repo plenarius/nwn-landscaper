@@ -97,17 +97,27 @@ fn file_of(name: &str) -> Result<(Vec<u8>, String)> {
     let (area, _) = load_area(name)?;
     let v: Value = serde_json::from_slice(&area).context("the area isn't JSON")?;
     guard_assignment(name, &imports_used(&v))?;
-    let underlay = crate::atomic::read(&areas_dir().join(format!("{name}.underlay"))).ok();
+    let (underlay, pictures) = pictures_of(&areas_dir(), name, &v);
     let mut file = AreaFile::gather(area, underlay)?;
-    let dir = areas_dir();
-    for id in super::underlay::pictures_in(&dir, name).into_iter().filter(|id| id != super::underlay::MAIN) {
-        if let Ok(bytes) = crate::atomic::read(&super::underlay::picture_path(&dir, name, &id)) {
-            file.pictures.push((id, bytes));
-        }
-    }
+    file.pictures = pictures;
     let ids: Vec<&str> = file.textures.iter().map(|t| t.id.as_str()).collect();
     let said = format!("textures: {}", if ids.is_empty() { "none".to_string() } else { ids.join(", ") });
     Ok((file.zip(name)?, said))
+}
+
+/// Area `name`'s underlay pictures in folder `dir` that its JSON `v` names (`main`'s bytes, and the others'): a removed
+/// picture's file, kept for undo, stays behind.
+fn pictures_of(dir: &std::path::Path, name: &str, v: &Value) -> (Option<Vec<u8>>, Vec<(String, Vec<u8>)>) {
+    use super::underlay::{MAIN, named, picture_path, pictures_in};
+    let named = named(v);
+    let has = |id: &str| named.iter().any(|n| n == id);
+    let underlay = if has(MAIN) { crate::atomic::read(&picture_path(dir, name, MAIN)).ok() } else { None };
+    let pictures = pictures_in(dir, name)
+        .into_iter()
+        .filter(|id| id != MAIN && has(id))
+        .filter_map(|id| crate::atomic::read(&picture_path(dir, name, &id)).ok().map(|b| (id, b)))
+        .collect();
+    (underlay, pictures)
 }
 
 /// The first name from `name` the workspace hasn't got (an area or a canvas): `name2`, `name3`... cut to 9 characters.
@@ -353,7 +363,7 @@ fn open(file: AreaFile, target: &str, replace: bool) -> Result<Value> {
             notes.push("Its underlay isn't a picture this Landscaper shows, so it was left out.".into());
         }
     }
-    for (id, u) in file.pictures.iter().take(super::underlay::PICTURES_MAX) {
+    for (id, u) in file.pictures_kept() {
         if super::underlay::kind(u).is_some() {
             crate::atomic::write(&super::underlay::picture_path(&areas_dir(), target, id), u)?;
             crate::quota::wrote(u.len() as u64);
@@ -409,7 +419,7 @@ fn unknown_here(v: &Value) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::renamed_import;
+    use super::{pictures_of, renamed_import};
 
     #[test]
     fn an_area_opened_under_another_name_takes_its_own_import_ids_with_it() {
@@ -417,5 +427,22 @@ mod tests {
         assert_eq!(renamed_import("@import:bay1:0003", "bay1", "bay2").as_deref(), Some("@import:bay2:0003"));
         assert_eq!(renamed_import("@import:bay10", "bay1", "bay2"), None, "another import");
         assert_eq!(renamed_import("grassMedium", "bay1", "bay2"), None);
+    }
+
+    #[test]
+    fn an_area_file_carries_only_the_pictures_the_area_names() {
+        let dir = std::env::temp_dir().join(format!("ls-areafile-pictures-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in ["town.underlay", "town.underlay-p1", "town.underlay-gone"] {
+            std::fs::write(dir.join(f), f.as_bytes()).unwrap();
+        }
+        let v = serde_json::json!({ "underlays": [{ "id": "p1" }] });
+        let (main, rest) = pictures_of(&dir, "town", &v);
+        assert_eq!(main, None, "main was removed");
+        assert_eq!(rest, [("p1".to_string(), b"town.underlay-p1".to_vec())]);
+        let (main, rest) = pictures_of(&dir, "town", &serde_json::json!({ "underlay": { "x": 1 } }));
+        assert_eq!(main.as_deref(), Some(&b"town.underlay"[..]));
+        assert!(rest.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
