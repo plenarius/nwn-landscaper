@@ -82,6 +82,7 @@ menu, and scenery shows in Select even when **Show > Scenery** is unticked.
   the area; scenery may go onto the band past its edge. A move that would take one further stops there.
 - Right-click the selection for its menu. With one thing selected it has **Properties**, which opens it in Things.
 - **Ctrl+Z** takes back a whole move, turn or delete in one step. In a live session it goes to everyone, as any change does.
+  If someone deletes one of yours while you move them, the others still move.
 - At most 1024 at a time.
 - The × at the top of the panel hides it while the tool stays on. **Select options** shows it again.
 
