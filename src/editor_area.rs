@@ -27,6 +27,15 @@ const SOFTEN: usize = 24;
 const EASE: f64 = 0.5;
 /// A saved band's heights are centimetres (`band.js` CM).
 const CM: f64 = 100.0;
+
+/// `band.js` toCm and fromCm: a height as centimetres from `base` (whole metres), and back.
+fn to_cm(h: f64, base: f64) -> f64 {
+    js_round((h - base) * CM)
+}
+
+fn from_cm(base: f64, cm: f64) -> f64 {
+    (base * CM + cm) / CM
+}
 /// A texture id the editor gives an area saved without a palette (`area.js` DEFAULT_TEXTURE).
 const DEFAULT_TEXTURE: &str = "grassMedium";
 
@@ -213,6 +222,30 @@ fn raw(text: &str) -> Raw {
     RawValue::from_string(text.to_string()).expect("JSON")
 }
 
+/// The bodies of water `list` with an id each, as `Area.giveWaterIds` gives one to a body saved without: the next after the
+/// highest, in the list's order. Each body's text stays as it was but for the id added at its end.
+fn water_ids(list: Raw) -> Raw {
+    let Ok(bodies) = serde_json::from_str::<Vec<Raw>>(list.get()) else { return list };
+    let id_of = |b: &Raw| serde_json::from_str::<Value>(b.get()).ok().and_then(|v| v["id"].as_i64());
+    if bodies.iter().all(|b| id_of(b).is_some()) {
+        return list;
+    }
+    let mut top = bodies.iter().filter_map(id_of).max().unwrap_or(0).max(0);
+    let texts: Vec<String> = bodies
+        .iter()
+        .map(|b| match id_of(b) {
+            Some(_) => b.get().to_string(),
+            None => {
+                top += 1;
+                let t = b.get().trim_end();
+                let open = t.trim_end_matches('}').trim_end();
+                format!("{open}{}\"id\":{top}}}", if open.ends_with('{') { "" } else { "," })
+            }
+        })
+        .collect();
+    raw(&format!("[{}]", texts.join(",")))
+}
+
 /// `v` written as JSON kept as text.
 fn raw_of(v: &impl serde::Serialize) -> Raw {
     serde_json::value::to_raw_value(v).expect("JSON")
@@ -273,8 +306,10 @@ pub(crate) fn request(text: &str) -> Result<Request> {
         let saved = Band::from_json(&o["band"], r.get("band"), &area, palette_len);
         // (A band saved whole as the first fill left it, before the fill was eased or after, is the fill: nobody shaped it.)
         let saved = saved.filter(|b| !(b.legacy && b.same(&Band::extruded(&area), &area)));
+        // (`Area.fromJSON` then holds it as its save reads back, `Area.asSaved`: a legacy band before it is compared with the fill)
         match saved {
-            Some(b) => {
+            Some(mut b) => {
+                b.as_saved(&area);
                 let filled = o["band"]["filled"] == true || (b.legacy && b.same(&Band::fill(&area), &area));
                 (b, filled)
             }
@@ -297,7 +332,7 @@ pub(crate) fn request(text: &str) -> Result<Request> {
 
     let mut extra = RawMap::default();
     extra.insert("palette", palette);
-    extra.insert("water", if truthy(&o["water"]) { r.get("water").cloned().unwrap_or_else(|| raw("[]")) } else { raw("[]") });
+    extra.insert("water", if truthy(&o["water"]) { r.get("water").cloned().map_or_else(|| raw("[]"), water_ids) } else { raw("[]") });
     extra.insert("chasm", raw_of(&area.chasm_runs()));
     let lights = lights.map(|l| l.as_array().into_iter().flatten().map(|p| json!([p[0], p[1]])).collect::<Vec<_>>());
     extra.insert("lights", raw_of(&lights));
@@ -488,12 +523,20 @@ fn valid_ambience(a: &[Value]) -> bool {
     a.iter().all(|p| p["kind"].as_str().is_some_and(|k| !k.is_empty()) && ["x", "y", "z"].iter().all(|k| p[*k].is_number()))
 }
 
-/// Object `x` with the fields a save leaves out at their defaults (`area.js` OBJECT_DEFAULTS).
+/// Object `x` with the fields a save leaves out at their defaults (`area.js` OBJECT_DEFAULTS), its numbers as a save keeps them
+/// (`area.js` OBJECT_STEPS: its point to the millimetre, its bearing and scale to a ten-thousandth).
 fn with_object_defaults(x: RawMap) -> RawMap {
     let mut o =
         RawMap([("bearing", "0"), ("scale", "1"), ("solid", "true"), ("baked", "true")].map(|(k, v)| (k.to_string(), raw(v))).into());
     for (k, v) in x.0 {
         o.insert(&k, v);
+    }
+    for (k, per) in [("x", 1000.0), ("y", 1000.0), ("z", 1000.0), ("bearing", 10000.0), ("scale", 10000.0)] {
+        if let Some(v) = exact(o.get(k)).filter(|v| v.is_finite()) {
+            // (`|| 0`: no negative zero)
+            let r = js_round(v * per) / per;
+            o.insert(k, raw_of(&if r == 0.0 { 0.0 } else { r }));
+        }
     }
     o
 }
@@ -658,7 +701,38 @@ impl Band {
     fn fill(area: &Area) -> Band {
         let mut b = Band::extruded(area);
         b.ease(area);
+        b.as_saved(area);
         b
+    }
+
+    /// `Band.cmBase`: the whole metres a save counts samples `own`'s heights from in centimetres, or none when it keeps every
+    /// bit (ground more than 320 m from the middle of its range, or not a number).
+    fn cm_base(&self, own: &[usize]) -> Option<f64> {
+        let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
+        for &k in own {
+            let v = f64::from(self.heights[k]);
+            if v.is_nan() {
+                return None;
+            }
+            low = low.min(v);
+            high = high.max(v);
+        }
+        let base = js_round((low + high) / 2.0);
+        ((high - base).max(base - low) < 320.0).then_some(base)
+    }
+
+    /// `Band.asSaved`: its own samples as its save reads back, heights to the centimetre.
+    fn as_saved(&mut self, area: &Area) {
+        let own: Vec<usize> = (0..self.ny)
+            .flat_map(|j| (0..self.nx).map(move |i| (i, j)))
+            .filter(|&(i, j)| !self.in_area(i, j, area))
+            .map(|(i, j)| j * self.nx + i)
+            .collect();
+        if let Some(base) = self.cm_base(&own) {
+            for k in own {
+                self.heights[k] = from_cm(base, to_cm(f64::from(self.heights[k]), base)) as f32;
+            }
+        }
     }
 
     /// `Band.extruded`: each sample the area's nearest.
@@ -841,7 +915,7 @@ impl Band {
                     }
                     let k = j * b.nx + i;
                     let cm = i16::from_le_bytes([bytes[2 * x], bytes[2 * x + 1]]);
-                    b.heights[k] = (base + f64::from(cm) / CM) as f32;
+                    b.heights[k] = from_cm(base, f64::from(cm)) as f32;
                     if let Some(bl) = &blend {
                         b.blend[k] = bl[x];
                     }
@@ -920,6 +994,48 @@ mod tests {
         assert_eq!(j["chasm"], Value::Null);
         assert_eq!(j["lights"], Value::Null);
         assert!(j.get("export").is_none(), "no export settings chosen: none sent, as the editor sends none");
+    }
+
+    #[test]
+    fn an_area_goes_as_its_save_reads_back() {
+        // Objects to the millimetre, their bearing and scale to a ten-thousandth, no negative zero (`area.js` asSaved).
+        let objects = json!([{ "id": 1, "model": "m", "x": 24.999_998_937_766_712, "y": -0.000_2, "z": 7.880_49, "bearing": 0.223_344_656, "scale": 1.132_86 }]);
+        let r = request(&saved(json!({ "objects": objects })).to_string()).unwrap();
+        let w = 49 + 160;
+        let (h, _, j) = split(&r, w * w);
+        let o = &j["objects"][0];
+        assert_eq!((o["x"].clone(), o["y"].clone(), o["z"].clone()), (json!(25), json!(0), json!(7.88)));
+        assert_eq!((o["bearing"].clone(), o["scale"].clone()), (json!(0.2233), json!(1.1329)));
+        // The band's first fill to the centimetre, from its base as `band.js` fromCm makes it; the area itself as it is.
+        let at = |i: usize, j: usize| f32::from_le_bytes(h[4 * (j * w + i)..4 * (j * w + i) + 4].try_into().unwrap());
+        for (i, j) in [(0, 0), (3, 100), (w - 1, 100), (100, w - 1)] {
+            let v = f64::from(at(i, j));
+            assert!((v * 100.0 - (v * 100.0).round()).abs() < 1e-3, "sample {i},{j}: {v}");
+        }
+        assert_eq!(at(80 + 10, 80 + 3), 1.0);
+    }
+
+    #[test]
+    fn water_saved_without_ids_gets_them_as_the_editor_gives_them() {
+        let ids = |w: &str| -> Vec<Value> {
+            let v: Value = serde_json::from_str(water_ids(raw(w)).get()).unwrap();
+            v.as_array().unwrap().iter().map(|b| b["id"].clone()).collect()
+        };
+        assert_eq!(ids(r#"[{"i":1,"j":2,"level":3.5},{"i":4,"j":5,"level":1}]"#), [json!(1), json!(2)]);
+        assert_eq!(ids(r#"[{"i":1,"j":2,"level":3,"id":4},{"i":4,"j":5,"level":1}]"#), [json!(4), json!(5)], "past the highest");
+        assert_eq!(water_ids(raw(r#"[{"id":2,"level":1.10}]"#)).get(), r#"[{"id":2,"level":1.10}]"#, "with ids: byte for byte");
+        assert_eq!(water_ids(raw(r#"[{"level":1.10}]"#)).get(), r#"[{"level":1.10,"id":1}]"#);
+    }
+
+    #[test]
+    fn the_draw_tools_curves_stay_out_of_the_export() {
+        // (nwn-landscaper-web roads.js: a road's paint is in the area's paint already; its curve is the editor's, to change it)
+        let road = json!([{ "id": 1, "featureKind": "road", "anchors": [{ "x": 1.5, "y": 2.0 }, { "x": 20.0, "y": 9.0 }], "width": 4,
+            "texture": "grassMedium", "runs": [[52, 3, 0, 0, 0]] }]);
+        let with = request(&saved(json!({ "curves": road, "nextCurveId": 2 })).to_string()).unwrap();
+        let without = request(&saved(json!({})).to_string()).unwrap();
+        assert_eq!(with.query, without.query);
+        assert!(with.body == without.body, "the same request, byte for byte");
     }
 
     #[test]

@@ -16,6 +16,7 @@ mod analyse;
 mod cards;
 mod edge;
 mod entrance;
+mod foot_cut;
 mod generate;
 mod hops;
 mod install;
@@ -47,12 +48,14 @@ use self::painter::{
 };
 use self::plan::{CROSSING_LIMIT, choose_path_nodes, plan_digest, sim_area_of, simulate_all, tile_crossings_for, tile_mesh, walkmesh_raw};
 pub(crate) use self::plan::{Walk, area_plan, in_parallel, in_parallel_on, walkmesh};
-pub(crate) use self::progress::{Cancelled, cancel as cancel_export, json as export_progress, reset as reset_progress};
+pub(crate) use self::progress::{
+    Cancelled, cancel as cancel_export, json as export_progress, log_steps as log_export_steps, reset as reset_progress,
+};
 /// A tile's side (m), for the shaders.
 pub(crate) const TILE_METRES: f32 = TILE;
 /// soft.rs's CONTRAST, for the blend shader.
 pub(crate) const LUM_CONTRAST: f32 = soft::CONTRAST;
-pub(crate) use self::terrain::{CLIFF_OVERRIDE, FLAT_OVERRIDE, RUGGED_OVERRIDE, blocked, height};
+pub(crate) use self::terrain::{CLIFF_OVERRIDE, FLAT_OVERRIDE, RUGGED_OVERRIDE, blocked, height, walk_ground};
 use self::terrain::{flat, ground_normal, in_void, render_point, rugged, tile_level, transition};
 use self::tile::{crlf, set_file, surfaced, tile_model, tile_wok};
 use crate::{heightmap, paint, shared};

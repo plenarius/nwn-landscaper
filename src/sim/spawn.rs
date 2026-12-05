@@ -132,3 +132,20 @@ impl<'a> Planner<'a> {
         None
     }
 }
+
+/// The point nearest `p` (on a 0.1 m grid, within `range`, inside `bounds` = x0, y0, x1, y1) where a creature has room to stand
+/// ([`Planner::safe_spot`]) and a walkable straight line back to `p`: `p` itself when it has room. None when there is no such point.
+pub fn standing_spot(area: &Area, p: (f32, f32), range: f32, bounds: (f32, f32, f32, f32)) -> Option<(f32, f32)> {
+    let planner = Planner::new(area, &Query::new(p, p), false);
+    let room = |q: (f32, f32)| planner.safe_spot(q.0, q.1, planner.ground_height(q.0, q.1));
+    if room(p) {
+        return Some(p);
+    }
+    let n = (range / 0.1).round() as i32;
+    let mut offsets: Vec<(i32, i32)> =
+        (-n..=n).flat_map(|i| (-n..=n).map(move |j| (i, j))).filter(|&(i, j)| i * i + j * j <= n * n).collect();
+    offsets.sort_by_key(|&(i, j)| (i * i + j * j, j, i));
+    offsets.into_iter().map(|(i, j)| (p.0 + i as f32 * 0.1, p.1 + j as f32 * 0.1)).find(|&q| {
+        (bounds.0..=bounds.2).contains(&q.0) && (bounds.1..=bounds.3).contains(&q.1) && room(q) && planner.line_walkable(q.0, q.1, p.0, p.1)
+    })
+}

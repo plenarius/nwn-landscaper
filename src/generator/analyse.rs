@@ -6,7 +6,7 @@
 use anyhow::Result;
 
 use super::{
-    CROSSING_LIMIT, TILE, WALKABLE_NZ, area_plan, generate, hak_name, height, in_parallel, plan_digest, sim_area_of, simulate_all,
+    CROSSING_LIMIT, TILE, WALKABLE_NZ, area_plan, generate, hak_name, in_parallel, plan_digest, sim_area_of, simulate_all,
     tile_crossings_for, tile_mesh, tiles_x, tiles_y, walkmesh_raw,
 };
 use crate::{heightmap, objects, oracle, seams, sim};
@@ -41,11 +41,47 @@ pub(super) fn start_point() -> [f32; 3] {
             let a = k as f32 / (8 * r.max(1)) as f32 * std::f32::consts::TAU;
             let (x, y) = (cx + r as f32 * 0.5 * a.cos(), cy + r as f32 * 0.5 * a.sin());
             if area.on_walkmesh(x, y) {
-                return [x, y, height(x, y)];
+                return [x, y, super::walk_ground(x, y)];
             }
         }
     }
-    [cx, cy, height(cx, cy)]
+    [cx, cy, super::walk_ground(cx, cy)]
+}
+
+/// What a tile's worst crossing costs the server in full, for the warning: what makes it costly.
+struct CrossingCost {
+    /// The search's work units, line tests and the planning calls they take (a creature's walk gets 100).
+    units: i64,
+    line_tests: u64,
+    calls: i32,
+    /// The tile's walkable walkmesh faces, and all of them.
+    walkable: usize,
+    faces: usize,
+    /// How the walk ends ([`describe`]).
+    outcome: String,
+    /// Whether a creature has room to stand at each end.
+    room: (bool, bool),
+}
+
+impl CrossingCost {
+    fn why(&self) -> String {
+        let ends = match self.room {
+            (true, true) => String::new(),
+            (false, false) => " Neither end has room for a creature to stand (each lies against non-walkable ground).".into(),
+            (false, true) => " Its start has no room for a creature to stand (it lies against non-walkable ground).".into(),
+            (true, false) => " Its end has no room for a creature to stand (it lies against non-walkable ground).".into(),
+        };
+        format!(
+            "(The worst costs {} units in full: {} line tests, about {} of the 100 planning calls a walk gets; {}. The tile has {} \
+             walkable faces of {}, each split in 16 for the search.){ends}",
+            thousands(self.units),
+            thousands(self.line_tests as i64),
+            self.calls,
+            self.outcome,
+            self.walkable,
+            self.faces
+        )
+    }
 }
 
 /// The export warning's words for a tile with `count` crossings over [`CROSSING_LIMIT`].
@@ -360,7 +396,7 @@ fn analyse(json: &std::path::Path, build: bool) -> Result<serde_json::Value> {
     lap("long routes");
     let fixed = fixed_routes(&hm, &area, &plan, &wide, &conn, aw, ah);
     lap("fixed places");
-    // One warning per tile with crossings over the limit: one of them and how many. Each search stops at the limit.
+    // One warning per tile with crossings over the limit: its worst, how many, and what that one costs the server in full.
     let all: Vec<usize> = (0..tiles_x() * tiles_y()).collect();
     let mut per_tile: std::collections::BTreeMap<usize, ((f32, f32), (f32, f32), usize)> = Default::default();
     for (units, t, from, to) in tile_crossings_for(&plan.0, &plan.1, &all, CROSSING_LIMIT) {
@@ -368,11 +404,28 @@ fn analyse(json: &std::path::Path, build: bool) -> Result<serde_json::Value> {
             per_tile.entry(t).or_insert((from, to, 0)).2 += 1;
         }
     }
-    for (t, (from, to, count)) in per_tile {
+    let worst: Vec<_> = per_tile.iter().map(|(_, &(from, to, _))| (from, to)).collect();
+    let full = in_parallel(&worst, |(from, to)| sim::area::simulate(&area, &sim::Query::new(from, to), false));
+    for ((t, (from, to, count)), r) in per_tile.into_iter().zip(full) {
+        let w = &plan.0[t];
+        let walkable = w.faces.iter().filter(|(_, m)| *m != super::MAT_NONWALK).count();
+        let (tx, ty) = ((t % tiles_x()) as f32 * TILE, (t / tiles_x()) as f32 * TILE);
+        let room = |p: (f32, f32)| sim::spawn::standing_spot(&area, p, 0.0, (tx, ty, tx + TILE, ty + TILE)).is_some();
+        let cost = CrossingCost {
+            units: r.stats.intra_used,
+            line_tests: r.stats.intra_lines,
+            calls: r.stats.calls,
+            walkable,
+            faces: w.faces.len(),
+            outcome: describe(&r),
+            room: (room(from), room(to)),
+        };
         warnings.push(serde_json::json!({
             "kind": "expensive_crossing", "tile": [t % tiles_x(), t / tiles_x()],
             "from": [from.0, from.1], "to": [to.0, to.1], "over": CROSSING_LIMIT, "crossings": count,
-            "why": crossing_why(count),
+            "units": cost.units, "line_tests": cost.line_tests, "calls": cost.calls, "walkable_faces": cost.walkable,
+            "faces": cost.faces, "outcome": cost.outcome, "room": [cost.room.0, cost.room.1],
+            "why": format!("{} {}", crossing_why(count), cost.why()),
         }));
     }
     lap("crossings");

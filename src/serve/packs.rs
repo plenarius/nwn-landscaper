@@ -98,9 +98,18 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                     p
                 })
                 .collect();
+            // (The textures areas brought in, which an admin takes out one at a time: serve/areafile.rs.)
+            let brought: Vec<Value> = crate::textures::brought::list()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|e| json!({ "id": e["id"], "name": e["name"], "swatch": e["swatch"], "brought": e["brought"] }))
+                .collect();
             json_response(
                 200,
-                &json!({ "installed": installed, "available": available, "index_error": index_error, "manage": admin, "job": job().json() }),
+                &json!({
+                    "installed": installed, "available": available, "index_error": index_error, "manage": admin, "job": job().json(),
+                    "brought": brought,
+                }),
             )
         }
         (Method::Get, "/api/textures/packs/job") => json_response(200, &job().json()),
@@ -121,7 +130,7 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                 return Some(refuse(400, "no texture ids given"));
             }
             // (An export under way reads the library: adding waits for it.)
-            let _turn = super::job();
+            let _turn = super::job_as("a change to the texture library");
             match crate::textures::add_starter(&ids) {
                 Ok(r) => {
                     crate::audit::log("texture_starter", None, true, &format!("added {} of {}", r.added, ids.join(", ")));
@@ -131,6 +140,36 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                 Err(e) => {
                     crate::audit::log("texture_starter", None, false, &format!("adding {}: {e:#}", ids.join(", ")));
                     fail(500, &e)
+                }
+            }
+        }
+        (Method::Post, "/api/textures/brought/remove") if !admin => {
+            refuse(403, "only an admin takes textures out of the library: it is the whole team's")
+        }
+        (Method::Post, "/api/textures/brought/remove") => {
+            let id = cx.query.text("id");
+            if id.is_empty() || id.len() > 16 || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
+                return Some(refuse(400, "that is not a texture's id"));
+            }
+            // (An export under way reads the library's pictures: removing waits for it.)
+            let _turn = super::job_as("a change to the texture library");
+            match crate::textures::brought::remove(&id) {
+                Ok(e) => {
+                    let by = &e["brought"];
+                    let said = format!(
+                        "removed {id} (brought in by {} with {})",
+                        by["by"].as_str().unwrap_or("?"),
+                        by["area"].as_str().unwrap_or("?")
+                    );
+                    crate::audit::log("texture_brought_remove", by["area"].as_str(), true, &said);
+                    json_response(200, &json!({ "removed": id }))
+                }
+                Err(e) => {
+                    crate::audit::log("texture_brought_remove", None, false, &format!("removing {id}: {e:#}"));
+                    match e.downcast_ref::<crate::textures::brought::InUse>() {
+                        Some(u) => json_response(409, &json!({ "error": crate::workspace::scrub(&u.to_string()), "areas": u.areas })),
+                        None => fail(400, &e),
+                    }
                 }
             }
         }
@@ -190,7 +229,7 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                 return Some(refuse(409, "a pack is being installed: wait for it to finish"));
             }
             // (An export under way reads the library's pictures: removing waits for it.)
-            let _turn = super::job();
+            let _turn = super::job_as("a change to the texture library");
             match packs::remove(&id, false) {
                 Ok(r) => {
                     crate::audit::log("texture_pack", None, true, &format!("removed {id}"));

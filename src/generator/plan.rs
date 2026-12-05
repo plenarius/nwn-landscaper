@@ -361,20 +361,20 @@ pub(super) fn tile_crossings_for(
     let area = sim_area_of(walks, nodes);
     let layouts = pathnode::layouts();
     let n = tiles_x();
+    let old = std::env::var_os("LS_OLD_CROSSINGS").is_some();
     // Every crossing on its own, spread over the cores (a few tiles hold most of the work).
     let mut crossings: Vec<(usize, (f32, f32), (f32, f32))> = Vec::new();
     for &t in tiles {
         let (tx, ty) = ((t % n) as f32 * TILE, (t / n) as f32 * TILE);
         let Some(l) = layouts.iter().find(|l| (l.letter, l.orientation) == nodes[t]) else { continue };
+        let bounds = (tx + 0.4, ty + 0.4, tx + 9.6, ty + 9.6);
         for node in &l.nodes {
-            for &a in node {
-                for &b in node {
-                    if a == b {
-                        continue;
-                    }
-                    let inset = |p: (f32, f32)| (p.0.clamp(0.4, 9.6) + tx, p.1.clamp(0.4, 9.6) + ty);
-                    let (from, to) = (inset(a), inset(b));
-                    if area.on_walkmesh(from.0, from.1) && area.on_walkmesh(to.0, to.1) {
+            // Each exit's end, where a creature can stand (crossing_end).
+            let ends: Vec<_> =
+                node.iter().map(|&a| crossing_end(&area, (a.0.clamp(0.4, 9.6) + tx, a.1.clamp(0.4, 9.6) + ty), bounds, old)).collect();
+            for &from in &ends {
+                for &to in &ends {
+                    if from != to && area.on_walkmesh(from.0, from.1) && area.on_walkmesh(to.0, to.1) {
                         crossings.push((t, from, to));
                     }
                 }
@@ -386,6 +386,17 @@ pub(super) fn tile_crossings_for(
     let mut rows: Vec<_> = crossings.into_iter().zip(routes).map(|((t, from, to), r)| (r.stats.intra_used, t, from, to)).collect();
     rows.sort_by_key(|r| std::cmp::Reverse(r.0));
     rows
+}
+
+/// A crossing's end at exit point `p` (0.4 m inside the tile): the nearest spot within 2 m, inside `bounds`, where a creature has room
+/// to stand, else `p` (LS_OLD_CROSSINGS: always `p`). Exits sit on walkmesh sample lines, so an exit often lies exactly on the edge of
+/// a cliff foot or a tree's footprint: no creature reaches such a point, and the search runs through every bound and the server's
+/// whole time for it whatever the tile's shape. A route there aims at a spot with room on the exit's edge (`choose_exit_box`).
+fn crossing_end(area: &sim::Area, p: (f32, f32), bounds: (f32, f32, f32, f32), old: bool) -> (f32, f32) {
+    if old || !area.on_walkmesh(p.0, p.1) {
+        return p;
+    }
+    sim::spawn::standing_spot(area, p, 2.0, bounds).unwrap_or(p)
 }
 
 /// In-tile crossings costing more than this (simulated work units) get cut.

@@ -5,11 +5,14 @@
 //! engine serves on 127.0.0.1 (port 8766, else the next free one) on a thread, as `landscaper serve` would; the window shows the
 //! app's own page (`ui/`) until the engine answers, or asks for the game's folders when it can't find them.
 //!
-//! - The editor opens at `/?app`, so it knows it is in the app, and the engine answers the app's own route, `POST /api/app/open`
-//!   ([`app_open`]): the data folder, the log, or this page's game folders again.
+//! - The editor opens at `/?app`, so it knows it is in the app, and the engine answers the app's own routes: `POST /api/app/open`
+//!   ([`app_open`]): the data folder, the log, the folder of the file saved last, or this page's game folders again; and
+//!   `POST /api/app/save` ([`app_save`]): the system's Save dialog for a file the editor made, so the person chooses where it
+//!   goes and the editor can say where that was.
 //! - Only one copy runs: a second start brings the first one's window forward.
 //! - What the engine prints goes to `landscaper.log` in the data folder ([`log`]).
-//! - Links to anything but the engine open in the default browser; downloads go to the Downloads folder ([`place`]).
+//! - Links to anything but the engine open in the default browser; downloads (from an editor without the Save dialog) go to the
+//!   Downloads folder ([`place`]).
 //! - At start it asks whether a newer version is out; the editor's version menu offers it, and the app installs it and starts
 //!   again (`GET` and `POST /api/app/update`, [`update`]).
 //! - On Linux, WebKitGTK's renderer is switched for NVIDIA's driver ([`webview`]).
@@ -53,6 +56,8 @@ struct App {
     /// Whether the engine has been started (it reads the game's folders once).
     started: AtomicBool,
     updates: Arc<update::Updates>,
+    /// The file [`app_save`] wrote last, for `open` `saved`.
+    saved: Mutex<Option<PathBuf>>,
 }
 
 type Shared = Arc<App>;
@@ -109,6 +114,15 @@ fn app_open(app: &Shared, what: &str) -> Result<(), String> {
             Some(log) => opener.open_path(log.display().to_string(), None::<&str>).map_err(|e| e.to_string()),
             None => Err("The Landscaper was started from a terminal: what it prints is there, not in a log file.".into()),
         },
+        "saved" => {
+            let saved = app.saved.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+            let Some(file) = saved else { return Err("Nothing has been saved yet.".into()) };
+            // (Showing the file in its folder needs a file manager that takes the request; else the folder alone.)
+            opener.reveal_item_in_dir(&file).or_else(|_| match file.parent() {
+                Some(dir) => opener.open_path(dir.display().to_string(), None::<&str>).map_err(|e| e.to_string()),
+                None => Err(format!("{} has no folder", file.display())),
+            })
+        }
         "folders" => {
             let (root, user) = landscaper::found_game();
             let shown = |p: Option<PathBuf>| p.map(|p| p.display().to_string());
@@ -121,6 +135,30 @@ fn app_open(app: &Shared, what: &str) -> Result<(), String> {
     }
 }
 
+/// The app's route (`POST /api/app/save`): the system's Save dialog for `name` in the Downloads folder, then `bytes` written
+/// where the person chose. On the engine's thread for saves, so the dialog waits on the person without holding up the editor.
+fn app_save(app: &Shared, name: &str, bytes: &[u8]) -> Result<Option<PathBuf>, String> {
+    let name = place::file_name(name);
+    let mut dialog = app.handle.dialog().file().set_file_name(&name);
+    let paths = app.handle.path();
+    if let Some(dir) = place::save_folder(paths.download_dir().ok(), paths.home_dir().ok()) {
+        dialog = dialog.set_directory(dir);
+    }
+    if let Some((label, ext)) = place::file_type(&name) {
+        dialog = dialog.add_filter(label, &[ext]);
+    }
+    let Some(chosen) = dialog.blocking_save_file() else {
+        println!("save: {name} not saved (cancelled)");
+        return Ok(None);
+    };
+    let chosen = chosen.into_path().map_err(|e| e.to_string())?;
+    let path = place::chosen_path(chosen, &name);
+    place::write_file(&path, bytes).map_err(|e| format!("Couldn't write {}: {e}", path.display()))?;
+    println!("save: {name} -> {}", path.display());
+    *app.saved.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(path.clone());
+    Ok(Some(path))
+}
+
 /// The engine on its thread, and a second thread that says when it answers.
 fn start_engine(app: Shared) {
     set(&app, Phase::Starting);
@@ -130,11 +168,12 @@ fn start_engine(app: Shared) {
     std::thread::spawn(move || {
         // (`landscaper serve` finds the editor beside the program, or a checkout beside the working folder, when it isn't bundled.)
         let web = webview::bundled_web();
-        let (asked, updating, installing) = (serving.clone(), serving.updates.clone(), serving.clone());
+        let (asked, updating, installing, saving) = (serving.clone(), serving.updates.clone(), serving.clone(), serving.clone());
         let routes = landscaper::AppRoutes {
             open: Box::new(move |what| app_open(&asked, what)),
             update: Box::new(move || serde_json::to_value(updating.state()).unwrap_or_default()),
             install: Box::new(move || update::install(&installing.handle, &installing.updates)),
+            save: Box::new(move |name, bytes| app_save(&saving, name, bytes)),
         };
         if let Err(e) = landscaper::serve_local(port, web.as_deref(), routes) {
             eprintln!("error: {e:#}");
@@ -172,6 +211,7 @@ fn begin(handle: tauri::AppHandle) -> Shared {
         handle: handle.clone(),
         started: AtomicBool::new(false),
         updates: Arc::new(update::Updates::new()),
+        saved: Mutex::new(None),
     });
     update::check(handle, app.updates.clone());
     // The log is written until the program ends.

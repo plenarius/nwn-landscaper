@@ -16,6 +16,7 @@
 //! - `tagPrefix`: what the engine's tags start with in every piece (else the canvas's name): a canvas made from an area keeps
 //!   that area's name here, so the doors and objects it had keep their tags.
 
+use crate::export_settings::DeepWater;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use anyhow::{Context, Result, bail, ensure};
@@ -119,6 +120,8 @@ pub struct Ground {
     pub water: Vec<f32>,
     /// The water bodies, each sample's level (as f32 bits) to the body's own.
     levels: BTreeMap<u32, f64>,
+    /// How deep water is walked (the canvas's export settings, [`crate::export_settings::Settings::deep_water`]).
+    pub deep_water: DeepWater,
 }
 
 impl Ground {
@@ -152,6 +155,7 @@ impl Ground {
         }
         let mut g = Ground::new(w, h, heights, paint, chasm, &header.json["water"])?;
         g.blend = blend;
+        g.deep_water = crate::export_settings::Settings::of(header.json.get("export"), None).deep_water;
         Ok(g)
     }
 
@@ -171,7 +175,7 @@ impl Ground {
         let levels = bodies.iter().map(|b| ((b.level as f32).to_bits(), b.level)).collect();
         let walled: Vec<f32> = heights.iter().zip(&chasm).map(|(&v, &c)| if c { f32::INFINITY } else { v }).collect();
         let water = if bodies.is_empty() { Vec::new() } else { crate::heightmap::flood(&walled, w, &bodies) };
-        Ok(Ground { w, h, heights, paint, chasm, blend: Vec::new(), water, levels })
+        Ok(Ground { w, h, heights, paint, chasm, blend: Vec::new(), water, levels, deep_water: DeepWater::Blocked })
     }
 
     /// The sample nearest (i, j), which may be off the canvas: its own edge carries on outward there.
@@ -185,18 +189,24 @@ impl Ground {
         self.water.get(k).copied().unwrap_or(f32::NAN)
     }
 
-    /// Whether a player can stand at sample (i, j): no chasm, no water deeper than they wade, no slope steeper than the walkmesh
-    /// takes.
+    /// Whether a player can stand at sample (i, j): no chasm, no water deeper than they wade (unless deep water is walked), no slope
+    /// steeper than the walkmesh takes.
     fn walkable(&self, i: isize, j: isize) -> bool {
         let k = self.at(i, j);
         if self.chasm[k] {
             return false;
         }
         let l = self.water_at(k);
-        if !l.is_nan() && l - self.heights[k] > SHALLOW {
+        if self.deep_water == DeepWater::Blocked && !l.is_nan() && l - self.heights[k] > SHALLOW {
             return false;
         }
-        let h = |di: isize, dj: isize| self.heights[self.at(i + di, j + dj)];
+        // (a swimmer's slope is the swim surface's: crate::heightmap::Heightmap::swim_at)
+        let swim = self.deep_water == DeepWater::Swim;
+        let h = |di: isize, dj: isize| {
+            let k = self.at(i + di, j + dj);
+            let l = self.water_at(k);
+            if swim && !l.is_nan() { self.heights[k].max(l - crate::heightmap::SWIM_DEPTH) } else { self.heights[k] }
+        };
         let (dx, dy) = ((h(1, 0) - h(-1, 0)) / (2.0 * SPACING), (h(0, 1) - h(0, -1)) / (2.0 * SPACING));
         let nz = 1.0 / (1.0 + dx * dx + dy * dy).sqrt();
         nz >= crate::generator::WALKABLE_NZ
@@ -982,6 +992,26 @@ mod tests {
         let (split, _) = crossings("rivl", &h, &wet, &list);
         let e: Vec<&Crossing> = split.iter().filter(|c| c.dir == 'e').collect();
         assert!(e.iter().all(|c| c.outline.iter().all(|q| q[1] <= 70.0 * 0.625 || q[1] >= 80.0 * 0.625)), "none over the water");
+        // Walked deep water doesn't.
+        let mut walked =
+            ground(size, |i, j| if i > 140 && (70..80).contains(&j) { 2.0 } else { 5.0 }, &json!([{ "i": 150, "j": 75, "level": 4.0 }]));
+        walked.deep_water = DeepWater::Walkable;
+        let (through, _) = crossings("rivl", &h, &walked, &list);
+        let over = |c: &&Crossing| c.dir == 'e' && c.outline.iter().any(|q| (71.0 * 0.625..79.0 * 0.625).contains(&q[1]));
+        assert!(through.iter().any(|c| over(&c)), "one over the water");
+        // A rough bed too steep to walk on: closed walked on its bed, open at swimming depth (its surface flat over it).
+        let rough = |j: usize| if j % 4 < 2 { 0.0 } else { 2.0 };
+        let mut bed = ground(
+            size,
+            |i, j| if i > 140 && (70..80).contains(&j) { rough(j) } else { 5.0 },
+            &json!([{ "i": 150, "j": 75, "level": 4.0 }]),
+        );
+        bed.deep_water = DeepWater::Walkable;
+        let (on_bed, _) = crossings("rivl", &h, &bed, &list);
+        assert!(!on_bed.iter().any(|c| over(&c)), "none over the rough bed");
+        bed.deep_water = DeepWater::Swim;
+        let (swum, _) = crossings("rivl", &h, &bed, &list);
+        assert!(swum.iter().any(|c| over(&c)), "one at swimming depth");
         j["crossingsOff"] = json!([c.key]);
         let (fewer, _) = crossings("rivl", &header(j), &g, &list);
         assert_eq!(fewer.len(), all.len() - 2);

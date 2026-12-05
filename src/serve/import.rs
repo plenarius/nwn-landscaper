@@ -10,7 +10,7 @@ use tiny_http::{Method, Response};
 
 use super::areas::{Denied, Taken, area_exists, area_lock, guard_assignment};
 use super::query::{Query, area_name_ok, percent_decode, short_name_ok};
-use super::{Answer, Ask, Paced, fail, job, json_response, refuse, response_header, stalled};
+use super::{Answer, Ask, Paced, fail, json_response, refuse, response_header, stalled};
 use crate::workspace::{areas_dir, exports_dir};
 
 /// Answers the import routes; `None` for any other request.
@@ -83,7 +83,7 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
             // (For the log; the re-import itself stops on a note that can't be read.)
             let from = crate::import::recorded(&name).ok().flatten();
             let res = {
-                let _job = job();
+                let _job = super::job_as("an import");
                 reimport_request(&name)
             };
             match res {
@@ -104,7 +104,7 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                 return Some(refuse(413, &full.to_string()));
             }
             let res = {
-                let _job = job();
+                let _job = super::job_as("an import");
                 import_request(query.get("area"), query.get("source"), query.text("name"), query.get("upload"))
             };
             crate::quota::forget();
@@ -180,7 +180,12 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
 /// Imports an NWN area (one `import::sources` lists) as a new landscaper area. Never over an area that exists (a working
 /// copy, an export or an import): an import starts a new one. (Over a working copy alone, the editor would open the working
 /// copy, and its next export would run as the import's first, taking in the import's objects.)
-fn import_request(area: Option<String>, source: Option<String>, name: String, upload: Option<String>) -> Result<serde_json::Value> {
+pub(super) fn import_request(
+    area: Option<String>,
+    source: Option<String>,
+    name: String,
+    upload: Option<String>,
+) -> Result<serde_json::Value> {
     anyhow::ensure!(area_name_ok(&name), "the name must be 1-9 letters, digits or _ (it prefixes every resref)");
     let dir = exports_dir();
     if area_exists(&name) {

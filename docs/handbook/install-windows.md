@@ -32,16 +32,18 @@ Only one copy runs: starting it again brings its window forward. Close the windo
 - **Your areas, workspaces and texture library:** the data folder, `%LOCALAPPDATA%\landscaper`. **Help > Open the data folder**
   opens it.
 - **Exports:** your game user folder's `hak` and `modules` folders, as before (`Documents\Neverwinter Nights`).
-- **Package for your module…** saves its zip in your Downloads folder.
+- **Save area file** and **Package for your module…** ask where to save their file, starting in your Downloads folder, then
+  say where it went, with **Show folder** to open it.
 
 A Landscaper you ran from the zip archive before uses the same data folder, so the app opens your areas as they were.
 
 ## Update or remove it
 
-- **Update:** the app does it. When a new release is out, a dot shows beside the version next to the title, and its menu
-  offers **Update to X.Y.Z** with what is new. Click it and say yes: the app downloads the new installer, checks its signature,
-  installs it and starts again. Your areas and the data folder stay as they are. An app from 0.7.3 or before doesn't look for
-  updates: run the new release's installer yourself once, and it updates itself from then on.
+- **Update:** the app does it. When a new release is out, a dot shows beside the version next to the title, and its menu offers
+  **Update to X.Y.Z** with what is new (it looks when it starts and every 4 hours). Click it and say yes: the app downloads the
+  new installer, checks its signature, installs it and starts again. Your areas and the data folder stay as they are. An app
+  from 0.7.3 or before doesn't look for updates: run the new release's installer yourself once, and it updates itself from then
+  on.
 - **Remove:** uninstall **NWN Landscaper** in Windows' **Settings > Apps**, as any other program, or
   `winget uninstall Plenarius.NWNLandscaper`. The data folder stays; delete
   `%LOCALAPPDATA%\landscaper` yourself to remove your areas too.

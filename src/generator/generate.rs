@@ -207,7 +207,13 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
     lap("textures loaded");
     let strength = shadow_strength();
     // The library textures, the entrance black and the tile shaders are in the shared hak.
-    shared::ensure(&workspace::nwn_user_dir().context("no user dir")?.join("hak"))?;
+    let shared_dir = workspace::nwn_user_dir().context("no user dir")?.join("hak");
+    if !shared::current(&shared_dir)? {
+        progress::step("textures")?;
+    }
+    if shared::ensure(&shared_dir)? {
+        progress::step("preparing")?;
+    }
     lap("shared hak");
     let (mut walk_faces, mut render_bytes, mut most, mut baked) = (0, 0, 0, 0);
     let (mut blended, mut blend_bytes, mut paints_hist) = (0usize, 0usize, std::collections::BTreeMap::<usize, usize>::new());
@@ -219,6 +225,11 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
     let timing = std::env::var_os("LS_TIMING").is_some();
     // LS_DUMP: each baked texture as a PNG and each model's text beside the export, to look at.
     let dump = std::env::var_os("LS_DUMP").is_some();
+    // (and the feet the smoothing repainted, for scripts/faces-map.py)
+    if let Some(p) = painter.as_ref().filter(|_| dump) {
+        let feet: String = p.feet().iter().map(|(x, y)| format!("{x:.3} {y:.3}\n")).collect();
+        std::fs::write(out_dir.join("feet.txt"), feet)?;
+    }
     // Each tile's files are its own, so every tile is made side by side and the hak is put together in tile order after (the result
     // is the same as one after another).
     let tiles: Vec<(usize, usize)> = (0..tiles_y()).flat_map(|ty| (0..tiles_x()).map(move |tx| (tx, ty))).collect();

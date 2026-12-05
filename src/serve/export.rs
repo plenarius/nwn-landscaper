@@ -11,7 +11,7 @@ use tiny_http::{Method, Response};
 
 use super::areas::{guard_assignment, guard_new_name, imports_in};
 use super::query::{Query, area_name_ok, checked_area_name, short_name_ok};
-use super::{Answer, Ask, fail, job, json_response, read_body, refuse, response_header};
+use super::{Answer, Ask, fail, json_response, read_body, refuse, response_header};
 use crate::workspace::{areas_dir, exports_dir};
 
 /// Answers the routes of exports, publishing and trials; `None` for any other request.
@@ -166,7 +166,7 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
 /// JSON (the report, or `{ error }`). `turn` is called once the heavy jobs before it are done; false: it was cancelled meanwhile.
 fn export_answer(query: &str, body: &[u8], check: bool, area: &str, turn: &dyn Fn() -> bool) -> (u16, serde_json::Value) {
     let done = {
-        let _job = job();
+        let _job = super::job_as(format!("the {} of {area}", if check { "path check" } else { "export" }));
         if turn() { export_request(query, body, check) } else { Err(crate::generator::Cancelled.into()) }
     };
     // (An export writes a module and a hak, of sizes known only now: measured again. A check is measured with the next walk.)
@@ -226,7 +226,13 @@ impl ExportJob {
         let progress = match &self.progress {
             Some(p) => p.clone(),
             None if self.started => crate::generator::export_progress(),
-            None => serde_json::json!({ "step": "waiting" }),
+            // (What it waits behind and for how long: one that never starts says why.)
+            None => match super::turn_holder() {
+                Some((what, s)) => {
+                    serde_json::json!({ "step": "waiting", "waiting_on": what, "waiting_on_for": (s * 10.0).round() / 10.0 })
+                }
+                None => serde_json::json!({ "step": "waiting" }),
+            },
         };
         serde_json::json!({
             "job": self.id, "area": self.area, "running": self.running, "progress": progress, "error": self.error,
@@ -678,6 +684,7 @@ fn previous_heights(dir: &Path, name: &str) -> Option<crate::heightmap::Heightma
         halo: None,
         tag_prefix: name.to_string(),
         normals: Default::default(),
+        walk_deep: Default::default(),
         bridges: Vec::new(),
     })
 }

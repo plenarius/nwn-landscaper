@@ -660,4 +660,23 @@ pub(crate) mod tests {
         let capped = simulate(&area, &Query { intra_cap: cap, ..q }, false).stats.intra_used;
         assert!(capped > cap && capped < used, "{capped} for cap {cap} of {used}");
     }
+
+    #[test]
+    fn a_goal_against_a_wall_is_never_reached_and_the_spot_beside_it_is() {
+        let area = u_tile();
+        let bounds = (0.4, 0.4, 9.6, 9.6);
+        // Room to stand: kept.
+        assert_eq!(crate::sim::spawn::standing_spot(&area, (2.0, 3.0), 2.0, bounds), Some((2.0, 3.0)));
+        // On the wall's face: walkable, but no creature fits, so the search spends the server's whole time on it.
+        let face = (4.0, 3.0);
+        assert!(area.on_walkmesh(face.0, face.1));
+        let stuck = simulate(&area, &Query::new((2.0, 3.0), face), false);
+        assert!(stuck.stats.intra_used > 1_000_000, "{}", stuck.stats.intra_used);
+        // The nearest spot with room is a creature's radius off the face, and reached straight away.
+        let spot = crate::sim::spawn::standing_spot(&area, face, 2.0, bounds).unwrap();
+        assert!(spot.0 <= 3.6 + 1e-3 && (spot.1 - 3.0).abs() < 1e-3, "{spot:?}");
+        assert_eq!(simulate(&area, &Query::new((2.0, 3.0), spot), false).stats.intra_used, 0);
+        // None inside the bounds: none.
+        assert_eq!(crate::sim::spawn::standing_spot(&area, face, 2.0, (3.9, 0.4, 4.1, 9.6)), None);
+    }
 }

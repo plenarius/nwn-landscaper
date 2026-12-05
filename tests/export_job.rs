@@ -6,7 +6,8 @@
 //! default, as it needs the game's files: `NWN_ROOT=<the game> cargo test --test export_job -- --ignored`. It works in scratch
 //! folders.
 
-use std::io::{Read, Write};
+mod common;
+
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -40,8 +41,9 @@ fn start(root: &Path) -> Server {
         .env("XDG_DATA_HOME", root.join("xdg"))
         .env("HOME", root)
         .env_remove("LANDSCAPER_MODULE_REPO")
+        .env("LANDSCAPER_LOG", "1")
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(std::fs::File::create(root.join("serve.log")).unwrap())
         .spawn()
         .unwrap();
     let server = Server { child, port };
@@ -55,19 +57,22 @@ fn start(root: &Path) -> Server {
 
 /// `method` `target` with `body`: the answer's status and JSON.
 fn ask(s: &Server, method: &str, target: &str, body: &[u8]) -> (u16, serde_json::Value) {
-    let mut c = TcpStream::connect(("127.0.0.1", s.port)).unwrap();
-    c.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    ask_within(s, method, target, body, Duration::from_secs(60))
+}
+
+/// How long the 32 tile path check may take to answer: it took 201 to 219 s in a debug build on a slow machine (8 cores at
+/// about a third of a desktop's speed a thread), so 600 s leaves room for a slower one and still ends a hung test.
+const CHECK_WAIT: Duration = Duration::from_secs(600);
+
+/// [`ask`], waiting at most `wait` for the answer.
+fn ask_within(s: &Server, method: &str, target: &str, body: &[u8], wait: Duration) -> (u16, serde_json::Value) {
     let host = format!("127.0.0.1:{}", s.port);
-    write!(
-        c,
+    let head = format!(
         "{method} {target} HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\nX-Landscaper: 1\r\nConnection: close\r\n\
          Content-Length: {}\r\n\r\n",
         body.len()
-    )
-    .unwrap();
-    c.write_all(body).unwrap();
-    let mut out = String::new();
-    c.read_to_string(&mut out).unwrap();
+    );
+    let out = String::from_utf8(common::exchange(s.port, &head, body, wait)).unwrap();
     let (head, json) = out.split_once("\r\n\r\n").unwrap();
     let status = head.split(' ').nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
     (status, serde_json::from_str(json).unwrap_or_else(|_| json.into()))
@@ -137,5 +142,60 @@ fn an_export_job_estimates_its_time_counts_kept_tiles_and_can_be_cancelled() {
     assert!(!root.join("home/modules/jobc.mod").exists());
     assert!(!root.join("home/hak/jobc.hak").exists());
     drop(s);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+#[ignore = "needs the game's files: NWN_ROOT=<the game> cargo test --test export_job -- --ignored"]
+fn an_export_posted_during_a_check_says_what_it_waits_for_then_finishes() {
+    let root: PathBuf = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("export_wait-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let s = start(&root);
+    let (target, body) = area("held", 32);
+    let target = target.replace("/api/export/job", "/api/check");
+    std::thread::scope(|scope| {
+        let check = scope.spawn(|| ask_within(&s, "POST", &target, &body, CHECK_WAIT));
+        // (once its request is in, the check has the engine's turn: a 32 tile check takes a while)
+        let posted = Instant::now();
+        while !std::fs::read_to_string(root.join("serve.log")).unwrap_or_default().contains("POST /api/check?name=held") {
+            assert!(posted.elapsed() < Duration::from_secs(60), "the check wasn't asked for");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        // While it runs, the editor's other requests are answered at once: a job's status, a live session's, a save.
+        let save = br#"{"name":"quick","tiles":4,"heights":""}"#;
+        for (method, target, body) in
+            [("GET", "/api/export/job", &b""[..]), ("GET", "/api/session?area=held", b""), ("POST", "/api/save?name=quick", save)]
+        {
+            let asked = Instant::now();
+            let (status, answer) = ask(&s, method, target, body);
+            assert_eq!(status, 200, "{method} {target}: {answer}");
+            assert!(asked.elapsed() < Duration::from_secs(1), "{method} {target} took {:?} during the check", asked.elapsed());
+        }
+        assert!(!check.is_finished(), "the check ended before the requests: they show nothing");
+        let (job, seen) = follow(&s, "jobw", 4, false);
+        let (status, report) = check.join().unwrap();
+        assert_eq!(status, 200, "{report}");
+        // Its first answers say it waits behind the check, and for how long; then it runs to the end.
+        assert_eq!(seen[0]["step"], "waiting", "{seen:?}");
+        assert_eq!(seen[0]["waiting_on"], "the path check of held", "{seen:?}");
+        assert!(seen[0]["waiting_on_for"].as_f64().is_some_and(|t| t > 0.0), "{seen:?}");
+        // (Its polls are answered while the check runs: they used to wait behind it.)
+        assert!(seen.iter().filter(|p| p["step"] == "waiting").count() >= 3, "{seen:?}");
+        // The shared hak (a fresh data folder's) is a step of its own.
+        assert!(seen.iter().any(|p| p["step"] == "textures"), "{seen:?}");
+        assert!(seen.iter().any(|p| p["step"] == "tiles" && p["step_for"].is_number()), "{seen:?}");
+        assert_eq!((job["error"].clone(), job["progress"]["step"].clone()), (serde_json::Value::Null, "done".into()), "{job}");
+    });
+    drop(s);
+    // The log puts the wait and the export's steps in order, with the time.
+    let log = std::fs::read_to_string(root.join("serve.log")).unwrap();
+    let at = |what: &str| log.lines().position(|l| l.contains(what)).unwrap_or_else(|| panic!("no {what:?} in the log:\n{log}"));
+    let waits = at("the export of jobw waits for its turn behind the path check of held (for ");
+    let turn = at("the export of jobw takes its turn after waiting ");
+    let (preparing, done) = (at("export: preparing at "), at("export: done at "));
+    let textures = at("export: textures at ");
+    assert!(waits < turn && turn < preparing && preparing < textures && textures < done, "{log}");
+    assert!(log.lines().nth(waits).unwrap().split(' ').next().is_some_and(|t| t.ends_with('Z') && t.len() == 13), "{log}");
     let _ = std::fs::remove_dir_all(&root);
 }

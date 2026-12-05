@@ -8,10 +8,10 @@ use std::fmt::Write as _;
 use mg_mdl::{Face, Mesh};
 
 use super::{
-    ENTRANCE_DARK, Grid, MAT_DEEP_WATER, MAT_GRASS, MAT_NONWALK, MAT_WATER, Mapping, Painter, RENDER_STEP, TILE, VOID_BELOW, WALKABLE_NZ,
-    WATER_METRES, Walk, aabb_body, baked_name, edge, entrance, entrance_rock, face_normal, grid, ground_blend, ground_normal, height,
-    minimap_name, mtr_name, normal_z, num, render_point, shadow_name, split, terrain_mesh, tile_level, tile_mtr, tile_name, tiles_x,
-    tiles_y, tileset_name, transition, trimesh, trimesh_full, trimesh_with,
+    ENTRANCE_DARK, Grid, MAT_DEEP_WATER, MAT_GRASS, MAT_NONWALK, MAT_WATER, Mapping, Painter, RENDER_STEP, SHALLOW, TILE, VOID_BELOW,
+    WALKABLE_NZ, WATER_METRES, Walk, aabb_body, baked_name, edge, entrance, entrance_rock, face_normal, grid, ground_blend, ground_normal,
+    height, minimap_name, mtr_name, normal_z, num, render_point, shadow_name, split, terrain_mesh, tile_level, tile_mtr, tile_name,
+    tiles_x, tiles_y, tileset_name, transition, trimesh, trimesh_full, trimesh_with,
 };
 use super::{mdl, object_shade, overhang, simplify};
 use crate::{ambience, heightmap, objects, paint, shared, triplanar};
@@ -83,7 +83,31 @@ pub(super) fn tile_model(
         };
         rock_paint = Some(split::split(&mut g, (tx, ty), &mut parts, Part::Rock as usize, &area));
     }
-    let [ground, rock, void, walls] = parts;
+    let [mut ground, mut rock, void, walls] = parts;
+    // Beside a foot the smoothing repainted, the faces cut where the ground turns too steep to walk (foot_cut.rs).
+    if let Some(p) = painter.filter(|p| p.has_feet()) {
+        let mut paints = rock_paint.take().filter(|r| r.len() == rock.len()).unwrap_or_else(|| {
+            rock.iter()
+                .map(|t| {
+                    let c = t.map(|v| g.verts[v as usize]);
+                    p.nearest((c[0][0] + c[1][0] + c[2][0]) / 3.0 + ox, (c[0][1] + c[1][1] + c[2][1]) / 3.0 + oy)
+                })
+                .collect()
+        });
+        let point = |x: f32, y: f32| render_point(x, y, RENDER_STEP).0;
+        let slope = super::foot_cut::FaceSlope::new(RENDER_STEP, &point);
+        let foot = super::foot_cut::Foot {
+            origin: [ox, oy, base],
+            reach: &|x, y| p.foot_distance(x, y, super::foot_cut::REACH),
+            up: &|x, y| slope.up(x, y),
+            gentle: super::soft::FOOT_GENTLE_NZ,
+            walkable: WALKABLE_NZ,
+            steep_round: &|x, y, limit| slope.steep_round(x, y, limit),
+            paint: &|x, y| p.nearest(x, y),
+        };
+        super::foot_cut::cut(&mut g, &mut ground, &mut rock, &mut paints, &foot);
+        rock_paint = Some(paints);
+    }
     let mut s = format!(
         "newmodel {name}\nsetsupermodel {name} NULL\nclassification tile\nsetanimationscale 1\n\
          beginmodelgeom {name}\nnode dummy {name}\n  parent NULL\nendnode\n"
@@ -174,7 +198,11 @@ pub(super) fn tile_model(
         let text = super::painter::blend_mtr(p, tx, ty, &paints, &maps, shadow.then_some(shadow_map.as_str()));
         Some((paints, text))
     });
-    let mut lit = |s: &mut String, node: String, bitmap: &str, faces: &[[u32; 3]], mapping: Mapping<'_>, ground: bool| {
+    // (beside a foot the smoothing repainted, a steep face's corners blend as steep: mdl.rs terrain_mesh)
+    let near = |x: f32, y: f32| painter.is_some_and(|p| p.foot_distance(x, y, super::foot_cut::REACH) < super::foot_cut::REACH);
+    let near_foot: Option<&dyn Fn(f32, f32) -> bool> = painter.is_some_and(Painter::has_feet).then_some(&near);
+    // (`ground`: walkable ground, its grass; `blended`: drawn by the tile's blend material when it has one)
+    let mut lit = |s: &mut String, node: String, bitmap: &str, faces: &[[u32; 3]], mapping: Mapping<'_>, ground: bool, blended: bool| {
         if faces.is_empty() {
             return;
         }
@@ -184,7 +212,7 @@ pub(super) fn tile_model(
         };
         let props = if shadow || triplanar.is_some() {
             let mat = mtr_name(name, mtrs.len());
-            let text = match (&blend, ground) {
+            let text = match (&blend, blended) {
                 (Some((_, text)), true) => text.clone(),
                 _ => tile_mtr(bitmap, shadow.then_some(shadow_map.as_str()), triplanar),
             };
@@ -194,7 +222,7 @@ pub(super) fn tile_model(
             String::new()
         };
         let surfaces = if ground { surfaces(faces) } else { Vec::new() };
-        terrain_mesh(s, &node, name, bitmap, &props, &g, faces, origin, mapping, shadow.then_some(&shadow_uv), &surfaces);
+        terrain_mesh(s, &node, name, bitmap, &props, &g, faces, origin, mapping, shadow.then_some(&shadow_uv), &surfaces, near_foot);
     };
     match painter {
         None => {
@@ -205,8 +233,9 @@ pub(super) fn tile_model(
                 &ground,
                 Mapping::Vertex(&|v| [(v[0] + ox) / 5.0, (v[1] + oy) / 5.0]),
                 true,
+                false,
             );
-            lit(&mut s, format!("{name}_rck"), "ttr01_rock00", &rock, Mapping::Boxed(paint::Repeat::PLAIN), false);
+            lit(&mut s, format!("{name}_rck"), "ttr01_rock00", &rock, Mapping::Boxed(paint::Repeat::PLAIN), false, false);
         }
         Some(p) => {
             match p.tile_materials(tx, ty).as_slice() {
@@ -219,28 +248,47 @@ pub(super) fn tile_model(
                         blend.as_ref().map_or(m, |b| b.0[0])
                     };
                     let bitmap = paint::resref(&p.hm.palette[m as usize]);
-                    lit(&mut s, format!("{name}_gnd"), &bitmap, &ground, Mapping::Boxed(p.repeat(m)), true);
+                    lit(&mut s, format!("{name}_gnd"), &bitmap, &ground, Mapping::Boxed(p.repeat(m)), true, true);
                 }
                 // An import's picture: baked like several textures.
                 _ if p.baked(tx, ty) => {
-                    lit(&mut s, format!("{name}_gnd"), &baked_name(tx, ty), &ground, Mapping::Vertex(&on_picture), true);
+                    lit(&mut s, format!("{name}_gnd"), &baked_name(tx, ty), &ground, Mapping::Vertex(&on_picture), true, true);
                 }
                 // One texture: the library's, repeating, drawn from three sides.
                 [m] => {
                     let bitmap = paint::resref(&p.hm.palette[*m as usize]);
-                    lit(&mut s, format!("{name}_gnd"), &bitmap, &ground, Mapping::Boxed(p.repeat(*m)), true);
+                    lit(&mut s, format!("{name}_gnd"), &bitmap, &ground, Mapping::Boxed(p.repeat(*m)), true, true);
                 }
                 // Several: the tile's own baked texture over its square (baked from three sides, as the one-texture tiles draw it).
-                _ => lit(&mut s, format!("{name}_gnd"), &baked_name(tx, ty), &ground, Mapping::Vertex(&on_picture), true),
+                _ => lit(&mut s, format!("{name}_gnd"), &baked_name(tx, ty), &ground, Mapping::Vertex(&on_picture), true, true),
             }
-            // Steep faces: each one's texture from split.rs, else the texture painted nearest the face's middle.
+            // Steep faces: each one's texture from split.rs, else the texture painted nearest the face's middle. On blended ground
+            // a face where a brush faded the paint (soft.rs, step 7) is drawn as the ground is, by the score maps (each paint from
+            // three sides by the slope), so a bank's paint fades as painted instead of split.rs's cut along the paint's samples.
+            // (Not every steep face: on a cliff the score maps, read from above, would streak down the face. Nor one at a foot the
+            // smoothing gave the ground's paint (soft.rs foot_paint): there it would draw the ground's up the face.)
             let mut by_material: std::collections::BTreeMap<u8, Vec<[u32; 3]>> = Default::default();
+            let mut blended_rock = Vec::new();
             for (k, &t) in rock.iter().enumerate() {
                 let m = rock_paint.as_ref().and_then(|r| r.get(k).copied()).unwrap_or_else(|| {
                     let c = t.map(|v| g.verts[v as usize]);
                     p.nearest((c[0][0] + c[1][0] + c[2][0]) / 3.0 + ox, (c[0][1] + c[1][1] + c[2][1]) / 3.0 + oy)
                 });
-                by_material.entry(m).or_default().push(t);
+                let at = |v: u32| (g.verts[v as usize][0] + ox, g.verts[v as usize][1] + oy);
+                if blend.is_some()
+                    && !p.imported(m)
+                    && t.iter().any(|&v| p.faded(at(v).0, at(v).1))
+                    && !t.iter().any(|&v| p.near_foot(at(v).0, at(v).1))
+                {
+                    blended_rock.push(t);
+                } else {
+                    by_material.entry(m).or_default().push(t);
+                }
+            }
+            if let Some((paints, _)) = blend.as_ref().filter(|_| !blended_rock.is_empty()) {
+                let m = paints[0];
+                let bitmap = paint::resref(&p.hm.palette[m as usize]);
+                lit(&mut s, format!("{name}_rckb"), &bitmap, &blended_rock, Mapping::Boxed(p.repeat(m)), false, true);
             }
             for (k, (m, faces)) in by_material.iter().enumerate() {
                 if p.imported(*m) {
@@ -248,8 +296,12 @@ pub(super) fn tile_model(
                     // front: the grid's slope fills what they don't cover.)
                     let Some(tiles) = p.textures[*m as usize].tiles.as_ref() else { continue };
                     match tiles.cliffs.get(ty * tiles.width + tx).cloned().flatten() {
-                        Some(cliff) => lit(&mut s, format!("{name}_rck{k}"), &cliff, faces, Mapping::Boxed(paint::Repeat::PLAIN), false),
-                        None => lit(&mut s, format!("{name}_rck{k}"), &baked_name(tx, ty), faces, Mapping::Vertex(&on_picture), false),
+                        Some(cliff) => {
+                            lit(&mut s, format!("{name}_rck{k}"), &cliff, faces, Mapping::Boxed(paint::Repeat::PLAIN), false, false);
+                        }
+                        None => {
+                            lit(&mut s, format!("{name}_rck{k}"), &baked_name(tx, ty), faces, Mapping::Vertex(&on_picture), false, false);
+                        }
                     }
                 } else {
                     lit(
@@ -258,6 +310,7 @@ pub(super) fn tile_model(
                         &paint::resref(&p.hm.palette[*m as usize]),
                         faces,
                         Mapping::Boxed(p.repeat(*m)),
+                        false,
                         false,
                     );
                 }
@@ -307,6 +360,7 @@ pub(super) fn tile_model(
             mapping,
             Some(&fade),
             &[],
+            None,
         );
     }
     // Entrances whose mouth is in this tile: the roof's top in the hill's paint, its rock (underside and lip; shadowed, so dark
@@ -578,11 +632,15 @@ fn water_cells(hm: &heightmap::Heightmap, tx: usize, ty: usize, base: f32) -> Op
     (!tris.is_empty()).then_some(Grid { verts, tris })
 }
 
-/// The walkmesh `w` of tile (tx, ty) with the surfaces the game gets: deep water where blocked ground is under water, wading water
-/// where walkable ground is, else the painted texture's (grass unpainted).
+/// The walkmesh `w` of tile (tx, ty) with the surfaces the game gets: deep water where blocked ground is under water, the area's
+/// deep-water surface where it walks deep water (crate::export_settings::Settings::deep_water_surface), wading water where walkable ground is, else the painted texture's (grass unpainted).
 pub(super) fn surfaced(w: &Walk, tx: usize, ty: usize, painter: Option<&Painter>) -> Walk {
     let (ox, oy) = (tx as f32 * TILE + TILE / 2.0, ty as f32 * TILE + TILE / 2.0);
     let hm = heightmap::current();
+    let walk_deep = heightmap::walks_deep_water();
+    let walked_row = hm.as_ref().map_or(MAT_DEEP_WATER, |h| h.export_settings().deep_water_surface);
+    let swim = hm.as_ref().is_some_and(|h| h.deep_water() == crate::export_settings::DeepWater::Swim);
+    let base = tile_level(tx, ty) as f32 * transition();
     let mut out = w.clone();
     for (f, m) in &mut out.faces {
         let c = f.map(|v| w.verts[v as usize]);
@@ -596,11 +654,26 @@ pub(super) fn surfaced(w: &Walk, tx: usize, ty: usize, painter: Option<&Painter>
         *m = match (*m == MAT_NONWALK, wet) {
             (true, true) => MAT_DEEP_WATER,
             (true, false) => MAT_NONWALK,
+            // (walked deep water keeps a surface of its own, so a module's swimming tells it from the shallows)
+            (false, true) if walk_deep && heightmap::deep_water(x, y, SHALLOW) && (!swim || swum(hm.as_deref(), &c, x, y, base)) => {
+                walked_row
+            }
             (false, true) => MAT_WATER,
             (false, false) => painter.map_or(MAT_GRASS, |p| p.textures[p.nearest(x, y) as usize].surface),
         };
     }
     out
+}
+
+/// How near full swim depth a face must lie to take the deep-water surface at swim depth (m). A swim script switches on that
+/// surface, and a swimmer on the slope up to the shore, shallower than this, would stick out of the water or lie on it.
+const SWIM_SURFACE_SLACK: f32 = 0.1;
+
+/// Whether a walkmesh face (corners `c` over the tile's `base`, middle at area (x, y)) lies at swim depth: its highest corner at
+/// least [`heightmap::SWIM_DEPTH`] less [`SWIM_SURFACE_SLACK`] under the water.
+fn swum(hm: Option<&heightmap::Heightmap>, c: &[[f32; 3]; 3], x: f32, y: f32, base: f32) -> bool {
+    let top = c.iter().map(|v| v[2]).fold(f32::MIN, f32::max) + base;
+    hm.and_then(|h| h.water_at(x, y)).is_some_and(|l| l - top >= heightmap::SWIM_DEPTH - SWIM_SURFACE_SLACK - 1e-3)
 }
 
 /// The game's grass over the area's grass-surfaced ground: the `.set`'s [GRASS] numbers.
@@ -786,6 +859,19 @@ fn turned_keys<'a>(o: u8, [tl, tr, bl, br]: [&'a str; 4], [top, right, bottom, l
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_faces_near_full_swim_depth_take_the_deep_water_surface() {
+        // Water at 2.5 m everywhere, the tile's base 1 m up: a face is swum when its highest corner is 0.8 m or more under.
+        let hm = heightmap::Heightmap { water: vec![2.5; 9], ..heightmap::plain() };
+        let face = |top: f32| [[0.0, 0.0, 0.6], [1.0, 0.0, 0.6], [0.0, 1.0, top - 1.0]];
+        let swum_at = |top: f32| swum(Some(&hm), &face(top), 5.0, 5.0, 1.0);
+        assert!(swum_at(2.5 - heightmap::SWIM_DEPTH), "at full swim depth");
+        assert!(swum_at(1.7), "0.8 m under: the boundary holds");
+        assert!(!swum_at(1.71), "a corner shallower than 0.8 m: the wading strip");
+        assert!(!swum_at(2.2));
+        assert!(!swum(None, &face(1.6), 5.0, 5.0, 1.0), "no terrain");
+    }
 
     #[test]
     fn a_tall_models_crown_fades_cut_flat_and_its_trunk_and_small_models_stay_solid() {

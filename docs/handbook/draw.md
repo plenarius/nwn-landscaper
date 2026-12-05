@@ -1,0 +1,241 @@
+# Draw roads
+
+**Draw** lays a road along a curve you can change later: its points and their handles stay with the area, so you can move the
+road, widen it, give it another texture or delete it, and the ground under it comes back. The same curves make
+[streams](terrain.md#streams), [cliffs](#cliffs) and [forest edges](#forest-edges).
+
+## Draw a road
+
+1. Pick **Draw** (`G`). The panel is Paint's: choose the road's texture or mix there, and at the top its **Width** in metres,
+   its **Soft edge**, whether to **Level the ground under it** and, levelled, whether to
+   **[Ford the streams it crosses](#fords)**.
+2. Click the ground where the road starts, then at each point along it. The curve runs smoothly through the points.
+3. To bend it more, drag as you click: the point gets two handles, and the curve leaves it along them. Drag a point or a handle
+   later to move it; the other handle of the point follows, so the curve stays smooth through it.
+4. Press Enter (or **Apply**). The road is painted, as one step: Ctrl+Z takes it back.
+
+- **Click on the road** to put a point in it there; drag as you click to move the new point at once.
+- **Backspace** takes out the point you last pressed (it is ringed), or the last point when you haven't pressed one. **Escape**
+  (or **Cancel**) drops the road without painting.
+- The lines on the ground show where the road's middle and edges will be. The paint itself comes when you apply it.
+- A road has 2 to 64 points and is 1 to 30 m wide.
+
+## Soft edge and level ground
+
+- **Soft edge** fades the road into the ground beside it over that many metres inside its edge, as Paint's Softness does, in
+  the game too; with a mix, its patches blend into each other. 0 is a hard edge, which the export smooths as it smooths any
+  hard paint; at most it is half the road's width.
+- **Level the ground under it** makes the road flat from side to side and lets it rise and fall smoothly along its length,
+  following the ground's average. Beyond its edge the ground eases back into the slope over a few metres (half the road's width,
+  2 to 8 m). It is off by default, since it changes heights.
+
+## Past the area's edge
+
+A road that runs off the area goes on into the scenery band round it (the ground the game shows past the edge), painted and
+levelled the same way. Moving or deleting it gives the band back what was there.
+
+## Change or delete a road
+
+In Draw, the area's roads show as faint lines. Click one to open it: its points and handles show again.
+
+- Drag its points and handles, put points in or take them out, add points at its end, or change **Width**, **Soft edge** or
+  **Level the ground under it**, then press Enter. The ground it leaves gets back what was under it, and the road is laid where
+  it now runs.
+- **Keep its texture** is ticked while a road is open. Untick it to paint it with the texture or mix chosen in the panel.
+- **Delete road** (or the Delete key) takes it away and puts back the ground under it, paint and heights.
+- **Escape** leaves an open road as it was.
+
+## Sections
+
+Part of a road or a stream can have its own width, so a road widens into a square or narrows through a gate, and a stream
+opens into a pool. A stream's part can have its own depth and banks too.
+
+![A road widening into a square and back, and a stream opening into a deep pool with gentle banks](../assets/handbook/draw-sections.webp)
+
+1. While a road or a stream is open (being drawn, or clicked to change it), click one of its points inside the curve (not
+   its first or last). It is ringed.
+2. Tick **Section from this point**. From this point to the next point that starts a section (or the curve's end), the curve
+   takes the section's values: **Width**, and for a stream **Depth** and, with Water, **Banks**. They start at the curve's
+   own; change them as you like.
+3. To end the section, click the point where it should stop and tick **Section from this point** there too, leaving its values
+   as the curve's own. Press Enter to apply.
+
+- **Ease** is how many metres the change from the part before takes, centred on the point: the edge curves out (or in)
+  smoothly over that length. 0 is a step, a square corner; empty, the change takes as many metres as the width changes,
+  2 m at least. An ease longer than the section reaches into the parts beside it.
+- **Banks** is how steep a wet stream's banks rise from the water to the ground: metres up for each metre out, 0.25 to 4. 1,
+  the stream's own, is 45 degrees; 0.5 is a gentle beach that reaches twice as far.
+- A section's width is 1 to 30 m for a road, 1.25 to 30 m for a stream; its depth 0.25 to 10 m. The stream's water stays at
+  its one **Level**: a deeper section is deeper water.
+- A point that starts a section has a circle round it. Untick **Section from this point** to give that part the values of the
+  part before again. Points you put in or take out carry their section with them; a section left on the curve's first or last
+  point (when you take the points past it out) starts nothing.
+- **Width** at the top of the panel is the curve's own: changing it changes every part without a section of its own, and a
+  section keeps its width. A road's **Soft edge** is the same all along, and at most half the part's width.
+- Roads and streams drawn before sections have none and stay exactly as they were. The AI tools' `draw_road` and
+  `draw_stream` take a `section` (`width`, `ease`, and for a stream `depth` and `bank`) on any anchor inside the curve.
+- Cliffs and forest edges have no sections: Draw doesn't offer them, and `draw_cliff` and `draw_forest_edge` refuse one.
+
+## Paint or shape over a road
+
+A road knows the ground it changed. Work you do over it afterwards is yours: moving or deleting the road leaves it, even when you
+painted with the road's own texture. That is paint from any tool (the brush, a mix, soft paint, **Fill a shape**, a dug floor,
+a room, a cave entrance), and heights from any tool that moves the ground (raise, lower, smooth, flatten, dig, a ramp, a
+heightmap). A chasm opened over a road doesn't change its paint or heights: fill the chasm in and the road is there again.
+
+Where one road crosses another, the one drawn or changed last lies on top. Deleting it shows the road under it again; deleting
+both brings the ground back. Delete or move the road underneath and the top one's **Soft edge** blends over what is under it
+now.
+
+## Paint a stream's bed
+
+A **Stream** paints nothing unless you tick **Paint its bed**: then Paint's panel shows below, and its texture or mix covers
+the bed from bank to bank, dry or under the stream's water. **Soft edge** fades the paint into the ground over that many
+metres at the banks (0, the default, is a hard edge; at most half the width). The stream owns that paint as a road owns its
+own: moving, reshaping or deleting the stream puts back the ground's paint where the bed was, and paint any tool lays over the
+bed afterwards is yours and stays. A road drawn across a painted stream lies on top of it. Open a painted stream and **Keep its
+texture** keeps its paint; untick it for the one chosen in the panel, or untick **Paint its bed** to take the paint away. See
+[Streams](terrain.md#streams) for the bed itself.
+
+## Roads across streams
+
+Roads and streams stack their heights as they stack paint: each is laid over the ground beneath it, in the order you drew
+them, and changing or deleting one lays the ones over it again over the ground as it now is.
+
+- A road drawn across a stream lies on top of it, its paint over the bed's paint and, with **Level the ground under it**, its
+  ground over the bed. It keeps the level it would have without the stream, so it crosses flat: a causeway filling the bed
+  under it. Within the stream's bed and banks its sides drop straight to the bed at 45 degrees, as steep as a wet stream's
+  banks, so a road 5 m above the bed stands on faces about 5 m long, and the bed and its water run right up to their foot on
+  both sides; a stream that starts or ends a few metres past the road keeps its water there. Outside the stream the road
+  eases into the slope beside it as anywhere else. The faces are the road's built embankment: they take the road's texture
+  or mix, and its soft edge fades into them rather than into the bed. The water stops against them as at a bank, its edge
+  where the ground meets it, and stands at the stream's one level either side. In the game the shallowest water at their foot
+  shows almost clear, so from above the water seems to start a little way out from the face. In the rare place where the
+  road's level is below the water (low ground along the road pulls it down), the water runs over the road within the
+  stream's banks: a ford. Where it would run out along the road past the banks, the road isn't drawn and Draw says so: lower
+  the stream's water, or cross where the ground is higher.
+- A stream you move or reshape keeps its place under the roads drawn over it, so you can move it under a road: the road
+  levels again over the new bed, and the water stops at it or runs over it as above. A stream drawn after a road lies on top
+  of it and cuts through it; move the road (a road you change comes on top) to lay it over the stream again. A road that
+  [fords](#fords) is the exception: a stream drawn across it goes under it.
+- Deleting the road shows the stream's bed, paint and water beneath it. Deleting the stream lets the road level over the
+  ground again, as if the stream had never been there.
+- Heights you change by hand over either stay yours, as everywhere else in Draw.
+
+## Fords
+
+A causeway dams a stream: the water stops at its faces on both sides. Tick **Ford the streams it crosses** (with **Level the
+ground under it**) and the road dips through every stream it crosses instead, and the stream's water runs on over it.
+
+- **How deep.** Over a stream with water the road lies 0.3 m under the water, or on the bed where the bed is shallower: wading
+  depth, which the export walks, as it walks any water up to 0.5 m deep (deeper water is closed unless the export's **Deep
+  water** says otherwise). Over a dry stream it lies on the bed, following the bed's fall along the stream, so the bed runs
+  on over it without a lip on its low side.
+- **Ramps.** From the stream the road rises 1 m for every 4 m along it (about 14 degrees) until it meets the level it would
+  have anyway, so a ford reads as a dip in the road. Beside the dip the ground eases into the slope as beside any levelled
+  road, in the bed too, so the bed meets the road without a wall. Off the stream's bed the ramp and its sides never lie below
+  the water, and stand a little clear of it (up to 0.1 m, never higher than the ground was); the bed is left as it was where
+  its water is shallower than the road would be. So the water keeps the stream's own outline across the road, at its width,
+  and its edge runs on across the road where the stream's own was, without a step at the road's sides.
+- **Pools.** Where the road crosses a section deeper than wading (a pool), the road fills the bed under it up to wading depth,
+  its sides dropping to the pool's floor at 45 degrees and painted as the road, as a causeway's are, and the pool beside it
+  keeps its depth.
+- **Paint.** The road's texture or mix goes on through the water, over the bed's paint; the bed's paint shows either side.
+- **Either order.** A stream drawn across a ford goes under it in the stack, so the result is the same whichever you draw
+  first. Moving or reshaping the stream lays the dip again where it now crosses; a stream moved off the road leaves the road
+  level there again. Untick **Ford the streams it crosses** and the road crosses as a causeway again.
+- The AI tools take it as `draw_road`'s `ford` (with `level`).
+
+## Cliffs
+
+**Cliff** raises the ground beside a curve, drawn as a road is: click its points, drag to bend them, Enter raises it.
+
+- **Side**: the ground to the left or the right of the line as you walk it from its first point, raised by **Height** within
+  **Width** of the line (1 to 100 m). The line is the top of the cliff's face. The face runs down and out from it across a
+  quarter of its height (at least about a metre): a 7 m cliff's face is 1.75 m across, about 76 degrees. A face from one ground
+  sample to the next, as it was, came out in stair steps and notches along its top in the game. Its lowest sample's width
+  rises faster than the rest, so the face stands up from the ground: rising evenly, a cliff drawn along the grid had a gentler
+  shelf a metre up its whole length, which the game drew as a pale line along its foot.
+- **Falloff**: behind its top the raised ground eases back down over this many metres. Left
+  empty, it is three times the height: a slope you can walk (about 27 degrees at its steepest), so a line cliff reads as one
+  face with ground running back from its top. That slope reaches as far as it needs, past the width if the width is shorter.
+  A short falloff makes the back a second steep slope, a raised slab; 0 makes it sheer, a second face. **Both** raises both
+  sides, half the width each: a ridge, easing down on each side. A ridge whose sides are steep (a falloff under one and a half
+  times its height) has them as faces: each rises from its foot as a cliff's face does and rounds over into a rounded crest,
+  so it isn't a knife edge, and its foot stays where the width puts it. Its crest is rounded rather than flat: a flat strip a
+  metre or two wide along its top was walkable ground the game's paths found winding. Low at its ends, its sides stay even:
+  rounded there too, their lower part was steeper, and the game's paths had to go further round them.
+- **Ends**: a line cliff comes down to the ground over twice its height at each end (at most half its length), whatever its
+  falloff, so its top falls no steeper than about 37 degrees. A ridge comes down over one and a half times its height, so a
+  short one keeps a level crest between its ends rather than rising to a peak. Its face, or a ridge's sides, lie back as it
+  gets lower, and its roughness fades, so the low end is a grass slope (a ridge's a rounded nose): the cliff dies into the
+  slope. **Paint its face** thins out over an end, from about half its height down to about a quarter, the foot of the face
+  first, blended into the ground's paint, so the rock ends in a taper; under that it is grass, whatever its falloff and
+  however its line lies across the ground's grid. Cut off at one height, the rock ended in a straight edge square across the
+  face with the slope going on below it in grass; left to the steepness alone, it ran down to a third of its height on some
+  cliffs, which read in the game as rock running to the ground.
+- **Height** is 0.25 to 50 m; below zero it lowers the side instead, a step down.
+- **Rough** (0 to 1, 1 unless you change it) makes the top edge wander and dip, so the face isn't one smooth wall: it is
+  steeper in some places than others. The cliff's foot keeps to the line, so the ground beside it stays easy to walk. The same
+  cliff comes out the same every time; 0 gives a smooth, even wall.
+- **By the area's edge**: a line cliff that would leave a strip of ground less than 5 m wide between itself and the area's edge
+  runs on to the edge instead, as the game's paths can't use a strip that narrow: its top runs to the edge where a steep back
+  would, and where its face looks onto the edge, the ground below it is raised too, so the face lies past the edge. A walkable
+  back is left as drawn. A closed outline keeps the shape you drew, near the edge too: running a plateau on to the edge
+  changed its outline into a neck and a step at its corner.
+- **Closed outline**: the points go round an outline instead, and its inside is raised, a plateau. Left empty or 0, its face
+  runs out from the outline as a line cliff's does; with a longer **Falloff**, the ground rises from the outline over that
+  many metres inward. Side and width don't apply. A closed outline has 3 points at least, and the curve runs smoothly round
+  them, so four clicks make a rounded square.
+- **Paint its face** paints the cliff's face with Paint's texture or mix, every corner of it, so no grass runs down into it.
+  The slope behind its top isn't painted, steep or not; a sheer back or a plateau's slope is a face and is, and so are a
+  ridge's sides wherever they are steep (any falloff under one and a half times its height), its ends as a line cliff's. The
+  cliff owns that paint as a road owns its own.
+- A cliff that runs off the area goes on into the scenery band, raised the same way.
+- Click a cliff's line in Draw to open it: move its points, change its side, height, falloff or roughness, or delete it. The ground it
+  leaves comes back, except where you changed a height since with any tool: that stays yours.
+- A cliff stacks its heights as roads and streams do (see [Roads across streams](#roads-across-streams)): drawn over a
+  levelled road or another cliff, it raises them with the ground; a road levelled or a stream cut over a cliff lies on it. A
+  cliff you change keeps its place in the stack, as a stream does: the roads and streams drawn over it are laid again over
+  the ground as it now is.
+
+## Forest edges
+
+**Forest edge** plants trees (any placeables) along a curve, drawn as a road is. The trees are the ones you picked in
+**Scatter**: its mix of models and their shares, its **Smallest** and **Largest** sizes, **Blocks walking**, and **Not on steep
+ground or water**. Pick them there first, then come back to Draw.
+
+- **Side** and **Width**, as a cliff's: the trees stand in that strip beside the line, or on both sides. With **Closed
+  outline** they fill the inside of the outline.
+- **Spacing** (0.625 to 20 m) lays a grid of cells over the area, fixed to the area's metres. Each cell holds one tree at most,
+  set off the cell's middle a little and turned at random. **Density** (0 to 1) is how many of the cells hold one. A new forest
+  edge picks its own random pattern; drawn again over the same ground, it puts the same tree in the same cell.
+- No tree stands in water, in a chasm, or within half a cell of another object.
+- A forest edge owns the trees it planted. Open it (click its line) and press Enter to plant it again where it now runs: its
+  trees are taken away and planted anew. **Keep its trees** keeps its own models; untick it for Scatter's mix as it is now.
+  **Delete forest edge** takes its trees away.
+- A tree you moved, turned, resized or changed since (with Place, or any other tool) is yours: it stays where you put it when
+  the forest edge is changed or deleted, and new trees keep clear of it.
+- A forest edge plants at most 4,096 trees: space them further or lower the density for a larger one.
+
+## On a canvas
+
+Draw works on a canvas as on an area, all four kinds. An area made into a canvas keeps its roads and streams, the
+roads' parts in its scenery band now the canvas's own ground. They stay with the canvas; its pieces are cut with the paint and
+heights they left.
+
+## Notes
+
+- Trees, rocks and other objects standing on the ground move up or down with it when a road, stream or cliff changes it under
+  them, as you draw, change or delete the curve; Ctrl+Z puts them back. An object above the ground (on a bridge, hung on a
+  wall) stays where it is, and a forest edge's trees stay its own.
+- **Stream** cuts a bed: see [Streams](terrain.md#streams). Lakes and other kinds of line come in later versions.
+- The AI tools have `draw_road` (with `fade`, `level`, `ford` and sections) and `remove_road`, `draw_stream` (with sections) and
+  `remove_stream`, `draw_cliff` and `remove_cliff`, `draw_forest_edge` and `remove_forest_edge` (see
+  [An AI in the session](mcp.md)).
+- Cliffs and forest edges are ported from ajh-finux's regional terrain sections, re-expressed for one area.
+
+The curves are kept in the area's file (`curves`), and in a canvas's header; an area or a canvas that has none saves exactly as
+before. A levelled road or a cliff keeps the heights it changed with it: about 11 bytes in the file for each ground point
+(0.625 m apart) it changed. A forest edge keeps its trees' places, and the trees themselves are the area's objects, exported as
+any placed scenery is.

@@ -16,35 +16,29 @@ module in the toolset or the game.
 
 ## Export settings
 
-**Export to NWN** opens the **Export settings** dialog each time. It holds every choice that changes what the export builds,
-each with what it costs in the open area under it. The area keeps your choices, so `Enter` exports again as last time; `Esc`
-closes the dialog without exporting. For a canvas, the dialog's choices are its every piece's.
+**Export to NWN** opens the **Export settings** dialog each time. It holds every choice that changes what the export builds.
+Under each is one line on the way you chose, for the open area: what it does and about how much hak it takes there. An option
+that makes no difference in the open area is hidden: **Smaller download** and **Ground picture size** when nothing is baked
+into a picture, **Imported tiles** unless the area is an import, **Scenery past the edge** in a cave or an interior. The **?**
+beside each option opens its section below. The area keeps your choices, so `Enter` exports again as last time; `Esc` closes
+the dialog without exporting. For a canvas, the dialog's choices are its every piece's.
 
 ![The Export settings dialog on the grassland showcase](../assets/handbook/export-settings.webp)
 
-- **Ground where textures meet**: **Blended** (the default) or Baked ([below](#ground-where-textures-meet)).
-- **Smaller download**: the ground pictures encoded so players download less ([below](#a-smaller-download)).
-- **Scenery past the edge**: **Build it** (the default) draws the band round the area in the game
-  ([Past the edge in the game](#past-the-edge-in-the-game)); **None** leaves it out. In a forest it is about a quarter of the hak
-  (the trees within 25 m of the edge, the cards and the ground). Caves and interiors have none either way. An
-  imported area offers **Keep the original border** (its default): past the tiles along its edge the game draws the original
-  tileset's own border, its hills and trees, as in the original area, for a few KB of hak
-  ([An imported area's border](#an-imported-areas-border)); **Rebuild the edge scenery** builds the band instead, so the tiles
-  along the edge are built again to draw it (the untouched Lake Dantuc: 25.9 MB of hak against 2.0 MB); **None** shows nothing
-  past the edge but the fog colour.
-- **Imported tiles** (an imported area only): **Keep untouched tiles** (the default) leaves every tile you didn't change as the
-  original tileset's own ([An imported area's tiles](#an-imported-areas-tiles)); **Rebuild every tile** builds them all again,
-  as the Landscaper's own. Kept, the untouched Lake Dantuc adds 2.3 MB to the hak; rebuilt, about 53 MB.
-- **Ground picture size**: each baked tile's ground picture, **512 px** for its 10 m (the default), **256 px** (a quarter of the
-  pictures' size in the hak, and softer) or **1024 px** (sharper up close, four times their size). Blended ground has few baked
-  pictures, so it changes little there.
-- **Trees as placeables**: **On** (the default) writes the trees as placeables; **Off** bakes them into the tiles
-  ([below](#trees-as-placeables)).
+- **Ground where textures meet**: **Blended** (the default) or **Baked** ([below](#ground-where-textures-meet)).
+- **Smaller download**: **Off** (the default) or **On** ([below](#a-smaller-download)).
+- **Scenery past the edge**: **Build it** (the default) or **None**; an import also offers **Keep the original border**
+  ([below](#scenery-past-the-edge)).
+- **Imported tiles**: **Keep untouched** (the default) or **Rebuild all** ([below](#imported-tiles)).
+- **Ground picture size**: **512 px** (the default), **256 px** or **1024 px** ([below](#ground-picture-size)).
+- **Trees as placeables**: **On** (the default) or **Off** ([below](#trees-as-placeables)).
+- **Deep water**: **Closed** (the default), **Walkable (lake bed)** or **Swim depth** ([below](#walkable-deep-water)).
 
-The estimates come from the open area: its tiles, the tiles that mix textures, the objects past the edge, and an import's
-kept tiles as the last path check counted them. They say "about", and name the area a number was measured on. Under them,
-once the area has been exported, are the last export's hak size and how long it took, from its report. The report says what
-each setting was, and names any [debugging switch](../DEBUGGING.md) that overrode it.
+The sizes come from the open area: its tiles, the tiles that mix textures, the objects past the edge, and an import's kept
+tiles as the last path check counted them. They are estimates, from the measurements in the sections below. Once the area has
+been exported, the dialog also gives this export's whole hak, about (the last export's, with your changes since), and the last
+export's hak size and how long it took, from its report. The report says what each setting was, and names any
+[debugging switch](../DEBUGGING.md) that overrode it.
 
 The light, the fog, the sky, the shadows' strength and the grass stay in [Sky & fog](atmosphere.md): they change how the area
 looks, not what the export builds.
@@ -63,6 +57,10 @@ tiles mix textures in the open area and what each way costs there.
   171 KB to the area's hak, and drawing them is most of a big export's time. Up close the ground is soft: a pixel covers 2 cm.
   Choose it when frame rate matters more than the hak's size.
 
+The dialog gives the ground's size both ways in the open area: the baked pictures, or the blended maps, of its tiles that mix
+textures, and the ground past the edge too when its scenery is built. Measured again on the grassland showcase with the edge
+scenery built, its hak went from 52.6 MB baked to 26.6 MB blended.
+
 Either way looks alike from the play camera. Blended, the texture a tile shows least can look a little softer than the rest on
 ground seen at a slant, a few tiles off. A tile with an imported area's ground or a decal stays baked, as does one of more
 than eight textures. The editor's 3D view draws mixed ground at full detail, as blended ground is, so it shows baked ground
@@ -73,8 +71,54 @@ sharper up close than the game will. The export's report says which way it drew 
 **Smaller download** encodes the area's baked ground pictures, its tiles' and those past the edge, so they compress better. The
 hak stays the same size, but players download less of it: on the grassland showcase a tenth less through NWSync (32.3 MB
 instead of 35.8 MB), on the canyon 7 % less. The export takes a sixth more processor time, and the ground is a little softer up
-close. Shadow maps are left as they are, as their pixels are stretched far enough for the change to show. It is off unless you
-turn it on; the report says when it was on.
+close. Measured on the grassland and canyon showcases: players download about 7 to 10 % less, and the export takes about 13 to
+16 % longer. Shadow maps are left as they are, as their pixels are stretched far enough for the change to show. It is off unless
+you turn it on; the report says when it was on. With blended ground and no tile baked, there is nothing to encode, and the
+dialog hides it.
+
+### Scenery past the edge
+
+**Scenery past the edge** chooses what the game draws in the 50 m past the area's edge.
+
+- **Build it** (the default): the export builds [the band round the area](terrain.md#the-band-round-the-area) into the game
+  ([Past the edge in the game](#past-the-edge-in-the-game)). The dialog gives its size and how many objects stand on the band.
+  The band's ground is about 200 bytes of hak a square metre baked and 80 blended (the grassland showcase's 42,000 m² band, with
+  nothing standing on it: 7.9 MB baked, 3.3 MB blended), and each tree within 25 m of the edge about 40 KB, as its own model
+  (the forest showcase's 1,671 came to 67 MB). In the forest showcase the scenery past the edge is about a quarter of the hak.
+- **None**: nothing past the edge but the fog colour. On a canvas it also leaves out the neighbouring pieces past each cut.
+
+Caves and interiors have no scenery past the edge, and the dialog hides the choice.
+
+An imported area offers three ways, its default the first:
+
+- **Keep the original border**: past the tiles along its edge the game draws the original tileset's own border, its hills and
+  trees, as in the original area, for a few KB of hak (1 KB for the rural tileset's edge table, about 12 KB for Layonara's
+  summer forest); the tiles along the edge stay the original's ([An imported area's border](#an-imported-areas-border)).
+- **Rebuild the edge scenery**: builds the band instead, so the tiles along the edge are built again to draw it. The untouched
+  Lake Dantuc: 25.9 MB of hak, against 2.0 MB with its original border.
+- **None**: nothing past the edge but the fog colour.
+
+Once you shape the import's band, or place something on it, the original border can't be kept: the band is built either way,
+and the tiles along the edge draw it. A tile along the edge you change gets the Landscaper's scenery past it either way.
+
+### Imported tiles
+
+**Imported tiles** shows for an imported area only ([An imported area's tiles](#an-imported-areas-tiles)).
+
+- **Keep untouched** (the default): every tile you didn't change stays the original tileset's own, with nothing in the hak.
+- **Rebuild all**: every tile is built again as the Landscaper's own, each untouched one about 370 KB more and a longer export.
+  The untouched Lake Dantuc's 140 tiles: 2.3 MB of hak kept, about 53 MB rebuilt.
+
+**Check paths** (or an export) counts the untouched tiles; until then the dialog takes every tile with imported ground as
+untouched, as a fresh import's are. When no tile is untouched, both ways export the same, and the dialog hides the choice.
+
+### Ground picture size
+
+**Ground picture size** is each baked tile's ground picture: **512 px** for its 10 m (the default), **256 px** (a quarter of the
+pictures' size in the hak, and softer up close) or **1024 px** (sharper up close, four times their size). On the grassland
+showcase the export took about two thirds as long at 256 px and about twice as long at 1024 px. Blended ground has few baked
+pictures (an import's rebuilt tiles, the ground past the edge when baked); when nothing is baked into a picture, the dialog
+hides the choice.
 
 ### Trees as placeables
 
@@ -95,6 +139,46 @@ material only for one it sends from the server, so these trees are not static: t
 unlike a baked crown they aren't cut away between the camera and the player. Each tree is a few draws of its own, where a baked
 tile draws all its trees of one texture at once, so a dense forest draws slower: on a GTX 1050, the forest showcase drew about
 16% slower than baked (80 to 67 frames a second), while the vale and the grassland drew as fast. It is on unless you turn it off.
+An area with nothing standing in it has no trees to write, and the dialog hides the choice.
+
+### Walkable deep water
+
+**Deep water: Walkable (lake bed)** and **Swim depth** are for a module that scripts swimming. Such a script tells deep
+water from the shallows by the walkmesh surface under the creature (`GetSurfaceMaterial`), so the water deeper than 0.5 m keeps
+the game's deep-water surface (row 17 of `surfacemat.2da`), but the Landscaper treats it as walked ground: the tile walkmeshes
+keep it as ground creatures stand on, the path nodes and the path check route through it, and a canvas's crossings may cross
+it. The water looks the same.
+
+The game itself walks a surface only where `surfacemat.2da` says so, and its own table says deep water isn't walkable. The
+module must change that: in its own `surfacemat.2da`, set row 17's `Walk` to `1`. The Landscaper never writes a
+`surfacemat.2da`, as one in its hak would override the module's. If the module doesn't, creatures still won't enter the deep
+water, but the path nodes say they can, so the game may plan a route across the water that a creature then can't follow. Tiles an import
+keeps as the original tileset's walk as that tileset made them.
+
+**Surface row** (beside the choice, for Walkable and Swim depth): the `surfacemat.2da` row walked deep water is written with,
+17 (deep water) unless you set another, a whole number from 0 to 255. Many modules use row 17 for chasms, pits or lava too, so
+they can't make it walkable; give walked deep water a row of the module's own instead (`"deep_water_surface": 24` in the
+area's `export`), and make that row walkable. Its swimming scripts then look for that row. Steep ground under the water, which
+nothing walks, stays row 17.
+
+Which to pick:
+
+- **Walkable (lake bed)**: creatures walk the bottom of the water, however deep: for wading or walking under water, or a swim
+  animation drawn at the feet.
+- **Swim depth**: the walkmesh over deep water lies 0.9 m under the surface, or on the bed where that is higher. Swim
+  animations hold the body about 0.6 to 0.7 m over the ground a creature stands on, so on the bed a swimmer is under the water;
+  at swim depth its head and shoulders are out. Only the walkmesh is raised: the ground you see and the water stay as they are.
+  It rises from the bed where the water gets deeper than 0.9 m, as a slope with no step, and a step between two water levels
+  (a weir, a terraced river) becomes a slope, a wall where the levels are more than about 0.75 m apart. A bridge's deck stays
+  over it, with less headroom under it than over the bed; a walkable object lower than the swim surface sinks under it.
+  Only the walkmesh at swim depth, 0.8 m or more under the water, takes the deep-water surface row; the slope up to the shore,
+  over deep water but shallower than that, keeps the wading surface (row 6), so a swim script never swims a creature that
+  would stick out of the water. Creatures walk both.
+
+Either way, the module must make the surface row (17 unless you chose another) walkable in its own `surfacemat.2da`, as above.
+
+Closed, the export is the same as before the setting came, and so is Walkable. An area with no water deeper than 0.5 m has
+nothing to choose, and the dialog hides it.
 
 ## How long it takes
 
@@ -108,6 +192,9 @@ module.
 - **This machine's speed:** each export measures how long those took here and keeps it for the next estimate
   (`export-speed.json` in the data folder). The first export on a machine goes by the Landscaper's own measurements, so its
   estimate can be a third out either way; the time left comes closer as the tiles finish.
+- **Before it starts:** an export waits for a path check, an import or another export already under way, and says which:
+  **Waiting for the path check of bay1 to finish (running 40 s)**. The first export after the texture library changed
+  builds the shared textures first (**Building the shared textures**), a few seconds for most libraries.
 - **Cancel export** stops it at the next tile. Nothing changes: the last export's module and hak stay as they were. The page
   in a browser has no **Cancel**, as its engine can't be reached until the export ends, and counts one thread.
 
@@ -128,9 +215,10 @@ not blocked and has no marker; the report says how many there are and how many c
 ## Check without exporting
 
 - **Check paths** runs the path check with nothing exported.
-- **Live** checks paths after each edit, and its button says how it went: **Paths OK** (green), every route gets there;
-  **N spots** (orange), every route gets there but some tiles are too winding or a passage is closed; **N blocked** (red), routes
-  that don't get there. Its tooltip counts the routes too long for one click. Click it to turn the live check off or on.
+- **The paths button** checks paths after each edit and says how it went: **Paths…** while it checks, **Paths OK** (green),
+  every route gets there; **N spots** (orange), every route gets there but some tiles are too winding or a passage is closed;
+  **N blocked** (red), routes that don't get there. Its tooltip counts the routes too long for one click. Click it to turn the
+  check after each edit off (**Paths off**) or on.
 - **Markers** (`M`) shows or hides the markers; the checks go on. They start hidden, and the browser remembers your choice.
 
 ## What stops an export
@@ -167,8 +255,8 @@ chasm, its light colours, or a baked object or particle placement within 5 m of 
 example **original tiles: 137 kept as the wsf10 tileset's own, 3 rebuilt**.
 
 Every tile is built again when you change something that changes how all of them are drawn: the
-[ground where textures meet](#ground-where-textures-meet), **Rebuild every tile** in the
-[Export settings](#export-settings), the water's look, the shadows' strength, or a cave's
+[ground where textures meet](#ground-where-textures-meet), **Rebuild all** under **Imported tiles** in the
+[Export settings](#imported-tiles), the water's look, the shadows' strength, or a cave's
 settings. Light, fog and sky don't: the game draws them on the original tiles too. The rebuilt tiles have no baked shadows
 unless the area sets their strength (which rebuilds every tile), as the original tiles have none: one with them stands out as
 a darker square among them. The [band](terrain.md#the-band-round-the-area) round an import stays out of

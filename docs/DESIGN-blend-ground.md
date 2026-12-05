@@ -105,7 +105,9 @@ Game client stills on xora (Mesa software rendering: no anti-aliasing or dynamic
   evaluated anyway; one side of three on gentle ground; no light and dark where one paint shows), and weighing each paint as it
   is read instead of keeping every paint's colour (the Iris's five-paint corner 19 to 40 fps). Reading the blurred light and
   dark in the colour's pass and the share's power multiplied out measured no faster, but stay. A baked tile reads one texel.
-- **The other slots' filtering**: a paint not in texture0 still draws blurrier at a slant where it shows. A fix would draw every
+- **The other slots' filtering**: a paint not in texture0 still draws blurrier at a slant where it shows. Ground under water
+  doesn't count towards texture0 (2026-12-03): a pool's bed covering most of a tile put the banks' grass in texture1, a square
+  of off-colour grass at eye level. A fix would draw every
   paint from texture0: an atlas of a tile's paints (mipmaps and repeats need care), or engine support (NWNX can't reach the
   client).
 - **Texture units**: a material uses 6 (four paints) or 10 (eight) of the 11 a material has (0 to 10). GLES 2 guarantees 8 in a

@@ -32,6 +32,11 @@ pub const SWITCHES: &[(&str, &str, Effect)] = {
         ("LS_NO_OPENING", "keep thin walkable slivers that the walkmesh normally closes", X),
         ("LS_OLD_SEAMS", "the older way of matching tile edges and choosing path nodes", X),
         ("LS_UNTANGLE", "an experimental pass that untangles path node choices (slow)", X),
+        (
+            "LS_OLD_CROSSINGS",
+            "measure a tile's crossings from its exit points as they are, even where no creature has room to stand (the older too-winding check)",
+            X,
+        ),
         ("LS_NO_PRUNE", "keep walkable faces that no path node layout reaches", X),
         ("LS_KEEP_UNREPRESENTED", "keep walkable faces at tile edges that the chosen path node layouts don't represent", X),
         ("LS_KEEP_HOLES", "keep small holes in tile walkmeshes instead of filling them", X),
@@ -53,9 +58,15 @@ pub const SWITCHES: &[(&str, &str, Effect)] = {
             "`1` or `0`: every area's ground where textures meet blended in the game's shader, or baked, whatever the area chose (its Export dialog's ground setting)",
             X,
         ),
+        ("LS_OLD_FOOT_PAINT", "`1`: a steep face's paint smoothed onto the walkable ground at its foot, as before 2026-12-04", X),
         (
             "LS_TREE_PLACEABLES",
             "`1` or `0`: every area's trees (objects over 4 m tall) written as static placeables, or baked, whatever the area chose (its Export dialog's trees as placeables)",
+            X,
+        ),
+        (
+            "LS_WALK_DEEP_WATER",
+            "`1`, `swim` or `0`: every area's deep water walked ground on its bed or at swimming depth (still the deep-water surface), or closed, whatever the area chose (its Export dialog's deep water)",
             X,
         ),
         (

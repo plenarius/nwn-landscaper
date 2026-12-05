@@ -6,11 +6,15 @@ Shape the ground with the sculpting tools, shape the band of ground round the ar
 
 ## Shape the ground
 
-Pick a tool, set **Brush size** (`[` `]`) and **Strength**, and left-drag over the ground.
+Pick a tool, set **Brush size** (0.5 to 50 m; `[` `]`) and **Strength**, and left-drag over the ground.
 
 - **Raise** (`1`) builds the ground up; **Lower** (`2`) digs it down.
 - **Smooth** (`3`) softens bumps and edges.
 - **Flatten** (`4`) levels the ground to the height where you first click: drag from a spot at the height you want.
+
+Each tool remembers its own size and strength, so going from Raise to Smooth and back doesn't reset either. They are kept in your
+browser (on the Forge, one set for each person). Under the sliders, **Save…** names the current size and strength as a preset for
+that tool, the list brings one back, and **Delete** removes the chosen one.
 
 Keep **Walkable** (`W`, in the top bar) on while you work. Red ground is too steep for creatures; the export uses the same rule,
 so what is red in the editor is closed to them in the game.
@@ -44,14 +48,38 @@ what the game shows beyond the area's edge, so the hills, the valley or the shor
 - **Area > Import heightmap** replaces the ground with a greyscale image, its top to the north. Set the heights black and white
   stand for, then stretch the image over the area or keep its shape. A 16-bit PNG is read at full precision; for an 8-bit image,
   tick *Smooth out steps*. Paint, water and things stay where they are, and Undo puts the old ground back.
-- **Area > Underlay** lays a picture under the ground to trace over: a battlemat or a map. **Scale by 2 points**: click two
-  points of the picture a known distance apart and type the distance (`5 ft` works). `U` shows or hides it. It is never
-  exported.
+- **Area > Underlay** lays a see-through picture flat over the ground to trace over: a battlemat or a map. It lies level at
+  the ground's height (in a cave, the dug floor's), so hills and rock walls don't bend it, and a cave shows it over rock not
+  yet dug. **Scale by 2 points**: click two points of the picture a known distance apart and type the distance (`5 ft`
+  works). `U` shows or hides it. It is never exported.
 
 ## Water
 
 **Water** (`6`): click in a hollow and drag up to fill it. Drag on water to change its level; Shift-click water to drain it.
-Creatures don't walk into deep water, and the path check treats it as closed.
+Creatures don't walk into deep water, and the path check treats it as closed, unless the area's export makes it
+[walkable](export.md#walkable-deep-water), on its bed or at swim depth, for a module that scripts swimming.
+
+### Streams
+
+**Draw** (`G`) > **Stream** cuts a stream's bed along a curve, drawn as a road is: click its points, drag to bend it, Enter cuts
+it. The bed is deepest along its line (**Depth**, 0.25 to 10 m) and shallows to nothing at its banks (**Width**, 1.25 to
+30 m apart). The ground only ever goes down.
+
+- Dry (the default), the bed follows the ground: each spot is cut its depth below where the ground was.
+- With **Water**, the bed is cut its depth below the **Level** you give, like a canal, and holds water to that level, only in
+  its bed. The level starts at the lowest ground under the line: water higher than the ground at the stream's low end would
+  run out of it. Downhill, a stream with water is a level cut through the slope; there is no flow. Above the water its banks
+  slope up to the ground at 45 degrees, past its width where the cut is deep, rather than standing as walls.
+- **Paint its bed** paints the bed, dry or wet, with Paint's texture or mix, its edge as soft as you like: see
+  [Paint a stream's bed](draw.md#paint-a-streams-bed).
+- A stream isn't cut, and nothing changes, when its water would spill out of the bed or reach the area's edge, or its bed
+  would cross another stream, a chasm or other water. Streams don't join yet; a road may cross one.
+- Click a stream in Draw to open it: move it, change its width, depth or water, or delete it. The ground it leaves comes back,
+  except where you changed the height since (with a brush, a room or any other tool); a new bed over such ground isn't cut. A
+  levelled road drawn over the bed lies on it, and stays on it when you move the stream, filling the new bed (see
+  [Roads across streams](draw.md#roads-across-streams)).
+- Part of a stream can be wider, deeper or gentler at the banks, a pool on the way: see [Sections](draw.md#sections).
+- Its water is the stream's: the Water tool leaves it alone. The AI tools have `draw_stream` and `remove_stream`.
 
 ## Chasms
 

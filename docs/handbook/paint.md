@@ -14,6 +14,9 @@ Paint the ground with one texture, or with a mix of several in patches, so a mea
 Click a category's heading to fold it away, or use **Collapse all** and **Expand all**. A folded category still shows the
 texture you paint with.
 
+To find a texture, type in **Search textures…** above the categories: part of its name, its category or its pack (`dry gra`,
+`rock`). Only the matches show, from every category, folded or not. Escape empties the box.
+
 ![The Paint tool with the texture library](../assets/handbook/paint.webp)
 
 ## Pick a texture up from the ground
@@ -41,25 +44,53 @@ The mix brush paints a blend of textures in patches: grass with dry patches and 
 3. Each texture in the mix has a slider: its share of the mix. Set **Patch size**: how large each texture's patches are.
 4. Drag over the ground. The strength slider becomes **Cover**: how much of the ground under the brush the mix paints.
 
-- **Soft edge** fades the mix in by weight towards the brush's rim, so a stroke has no hard edge.
+- **Soft edge** fades the mix in by weight towards the brush's rim, so a stroke has no hard edge, and blends neighbouring
+  patches into each other over about a third of the patch size. Without it, patches meet at a sharp line.
 - **Reshuffle** lays the patches out anew for the next strokes.
 - **Clear** takes every texture out of the mix.
 
 ![The Paint tool painting a mix](../assets/handbook/mix.webp)
 
+## Fill a shape
+
+To paint a whole part of the area at once (a meadow, a rock face, a road's verge), outline it instead of brushing it.
+
+1. In **Paint**, switch the panel from **Brush** to **Fill a shape**.
+2. Click the ground to lay the outline's corners. The outline follows the ground as you draw it.
+3. Click the first corner (it has a small ring) or press Enter. The inside is painted, and the outline goes.
+
+- **Shift-drag** lays a rectangle and fills it when you let go.
+- **Backspace** takes the last corner back; **Escape** drops the outline without painting.
+- With **One texture**, **Softness** fades the paint in from the outline, over that share of the brush's size: at 50% and a
+  brush of 6 m the edge fades in over its outermost 3 m. At 0 the edge is hard.
+- With **Mix**, the shape is painted in the mix's patches, its **Cover** of them, faded in at the edge when **Soft edge** is on.
+- An outline that crosses the area's edge paints the scenery band past it too.
+- A fill is one step: Ctrl+Z takes it back. There is no limit on its size; a large one says so while it paints.
+
+![A shape filled with grey rock](../assets/handbook/shape.webp)
+
 ## Edges in the game
 
 Where two textures meet, the export doesn't draw the paint's grid (a point every 0.625 m). Hard paint is smoothed over about
-1.5 m and the edge drawn along that; soft paint's edge lies where its weights are half and half, wherever the brush put it.
-Natural ground gets a ragged edge, gravel poking into snow, more ragged the softer the brush; laid surfaces such as cobbles,
-flagstones, floors and planks get a sharp one. A texture whose `edge` in `catalog.json` is `soft` blends into its neighbour as
-wide as the brush faded. Where two styles meet, the softer wins: soft, then ragged, then sharp.
+1.5 m and the edge drawn along that. Natural ground gets a ragged edge, gravel poking into snow; laid surfaces such as cobbles,
+flagstones, floors and planks get a sharp one. A texture whose `edge` in `catalog.json` is `soft` blends into its neighbour.
+Where two styles meet, the softer wins: soft, then ragged, then sharp.
+
+Soft paint fades as wide as it was painted, whatever the textures' edge: a brush's **Softness**, a mix's **Soft edge**, and a
+road's or a stream bed's **Soft edge** on the [Draw](draw.md) tool. Natural ground keeps a little of its raggedness inside the
+fade. With **Blended** ground (the export's default) a steep bank inside a fade, such as a stream's, fades too; with **Baked**
+ground steep faces still take one texture each.
 
 - Each point holds two textures at most. Painting a third over one keeps the two that weigh most there; the third goes. That
   only happens where three textures meet, and moves the meeting point by centimetres.
 - A line of hard paint one point wide, or a patch of up to about two points by two, is smoothed away. Paint narrow lines with
   some Softness, or at least two points wide.
 - The sample landscapes write their edges by weight too: the snowy pass's snow ends where the slope passes about 60 degrees.
+- Steep ground's paint stops at its foot: the ground in front of a cliff or bank is smoothed with its own paint, so the cliff's
+  rock doesn't spread onto the grass before it. Where a soft brush faded the ground there (a cliff's ends), the fade runs on to
+  the foot as the brush left it beside the foot. Where the ground in front is steeper than about 40 degrees, the cliff's paint
+  still runs onto it, so the face's foot doesn't end in a ragged edge. Along a foot whose paint stops, the game's faces are cut
+  where the ground turns steep, so the rock ends in a line along the foot, also where it runs at a slant.
 - The editor draws the same edges, so what you paint is what the game shows.
 
 ## How large a texture is drawn

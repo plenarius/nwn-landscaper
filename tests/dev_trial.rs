@@ -4,6 +4,8 @@
 //! Try on dev, and Publish's check, through `landscaper serve` against a stand-in review service:
 //! `NWN_ROOT=<the game> cargo test --test dev_trial -- --ignored`.
 
+mod common;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -101,19 +103,13 @@ fn start(root: &Path, review: u16) -> Server {
 
 /// `method target` with `body`, as the editor sends it; the status line and the JSON answer.
 fn request(s: &Server, method: &str, target: &str, body: &[u8]) -> (String, serde_json::Value) {
-    let mut c = TcpStream::connect(("127.0.0.1", s.port)).unwrap();
-    c.set_read_timeout(Some(Duration::from_secs(900))).unwrap();
     let host = format!("127.0.0.1:{}", s.port);
-    write!(
-        c,
+    let head = format!(
         "{method} {target} HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\nX-Landscaper: 1\r\nConnection: close\r\n\
          Content-Length: {}\r\n\r\n",
         body.len()
-    )
-    .unwrap();
-    c.write_all(body).unwrap();
-    let mut out = Vec::new();
-    c.read_to_end(&mut out).unwrap();
+    );
+    let out = common::exchange(s.port, &head, body, Duration::from_secs(900));
     let split = out.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
     let head = String::from_utf8_lossy(&out[..split]).into_owned();
     let mut body = &out[split + 4..];
@@ -146,6 +142,16 @@ fn parts(body: &[u8]) -> Vec<(String, Vec<u8>)> {
 /// Whether file name `f` ends in extension `e`, in any case.
 fn ext(f: &str, e: &str) -> bool {
     Path::new(f).extension().is_some_and(|x| x.eq_ignore_ascii_case(e))
+}
+
+/// The shared hak's shaders, as `landscaper shaders` builds them from the game's: their file names, sorted.
+fn shaders(root: &Path) -> Vec<String> {
+    let out = root.join("shaders");
+    let made = Command::new(env!("CARGO_BIN_EXE_landscaper")).arg("shaders").arg(&out).stdout(Stdio::null()).status().unwrap();
+    assert!(made.success(), "landscaper shaders");
+    let mut names: Vec<String> = std::fs::read_dir(&out).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    names
 }
 
 /// The file names in a zip.
@@ -200,7 +206,9 @@ fn a_trial_sends_the_publish_form_with_the_texture_library() {
     assert!(zip_names(&field("module_trl")).iter().any(|f| f.contains(".are.") && ext(f, "json")));
     assert!(zip_names(&field("hak_trl")).iter().any(|f| ext(f, "set")));
     let library = zip_names(&field("library_files"));
-    assert_eq!(library.iter().filter(|f| ext(f, "shd")).count(), 2, "both shaders: {library:?}");
+    let mut sent: Vec<String> = library.iter().filter(|f| ext(f, "shd")).cloned().collect();
+    sent.sort();
+    assert_eq!(sent, shaders(&root), "every shader of the shared hak: {library:?}");
     assert!(library.iter().any(|f| ext(f, "dds")), "no textures in {library:?}");
 
     let (status, a) = request(&s, "GET", "/api/dev-trial", b"");

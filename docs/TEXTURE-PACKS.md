@@ -180,4 +180,5 @@ The editor's calls (with the `X-Landscaper: 1` header, like every API call):
   would with their lines of `src/starter_textures.json`, and answers `{ added, kept, problems }`. A library texture of that id
   is kept as it is.
 
-On a team server, installs and removals go into the activity log (`texture_pack`), and starter textures added (`texture_starter`).
+On a team server, installs and removals go into the activity log (`texture_pack`), and starter textures added
+(`texture_starter`), by an admin or by an area file that paints with one the library lacks.

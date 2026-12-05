@@ -11,6 +11,7 @@
 use std::path::PathBuf;
 
 mod ambience;
+mod areafile;
 mod assignments;
 mod atmosphere;
 mod atomic;
@@ -19,6 +20,7 @@ mod blueprints;
 mod canvas;
 mod canvas_publish;
 mod cli;
+mod clock;
 mod config;
 mod cut;
 mod dds;
@@ -34,6 +36,7 @@ mod gitea;
 mod haks;
 mod heightmap;
 mod import;
+mod invites;
 mod itemprops;
 mod keep;
 mod marker;
@@ -52,6 +55,7 @@ mod publish;
 mod quota;
 mod records;
 mod remote;
+mod report;
 mod research;
 mod review;
 mod rtin;
@@ -197,9 +201,13 @@ pub fn save_game_folders(root: &std::path::Path, user: Option<&std::path::Path>)
     config::save_settings(&[("NWN_ROOT", Some(&root)), ("NWN_HOME", user.as_deref())])
 }
 
-/// What the app does for `POST /api/app/open`: `what` is `data`, `log` or `folders`; Ok, or why it couldn't (the editor shows
-/// it).
+/// What the app does for `POST /api/app/open`: `what` is `data`, `log`, `folders` or `saved` (the folder of the file it saved
+/// last); Ok, or why it couldn't (the editor shows it).
 pub type AppOpen = Box<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
+
+/// What the app does for `POST /api/app/save`: asks where to save a file called `name` (the system's Save dialog) and writes
+/// `bytes` there. The path it wrote, None when the person cancelled, or why it couldn't (the editor shows it).
+pub type AppSave = Box<dyn Fn(&str, &[u8]) -> Result<Option<PathBuf>, String> + Send + Sync>;
 
 /// What the app answers on its own routes, for [`serve_local`].
 pub struct AppRoutes {
@@ -209,6 +217,8 @@ pub struct AppRoutes {
     pub update: Box<dyn Fn() -> serde_json::Value + Send + Sync>,
     /// `POST /api/app/update`: installs the update the updater offers, then the app starts again; Err why it can't.
     pub install: Box<dyn Fn() -> Result<(), String> + Send + Sync>,
+    /// `POST /api/app/save`.
+    pub save: AppSave,
 }
 
 /// [`serve_local`]'s command line.

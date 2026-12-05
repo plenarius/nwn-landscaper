@@ -27,6 +27,9 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                 Err(refused) => return Some(refused),
             };
             let base = query.nonempty("base");
+            if super::session::busy(&name) {
+                return Some(live(&name));
+            }
             match save_area(&name, &body, query.one("new"), query.one("replace"), base.as_deref()) {
                 Ok((at, version)) => json_response(200, &serde_json::json!({ "saved": at, "version": version })),
                 Err(e) if e.downcast_ref::<crate::quota::Full>().is_some() => fail(413, &e),
@@ -36,8 +39,11 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
         // Deleting an area (see `delete_area`); a heavy job's turn, so no export or import of it is under way meanwhile.
         (Method::Delete, "/api/area") => {
             let name = query.text("name");
+            if area_name_ok(&name) && super::session::busy(&name) {
+                return Some(live(&name));
+            }
             let deleted = {
-                let _job = super::job();
+                let _job = super::job_as("deleting an area");
                 delete_area(&name, query.nonempty("base").as_deref())
             };
             crate::audit::log(
@@ -47,7 +53,10 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                 &deleted.as_ref().map_or_else(|e| format!("{e:#}"), |kept| format!("set aside in {kept}")),
             );
             match deleted {
-                Ok(_) => json_response(200, &serde_json::json!({ "deleted": name })),
+                Ok(_) => {
+                    super::invites::end_area(&name);
+                    json_response(200, &serde_json::json!({ "deleted": name }))
+                }
                 Err(e) if e.downcast_ref::<Denied>().is_some() => fail(403, &e),
                 Err(e) if e.downcast_ref::<NoArea>().is_some() => fail(404, &e),
                 Err(e) => match e.downcast_ref::<InUse>() {
@@ -94,6 +103,15 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
     })
 }
 
+/// The 409 that refuses a save or delete of area `name` while a live session edits it (`serve/session.rs`): it saves through
+/// the session, and a save past it would lose the session's changes, or they it.
+pub(super) fn live(name: &str) -> Answer {
+    json_response(
+        409,
+        &serde_json::json!({ "error": format!("{name} is being edited live: join its live session (Share live) to change it"), "live": true }),
+    )
+}
+
 /// A builder turned away from an area: what the activity log records as `denied`, and the import route tells the admins about.
 #[derive(Debug)]
 pub(super) enum Denied {
@@ -126,7 +144,8 @@ pub(super) fn guard_assignment(name: &str, referenced: &[String]) -> Result<()> 
     for n in std::iter::once(name).chain(referenced.iter().map(String::as_str)) {
         anyhow::ensure!(crate::workspace::plain_name(n), "bad area name {n:?}");
     }
-    if crate::workspace::acting_admin() {
+    // (An invitee's request was checked whole, the owner's assignments included, before it got here: serve/invites.rs.)
+    if crate::workspace::acting_admin() || crate::workspace::guest_of().is_some() {
         return Ok(());
     }
     let me = crate::workspace::acting_user();
@@ -143,7 +162,12 @@ pub(super) fn guard_assignment(name: &str, referenced: &[String]) -> Result<()> 
 /// A new (not imported) area can't take an existing area's name or tag. Refused, too, when the module's area list isn't
 /// available (a review service that has never answered): the name can't be checked.
 pub(super) fn guard_new_name(name: &str) -> Result<()> {
-    if !crate::workspace::acting_admin() && crate::import::recorded(name)?.is_none() && crate::import::production_name(name)? {
+    // (An invitee only ever saves the owner's existing area, through its live session.)
+    if !crate::workspace::acting_admin()
+        && crate::workspace::guest_of().is_none()
+        && crate::import::recorded(name)?.is_none()
+        && crate::import::production_name(name)?
+    {
         return Err(Denied::ProductionName(name.to_string()).into());
     }
     Ok(())
@@ -250,7 +274,7 @@ impl std::error::Error for InUse {}
 /// bytes changes nothing anyone could lose.
 /// The area saved at `path` (`name`'s), or None when there is none. An error when it is there but can't be read: taken as
 /// none, the save would replace it with no copy kept, past the check that the editor holds its latest version.
-fn saved_copy(path: &std::path::Path, name: &str) -> Result<Option<Vec<u8>>> {
+pub(super) fn saved_copy(path: &std::path::Path, name: &str) -> Result<Option<Vec<u8>>> {
     match crate::atomic::read(path) {
         Ok(d) => Ok(Some(d)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -302,7 +326,7 @@ pub(super) fn area_lock(path: &std::path::Path) -> std::sync::Arc<std::sync::Mut
 ///   area (`new`, or another `created`) that replaces one removes that one's underlay (`underlay.rs`).
 ///
 /// Returns when it was saved (Unix seconds) and its new [`version`].
-fn save_area(name: &str, body: &[u8], new: bool, replace: bool, base: Option<&str>) -> Result<(u64, String)> {
+pub(super) fn save_area(name: &str, body: &[u8], new: bool, replace: bool, base: Option<&str>) -> Result<(u64, String)> {
     anyhow::ensure!(area_name_ok(name), "bad area name {name:?}");
     guard_new_name(name)?;
     let v: serde_json::Value = serde_json::from_slice(body).context("the area isn't JSON")?;
@@ -340,6 +364,7 @@ fn save_area(name: &str, body: &[u8], new: bool, replace: bool, base: Option<&st
     // that one.
     if replace && (new || other()) {
         let _ = std::fs::remove_file(dir.join(format!("{name}.underlay")));
+        super::invites::end_area(name);
     }
     if let Some(old) = &old {
         if replacing > 0 {
@@ -590,7 +615,7 @@ fn list_areas() -> serde_json::Value {
 
 /// An area as the editor keeps one (Area.toJSON), as JSON: its saved working copy as it was saved, else its last export (header,
 /// heights and paint in base64). With the working copy's [`version`] ([`NO_COPY`] for an export).
-fn load_area(name: &str) -> Result<(Vec<u8>, String)> {
+pub(super) fn load_area(name: &str) -> Result<(Vec<u8>, String)> {
     use base64::Engine;
     anyhow::ensure!(area_name_ok(name), "bad area name");
     // The editor's working copy (sent as it is, once it is known to be JSON), else the last export.
