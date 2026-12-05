@@ -6,6 +6,29 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.12.0
+
+- **Where an area came from, and where its doors lead.** `/api/areas` gives each area's `origin`, from its import's note or
+  what the area recorded when it was made (New, a showcase, an area file, a canvas); an area file opened and a canvas piece
+  record theirs. `/api/links?all=1` lists the doors and waypoints of all your areas, with each area's module and identity,
+  including cave entrance doors (tagged with the area's tag prefix) and an imported area's original doors and waypoints still in
+  it. The editor uses them for Open's list and for Go to linked area. From ajh-finux's fork.
+- **The engine says which of an imported area's objects are its original tiles' own** (`GET /api/legacy-tiles?name=`), for
+  the editor's **Area > Clear the original tiles…** ([Clear the original tiles](docs/handbook/export.md#clear-the-original-tiles)):
+  an import now writes the order it numbered them in (`legacy-tiles.json`); an older import's order is read from its object
+  files. From ajh-finux's fork.
+- **Placeables, doors and creatures take the row the game counts.** The game skips a blank line between a placeables, door or
+  creature appearance table's rows; the editor counted it as a row, so with such a table in a hak every row after it was one
+  off: an imported area's placeables drew another row's model, and the Place panel wrote rows the game read as the next one.
+  `LS_BLANK_ROWS=1` keeps the old count, to compare. From ajh-finux's fork.
+- **An area imported before 0.8.3 exports without importing it again.** Such an import kept texture names past 16 characters
+  (its cliffs, its objects and the textures it copied), and the export stopped on them with "resref ... is longer than 16
+  bytes". The export now reads them by their first 16 characters, as the game does.
+- **A tile drawing more than 36 materials exports.** Its 37th material's name was 17 characters; materials past 36 now take the
+  next letter (`n0` after `mz`), so every name stays within 16.
+- **A particle pack naming a texture past 16 characters is refused when it is read**, with the name, instead of stopping the
+  export of an area that uses it.
+
 ## 0.11.0
 
 - **report.json lists every route the export checked** (`checked_routes`): its ends, where the game's pathfinding stops it and
