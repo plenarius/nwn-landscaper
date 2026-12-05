@@ -186,7 +186,10 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
                     let [ax, ay] = at(d + STEP);
                     let ahead = t.ground(ax, ay);
                     if ahead < g - STEP * 0.5 {
-                        flight = Some((d, z));
+                        // (thrown on as fast as it ran down the rock behind, so the line bends smoothly, with no kink)
+                        let [bx, by] = at(d - STEP);
+                        let lead = ((t.ground(bx, by) - g) / STEP).max(0.0) * LIP_SPEED * LIP_SPEED / 9.8;
+                        flight = Some((d - lead, z + 4.9 * (lead / LIP_SPEED).powi(2)));
                     }
                     // A level stretch: a ledge (found falls), or where a drawn fall lands.
                     if (ahead - g).abs() < LAND_LEVEL * STEP {
@@ -305,10 +308,8 @@ pub fn lip_points(t: &dyn Terrain, fall: &heightmap::Fall, spacing: f32) -> Vec<
         }
     }
     // The lower side, by the ground 2 m out either way along the lip.
-    let lower: f32 = pts
-        .iter()
-        .map(|(p, n)| t.ground(p[0] - n[0] * 2.0, p[1] - n[1] * 2.0) - t.ground(p[0] + n[0] * 2.0, p[1] + n[1] * 2.0))
-        .sum();
+    let lower: f32 =
+        pts.iter().map(|(p, n)| t.ground(p[0] - n[0] * 2.0, p[1] - n[1] * 2.0) - t.ground(p[0] + n[0] * 2.0, p[1] + n[1] * 2.0)).sum();
     let sign = if lower > 0.0 { 1.0 } else { -1.0 };
     pts.into_iter()
         .map(|(p, n)| {
@@ -372,7 +373,16 @@ fn normal(a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> [f32; 3] {
 
 /// One column's part of the curtain, `left` and `right` its neighbours along the lip (left: across the flow, to its left),
 /// `half` half its width, `lateral` its place along the lip (m).
-fn emit(c: &mut Curtain, me: &Column, left: Option<&Column>, right: Option<&Column>, half: f32, lateral: f32, look: Look, origin: [f32; 3]) {
+fn emit(
+    c: &mut Curtain,
+    me: &Column,
+    left: Option<&Column>,
+    right: Option<&Column>,
+    half: f32,
+    lateral: f32,
+    look: Look,
+    origin: [f32; 3],
+) {
     let side = [-me.dir[1], me.dir[0]];
     let edge = |other: Option<&Column>, k: f32| -> Vec<[f32; 3]> {
         (0..ROWS)
@@ -611,9 +621,9 @@ pub fn props(tint: Option<[f32; 3]>) -> String {
         f(c[0]),
         f(c[1]),
         f(c[2]),
-        f(c[0] * 0.32),
-        f(c[1] * 0.32),
-        f(c[2] * 0.32)
+        f(c[0] * 0.45),
+        f(c[1] * 0.45),
+        f(c[2] * 0.45)
     )
 }
 
@@ -659,9 +669,9 @@ pub fn flow_texture(fringe: bool) -> Vec<u8> {
             let grain = noise(u, v, 96, 48, 6);
             let f = (streak * 0.75 + swell * 0.25 + (grain - 0.5) * 0.12).clamp(0.0, 1.0);
             let f = ((f - 0.3) / 0.45).clamp(0.0, 1.0);
-            let base = [0.80, 0.85, 0.88];
+            let base = [0.86, 0.89, 0.91];
             let mut rgb: [f32; 3] = std::array::from_fn(|k| base[k] + (1.0 - base[k]) * f);
-            let mut a = 0.55 + 0.42 * f;
+            let mut a = 0.72 + 0.26 * f;
             if fringe {
                 let fx = x as f32 / (w - 1) as f32;
                 a *= fx * fx * (3.0 - 2.0 * fx) * (0.7 + 0.3 * f);
@@ -765,7 +775,15 @@ mod tests {
 
     #[test]
     fn a_cascade_runs_over_dry_ledges_and_falls_again() {
-        let water = |x: f32, _: f32| if x < 9.0 { Some(8.2) } else if x >= 16.0 { Some(2.3) } else { None };
+        let water = |x: f32, _: f32| {
+            if x < 9.0 {
+                Some(8.2)
+            } else if x >= 16.0 {
+                Some(2.3)
+            } else {
+                None
+            }
+        };
         // (the upper water's own: its top rises over the sill's 8 m)
         let c = march(&T(steps, water), [8.9, 0.0], [1.0, 0.0], 8.05, Ends::Water).expect("a cascade");
         assert!(c.wet && (c.foot[2] - 2.3).abs() < 1e-4);
@@ -773,14 +791,38 @@ mod tests {
             assert!(c.points.iter().any(|p| (p[2] - (ledge + OFF_ROCK)).abs() < 0.05), "no rest on the {ledge} m ledge: {:?}", c.points);
         }
         // A ledge longer than LEDGE_MAX is dry ground, not a cascade.
-        let long = |x: f32, y: f32| if x < 10.0 { steps(x, y) } else if x < 20.0 { 6.0 } else { steps(x - 8.0, y) };
-        let water2 = |x: f32, _: f32| if x < 9.0 { Some(8.05) } else if x >= 24.0 { Some(2.3) } else { None };
+        let long = |x: f32, y: f32| {
+            if x < 10.0 {
+                steps(x, y)
+            } else if x < 20.0 {
+                6.0
+            } else {
+                steps(x - 8.0, y)
+            }
+        };
+        let water2 = |x: f32, _: f32| {
+            if x < 9.0 {
+                Some(8.05)
+            } else if x >= 24.0 {
+                Some(2.3)
+            } else {
+                None
+            }
+        };
         assert!(march(&T(long, water2), [8.9, 0.0], [1.0, 0.0], 8.05, Ends::Water).is_none());
     }
 
     #[test]
     fn a_drawn_fall_lands_on_level_ground_or_stops_at_its_height() {
-        let ground = |x: f32, _: f32| if x < 10.0 { 6.0 } else if x < 11.0 { 6.0 - (x - 10.0) * 5.0 } else { 1.0 };
+        let ground = |x: f32, _: f32| {
+            if x < 10.0 {
+                6.0
+            } else if x < 11.0 {
+                6.0 - (x - 10.0) * 5.0
+            } else {
+                1.0
+            }
+        };
         let dry = |_: f32, _: f32| None;
         let c = march(&T(ground, dry), [9.8, 0.0], [1.0, 0.0], 6.04, Ends::Drawn { height: 0.0 }).expect("lands");
         assert!(!c.wet && (c.foot[2] - 1.0).abs() < 1e-3, "{:?}", c.foot);
@@ -803,7 +845,15 @@ mod tests {
 
     #[test]
     fn a_drawn_falls_columns_join_whichever_way_its_lip_runs() {
-        let ground = |_: f32, y: f32| if y > 0.0 { 6.0 } else if y > -1.0 { 6.0 + y * 5.0 } else { 1.0 };
+        let ground = |_: f32, y: f32| {
+            if y > 0.0 {
+                6.0
+            } else if y > -1.0 {
+                6.0 + y * 5.0
+            } else {
+                1.0
+            }
+        };
         for lip in [vec![[0.0, 0.1], [3.0, 0.1]], vec![[3.0, 0.1], [0.0, 0.1]]] {
             let fall = heightmap::Fall { lip, height: 0.0, sound: true };
             let cols = drawn(&T(ground, |_, _| None), &fall, 0.625);
@@ -812,7 +862,9 @@ mod tests {
                 let me = cols[k].1.as_ref().unwrap();
                 let side = [-me.dir[1], me.dir[0]];
                 let (l, r) = drawn_sides(&cols, k);
-                let on = |o: Option<&Column>| o.map(|o| (o.points[0][0] - me.points[0][0]) * side[0] + (o.points[0][1] - me.points[0][1]) * side[1]);
+                let on = |o: Option<&Column>| {
+                    o.map(|o| (o.points[0][0] - me.points[0][0]) * side[0] + (o.points[0][1] - me.points[0][1]) * side[1])
+                };
                 assert!(on(l).is_none_or(|s| s > 0.0) && on(r).is_none_or(|s| s < 0.0), "column {k}");
             }
         }

@@ -661,6 +661,12 @@ fn in_range(hm: &Heightmap) -> Result<()> {
         anyhow::ensure!(a.z.is_finite() && a.bearing.is_finite(), "{}: its height and bearing must be numbers", what());
         anyhow::ensure!(SCALE.contains(&a.scale), "{}: its size is {}, not {} to {}", what(), a.scale, SCALE.start(), SCALE.end());
     }
+    for (k, f) in hm.falls.iter().enumerate() {
+        anyhow::ensure!(f.lip.len() <= MAX_FALL_POINTS, "waterfall {k}: its lip has more than {MAX_FALL_POINTS} points");
+        if let Some(p) = f.lip.iter().find(|p| !inside(p[0], p[1])) {
+            bail!("waterfall {k}: its lip point {} is outside the {w} by {h} m area", at(p[0], p[1]));
+        }
+    }
     for (k, v) in [("roof", hm.roof), ("shadow", hm.shadow)] {
         anyhow::ensure!(v.is_none_or(f32::is_finite), "the {k} must be a number");
     }
@@ -697,10 +703,8 @@ pub fn falls_of(list: &serde_json::Value) -> Result<Vec<Fall>> {
         .iter()
         .enumerate()
         .map(|(k, f)| {
-            let lip: Option<Vec<[f32; 2]>> = f["lip"]
-                .as_array()
-                .map(|a| a.iter().map(|p| Some([p[0].as_f64()? as f32, p[1].as_f64()? as f32])).collect())
-                .flatten();
+            let lip: Option<Vec<[f32; 2]>> =
+                f["lip"].as_array().map(|a| a.iter().map(|p| Some([p[0].as_f64()? as f32, p[1].as_f64()? as f32])).collect()).flatten();
             let lip = lip.filter(|l| l.len() >= 2 && l.iter().all(|p| p.iter().all(|v| v.is_finite())));
             let lip = lip.with_context(|| format!("waterfall {k}: its lip needs two or more points [x, y]"))?;
             let height = f["height"].as_f64().unwrap_or(0.0) as f32;
@@ -803,6 +807,9 @@ pub const CHASM_DEPTH: f32 = 20.0;
 
 /// Ground more than this under its rim (m) is in a chasm: nothing walks there.
 pub const CHASM_BELOW: f32 = 0.3;
+
+/// The most points a waterfall's lip may have (a lip of the editor's curve points, 64 anchors' worth).
+const MAX_FALL_POINTS: usize = 4096;
 
 /// The most chasm runs a header may list: one a sample, on the largest area (32 by 32 tiles) with the widest halo.
 const MAX_CHASM_RUNS: usize = (513 + 2 * 80) * (513 + 2 * 80);
@@ -1269,6 +1276,7 @@ mod tests {
             entrance(serde_json::json!({ "x": 15, "y": 0, "dir": 1.57, "width": 6, "depth": 8, "floor": 0 })),
             ambience(serde_json::json!({})),
             ambience(serde_json::json!({ "x": -5, "bearing": 1.57, "scale": 0.5 })),
+            serde_json::json!({ "falls": [{ "lip": [[5, 5], [8, 5]], "height": 4, "sound": false }] }),
         ];
         for (k, extra) in fine.into_iter().enumerate() {
             read(&area(&format!("fine{k}"), extra.clone(), None)).unwrap_or_else(|e| panic!("{extra}: {e:#}"));
@@ -1290,6 +1298,9 @@ mod tests {
             ),
             (entrance(serde_json::json!({ "x": -1e9, "y": 0, "dir": 1.57, "width": 6, "depth": 8, "floor": 0 })), "outside"),
             (ambience(serde_json::json!({ "x": 1e9 })), "ambience mist at (1000000000, 15): outside"),
+            (serde_json::json!({ "falls": [{ "lip": [[5, 5], [5e8, 5]] }] }), "waterfall 0: its lip point (500000000, 5) is outside"),
+            (serde_json::json!({ "falls": [{ "lip": [[5, 5]] }] }), "two or more points"),
+            (serde_json::json!({ "falls": [{ "lip": [[5, 5], [8, 5]], "height": 500 }] }), "height is 0 to 200"),
             (ambience(serde_json::json!({ "scale": 1e5 })), "its size is 100000"),
             (ambience(serde_json::json!({ "z": 1e39 })), "must be numbers"),
             (ambience(serde_json::json!({ "z": "high" })), "x, y and z must be numbers"),
