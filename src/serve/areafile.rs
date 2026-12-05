@@ -98,7 +98,13 @@ fn file_of(name: &str) -> Result<(Vec<u8>, String)> {
     let v: Value = serde_json::from_slice(&area).context("the area isn't JSON")?;
     guard_assignment(name, &imports_used(&v))?;
     let underlay = crate::atomic::read(&areas_dir().join(format!("{name}.underlay"))).ok();
-    let file = AreaFile::gather(area, underlay)?;
+    let mut file = AreaFile::gather(area, underlay)?;
+    let dir = areas_dir();
+    for id in super::underlay::pictures_in(&dir, name).into_iter().filter(|id| id != super::underlay::MAIN) {
+        if let Ok(bytes) = crate::atomic::read(&super::underlay::picture_path(&dir, name, &id)) {
+            file.pictures.push((id, bytes));
+        }
+    }
     let ids: Vec<&str> = file.textures.iter().map(|t| t.id.as_str()).collect();
     let said = format!("textures: {}", if ids.is_empty() { "none".to_string() } else { ids.join(", ") });
     Ok((file.zip(name)?, said))
@@ -192,7 +198,7 @@ fn open(file: AreaFile, target: &str, replace: bool) -> Result<Value> {
     if !plans.iter().any(|(to, p)| to == target && !matches!(p, Plan::Missing(_))) {
         guard_new_name(target)?;
     }
-    let size = file.area.len() + file.underlay.as_ref().map_or(0, Vec::len);
+    let size = file.area.len() + file.underlay.as_ref().map_or(0, Vec::len) + file.pictures.iter().map(|p| p.1.len()).sum::<usize>();
     crate::quota::room(target, size as u64)?;
 
     // From here on things are written.
@@ -345,6 +351,14 @@ fn open(file: AreaFile, target: &str, replace: bool) -> Result<Value> {
             crate::quota::wrote(u.len() as u64);
         } else {
             notes.push("Its underlay isn't a picture this Landscaper shows, so it was left out.".into());
+        }
+    }
+    for (id, u) in file.pictures.iter().take(super::underlay::PICTURES_MAX) {
+        if super::underlay::kind(u).is_some() {
+            crate::atomic::write(&super::underlay::picture_path(&areas_dir(), target, id), u)?;
+            crate::quota::wrote(u.len() as u64);
+        } else {
+            notes.push(format!("Its underlay picture {id} isn't a picture this Landscaper shows, so it was left out."));
         }
     }
     notes.extend(unknown_here(&v));

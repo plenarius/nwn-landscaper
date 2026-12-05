@@ -367,7 +367,9 @@ pub(super) fn save_area(name: &str, body: &[u8], new: bool, replace: bool, base:
     // A new area that replaces another (`new`, or another `created`) doesn't take over its underlay: the picture was traced for
     // that one.
     if replace && (new || other()) {
-        let _ = std::fs::remove_file(dir.join(format!("{name}.underlay")));
+        for id in super::underlay::pictures_in(&dir, name) {
+            let _ = std::fs::remove_file(super::underlay::picture_path(&dir, name, &id));
+        }
         super::invites::end_area(name);
     }
     if let Some(old) = &old {
@@ -434,12 +436,13 @@ fn delete_area(name: &str, base: Option<&str>) -> Result<String> {
         .map(|at| deleted.join(format!("{name}-{at}")))
         .find(|d| std::fs::create_dir(d).is_ok())
         .with_context(|| format!("no folder for {name} in {}", deleted.display()))?;
-    for (from, dir) in [
-        (path.clone(), "areas"),
-        (areas.join(format!("{name}.underlay")), "areas"),
-        (import, "exports"),
-        (exports.join(format!("{name}.import.view.png")), "exports"),
-    ] {
+    let pictures =
+        super::underlay::pictures_in(&areas, name).into_iter().map(|id| (super::underlay::picture_path(&areas, name, &id), "areas"));
+    for (from, dir) in [(path.clone(), "areas")]
+        .into_iter()
+        .chain(pictures)
+        .chain([(import, "exports"), (exports.join(format!("{name}.import.view.png")), "exports")])
+    {
         if from.exists() {
             let to = aside.join(dir);
             std::fs::create_dir_all(&to)?;

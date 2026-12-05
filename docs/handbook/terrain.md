@@ -56,6 +56,10 @@ what the game shows beyond the area's edge, so the hills, the valley or the shor
   the ground's height (in a cave, the dug floor's), so hills and rock walls don't bend it, and a cave shows it over rock not
   yet dug. **Scale by 2 points**: click two points of the picture a known distance apart and type the distance (`5 ft`
   works). `U` shows or hides it. It is never exported.
+- **Add picture…** lays another over it, up to 16: a town plan over the map of the region. **Picture** picks the one the
+  panel changes, **Up** and **Down** put it over or under the others, and each has its own place, size, turn, see-through and
+  Show. **Layer** puts it in one of Draw's [layers](draw.md#layers), hidden or locked with that layer's curves. An area saved
+  with one underlay opens with it, and saves it as before while it has only that one.
 
 ## Water
 

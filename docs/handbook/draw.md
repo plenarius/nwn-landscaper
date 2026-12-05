@@ -267,9 +267,35 @@ game's waterfall sound.
   yourself (Things) within 8 m of a fall's foot stands for its own, so move one there to move it.
 - On a canvas, a waterfall goes with the piece its lip is in; one whose lip crosses a cut is refused when the canvas is cut.
 
+## Layers
+
+**Layers**, at the foot of the Draw panel, sorts the curves (roads, streams, lakes, coasts, cliffs, forest edges, waterfalls)
+and the [underlay](terrain.md#start-from-a-picture)'s pictures into named layers: a survey traced from a map, the roads of one
+plan, the coast of another.
+
+- **New layer** makes one on top; the curve open in Draw goes in it. **Draw into** picks the layer new curves go in (yours
+  only: someone sharing the area live picks their own).
+- Click a curve to open it, then **+** on a layer's row to put it there, or **Out of layer** to take it out. A curve is in one
+  layer at most; one in none is always shown and free.
+- The eye hides a layer: its lines and pictures aren't drawn, and its curves can't be clicked open. What they did to the
+  ground stays, and the export makes them as any other: hiding sorts your work, it deletes nothing.
+- The lock keeps a layer as it is: its curves are drawn but can't be opened, changed or moved to another layer, and it can't
+  be renamed, moved or removed until it is unlocked.
+- **↑** and **↓** order the layers; **✎** renames one; **×** removes the layer, its curves and pictures staying, in no layer.
+- Every change is one Ctrl+Z, and is shared in a live session. Hidden and locked layers are saved with the area.
+
+### Layer files
+
+**⤓** saves a layer to a layer file (`.ls-layer.json`): its name, whether it was hidden or locked, its curves as drawn, and its
+pictures. A hidden layer exports whole. **Import layer…** reads one into the open area as a new layer, in one Ctrl+Z: each
+curve is drawn here again, with a number of this area's, so it cuts and paints this area's ground. A curve that lies outside
+the area, or paints with a texture this Landscaper hasn't got, is left out and the editor says which; so is a picture past the
+area or over its 16. A file from a newer editor is refused, naming its version.
+
 ## On a canvas
 
-Draw works on a canvas as on an area, all four kinds. An area made into a canvas keeps its roads and streams, the
+Draw works on a canvas as on an area, all four kinds. A canvas keeps its layers; its pictures are its own (an area's stay with
+the area). The pieces cut from it carry no curves, so no layers. An area made into a canvas keeps its roads and streams, the
 roads' parts in its scenery band now the canvas's own ground. They stay with the canvas; its pieces are cut with the paint and
 heights they left.
 
@@ -284,6 +310,7 @@ heights they left.
   `remove_stream`, `draw_cliff` and `remove_cliff`, `draw_forest_edge` and `remove_forest_edge`, `draw_waterfall` and `remove_waterfall` (see
   [An AI in the session](mcp.md)).
 - Cliffs and forest edges are ported from ajh-finux's regional terrain sections, re-expressed for one area.
+- Layers and layer files are ported from ajh-finux's authoring layers and layer interchange.
 
 The curves are kept in the area's file (`curves`), and in a canvas's header; an area or a canvas that has none saves exactly as
 before. A levelled road or a cliff keeps the heights it changed with it: about 11 bytes in the file for each ground point
