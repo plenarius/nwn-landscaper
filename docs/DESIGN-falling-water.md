@@ -108,5 +108,6 @@ single thin strand (a tri## Decisions
 In the game client (software rendering, nwn-director): a pond spilling through two notches into a pool, a cascade over two
 ledges into a pool, and a drawn fall onto dry ground, eye level and from a distance, beside the stock tile `trs02_v02_03` in
 the same light. The direction of flow was checked with a one-bar debug texture (`LS_FALL_DEBUG_BAR`), since at the software
-client's 5 frames a second the streaks alias and seem to run either way. The sounds were read back from the area's GIT. The
+client's 5 frames a second the streaks alias and seem to run either way. The sounds were read back from the area's GIT, and heard: the client's sound written to a file (OpenAL's
+`wave` output) beside a drawn fall, against the same area exported with `"fall_sounds": false`, which was silent. The
 editor was driven in a browser (`tests/browser/draw-waterfalls.js` in the editor's repository).
