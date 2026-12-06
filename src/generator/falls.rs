@@ -56,8 +56,10 @@ const FLOW_DOWN: f32 = 0.8;
 const FRINGE: f32 = 0.9;
 /// One spray placement every this many metres along a lip.
 const SPRAY_EVERY: f32 = 2.5;
-/// The second texture coordinate's first over the upper water, behind a fall's lip (`ls_flf_fs` reads it).
+/// The second texture coordinate's first over the upper water, behind a fall's lip, and how far on it starts from each edge
+/// after the brink (`ls_flf_fs` reads it).
 const BACK: f32 = -20.0;
+const LEDGE_LIP: f32 = 3.0;
 /// A fall at least this wide (m) gets the large stock sound.
 const LARGE_SOUND: f32 = 4.0;
 /// A sound the builder placed within this far (m) of a fall's foot stands for its own.
@@ -486,7 +488,15 @@ fn strip(out: &mut Mesh, a: &[[f32; 3]], b: &[[f32; 3]], uv: &dyn Fn(bool, usize
             let (p, q) = (r.saturating_sub(1), (r + 1).min(last));
             let down = [0, 1, 2].map(|c| (a[q][c] + b[q][c] - a[p][c] - b[p][c]) / 2.0);
             let n = normal(a[r], b[r], [0, 1, 2].map(|c| b[r][c] + down[c]));
-            if n == [0.0; 3] { [0.0, 0.0, 1.0] } else { n }
+            // (tipped off the vertical where it runs flat: lit full by the sun from above it showed as a bright strip)
+            match n {
+                [0.0, 0.0, 0.0] => [0.0, 0.0, 1.0],
+                [x, y, z] if z.abs() > 0.5 && x.hypot(y) > 1e-3 => {
+                    let k = (0.75f32).sqrt() / x.hypot(y);
+                    [x * k, y * k, 0.5 * z.signum()]
+                }
+                n => n,
+            }
         })
         .collect();
     for r in 0..last {
@@ -548,12 +558,16 @@ fn emit(
     let (ul, ur) = (lateral + half, lateral - half);
     let total = me.along[ROWS - 1] - me.along[0];
     let v = |row: usize| -(me.along[row].max(0.0) + 0.25).sqrt() * FLOW_DOWN;
-    // (from the nearest edge it leaves, and to its landing or, nearer, a ledge it lands on: the shader's foam)
-    // (over the upper water, behind the lip, its first coordinate is BACK and less: the shader fades the sheet out raggedly
-    // there, so it rises out of the water with no edge, and no cascade ledge's edge is taken for it)
+    // (the first: from the edge it last left, negative before the brink, BACK and less over the upper water, and LEDGE_LIP on
+    // from each later edge, so the shader's fade-in at the lip is the brink's alone and nothing jumps between two edges; the
+    // second: to its landing or, nearer, a ledge it lands on)
     let second = |row: usize| {
         let a = me.along[row];
-        let lip = me.launches.iter().map(|&l| a - l).min_by(|p, q| p.abs().total_cmp(&q.abs())).unwrap_or(a - me.brink);
+        let lip = match me.launches.iter().rposition(|&l| l <= a) {
+            None => a - me.brink,
+            Some(0) => a - me.launches[0],
+            Some(k) => a - me.launches[k] + LEDGE_LIP,
+        };
         let land = me.ledges.iter().map(|&l| (a - l).abs()).fold(me.land - a, f32::min);
         [if a < 0.0 { BACK + a } else { lip }, land]
     };
