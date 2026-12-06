@@ -108,19 +108,20 @@ single thin strand (a tri## Decisions
   so its top is no straight edge and no pale bar; where it curls over the brink it is a little brighter, catching the light, so
   the curl shows. The distance from the lip runs on from ledge to ledge (each ledge's launch 3 m on), so no line shows across the
   sheet at a ledge; a bump in the last 1.5 m of rock is no ledge (its foam showed as a band across). At its foot it fades out to
-  nothing, raggedly over its last 25 to 75 cm, into the water or ground it lands on: any edge left there showed as a pale strip on
-  the ground. The texture (`ls_fallw`) is near-white streaks, dense, over thin grey-cyan water the rock shows through (alpha about
-  0.3 between the streaks), repeating both ways; its noise lattice shifted per column so no row lines up across, and heavier and
-  lighter bands of water across the sheet (about 60 cm wide), so the streaks aren't even. The material's diffuse is the area's
-  water tint, lightened, with a little self-illumination so a face the sun doesn't reach isn't as dark as the rock. Seen edge on
-  (from beside the fall) the sheet is thinner than face on, and thinner from 10 to 30 m away, so it never reads as an opaque cloth
-  or a pale box.
+  nothing, raggedly over its last 25 to 75 cm, its run on along the water or the ground it lands on (30 cm on the water, 60 cm on
+  the ground): any edge left there showed as a pale strip on the ground, and fading out before it, the rock behind showed as a
+  dark band. The texture (`ls_fallw`) is near-white streaks, dense, over thin grey-cyan water the rock shows through (alpha about
+  0.4 between the streaks: thinner, it read as grey glass), repeating both ways; its noise lattice shifted per column so no row
+  lines up across, and heavier and lighter bands of water across the sheet (about 60 cm wide), so the streaks aren't even. The
+  material's diffuse is the area's water tint, lightened, with a little self-illumination so a face the sun doesn't reach isn't as
+  dark as the rock. Seen edge on (from beside the fall) the sheet is thinner than face on, and thinner from 10 to 30 m away, so it
+  never reads as an opaque cloth or a pale box.
 - **Spray and sound.** Each fall's foot gets the Ambience `waterfall` spray, one in each 2.5 m square of lip, at a foot
   a hash picks (the first foot in each read as an evenly spaced row of puffs), through the same plan as placed ambience:
   a ring of splashes thrown every way (`fxpa_splash` billboards, as the stock tiles' `em_wt_fall01`; the motion-blurred
   spray it had first drew streaks) and a mist rising from it (`fxpa_mist` billboards facing the camera: drawn
   `Billboard_to_World_Z` they lay flat, and seen from beside the foot each was a thin streak sideways). Where a drawn fall
-  lands on dry ground the spray is at 45% size: full size, its splashes on grass read as grey shrubs. Its columns'
+  lands on dry ground the spray is at 70% size: full size, its splashes on grass read as grey shrubs. Its columns'
   feet grouped into falls get one sound each at their middle. A sound already in the area within 8 m stands for a fall's
   (one the editor placed, an imported area's own, or one the toolset placed, at a re-export), and a drawn fall turned
   silent keeps a fall it joins silent. The sounds carry their own tag (`ls_fall_sound`), so a re-export over an

@@ -59,7 +59,7 @@ const FLOW_DOWN: f32 = 0.8;
 const FRINGE: f32 = 0.9;
 /// One spray placement every this many metres along a lip.
 const SPRAY_EVERY: f32 = 2.5;
-/// The spray's scale where a fall lands on dry ground: full size, its splash on grass read as grey shrubs.
+/// The spray's scale where a fall lands on dry ground: full size, its splash on grass read as grey shrubs; less, none showed.
 const DRY_SPRAY: f32 = 0.7;
 /// The second texture coordinate's first over the upper water, behind a fall's lip, and how far on it starts from each edge
 /// after the brink (`ls_flf_fs` reads it).
@@ -394,8 +394,9 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
         let k = dist.iter().position(|&e| e >= d - 1e-4).unwrap_or(dist.len() - 1);
         along[k]
     };
-    // (a drawn fall on the ground: landed where its run along the ground ends, so it fades out on the ground)
-    let (brink_along, land_along) = (along_at(brink), if grounded { *along.last()? } else { along_at(land) });
+    // (landed where its run on along the water or the ground ends, so it fades out there: fading out before, it left the rock
+    // behind showing as a dark band over the water or the ground)
+    let (brink_along, land_along) = (along_at(brink), if grounded || wet { *along.last()? } else { along_at(land) });
     // (a ledge's landing the curtain's last rock: not the water it lands in)
     // (nor a bump in the last 1.5 m of rock: part of the landing, where a ledge's foam showed as a band across)
     let near = land_along - 1.5;
@@ -1343,8 +1344,8 @@ mod tests {
         // Fringes on both open sides, two-sided too.
         assert_eq!(out.fringe.corners.len(), 2 * rows * 12);
         assert!(out.fringe.uvs.iter().all(|t| t[0] == 0.02 || t[0] == 0.98));
-        // Second coordinates: from the brink (BACK and less over the upper water), and to the landing (negative past it).
-        assert!(out.main.uvs1[0][0] <= BACK && out.main.uvs1.last().unwrap()[1] < 0.0);
+        // Second coordinates: from the brink (BACK and less over the upper water), and to the landing (none left where it ends).
+        assert!(out.main.uvs1[0][0] <= BACK && out.main.uvs1.last().unwrap()[1].abs() < 1e-4);
         assert!(out.main.uvs1.iter().filter(|t| t[0] > BACK + 1.0).all(|t| t[0] > -2.0));
         // The stock look: no fringe.
         let mut stock = Curtain::default();

@@ -714,7 +714,7 @@ pub fn flow_fs() -> Result<String> {
             "    float lsReach = 0.45 + 1.1 * LS_N(vec2(lsT.x * 7.0, 1.7));",
             "    float lsFoot = 1.0 - smoothstep(0.0, 1.6 * lsReach, abs(vShadowUV.y));",
             "    float lsCover = max(lsLip * 0.12, lsFoot * 0.9);",
-            "    float lsFoam = smoothstep(0.85 - lsCover, 1.2 - lsCover, lsNoise);",
+            "    float lsFoam = smoothstep(0.75 - lsCover, 1.3 - lsCover, lsNoise);",
             "    float lsBright = max(max(FragmentColor.r, FragmentColor.g), FragmentColor.b);",
             "    FragmentColor.rgb = mix(FragmentColor.rgb, vec3(min(1.0, lsBright * 1.25)), lsFoam * 0.9);",
             "    // (thinner seen edge on, and from afar, where the streaks blur into one pale sheet)",
