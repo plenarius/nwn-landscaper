@@ -47,7 +47,7 @@ pub(super) fn tile_model(
     painter: Option<&Painter>,
     shadow: bool,
     mtrs: &mut Vec<(String, String)>,
-    ambience: Option<(&[ambience::Baked], &ambience::Pack)>,
+    ambience: Option<(&[ambience::Baked], &[crate::mist::Sheet], &ambience::Pack)>,
     overhang: Option<&overhang::Overhang>,
     shaded: Option<&object_shade::Materials>,
 ) -> String {
@@ -126,8 +126,8 @@ pub(super) fn tile_model(
     }
     // Particles: under the tile's `<name>a` dummy, keyed in its animations (`ambience`). Before the meshes, so the nodes the
     // animations list are the model's first (`ambience::tile_animations`).
-    if let Some((baked, pack)) = ambience {
-        s.push_str(&ambience::tile_nodes(name, baked, pack));
+    if let Some((baked, sheets, pack)) = ambience {
+        s.push_str(&ambience::tile_nodes(name, baked, sheets, pack));
     }
     // The tile's (0, 0, 0) in the area, for texture coordinates from area coordinates, so textures run on across tiles.
     let origin = [ox, oy, base];
@@ -475,8 +475,8 @@ pub(super) fn tile_model(
     );
     aabb_body(&mut s, w);
     let _ = writeln!(s, "endnode\nendmodelgeom {name}");
-    if let Some((baked, pack)) = ambience {
-        let animations = ambience::tile_animations(name, &s, baked, pack);
+    if let Some((baked, sheets, pack)) = ambience {
+        let animations = ambience::tile_animations(name, &s, baked, sheets, pack);
         s.push_str(&animations);
     }
     let _ = writeln!(s, "donemodel {name}");

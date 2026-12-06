@@ -43,6 +43,7 @@ mod keep;
 mod layers;
 mod marker;
 mod mincut;
+mod mist;
 mod models;
 mod newbp;
 mod newscript;

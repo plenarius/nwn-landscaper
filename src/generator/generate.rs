@@ -318,7 +318,24 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
         let faces = w.faces.len();
         phase(0);
         let mut mtrs = Vec::new();
-        let particles = pack.zip(ambience.tiles.get(&(tx, ty))).map(|(p, b)| (b.as_slice(), p));
+        // Mist sheets over the spots that reach this tile; with the tile's particles, if it has either.
+        let sheets = match pack {
+            Some(p) if !ambience.sheets.is_empty() => {
+                let hm = heightmap::current();
+                let surface = |x: f32, y: f32| {
+                    hm.as_deref().map_or(0.0, |h| {
+                        let ground = h.at(x, y);
+                        h.surface_at(x, y).map_or(ground, |w| w.max(ground))
+                    })
+                };
+                let origin =
+                    [(tx as f32 + 0.5) * super::TILE, (ty as f32 + 0.5) * super::TILE, tile_level(tx, ty) as f32 * super::transition()];
+                crate::mist::tile_sheets(origin, &ambience.sheets, p, &surface)
+            }
+            _ => Vec::new(),
+        };
+        let baked_here = ambience.tiles.get(&(tx, ty)).map_or(&[][..], Vec::as_slice);
+        let particles = pack.filter(|_| !baked_here.is_empty() || !sheets.is_empty()).map(|p| (baked_here, sheets.as_slice(), p));
         let text =
             tile_model(&name, tx, ty, &w, painter.as_ref(), strength > 0.0, &mut mtrs, particles, overhang.as_ref(), shaded.as_ref());
         phase(1);
@@ -519,10 +536,15 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
             }
         }
     }
-    // The particle pack's own textures, for the kinds baked in.
+    // The particle pack's own textures, for the kinds baked in; the mist sheets' shaders, noise and materials.
     if let Some(pack) = pack {
         for (name, data) in pack.textures_for(&ambience.kinds()) {
             owned.push((ResRef::from_str(&name)?, ResType::TGA, data));
+        }
+        if !ambience.sheets.is_empty() {
+            for (name, t, data) in crate::mist::files(&ambience.stacks(pack)) {
+                owned.push((ResRef::from_str(&name)?, t, data));
+            }
         }
     }
     let nodes = choose_path_nodes();

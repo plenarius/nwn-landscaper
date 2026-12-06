@@ -55,6 +55,30 @@ The models are written from scratch: no stock model is copied. *Derived from* na
 - **Birth rates are whole numbers:** in the client, an emitter at 0.5 a second drew nothing. A kind gets a small count from a short
   life instead.
 
+## Mist sheets
+
+**Water mist and ground fog are baked as mist sheets, not particles.** From the player's camera their flat sprites read as bright
+slabs that cut through rocks, and they glowed at night. A kind with `sheets` in `pack.json` gets, over every tile its placements
+reach, a few faint meshes stacked from the ground (or the water) up to chest height, drawn by the shader `ls_mist_fs`: drifting
+wisps, thin seen from above and thicker at a slant, soft where they meet the ground, rocks or bodies, and clear at the camera.
+Its model stays the placeable version. The engine's `src/mist.rs` has the details.
+
+```json
+"sheets": {
+  "reach": 11,
+  "layers": [0.15, 0.35, 0.6, 0.9, 1.2, 1.55, 1.9],
+  "day":   { "color": [0.84, 0.86, 0.88], "density": 0.06 },
+  "night": { "color": [0.25, 0.28, 0.36], "density": 0.08 }
+}
+```
+
+- `reach`: metres of mist around each placement (times its scale), thinning over the outer half; ground climbing 1 to 3 m above a
+  placement's own thins it too, so fog stays in its hollow.
+- `layers`: the sheets' heights over the ground or the water, lowest first (at most 8, up to 6 m). Upper sheets are thinner.
+- `color` and `density` by day and at night: the mist's colour, and how much one sheet hides seen from straight above at its
+  thickest wisp (0 to 1). They are keyed in the tile's `day` and `night` animations, as the particles' looks are. Keep the night
+  colour dark: it is drawn as it is, not lit.
+
 ## Day and night
 
 Particles don't take the area's light: the trial's white mist was as bright at midnight as at noon. So each emitter has a day
@@ -97,6 +121,7 @@ The format the export (step 5) and the editor's Ambience tool (step 7) read. `fo
 | `kinds[].budget` | The design's live particle budget for one placement |
 | `kinds[].live` | `{ "day": n, "night": n }`: the particles one placement keeps alive in each look, for the editor's count |
 | `kinds[].stock` | The stock model it was derived from, and how |
+| `kinds[].sheets` | Baked as mist sheets instead of particles ("Mist sheets" above): `reach`, `layers`, and a `day` and a `night` look, each `color` and `density` |
 | `kinds[].emitters` | By the emitter's node name in the model: `{ "day": look, "night": look }`, each look `birthrate`, `colorStart`, `colorEnd`, `alphaStart`, `alphaEnd` |
 | `kinds[].meshes` | The light shafts only: by mesh node name, `{ "day": { "alpha": 1 }, "night": { "alpha": 0 } }` |
 

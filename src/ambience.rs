@@ -18,6 +18,9 @@
 //!   `tiledefault`: the `.are`'s `Tile_AnimLoop1` (the export sets it) starts it, and `SetTileAnimationLoops` switches it;
 //! - always-on kinds need no keys.
 //!
+//! A kind whose pack entry has `sheets` (water mist, ground fog) is baked as mist sheets instead of its particles ([`crate::mist`]):
+//! its model stays the placeable version.
+//!
 //! The client keeps only the meshes of the scenery beyond the area's edge, so a placement outside the area is skipped, with a
 //! warning. So is a kind the pack doesn't have. Every other placement is baked, however many particles the area keeps alive: how
 //! busy an area is, is the builder's call.
@@ -100,6 +103,18 @@ impl Keyed {
     }
 }
 
+/// A kind drawn as mist sheets when baked (its pack entry's `sheets`, [`crate::mist`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SheetLook {
+    /// Metres of mist around each placement (times its scale), thinning over the outer half.
+    pub reach: f32,
+    /// The sheets' heights over the ground or water (m), lowest first.
+    pub layers: Vec<f32>,
+    /// By day and at night: the mist's colour, and one sheet's density seen from straight above (0 to 1).
+    pub color: [[f32; 3]; 2],
+    pub density: [f32; 2],
+}
+
 /// A particle kind of the pack.
 #[derive(Debug)]
 pub struct Kind {
@@ -108,6 +123,8 @@ pub struct Kind {
     pub loops: bool,
     /// The particles one placement keeps alive by day and at night: each emitter's birth rate times its particles' life.
     pub live: [f32; 2],
+    /// Baked as mist sheets, not particles.
+    pub sheets: Option<SheetLook>,
     model: Model,
     /// The day and night values, by node of `model`.
     looks: Vec<(usize, Vec<Keyed>)>,
@@ -224,6 +241,11 @@ fn kind(file: &dyn Fn(&str) -> Result<Vec<u8>>, k: &serde_json::Value) -> Result
     };
     let loops = k["loops"].as_bool().unwrap_or(false);
     let budget = k["budget"].as_f64().with_context(|| what("no budget"))? as f32;
+    let sheets = if k["sheets"].is_null() {
+        None
+    } else {
+        Some(sheet_look(&k["sheets"]).map_err(|e| anyhow::anyhow!(what(&format!("sheets: {e:#}"))))?)
+    };
     let name = k["model"].as_str().with_context(|| what("no model"))?;
     let data = file(&format!("models/{name}.mdl")).with_context(|| what("its model"))?;
     let model = Model::read(&data).map_err(|e| anyhow::anyhow!("{}: {e}", what("its model")))?;
@@ -293,7 +315,41 @@ fn kind(file: &dyn Fn(&str) -> Result<Vec<u8>>, k: &serde_json::Value) -> Result
     ensure!(budget <= PLACEMENT_LIVE_MAX, "{}", what(&format!("its budget {budget} is over {PLACEMENT_LIVE_MAX} a placement")));
     let most = live[0].max(live[1]);
     ensure!(most <= budget + 1e-3, "{}", what(&format!("it keeps {most} particles alive, over its budget of {budget}")));
-    Ok(Kind { id, loops, live, model, looks })
+    Ok(Kind { id, loops, live, sheets, model, looks })
+}
+
+/// The most sheets a kind stacks, and how high the top one may be (m).
+const SHEETS_MAX: usize = 8;
+const SHEET_TOP: f32 = 6.0;
+
+/// A kind's `sheets`: `reach` (m, 1 to 40), `layers` (up to 8 heights rising from 0 to 6 m), and a `day` and a `night` look, each a
+/// `color` (three numbers 0 to 1) and a `density` (0 to 1).
+fn sheet_look(s: &serde_json::Value) -> Result<SheetLook> {
+    let reach = s["reach"].as_f64().context("no reach")? as f32;
+    ensure!((1.0..=40.0).contains(&reach), "reach {reach} m is not 1 to 40");
+    let layers: Vec<f32> = s["layers"]
+        .as_array()
+        .context("no layers")?
+        .iter()
+        .map(|v| v.as_f64().map(|v| v as f32))
+        .collect::<Option<_>>()
+        .context("layers are heights")?;
+    ensure!((1..=SHEETS_MAX).contains(&layers.len()), "{} layers (1 to {SHEETS_MAX})", layers.len());
+    ensure!(
+        layers.windows(2).all(|w| w[0] < w[1]) && layers.iter().all(|h| (0.0..=SHEET_TOP).contains(h)),
+        "layers rise from 0 to {SHEET_TOP} m, lowest first"
+    );
+    let mut color = [[0.0; 3]; 2];
+    let mut density = [0.0; 2];
+    for (n, t) in ["day", "night"].into_iter().enumerate() {
+        let look = &s[t];
+        let c: Vec<f32> = look["color"].as_array().into_iter().flatten().filter_map(serde_json::Value::as_f64).map(|v| v as f32).collect();
+        ensure!(c.len() == 3 && c.iter().all(|v| (0.0..=1.0).contains(v)), "{t}: a color is three numbers 0 to 1");
+        color[n] = [c[0], c[1], c[2]];
+        density[n] = look["density"].as_f64().with_context(|| format!("{t}: no density"))? as f32;
+        ensure!((0.0..=1.0).contains(&density[n]), "{t}: density {} is not 0 to 1", density[n]);
+    }
+    Ok(SheetLook { reach, layers, color, density })
 }
 
 /// The particle pack the export uses, read once: the folder [`PACK_ENV`] names, else the one built into the program. An error
@@ -336,6 +392,8 @@ pub struct Skipped {
 pub struct Plan {
     /// By tile (column, row): its placements, in the area's order.
     pub tiles: BTreeMap<(usize, usize), Vec<Baked>>,
+    /// The placements of sheet kinds, drawn as mist sheets over every tile they reach ([`crate::mist`]).
+    pub sheets: Vec<crate::mist::Spot>,
     pub skipped: Vec<Skipped>,
     /// The particles the baked placements keep alive together, by day and at night.
     pub live: [f32; 2],
@@ -345,12 +403,17 @@ pub struct Plan {
 
 impl Plan {
     pub fn baked(&self) -> usize {
-        self.tiles.values().map(Vec::len).sum()
+        self.tiles.values().map(Vec::len).sum::<usize>() + self.sheets.len()
     }
 
-    /// The kinds it bakes.
+    /// The kinds it bakes as particles.
     pub fn kinds(&self) -> BTreeSet<usize> {
         self.tiles.values().flatten().map(|b| b.kind).collect()
+    }
+
+    /// How many sheets each sheet kind it bakes stacks (their materials, [`crate::mist::files`]).
+    pub fn stacks(&self, pack: &Pack) -> BTreeSet<usize> {
+        self.sheets.iter().filter_map(|s| pack.kinds[s.kind].sheets.as_ref()).map(|l| l.layers.len()).collect()
     }
 
     /// The live particle count, for the export's report (the editor shows it).
@@ -360,6 +423,7 @@ impl Plan {
             "placements": self.placements,
             "baked": self.baked(),
             "tiles": self.tiles.len(),
+            "sheets": self.sheets.len(),
             "live": { "day": round(self.live[0]), "night": round(self.live[1]) },
         })
     }
@@ -373,9 +437,10 @@ impl Plan {
     pub fn summary(&self) -> String {
         let skipped: usize = self.skipped.iter().map(|s| s.count).sum();
         format!(
-            "ambience: {} of {} placements baked into {} tiles, {:.0} particles alive by day and {:.0} at night{}",
+            "ambience: {} of {} placements baked ({} as mist sheets) into {} tiles, {:.0} particles alive by day and {:.0} at night{}",
             self.baked(),
             self.placements,
+            self.sheets.len(),
             self.tiles.len(),
             self.live[0],
             self.live[1],
@@ -409,6 +474,10 @@ pub fn plan(list: &[Placement], pack: std::result::Result<&Pack, &str>, tiles: (
                 .push(skip(format!("{} is outside the area: the scenery beyond its edge keeps no particles (place it inside)", p.kind)));
             continue;
         }
+        if pack.kinds[k].sheets.is_some() {
+            plan.sheets.push(crate::mist::Spot { kind: k, x: p.x, y: p.y, scale: p.scale });
+            continue;
+        }
         let live = pack.kinds[k].live;
         plan.live = [plan.live[0] + live[0], plan.live[1] + live[1]];
         let (tx, ty) = ((p.x / TILE) as usize, (p.y / TILE) as usize);
@@ -434,9 +503,10 @@ fn node_name(tile: &str, p: usize, k: usize, node: &str) -> String {
 }
 
 /// Tile `tile`'s baked nodes, as ASCII model text to go among its root's children: the `<tile>a` dummy and each placement's nodes
-/// under it, turned, scaled and moved to its point, their static values the day look (a kind that loops: its birth rate 0).
-pub fn tile_nodes(tile: &str, baked: &[Baked], pack: &Pack) -> String {
-    if baked.is_empty() {
+/// under it, turned, scaled and moved to its point, their static values the day look (a kind that loops: its birth rate 0); then
+/// its mist sheets.
+pub fn tile_nodes(tile: &str, baked: &[Baked], sheets: &[crate::mist::Sheet], pack: &Pack) -> String {
+    if baked.is_empty() && sheets.is_empty() {
         return String::new();
     }
     let mut m = Model { name: tile.to_string(), classification: Classification::Tile, animation_scale: 1.0, ..Model::default() };
@@ -491,7 +561,14 @@ pub fn tile_nodes(tile: &str, baked: &[Baked], pack: &Pack) -> String {
     // The geometry's nodes after the root's.
     let geometry = text.split_once(&format!("beginmodelgeom {tile}\n")).map_or("", |(_, g)| g);
     let geometry = geometry.split_once(&format!("endmodelgeom {tile}\n")).map_or(geometry, |(g, _)| g);
-    geometry.split_once("endnode\n").map_or_else(String::new, |(_, rest)| rest.to_string())
+    let mut out = geometry.split_once("endnode\n").map_or_else(String::new, |(_, rest)| rest.to_string());
+    for s in sheets {
+        let kind = &pack.kinds[s.kind];
+        if let Some(look) = &kind.sheets {
+            crate::mist::node_text(&mut out, tile, &dummy_name(tile), s, look, kind.loops);
+        }
+    }
+    out
 }
 
 fn set_controller(n: &mut Node, name: &str, values: &[f32]) {
@@ -516,9 +593,29 @@ const ANIMATIONS: [(&str, f32, f32); 6] = [
 type Keys = BTreeMap<&'static str, HashMap<String, Vec<(String, Vec<f32>)>>>;
 
 /// The keys of tile `tile`'s baked placements: what differs by day and night in `day`, `night2day` (the day look), `night` and
-/// `day2night` (the night look); a looping kind's birth rate on in `animloop01` and off in `tiledefault`.
-fn keys(tile: &str, baked: &[Baked], pack: &Pack) -> Keys {
+/// `day2night` (the night look); a looping kind's birth rate on in `animloop01` and off in `tiledefault` (a sheet's scale).
+fn keys(tile: &str, baked: &[Baked], sheets: &[crate::mist::Sheet], pack: &Pack) -> Keys {
     let mut keys = Keys::new();
+    for s in sheets {
+        let kind = &pack.kinds[s.kind];
+        let Some(look) = &kind.sheets else { continue };
+        let node = crate::mist::node_name(tile, s);
+        let mut put = |anim: &'static str, c: &str, v: &[f32]| {
+            keys.entry(anim).or_default().entry(node.clone()).or_default().push((c.to_string(), v.to_vec()));
+        };
+        for (c, day, night) in crate::mist::looks(look) {
+            if day != night {
+                put("day", c, &day);
+                put("night2day", c, &day);
+                put("night", c, &night);
+                put("day2night", c, &night);
+            }
+        }
+        if kind.loops {
+            put("animloop01", "scale", &[1.0]);
+            put("tiledefault", "scale", &[0.0]);
+        }
+    }
     for (p, b) in baked.iter().enumerate() {
         let kind = &pack.kinds[b.kind];
         for (k, looks) in &kind.looks {
@@ -548,8 +645,8 @@ fn keys(tile: &str, baked: &[Baked], pack: &Pack) -> Keys {
 /// part number (their place in the geometry) and drops the keys of a node numbered past the animation's count, so a list with
 /// gaps fails: with the particles after the meshes, the light shafts stayed on at night (in game, 2026-11-28). None are needed
 /// when nothing is keyed.
-pub fn tile_animations(tile: &str, model: &str, baked: &[Baked], pack: &Pack) -> String {
-    let keys = keys(tile, baked, pack);
+pub fn tile_animations(tile: &str, model: &str, baked: &[Baked], sheets: &[crate::mist::Sheet], pack: &Pack) -> String {
+    let keys = keys(tile, baked, sheets, pack);
     if keys.is_empty() {
         return String::new();
     }
@@ -761,6 +858,11 @@ mod tests {
 
     /// [`tile_text`], with the ground mesh before the particles' nodes when `mesh_first`.
     fn tile_text_with(tile: &str, baked: &[Baked], pack: &Pack, mesh_first: bool) -> String {
+        tile_text_sheets(tile, baked, &[], pack, mesh_first)
+    }
+
+    /// [`tile_text_with`], with mist sheets.
+    fn tile_text_sheets(tile: &str, baked: &[Baked], sheets: &[crate::mist::Sheet], pack: &Pack, mesh_first: bool) -> String {
         let mut s = format!(
             "newmodel {tile}\nsetsupermodel {tile} NULL\nclassification tile\nsetanimationscale 1\nbeginmodelgeom {tile}\n\
              node dummy {tile}\n  parent NULL\nendnode\nnode light {tile}ml1\n  parent {tile}\n  position 0 0 5\n  radius 14\n  \
@@ -770,10 +872,10 @@ mod tests {
             "node trimesh {tile}_gnd\n  parent {tile}\n  bitmap grass\n  verts 3\n    -5 -5 0\n    5 -5 0\n    5 5 0\n  tverts 3\n    \
              0 0 0\n    1 0 0\n    1 1 0\n  faces 1\n    0 1 2 1 0 1 2 1\nendnode\n"
         );
-        let nodes = tile_nodes(tile, baked, pack);
+        let nodes = tile_nodes(tile, baked, sheets, pack);
         s += &if mesh_first { ground.clone() + &nodes } else { nodes + &ground };
         s += &format!("endmodelgeom {tile}\n");
-        let anims = tile_animations(tile, &s, baked, pack);
+        let anims = tile_animations(tile, &s, baked, sheets, pack);
         s + &anims + &format!("donemodel {tile}\n")
     }
 
@@ -880,5 +982,72 @@ mod tests {
         assert_eq!(n.value("xsize"), Some(&[500.0][..]));
         // Its life and birth rate (so its live count) stay.
         assert_eq!((n.value("lifeexp"), n.value("birthrate")), (Some(&[10.0][..]), Some(&[3.0][..])));
+    }
+
+    #[test]
+    fn mist_and_ground_fog_are_planned_as_sheets_with_no_particles() {
+        let pack = Pack::built_in().unwrap();
+        let list = [at("groundfog", 15.0, 15.0, 1.0), at("mist", 5.0, 5.0, 0.0), at("motes", 25.0, 5.0, 1.0)];
+        let plan = plan(&list, Ok(&pack), (3, 3), |_, _| 0.0);
+        let kinds: Vec<&str> = plan.sheets.iter().map(|s| pack.kinds[s.kind].id.as_str()).collect();
+        assert_eq!(kinds, ["groundfog", "mist"]);
+        assert_eq!((plan.baked(), plan.tiles.len()), (3, 1));
+        // Only the motes keep particles alive.
+        assert_eq!(plan.live, pack.kinds[pack.kind("motes").unwrap()].live);
+        assert_eq!(plan.stacks(&pack), BTreeSet::from([5, 7]));
+        assert!(plan.summary().contains("(2 as mist sheets)"), "{}", plan.summary());
+    }
+
+    /// The built-in ground fog's sheets over a flat tile with a placement in its middle.
+    fn fog_sheets(pack: &Pack) -> Vec<crate::mist::Sheet> {
+        let k = pack.kind("groundfog").unwrap();
+        crate::mist::tile_sheets([5.0, 5.0, 0.0], &[crate::mist::Spot { kind: k, x: 5.0, y: 5.0, scale: 1.0 }], pack, &|_, _| 0.0)
+    }
+
+    #[test]
+    fn a_tile_s_mist_sheets_hang_under_its_a_dummy_keyed_day_night_and_loop() {
+        let pack = Pack::built_in().unwrap();
+        let tile = "amb_0000";
+        let sheets = fog_sheets(&pack);
+        let look = pack.kinds[pack.kind("groundfog").unwrap()].sheets.clone().unwrap();
+        assert_eq!(sheets.len(), look.layers.len());
+        let m = compiled(&tile_text_sheets(tile, &[], &sheets, &pack, false));
+        let dummy = m.node("amb_0000a").unwrap();
+        let name = crate::mist::node_name(tile, &sheets[0]);
+        let n = &m.nodes[m.node(&name).unwrap()];
+        assert_eq!(n.parent, Some(dummy));
+        // The day look as it stands; scaled to nothing until animloop01 plays (the kind loops).
+        assert_eq!(n.value("alpha"), Some(&[look.density[0]][..]));
+        assert_eq!(n.value("selfillumcolor"), Some(&look.color[0][..]));
+        assert_eq!(n.scale, 0.0);
+        assert_eq!(key(&m, "animloop01", &name, "scale"), Some(vec![1.0]));
+        assert_eq!(key(&m, "tiledefault", &name, "scale"), Some(vec![0.0]));
+        for (anim, t) in [("day", 0), ("night2day", 0), ("night", 1), ("day2night", 1)] {
+            assert_eq!(key(&m, anim, &name, "alpha"), Some(vec![look.density[t]]), "{anim}");
+            assert_eq!(key(&m, anim, &name, "selfillumcolor"), Some(look.color[t].to_vec()), "{anim}");
+            // Every sheet is listed; the ground mesh after them isn't.
+            let listed = &m.animation(anim).unwrap().nodes;
+            assert_eq!(listed.len(), m.nodes.len() - 1, "{anim}");
+        }
+    }
+
+    #[test]
+    fn sheets_that_break_the_rules_are_refused() {
+        let err = |name: &str, sheets: serde_json::Value| {
+            format!("{:#}", edited(name, |j: &mut serde_json::Value| j["kinds"][0]["sheets"] = sheets.clone()).unwrap_err())
+        };
+        let look = serde_json::json!({ "color": [0.8, 0.8, 0.8], "density": 0.1 });
+        let good = serde_json::json!({ "reach": 8, "layers": [0.2, 0.6], "day": look, "night": look });
+        assert!(edited("sheets", |j: &mut serde_json::Value| j["kinds"][0]["sheets"] = good.clone()).unwrap().kinds[0].sheets.is_some());
+        let with = |k: &str, v: serde_json::Value| {
+            let mut s = good.clone();
+            s[k] = v;
+            s
+        };
+        assert!(err("reach", with("reach", 0.5.into())).contains("reach 0.5 m is not 1 to 40"));
+        assert!(err("order", with("layers", serde_json::json!([0.6, 0.2]))).contains("lowest first"));
+        assert!(err("many", with("layers", serde_json::json!([0, 1, 2, 3, 4, 5, 5.5, 5.8, 6]))).contains("9 layers"));
+        assert!(err("colour", with("night", serde_json::json!({ "color": [2, 0, 0], "density": 0.1 }))).contains("night: a color"));
+        assert!(err("dense", with("day", serde_json::json!({ "color": [1, 1, 1], "density": 1.5 }))).contains("day: density 1.5"));
     }
 }
