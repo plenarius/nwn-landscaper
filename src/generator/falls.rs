@@ -548,7 +548,10 @@ fn emit(
                     // run parallel; drawn in at the lip, so its top corners are round, not square)
                     let p = me.points[r];
                     let a = me.along[r];
-                    let sway = half * 0.5 + 0.6 * wave(lateral + k * 17.0, a / 2.5) + 0.2 * wave(lateral - k * 5.0, a / 0.9);
+                    let sway = half * 0.5
+                        + 0.9 * wave(lateral + k * 17.0, a / 3.5)
+                        + 0.35 * wave(lateral + k * 3.0, a / 1.6)
+                        + 0.2 * wave(lateral - k * 5.0, a / 0.9);
                     let round = 1.0 - 0.45 * (1.0 - smooth((a - me.brink + 0.2) / 1.6));
                     let w = k * sway * round;
                     [p[0] + side[0] * w, p[1] + side[1] * w, p[2]]
@@ -767,10 +770,22 @@ pub fn spray_of(groups: &[Group]) -> Vec<([f32; 3], f32)> {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for (feet, bearing, _) in groups {
+        // (in each cell the foot a hash picks, not the first: one every SPRAY_EVERY m exactly read as a row of evenly spaced puffs)
+        let pick = |f: &[f32; 3]| ((f[0] * 7.31 + f[1] * 3.17).sin() * 43758.547).fract().abs();
+        let mut best: std::collections::BTreeMap<(i64, i64), [f32; 3]> = std::collections::BTreeMap::new();
         for f in feet {
-            if seen.insert(((f[0] / SPRAY_EVERY).floor() as i64, (f[1] / SPRAY_EVERY).floor() as i64)) {
-                out.push((*f, *bearing));
+            let cell = ((f[0] / SPRAY_EVERY).floor() as i64, (f[1] / SPRAY_EVERY).floor() as i64);
+            if seen.contains(&cell) {
+                continue;
             }
+            let e = best.entry(cell).or_insert(*f);
+            if pick(f) < pick(e) {
+                *e = *f;
+            }
+        }
+        for (cell, f) in best {
+            seen.insert(cell);
+            out.push((f, *bearing));
         }
     }
     out
@@ -854,15 +869,20 @@ pub fn flow_texture(fringe: bool, debug: bool) -> Vec<u8> {
             let swell = noise(u, v, 3, 3, 5);
             let grain = noise(u, v, 96, 48, 6);
             let f = (streak * 0.75 + swell * 0.25 + (grain - 0.5) * 0.12).clamp(0.0, 1.0);
-            let f = ((f - 0.3) / 0.45).clamp(0.0, 1.0);
+            let mut f = ((f - 0.3) / 0.45).clamp(0.0, 1.0);
+            let fx = x as f32 / (w - 1) as f32;
+            if fringe {
+                // (no streaks out at the edge: there they ran along its waver as stacked lines; a soft broken mist instead)
+                let out = 1.0 - fx;
+                f = f * (1.0 - 0.8 * out) + 0.45 * out * noise(u, v, 6, 10, 9);
+            }
             // (between the streaks the water is thin and tinted, the rock showing through; the streaks white and dense)
             let (base, top) = ([0.66, 0.77, 0.76], [0.93, 0.97, 0.96]);
             let mut rgb: [f32; 3] = std::array::from_fn(|k| base[k] + (top[k] - base[k]) * f);
             let mut a = 0.3 + 0.62 * f.powf(1.3);
             if fringe {
                 // (ragged in broad soft tongues, not single strands: thin ones read as wires from afar)
-                let fx = x as f32 / (w - 1) as f32;
-                let reach = 0.7 * noise(u, v, 4, 3, 7) + 0.3 * noise(u, v, 8, 5, 8);
+                let reach = 0.55 * noise(u, v, 4, 3, 7) + 0.25 * noise(u, v, 8, 5, 8) + 0.2 * noise(u, v, 16, 14, 10);
                 let t = ((fx - 0.8 * (1.0 - reach)) / 0.55).clamp(0.0, 1.0);
                 a *= t * t * (3.0 - 2.0 * t);
             }
