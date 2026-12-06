@@ -343,6 +343,15 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
             dist.push(d);
             d += STEP;
         }
+    } else if grounded {
+        // (on down onto the ground it lands on and a little along it, under its foam, so it meets the ground)
+        let mut d = land + STEP;
+        while d <= land + OVERLAP {
+            let [x, y] = at(d);
+            line.push([x, y, t.drawn(x, y) + 0.05]);
+            dist.push(d);
+            d += STEP;
+        }
     }
     // Bulges out from the rock as it falls, unevenly across and down, so the sheet isn't one flat plane; none at its ends.
     let lateral = start[0] * side[0] + start[1] * side[1];
@@ -579,8 +588,16 @@ fn emit(
             if nb.is_some() {
                 continue;
             }
-            let outer: Vec<[f32; 3]> = inner.iter().map(|p| [p[0] + side[0] * k * FRINGE, p[1] + side[1] * k * FRINGE, p[2]]).collect();
-            let fuv = |is_outer: bool, row: usize| ([if is_outer { 0.0 } else { 1.0 }, v(row)], second(row));
+            // (wider lower down, as the water spreads; its u kept off the texture's wrap, which drew a line down the join)
+            let outer: Vec<[f32; 3]> = inner
+                .iter()
+                .enumerate()
+                .map(|(r, p)| {
+                    let w = k * FRINGE * (0.6 + 0.8 * r as f32 / (ROWS - 1) as f32);
+                    [p[0] + side[0] * w, p[1] + side[1] * w, p[2]]
+                })
+                .collect();
+            let fuv = |is_outer: bool, row: usize| ([if is_outer { 0.02 } else { 0.98 }, v(row)], second(row));
             if k > 0.0 {
                 strip(&mut c.fringe, &outer, inner, &fuv, origin, true);
             } else {
@@ -834,7 +851,7 @@ pub fn flow_texture(fringe: bool, debug: bool) -> Vec<u8> {
             let f = (streak * 0.75 + swell * 0.25 + (grain - 0.5) * 0.12).clamp(0.0, 1.0);
             let f = ((f - 0.3) / 0.45).clamp(0.0, 1.0);
             // (between the streaks the water is thin and tinted, the rock showing through; the streaks white and dense)
-            let (base, top) = ([0.64, 0.74, 0.78], [0.95, 0.97, 0.98]);
+            let (base, top) = ([0.66, 0.77, 0.76], [0.93, 0.97, 0.96]);
             let mut rgb: [f32; 3] = std::array::from_fn(|k| base[k] + (top[k] - base[k]) * f);
             let mut a = 0.3 + 0.62 * f.powf(1.3);
             if fringe {
@@ -842,7 +859,7 @@ pub fn flow_texture(fringe: bool, debug: bool) -> Vec<u8> {
                 let fx = x as f32 / (w - 1) as f32;
                 let reach = noise(u, v, 18, 2, 1);
                 let t = ((fx - 0.75 * (1.0 - reach)) / 0.35).clamp(0.0, 1.0);
-                a *= t * t * (3.0 - 2.0 * t) * (0.5 + 0.5 * f);
+                a *= t * t * (3.0 - 2.0 * t);
             }
             if debug {
                 (rgb, a) = if y < H / 12 { ([1.0, 0.2, 0.2], 1.0) } else { ([0.1, 0.1, 0.3], 1.0) };
@@ -1140,7 +1157,7 @@ mod tests {
         assert!(out.main.normals[rows * 12..].iter().all(|n| n[2] > 0.99));
         // Fringes on both open sides, two-sided too.
         assert_eq!(out.fringe.corners.len(), 2 * rows * 12);
-        assert!(out.fringe.uvs.iter().all(|t| t[0] == 0.0 || t[0] == 1.0));
+        assert!(out.fringe.uvs.iter().all(|t| t[0] == 0.02 || t[0] == 0.98));
         // Second coordinates: from the brink (negative back over the lip), and to the landing (negative on the apron).
         assert!(out.main.uvs1[0][0] < 0.0 && out.main.uvs1[rows * 12][1] < 0.0);
         // The stock look: no apron, no fringe.

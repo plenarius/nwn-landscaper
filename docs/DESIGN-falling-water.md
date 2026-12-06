@@ -79,20 +79,25 @@ single thin strand (a tri## Decisions
 - **Stepped streams** (the editor's `streams.js`): a stream section's own water level is a step at its point. Down a fall's
   face it cuts a groove its depth deep, not a canyon to its water; the first ground past the step stands 2 cm over the water
   above, so each level's water stays its own; the found falls do the rest.
-- **The curtain.** 40 rows a column, a column a sample along the lip, neighbours joined into one sheet; 30 cm back over the
-  upper water and 30 cm on into the lower, so neither join shows. Two-sided, with its normals each way, so it is seen from
-  behind, its normals smooth down the column, so the light turns with the water over a ledge. A 2.2 m foam apron lies on
-  the water at its foot (or on the ground a drawn fall lands on); a side with no neighbour gets a 50 cm fringe that fades out
-  (`ls_fallf`). Render only: the walkmesh is unchanged.
+- **The curtain.** 40 rows a column, a column a sample along the lip, neighbours joined into one sheet; 30 cm back over
+  the upper water (rising out of it from 8 cm under, so its back edge never shows as a line) and 30 cm on into the lower
+  water or along the ground a drawn fall lands on, so neither join shows. Between leaving the brink and landing it bulges
+  out from the rock by up to 22 cm, by smooth noise across and down, so it is never one flat plane. Two-sided, with its
+  normals each way, so it is seen from behind, its normals smooth down the column, so the light turns with the water over
+  a ledge. A 2.2 m foam apron lies on the water at its foot (or on the ground a drawn fall lands on); a side with no
+  neighbour gets a fringe, 55 cm wide at the lip to 1.25 m at the foot as the water spreads, that fades out raggedly,
+  strand by strand (`ls_fallf`). Render only: the walkmesh is unchanged.
 - **The flow.** `ls_fl_vs` is the Landscaper's vertex shader with v += time × `lsFlow` (1.5 repeats a second), the clock taken
   a minute at a time so a float keeps its precision all day; v runs with the square root of the distance fallen, so the
   streaks run about 3 m/s at the lip and 8 m/s at the foot. `ls_flf_fs` foams each edge the water leaves and each place it
   lands, on a ledge or the water below, from the second texture coordinates (metres from the nearest edge, and to the
   nearest landing). The foam is two layers of noise moving with the texture, one against the other, so it churns; there is
   more of it nearer a landing, and on the apron it thins to nothing over 2 m, broken and soft at its edges (the apron's
-  sides fade out where no column is beyond). The texture (`ls_fallw`) is white streaks over
-  pale grey, repeating both ways; its noise lattice shifted per column so no row lines up across. The material's diffuse is
-  the area's water tint, lightened, with self-illumination so a face the sun doesn't reach isn't as dark as the rock.
+  sides fade out where no column is beyond). The texture (`ls_fallw`) is near-white streaks, dense, over thin grey-cyan
+  water the rock shows through (alpha about 0.3 between the streaks), repeating both ways; its noise lattice shifted per
+  column so no row lines up across. The material's diffuse is the area's water tint, lightened, with a little
+  self-illumination so a face the sun doesn't reach isn't as dark as the rock. Seen face on the sheet is more see-through
+  than edge on.
 - **Spray and sound.** Each fall's foot gets the Ambience `waterfall` spray, one every 2.5 m of lip, through the same plan as
   placed ambience; its columns' feet grouped into falls get one sound each at their middle. A sound already in the area within 8 m stands
   for a fall's (one the editor placed, an imported area's own, or one the toolset placed, at a re-export), and a drawn fall
