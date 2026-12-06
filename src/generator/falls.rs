@@ -41,8 +41,12 @@ const LAND_RUN: f32 = 1.0;
 /// How far (m) either side of a column's line the rock it runs down is looked at: a sample's half width and the fringe, so
 /// the curtain's sides stand off a side wall too.
 const BESIDE: f32 = 0.85;
-/// How far (m) the curtain starts back over the upper water and runs on into the lower, hiding both joins.
+/// How far (m) the curtain starts back over the upper water and runs on into the lower, hiding both joins; how deep (m) under
+/// the upper water its back edge starts.
 const OVERLAP: f32 = 0.3;
+const SINK: f32 = 0.08;
+/// How far (m) at most the falling sheet bulges out from the line it falls on.
+const BULGE: f32 = 0.22;
 /// Rows of a column.
 pub const ROWS: usize = 40;
 /// The flow texture: metres across a repeat, and how its coordinate runs down (repeats per square-root metre fallen).
@@ -53,7 +57,7 @@ const APRON: f32 = 2.2;
 const APRON_ROWS: usize = 4;
 const APRON_RUN: f32 = 1.4;
 /// How wide (m) the fringe fading out each side of a fall is.
-const FRINGE: f32 = 0.5;
+const FRINGE: f32 = 0.9;
 /// One spray placement every this many metres along a lip.
 const SPRAY_EVERY: f32 = 2.5;
 /// A fall at least this wide (m) gets the large stock sound.
@@ -194,11 +198,11 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
     };
     let mut line: Vec<[f32; 3]> = Vec::new();
     let mut dist: Vec<f32> = Vec::new();
-    // Back over the upper water (or the lip), level.
+    // Back over the upper water (or the lip), rising out of it: its back edge under the surface, so no hard line shows there.
     let mut d = -OVERLAP;
     while d < -1e-4 {
         let [x, y] = at(d);
-        line.push([x, y, top + 0.02]);
+        line.push([x, y, top + 0.02 + d / OVERLAP * SINK]);
         dist.push(d);
         d += STEP;
     }
@@ -340,6 +344,16 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
             d += STEP;
         }
     }
+    // Bulges out from the rock as it falls, unevenly across and down, so the sheet isn't one flat plane; none at its ends.
+    let lateral = start[0] * side[0] + start[1] * side[1];
+    for (p, &e) in line.iter_mut().zip(&dist) {
+        let ease = smooth((e - brink) / 0.8) * smooth((land - e) / 0.8);
+        if ease > 0.0 {
+            let out = BULGE * ease * wave(lateral / 1.3, e / 2.2);
+            p[0] += dir[0] * out;
+            p[1] += dir[1] * out;
+        }
+    }
     if line.len() < 2 {
         return None;
     }
@@ -371,6 +385,24 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
         at_rows.push(want);
     }
     Some(Column { points, along: at_rows, brink: brink_along, land: land_along, launches, ledges, foot, wet, grounded, dir })
+}
+
+fn smooth(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Smooth value noise, 0 to 1, a lattice point every unit.
+fn wave(x: f32, y: f32) -> f32 {
+    let h = |a: f32, b: f32| {
+        let n = (a as i64).wrapping_mul(374_761_393) ^ (b as i64).wrapping_mul(668_265_263);
+        let n = (n ^ (n >> 13)).wrapping_mul(1_274_126_177);
+        ((n ^ (n >> 16)) & 0xffff) as f32 / 65535.0
+    };
+    let (xi, yi) = (x.floor(), y.floor());
+    let (fx, fy) = (smooth(x - xi), smooth(y - yi));
+    let row = |b: f32| h(xi, b) + (h(xi + 1.0, b) - h(xi, b)) * fx;
+    row(yi) + (row(yi + 1.0) - row(yi)) * fy
 }
 
 const DIRS: [(i64, i64); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
@@ -746,16 +778,16 @@ pub fn sounds(groups: &[Group], spacing: f32, own: &[[f32; 2]]) -> Vec<(&'static
 /// a vertical face gets only the area's ambient light. As mesh properties, after its transparency hint.
 pub fn props(tint: Option<[f32; 3]>) -> String {
     let t = tint.unwrap_or([0.80, 0.88, 0.92]);
-    let c = t.map(|v| 1.0 - (1.0 - v) * 0.35);
+    let c = t.map(|v| 1.0 - (1.0 - v) * 0.6);
     let f = |v: f32| format!("{v:.3}");
     format!(
         "  transparencyhint 2\n  ambient {0} {1} {2}\n  diffuse {0} {1} {2}\n  selfillumcolor {3} {4} {5}\n",
         f(c[0]),
         f(c[1]),
         f(c[2]),
-        f(c[0] * 0.45),
-        f(c[1] * 0.45),
-        f(c[2] * 0.45)
+        f(c[0] * 0.3),
+        f(c[1] * 0.3),
+        f(c[2] * 0.3)
     )
 }
 
@@ -801,12 +833,16 @@ pub fn flow_texture(fringe: bool, debug: bool) -> Vec<u8> {
             let grain = noise(u, v, 96, 48, 6);
             let f = (streak * 0.75 + swell * 0.25 + (grain - 0.5) * 0.12).clamp(0.0, 1.0);
             let f = ((f - 0.3) / 0.45).clamp(0.0, 1.0);
-            let base = [0.86, 0.89, 0.91];
-            let mut rgb: [f32; 3] = std::array::from_fn(|k| base[k] + (1.0 - base[k]) * f);
-            let mut a = 0.72 + 0.26 * f;
+            // (between the streaks the water is thin and tinted, the rock showing through; the streaks white and dense)
+            let (base, top) = ([0.64, 0.74, 0.78], [0.95, 0.97, 0.98]);
+            let mut rgb: [f32; 3] = std::array::from_fn(|k| base[k] + (top[k] - base[k]) * f);
+            let mut a = 0.3 + 0.62 * f.powf(1.3);
             if fringe {
+                // (ragged: each strand reaches out its own way, by the coarse streaks)
                 let fx = x as f32 / (w - 1) as f32;
-                a *= fx * fx * (3.0 - 2.0 * fx) * (0.7 + 0.3 * f);
+                let reach = noise(u, v, 18, 2, 1);
+                let t = ((fx - 0.75 * (1.0 - reach)) / 0.35).clamp(0.0, 1.0);
+                a *= t * t * (3.0 - 2.0 * t) * (0.5 + 0.5 * f);
             }
             if debug {
                 (rgb, a) = if y < H / 12 { ([1.0, 0.2, 0.2], 1.0) } else { ([0.1, 0.1, 0.3], 1.0) };
@@ -873,9 +909,11 @@ mod tests {
         assert_eq!(c.points.len(), ROWS);
         assert!(c.wet);
         assert!((c.foot[2] - 0.7).abs() < 1e-4 && (c.foot[0] - 12.5).abs() < 0.06, "{:?}", c.foot);
-        // Level over the lip, then only down, never into the rock.
-        assert!((c.points[0][2] - 7.22).abs() < 1e-3);
-        assert!(c.points.windows(2).all(|w| w[1][2] <= w[0][2] + 1e-4), "{:?}", c.points);
+        // Rising out of the upper water to level over the lip, then only down, never into the rock.
+        assert!((c.points[0][2] - (7.22 - SINK)).abs() < 1e-3);
+        let lip = c.along.iter().position(|&a| a >= 0.0).unwrap();
+        assert!(c.points[..=lip].windows(2).all(|w| w[1][2] >= w[0][2] - 1e-4), "{:?}", c.points);
+        assert!(c.points[lip..].windows(2).all(|w| w[1][2] <= w[0][2] + 1e-4), "{:?}", c.points);
         let into = c.points.iter().filter(|p| pools(p[0], 0.0).is_none()).map(|p| cliff(p[0], 0.0) - p[2]).fold(f32::MIN, f32::max);
         assert!(into <= 1e-3, "into the rock by {into}");
         assert!(c.brink > 0.0 && c.land > c.brink);
@@ -991,7 +1029,8 @@ mod tests {
         }
         assert!(mesh_ground(&Mesh, 2.0, 13.8) > Mesh.ground(2.0, 13.8) + 0.2);
         let c = march(&Mesh, [2.0, 16.6], [0.0, -1.0], 7.54, Ends::Drawn { height: 0.0 }).expect("lands");
-        for p in &c.points {
+        // (past its back edge, which starts in the ground over the lip)
+        for (p, _) in c.points.iter().zip(&c.along).filter(|(_, a)| **a >= 0.0) {
             assert!(p[2] >= Mesh.drawn(p[0], p[1]) + 0.05, "in the drawn rock at {p:?}");
         }
         // (and on down to the level ground, no band of rock under it)
@@ -1122,13 +1161,13 @@ mod tests {
         assert!(seam_x < 40 && seam_y < 40, "{seam_x} {seam_y}");
         let f = flow_texture(true, false);
         let fa = |x: usize, y: usize| f[18 + (y * 64 + x) * 4 + 3];
-        assert!((0..h).all(|y| fa(0, y) == 0) && (0..h).map(|y| u32::from(fa(63, y))).sum::<u32>() > 100 * h as u32);
+        assert!((0..h).all(|y| fa(0, y) == 0) && (0..h).map(|y| u32::from(fa(63, y))).sum::<u32>() > 50 * h as u32);
     }
 
     #[test]
     fn the_colour_follows_the_area_water_tint() {
-        assert!(props(None).contains("diffuse 0.930 0.958 0.972"), "{}", props(None));
+        assert!(props(None).contains("diffuse 0.880 0.928 0.952"), "{}", props(None));
         let p = props(Some([0.0, 0.5, 0.0]));
-        assert!(p.contains("diffuse 0.650 0.825 0.650") && p.contains("transparencyhint 2"), "{p}");
+        assert!(p.contains("diffuse 0.400 0.700 0.400") && p.contains("transparencyhint 2"), "{p}");
     }
 }
