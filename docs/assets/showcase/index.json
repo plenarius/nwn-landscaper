@@ -37,7 +37,7 @@
         "area": "areas/lspass.json",
         "tiles": [16, 14],
         "baked": 84,
-        "hak_bytes": 29782246
+        "hak_bytes": 29580158
     },
     {
         "title": "A cave descent",
