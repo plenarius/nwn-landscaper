@@ -720,7 +720,7 @@ pub fn flow_fs() -> Result<String> {
             "    float lsBright = max(max(FragmentColor.r, FragmentColor.g), FragmentColor.b);",
             "    FragmentColor.rgb = mix(FragmentColor.rgb, vec3(min(1.0, lsBright * 1.1)), lsFoam * 0.7);",
             "    if (lsApron)",
-            "        FragmentColor.a = (0.3 * lsFoot + lsFoam * 0.6) * (1.0 - smoothstep(0.0, 1.0, vShadowUV.x - 100.0));",
+            "        FragmentColor.a = (0.1 * lsFoot * lsFoot + lsFoam * 0.7) * (1.0 - smoothstep(0.0, 1.0, vShadowUV.x - 100.0));",
             "    else",
             "    {",
             "        // (seen face on the sheet is thinner than edge on, where the eye looks through more of it)",
