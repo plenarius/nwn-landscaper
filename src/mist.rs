@@ -7,10 +7,11 @@
 //! - **Shape:** each tile under a painted spot gets a few faint meshes stacked from ankle to chest height (the kind's `layers`, metres
 //!   over the ground or the water, whichever is higher), following that surface smoothed over a few metres. Each vertex carries how
 //!   much of the spot covers it (its `u`): 1 within about half the kind's `reach` of a placement, 0 past it, and less where the
-//!   ground climbs out of the placement's hollow. Faces covered nowhere are left out.
-//! - **Look:** the shader `ls_mist_fs` draws drifting wisps from a tiling noise texture, thin seen from above and thicker seen at a
-//!   slant (the eye looks through more mist), soft where a sheet meets the ground, rocks or bodies (the scene's depth, which the
-//!   material's `sample_framebuffer 1` makes readable), and clear right at the camera.
+//!   ground climbs out of the placement's hollow, averaged over a few metres. Faces covered nowhere are left out.
+//! - **Look:** the shader `ls_mist_fs` draws drifting wisps from a tiling noise texture, thicker seen at a slant (the eye looks
+//!   through more mist) and again looking straight down, so a camera high over it sees drifting mist, not a tint; soft where a
+//!   sheet meets the ground, rocks or bodies (the scene's depth, which the material's `sample_framebuffer 1` makes readable), and
+//!   clear right at the camera.
 //! - **Day and night:** the colour is the mesh's self-illumination colour and the density its alpha, keyed in the tile's `day` and
 //!   `night` animations as the particles' looks are; a kind that `loops` is scaled to nothing until `animloop01` plays, so
 //!   `SetTileAnimationLoops` still clears it for a tile.
@@ -31,12 +32,15 @@ pub const NOISE: &str = "ls_mistnoise";
 const TILE: f32 = 10.0;
 const STEP: f32 = 1.25;
 /// Cover falls from 1 at this share of a placement's reach to 0 at its reach.
-const CORE: f32 = 0.45;
+const CORE: f32 = 0.5;
 /// Ground this much higher than a placement's (m) starts to thin its mist, gone at `RISE_OUT`: fog stays in its hollow.
 const RISE_IN: f32 = 1.0;
 const RISE_OUT: f32 = 3.0;
 /// The surface a sheet follows is the mean of the ground or water over this square's corners, centre and sides (m from the middle).
 const SMOOTH: f32 = 1.5;
+/// Cover is averaged over this square (m from the middle, in grid steps), so it fades over a few metres even where a steep bank
+/// cuts it off.
+const BLUR: f32 = 2.5;
 /// Faces whose corners are all covered less than this are left out.
 const BARE: f32 = 0.02;
 /// The top sheet's share of the bottom one's density: mist thins upwards.
@@ -92,30 +96,41 @@ pub fn tile_sheets(origin: [f32; 3], spots: &[Spot], pack: &Pack, surface: &dyn 
             .filter(|s| s.kind == kind)
             .filter(|s| {
                 let r = look.reach * s.scale;
-                (s.x - origin[0]).abs() < TILE / 2.0 + r && (s.y - origin[1]).abs() < TILE / 2.0 + r
+                let m = TILE / 2.0 + r + BLUR;
+                (s.x - origin[0]).abs() < m && (s.y - origin[1]).abs() < m
             })
             .map(|s| (s, smoothed(s.x, s.y)))
             .collect();
         if near.is_empty() {
             continue;
         }
+        // Several placements together: each leaves part of what the others leave uncovered.
+        let raw = |x: f32, y: f32| {
+            let z = smoothed(x, y);
+            let open: f32 = near
+                .iter()
+                .map(|(s, sz)| {
+                    let d = ((x - s.x).powi(2) + (y - s.y).powi(2)).sqrt() / (look.reach * s.scale);
+                    1.0 - (1.0 - smoothstep(CORE, 1.0, d)) * (1.0 - smoothstep(RISE_IN, RISE_OUT, z - sz))
+                })
+                .product();
+            1.0 - open
+        };
         let mut base = Vec::with_capacity(n * n);
         let mut cover = Vec::with_capacity(n * n);
         for j in 0..n {
             for i in 0..n {
                 let (lx, ly) = (i as f32 * STEP - TILE / 2.0, j as f32 * STEP - TILE / 2.0);
                 let (x, y) = (origin[0] + lx, origin[1] + ly);
-                let z = smoothed(x, y);
-                // Several placements together: each leaves part of what the others leave uncovered.
-                let open: f32 = near
-                    .iter()
-                    .map(|(s, sz)| {
-                        let d = ((x - s.x).powi(2) + (y - s.y).powi(2)).sqrt() / (look.reach * s.scale);
-                        1.0 - (1.0 - smoothstep(CORE, 1.0, d)) * (1.0 - smoothstep(RISE_IN, RISE_OUT, z - sz))
-                    })
-                    .product();
-                base.push([lx, ly, z - origin[2]]);
-                cover.push(1.0 - open);
+                base.push([lx, ly, smoothed(x, y) - origin[2]]);
+                let k = (BLUR / STEP).round() as i32;
+                let mut sum = 0.0;
+                for by in -k..=k {
+                    for bx in -k..=k {
+                        sum += raw(x + bx as f32 * STEP, y + by as f32 * STEP);
+                    }
+                }
+                cover.push(sum / ((2 * k + 1) * (2 * k + 1)) as f32);
             }
         }
         let mut faces = Vec::new();
@@ -237,7 +252,7 @@ void main ()
 ";
 
 const FS_TEXT: &str =
-    "// The Landscaper's mist sheets (its src/mist.rs): drifting wisps, thin from above and thicker at a slant, soft where a
+    "// The Landscaper's mist sheets (its src/mist.rs): drifting wisps, thicker at a slant and from high above, soft where a
 // sheet meets the scene, clear at the camera.
 #define SHADER_TYPE 2
 #define LIGHTING 0
@@ -270,14 +285,16 @@ void main ()
     float n3 = texture2D(texUnit0, p * 0.19 + vec2(t * 0.009, t * 0.004)).a;
     float n = 0.55 * n1 + 0.30 * n2 + 0.15 * n3;
     // The painted spot's cover (the vertices' u), its edge frayed by the same noise.
-    float cover = clamp(vVertexTexCoords.x * 1.4 - (1.0 - n) * 0.5, 0.0, 1.0);
+    float cover = clamp(vVertexTexCoords.x * 1.8 - (1.0 - n) * 0.9, 0.0, 1.0);
     float wisp = smoothstep(0.25, 0.75, n) * cover;
 
     // One sheet's opacity seen from straight above; at a slant the eye crosses more mist between sheets.
     vec3 toEye = cameraPosition - vPosWorld;
     float dist = length(toEye);
     float facing = abs(toEye.z) / max(dist, 0.001);
-    float a1 = clamp(materialFrontDiffuse.a * lsMistLayer * wisp, 0.0, 0.95);
+    // Seen from high above, a camera waiting over the mist, it would read as a faint tint: thicker there, little changed at eye level.
+    float down = facing * facing * facing * facing;
+    float a1 = clamp(materialFrontDiffuse.a * lsMistLayer * wisp * (1.0 + 3.0 * down), 0.0, 0.95);
     float a = min(1.0 - pow(1.0 - a1, 1.0 / max(facing, 0.15)), 0.3);
     // A sheet level with the eye would show as a line: it fades as the eye nears its height, the others fill in.
     a *= smoothstep(0.01, 0.06, facing) * smoothstep(0.15, 0.8, abs(toEye.z));
@@ -285,7 +302,11 @@ void main ()
     // Soft where the sheet meets ground, rocks and bodies: the scene's depth behind this fragment.
     float scene = GetDepth(gl_FragCoord.xy * vPixelSize);
     a *= clamp((scene + GetFragmentViewZ()) / 1.2, 0.0, 1.0);
-    a *= smoothstep(1.0, 5.0, dist);
+    a *= smoothstep(0.3, 2.0, dist);
+    // Nothing at all near a sheet's cut edge (`BARE`), so no stepped outline.
+    a *= smoothstep(0.02, 0.05, vVertexTexCoords.x);
+    // The game writes see-through meshes' depth: an unseen fragment would hide the sheets drawn after it.
+    if (a < 0.004) discard;
 
     vec3 c = materialFrontEmissive.rgb;
     ApplyFog(c);
@@ -397,11 +418,12 @@ mod tests {
     fn a_placement_reaches_the_next_tile_and_its_cover_fades_to_nothing() {
         let pack = pack();
         let flat = |_: f32, _: f32| 0.0;
-        // Mist 3 m past this tile's east edge: its reach (7 m) covers the eastern part, the western faces are left out.
+        // Mist 3 m past this tile's east edge: its reach (7 m, softened over a few) covers the eastern part, the western faces are left
+        // out.
         let sheets = tile_sheets([5.0, 5.0, 0.0], &[spot(&pack, "mist", 13.0, 5.0)], &pack, &flat);
         let s = &sheets[0];
         let cover = |x: f32| s.cover[s.verts.iter().position(|v| (v[0] - x).abs() < 1e-4 && v[1] == 0.0).unwrap()];
-        assert!(cover(5.0) > 0.9 && cover(0.0) < 0.05 && cover(-5.0) == 0.0, "{} {} {}", cover(5.0), cover(0.0), cover(-5.0));
+        assert!(cover(5.0) > 0.75 && cover(0.0) < 0.1 && cover(-5.0) == 0.0, "{} {} {}", cover(5.0), cover(0.0), cover(-5.0));
         assert!(!s.faces.is_empty() && s.faces.len() < 8 * 8 * 2);
         // Out of its reach: no sheets.
         assert!(tile_sheets([5.0, 5.0, 0.0], &[spot(&pack, "mist", 25.0, 5.0)], &pack, &flat).is_empty());

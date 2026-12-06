@@ -106,7 +106,7 @@ impl Keyed {
 /// A kind drawn as mist sheets when baked (its pack entry's `sheets`, [`crate::mist`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct SheetLook {
-    /// Metres of mist around each placement (times its scale), thinning over the outer half.
+    /// Metres of mist around each placement (times its scale), thinning over its outer part.
     pub reach: f32,
     /// The sheets' heights over the ground or water (m), lowest first.
     pub layers: Vec<f32>,

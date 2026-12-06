@@ -60,19 +60,19 @@ The models are written from scratch: no stock model is copied. *Derived from* na
 **Water mist and ground fog are baked as mist sheets, not particles.** From the player's camera their flat sprites read as bright
 slabs that cut through rocks, and they glowed at night. A kind with `sheets` in `pack.json` gets, over every tile its placements
 reach, a few faint meshes stacked from the ground (or the water) up to chest height, drawn by the shader `ls_mist_fs`: drifting
-wisps, thin seen from above and thicker at a slant, soft where they meet the ground, rocks or bodies, and clear at the camera.
+wisps, thicker at a slant and from high above, soft where they meet the ground, rocks or bodies, and clear at the camera.
 Its model stays the placeable version. The engine's `src/mist.rs` has the details.
 
 ```json
 "sheets": {
-  "reach": 11,
+  "reach": 16,
   "layers": [0.15, 0.35, 0.6, 0.9, 1.2, 1.55, 1.9],
   "day":   { "color": [0.84, 0.86, 0.88], "density": 0.06 },
   "night": { "color": [0.25, 0.28, 0.36], "density": 0.08 }
 }
 ```
 
-- `reach`: metres of mist around each placement (times its scale), thinning over the outer half; ground climbing 1 to 3 m above a
+- `reach`: metres of mist around each placement (times its scale), thinning over its outer part; ground climbing 1 to 3 m above a
   placement's own thins it too, so fog stays in its hollow.
 - `layers`: the sheets' heights over the ground or the water, lowest first (at most 8, up to 6 m). Upper sheets are thinner.
 - `color` and `density` by day and at night: the mist's colour, and how much one sheet hides seen from straight above at its
