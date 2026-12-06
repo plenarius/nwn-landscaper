@@ -84,23 +84,29 @@ single thin strand (a tri## Decisions
   water or along the ground a drawn fall lands on, so neither join shows. Between leaving the brink and landing it bulges
   out from the rock by up to 22 cm, by smooth noise across and down, so it is never one flat plane. Two-sided, with its
   normals each way, so it is seen from behind, its normals smooth down the column, so the light turns with the water over
-  a ledge. A side with no neighbour wavers in and out down the fall, so the outline is never a rectangle. A spray rim
-  leans 0.6 m out and 0.8 m up around the foot. A 2.2 m foam apron lies on the water at its foot (or on the ground a drawn
-  fall lands on); a side with no neighbour gets a fringe, 55 cm wide at the lip to 1.25 m at the foot as the water
-  spreads, that fades out raggedly, strand by strand (`ls_fallf`). Render only: the walkmesh is unchanged.
+  a ledge. A side with no neighbour wavers slowly in and out down the fall, out past its column, and is drawn in at the lip,
+  so the outline is never a rectangle and its top corners are round. No foam mat lies at its foot: one on the water read as
+  gravel from afar (dark, as if the bed showed through it); the splash and mist do that work. A side with no neighbour gets
+  a fringe, 55 cm wide at the lip to 1.25 m at the foot as the water spreads, that fades out raggedly in broad soft tongues
+  (thin strands read as wires from afar) (`ls_fallf`). Render only: the walkmesh is unchanged.
 - **The flow.** `ls_fl_vs` is the Landscaper's vertex shader with v += time × `lsFlow` (1.5 repeats a second), the clock taken
   a minute at a time so a float keeps its precision all day; v runs with the square root of the distance fallen, so the
   streaks run about 3 m/s at the lip and 8 m/s at the foot. `ls_flf_fs` foams each edge the water leaves and each place it
   lands, on a ledge or the water below, from the second texture coordinates (metres from the nearest edge, and to the
   nearest landing). The foam is two layers of noise moving with the texture, one against the other, so it churns; there is
-  more of it nearer a landing, and on the apron it thins to nothing over 2 m, broken and soft at its edges (the apron's
-  sides fade out where no column is beyond). The texture (`ls_fallw`) is near-white streaks, dense, over thin grey-cyan
+  more of it nearer a landing. Over the upper water, behind the lip, the second coordinate's first is -20 and less, so the
+  sheet fades in there raggedly with no cascade ledge taken for it; in the first half metre over the lip the sheet is
+  glassy and thin, thickening into streaks a varying way down, so its top is no straight edge. The texture (`ls_fallw`) is
+  near-white streaks, dense, over thin grey-cyan
   water the rock shows through (alpha about 0.3 between the streaks), repeating both ways; its noise lattice shifted per
   column so no row lines up across. The material's diffuse is the area's water tint, lightened, with a little
   self-illumination so a face the sun doesn't reach isn't as dark as the rock. Seen face on the sheet is more see-through
   than edge on.
 - **Spray and sound.** Each fall's foot gets the Ambience `waterfall` spray, one every 2.5 m of lip, through the same plan as
-  placed ambience; its columns' feet grouped into falls get one sound each at their middle. A sound already in the area within 8 m stands
+  placed ambience: a ring of splashes thrown every way (`fxpa_splash` billboards, as the stock tiles' `em_wt_fall01`; the
+  motion-blurred spray it had first drew streaks) and a mist rising from it (`fxpa_mist` billboards facing the camera:
+  drawn `Billboard_to_World_Z` they lay flat, and seen from beside the foot each was a thin streak sideways); its columns'
+  feet grouped into falls get one sound each at their middle. A sound already in the area within 8 m stands
   for a fall's (one the editor placed, an imported area's own, or one the toolset placed, at a re-export), and a drawn fall
   turned silent keeps a fall it joins silent. The sounds carry their own tag (`ls_fall_sound`), so a re-export
   over an installed module takes the last export's out and puts this one's in.

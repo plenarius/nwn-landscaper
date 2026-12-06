@@ -691,10 +691,9 @@ const LS_NOISE: &str = "#define LS_N(p) mix(mix(LS_H(floor(p)), LS_H(floor(p) + 
     mix(LS_H(floor(p) + vec2(0.0, 1.0)), LS_H(floor(p) + vec2(1.0, 1.0)), smoothstep(0.0, 1.0, fract(p).x)), smoothstep(0.0, 1.0, fract(p).y))";
 
 /// Falling water's fragment shader, `ls_flf_fs`: `ls_lm_fs` with foam where the water leaves an edge and where it lands, on a
-/// ledge or the water below, and its apron on that water (the mesh's second texture coordinates: metres from the nearest edge
-/// it leaves, and to the nearest landing, negative on the apron, whose first is 100, or 101 at a fall's side; generator/falls.rs).
-/// The foam is noise moving with the texture (two layers, one against the other, so it churns), more of it near a landing,
-/// thinning to nothing over the apron and broken at its edges.
+/// ledge or the water below (the mesh's second texture coordinates: metres from the nearest edge it leaves, -20 and less over
+/// the upper water, and to the nearest landing; generator/falls.rs). The foam is noise moving with the texture (two layers,
+/// one against the other, so it churns), more of it near a landing.
 pub fn flow_fs() -> Result<String> {
     let game = crate::models::game()?;
     let stock = game.resman.get_named("fslit", ResType::SHD).map_err(|e| anyhow::anyhow!("the game's fslit.shd: {e}"))?;
@@ -704,30 +703,31 @@ pub fn flow_fs() -> Result<String> {
         "fslit",
         "gl_FragColor = FragmentColor;",
         &[
-            "// The Landscaper's falling water (its generator/falls.rs): churning foam at its edges and landings, the apron fading out.",
+            "// The Landscaper's falling water (its generator/falls.rs): churning foam at its edges and landings.",
             "#define LS_H(p) fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453)",
             LS_NOISE,
             "{",
             "    highp vec2 lsT = vVertexTexCoords;",
             "    float lsNoise = 0.6 * LS_N(vec2(lsT.x * 24.0, lsT.y * 7.0)) + 0.4 * LS_N(vec2(lsT.x * 45.0 + 5.3, 3.1 - lsT.y * 5.0));",
-            "    bool lsApron = vShadowUV.x > 50.0;",
-            "    float lsLip = lsApron ? 0.0 : smoothstep(-0.5, 0.05, vShadowUV.x) * (1.0 - smoothstep(0.2, 1.3, vShadowUV.x));",
+            "    // (behind the lip, over the upper water: the sheet fades in raggedly, so it rises out of the water with no edge)",
+            "    float lsBack = clamp((-vShadowUV.x - 2.0) / 17.0, 0.0, 1.0);",
+            "    float lsLip = smoothstep(-0.5, 0.05, vShadowUV.x) * (1.0 - smoothstep(0.2, 1.3, vShadowUV.x));",
             "    // (how high the foam climbs varies across the fall, so its top is no even line)",
             "    float lsReach = 0.45 + 1.1 * LS_N(vec2(lsT.x * 7.0, 1.7));",
-            "    float lsFoot = 1.0 - smoothstep(0.0, lsApron ? 2.2 : 1.6 * lsReach, abs(vShadowUV.y));",
+            "    float lsFoot = 1.0 - smoothstep(0.0, 1.6 * lsReach, abs(vShadowUV.y));",
             "    float lsCover = max(lsLip * 0.12, lsFoot * 0.75);",
             "    float lsFoam = smoothstep(0.85 - lsCover, 1.2 - lsCover, lsNoise);",
             "    float lsBright = max(max(FragmentColor.r, FragmentColor.g), FragmentColor.b);",
             "    FragmentColor.rgb = mix(FragmentColor.rgb, vec3(min(1.0, lsBright * 1.1)), lsFoam * 0.7);",
-            "    if (lsApron)",
-            "        FragmentColor.a = (0.1 * lsFoot * lsFoot + lsFoam * 0.7) * (1.0 - smoothstep(0.0, 1.0, vShadowUV.x - 100.0));",
-            "    else",
-            "    {",
-            "        // (seen face on the sheet is thinner than edge on, where the eye looks through more of it)",
-            "        float lsFace = abs(dot(normalize(vVertexNormal), normalize(-vPosView)));",
-            "        FragmentColor.a = min(1.0, FragmentColor.a * mix(1.05, 0.8, lsFace) + lsFoam * 0.25 * smoothstep(0.05, 0.4, FragmentColor.a));",
-            "    }",
-            "    if (vShadowUV.y < 0.0 && !lsApron) FragmentColor.a *= 1.0 - smoothstep(0.0, 0.3, -vShadowUV.y);",
+            "    // (seen face on the sheet is thinner than edge on, where the eye looks through more of it)",
+            "    float lsFace = abs(dot(normalize(vVertexNormal), normalize(-vPosView)));",
+            "    FragmentColor.a = min(1.0, FragmentColor.a * mix(0.9, 0.8, lsFace) + lsFoam * 0.25 * smoothstep(0.05, 0.4, FragmentColor.a));",
+            "    // (glassy and thin in the first half metre over an edge, thickening into streaks a varying way down, so the top is no straight line; in x",
+            "    // alone, which jumps sign half way between two edges: whole there, so no seam shows)",
+            "    float lsGlass = smoothstep(-0.7, -0.25, vShadowUV.x) * (1.0 - smoothstep(0.1, 0.4 + 1.1 * LS_N(vec2(lsT.x * 6.0, 8.3)), vShadowUV.x));",
+            "    FragmentColor.a *= 1.0 - 0.65 * lsGlass;",
+            "    FragmentColor.a *= 1.0 - smoothstep(0.15, 0.6, lsBack + 0.35 * LS_N(vec2(lsT.x * 11.0, 2.9)));",
+            "    if (vShadowUV.y < 0.0) FragmentColor.a *= 1.0 - smoothstep(0.0, 0.12, -vShadowUV.y);",
             "    if (FragmentColor.a < 0.01) discard;",
             "}",
             "gl_FragColor = FragmentColor;",
