@@ -11,43 +11,43 @@
     },
     {
         "title": "A canyon in golden light",
-        "text": "Up the canyon floor between its walls in golden haze, rising toward the rim.",
+        "text": "Up a trail on the canyon floor beside a dry wash in golden haze, past a spring falling from the rim into its pool, rising toward the rim.",
         "still": "canyon-glide.webp",
         "clip": "clips/canyon-floor-to-rim-golden.mp4",
         "area": "areas/lscanyon.json",
         "tiles": [16, 12],
-        "baked": 125,
-        "hak_bytes": 21285139
+        "baked": 103,
+        "hak_bytes": 22053465
     },
     {
         "title": "A dune desert at sunset",
-        "text": "A low pass over the crests with sand drifting off them, rising at the end.",
+        "text": "A low pass along a caravan track over the crests with sand drifting off them, past an oasis of palms and two tents, rising at the end.",
         "still": "dunes-sunset.webp",
         "clip": "clips/dunes-low-pass.mp4",
         "area": "areas/lsdunes.json",
         "tiles": [16, 16],
-        "baked": 100,
-        "hak_bytes": 20435494
+        "baked": 149,
+        "hak_bytes": 21539404
     },
     {
         "title": "A snowy mountain pass at dawn",
-        "text": "Up the saddle between the cliffs along a gravel trail, snow falling through the pines.",
+        "text": "Up the saddle between the cliffs along a gravel trail beside a snowmelt brook stepping down in small falls, past frosted outcrops, snow falling through the pines.",
         "still": "snowy-pass-cliffs.webp",
         "clip": "clips/snowy-pass-up-the-saddle.mp4",
         "area": "areas/lspass.json",
         "tiles": [16, 14],
-        "baked": 117,
-        "hak_bytes": 28257823
+        "baked": 84,
+        "hak_bytes": 29519343
     },
     {
         "title": "A cave descent",
-        "text": "Down the ramp past a brazier into the cold blue bottom hall, then along the torchlit hall.",
+        "text": "Down the ramp past a brazier into the cold blue bottom hall, then along the torchlit path to a still pool.",
         "still": "cave-ramp-brazier.webp",
         "clip": "clips/cave-down-the-halls.mp4",
         "area": "areas/lsdescent.json",
         "tiles": [12, 10],
-        "baked": 240,
-        "hak_bytes": 18812213
+        "baked": 237,
+        "hak_bytes": 18968396
     },
     {
         "title": "A forest stream",
