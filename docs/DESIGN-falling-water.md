@@ -84,9 +84,10 @@ single thin strand (a tri## Decisions
   water or along the ground a drawn fall lands on, so neither join shows. Between leaving the brink and landing it bulges
   out from the rock by up to 22 cm, by smooth noise across and down, so it is never one flat plane. Two-sided, with its
   normals each way, so it is seen from behind, its normals smooth down the column, so the light turns with the water over
-  a ledge. A 2.2 m foam apron lies on the water at its foot (or on the ground a drawn fall lands on); a side with no
-  neighbour gets a fringe, 55 cm wide at the lip to 1.25 m at the foot as the water spreads, that fades out raggedly,
-  strand by strand (`ls_fallf`). Render only: the walkmesh is unchanged.
+  a ledge. A side with no neighbour wavers in and out down the fall, so the outline is never a rectangle. A spray rim
+  leans 0.6 m out and 0.8 m up around the foot. A 2.2 m foam apron lies on the water at its foot (or on the ground a drawn
+  fall lands on); a side with no neighbour gets a fringe, 55 cm wide at the lip to 1.25 m at the foot as the water
+  spreads, that fades out raggedly, strand by strand (`ls_fallf`). Render only: the walkmesh is unchanged.
 - **The flow.** `ls_fl_vs` is the Landscaper's vertex shader with v += time × `lsFlow` (1.5 repeats a second), the clock taken
   a minute at a time so a float keeps its precision all day; v runs with the square root of the distance fallen, so the
   streaks run about 3 m/s at the lip and 8 m/s at the foot. `ls_flf_fs` foams each edge the water leaves and each place it

@@ -728,8 +728,6 @@ pub fn flow_fs() -> Result<String> {
             "        FragmentColor.a = min(1.0, FragmentColor.a * mix(1.05, 0.8, lsFace) + lsFoam * 0.25 * smoothstep(0.05, 0.4, FragmentColor.a));",
             "    }",
             "    if (vShadowUV.y < 0.0 && !lsApron) FragmentColor.a *= 1.0 - smoothstep(0.0, 0.3, -vShadowUV.y);",
-            "    // (the lip ragged: the water thins unevenly over the edge, so its top is no straight line)",
-            "    if (!lsApron) FragmentColor.a *= mix(1.0, smoothstep(-0.35, 0.25, vShadowUV.x - 0.3 * LS_N(vec2(lsT.x * 9.0, 0.5))), smoothstep(-0.6, -0.4, vShadowUV.x));",
             "    if (FragmentColor.a < 0.01) discard;",
             "}",
             "gl_FragColor = FragmentColor;",

@@ -604,7 +604,7 @@ fn emit(
             let (u, open) = if on_left { (ul, left.is_none()) } else { (ur, right.is_none()) };
             ([u / FLOW_ACROSS * 1.7, v0 + t * 0.6], [if open { 101.0 } else { 100.0 }, -0.3 - 1.7 * t])
         };
-        strip(&mut c.main, &lp, &rp, &plume_uv, origin, true);
+        strip(&mut c.main, &lp, &rp, &plume_uv, origin, false);
     }
     // A side with no column beyond it: a fringe fading out (its texture's alpha runs 0 to 1 across u).
     if look == Look::Flow {
@@ -1045,7 +1045,7 @@ mod tests {
         // (foam where it lands, as a found fall's on its pool: white from above too)
         let mut out = Curtain::default();
         emit(&mut out, &c, None, None, 0.3125, 0.0, Look::Flow, [0.0; 3]);
-        assert_eq!(out.main.corners.len(), (ROWS - 1) * 12 + APRON_ROWS * 6 + PLUME_ROWS * 12);
+        assert_eq!(out.main.corners.len(), (ROWS - 1) * 12 + APRON_ROWS * 6 + PLUME_ROWS * 6);
         let c = march(&T(ground, dry), [9.8, 0.0], [1.0, 0.0], 6.04, Ends::Drawn { height: 2.0 }).expect("stops");
         assert!(!c.grounded && (c.foot[2] - 4.04).abs() < 1e-3, "{:?}", c.foot);
         // On level ground there is nothing to fall over.
@@ -1178,8 +1178,8 @@ mod tests {
         let mut out = Curtain::default();
         emit(&mut out, &c, None, None, 0.3125, 0.0, Look::Flow, [0.0; 3]);
         let rows = ROWS - 1;
-        // Front and back, then the apron (one-sided, facing up), then the spray rim (two-sided).
-        assert_eq!(out.main.corners.len(), rows * 12 + APRON_ROWS * 6 + PLUME_ROWS * 12);
+        // Front and back, then the apron (one-sided, facing up), then the spray rim (facing out).
+        assert_eq!(out.main.corners.len(), rows * 12 + APRON_ROWS * 6 + PLUME_ROWS * 6);
         let front = out.main.normals[0];
         assert!(front[0] < -0.5 || front[2] > 0.5, "the front faces out from the rock: {front:?}");
         assert_eq!(out.main.normals[6], front.map(|v| -v));
