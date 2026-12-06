@@ -6,8 +6,8 @@
         "clip": "clips/lake-valley-dusk-to-night.mp4",
         "area": "areas/lsvale.json",
         "tiles": [16, 16],
-        "baked": 292,
-        "hak_bytes": 23310578
+        "baked": 309,
+        "hak_bytes": 24944256
     },
     {
         "title": "A canyon in golden light",
@@ -56,8 +56,8 @@
         "clip": "clips/forest-up-the-stream.mp4",
         "area": "areas/lsforest.json",
         "tiles": [16, 16],
-        "baked": 4896,
-        "hak_bytes": 188867631
+        "baked": 4776,
+        "hak_bytes": 187468326
     },
     {
         "title": "A gloomy swamp",
@@ -66,8 +66,8 @@
         "clip": "clips/swamp-channel.mp4",
         "area": "areas/lsswamp.json",
         "tiles": [16, 16],
-        "baked": 4766,
-        "hak_bytes": 303015366
+        "baked": 4698,
+        "hak_bytes": 296607856
     },
     {
         "title": "Rolling grassland",
@@ -76,7 +76,7 @@
         "clip": "clips/plains-over-the-crest.mp4",
         "area": "areas/lsplains.json",
         "tiles": [16, 16],
-        "baked": 334,
-        "hak_bytes": 18680912
+        "baked": 352,
+        "hak_bytes": 19695654
     }
 ]
