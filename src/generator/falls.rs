@@ -38,6 +38,9 @@ const LEDGE_MAX: f32 = 4.0;
 /// A drawn fall lands where the ground stays within LAND_LEVEL a metre of level for [`LAND_RUN`] m.
 const LAND_LEVEL: f32 = 0.25;
 const LAND_RUN: f32 = 1.0;
+/// How far a drawn fall runs on along the ground it lands on (m), fading out there: ending sooner, its fade left the dark rock of
+/// the cliff's foot showing as a band under it.
+const GROUND_RUN: f32 = 0.6;
 /// How far (m) either side of a column's line the rock it runs down is looked at: a sample's half width and the fringe, so
 /// the curtain's sides stand off a side wall too.
 const BESIDE: f32 = 0.85;
@@ -56,6 +59,8 @@ const FLOW_DOWN: f32 = 0.8;
 const FRINGE: f32 = 0.9;
 /// One spray placement every this many metres along a lip.
 const SPRAY_EVERY: f32 = 2.5;
+/// The spray's scale where a fall lands on dry ground: full size, its splash on grass read as grey shrubs.
+const DRY_SPRAY: f32 = 0.7;
 /// The second texture coordinate's first over the upper water, behind a fall's lip, and how far on it starts from each edge
 /// after the brink (`ls_flf_fs` reads it).
 const BACK: f32 = -20.0;
@@ -331,6 +336,18 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
     if top - foot[2] < MIN_DROP {
         return None;
     }
+    // Its inner corners down stepped rock rounded off (over 60 cm), never into the rock: hugging every step it showed as flat
+    // panes at angles, as glass.
+    {
+        let z: Vec<f32> = line.iter().map(|p| p[2]).collect();
+        for k in 0..line.len() {
+            if dist[k] > brink + 0.2 && dist[k] < land - 0.2 {
+                let (lo, hi) = (k.saturating_sub(6), (k + 6).min(z.len() - 1));
+                let avg = z[lo..=hi].iter().sum::<f32>() / (hi - lo + 1) as f32;
+                line[k][2] = line[k][2].max(avg);
+            }
+        }
+    }
     // Never under the water it lands in (the rock it ran down may go deeper), and a little on into it.
     if wet {
         for p in &mut line {
@@ -347,7 +364,7 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
         // (on down onto the ground it lands on and a hand along it, so it meets the ground; lying flat in the sun any further
         // it showed as a bright strip)
         let mut d = land + STEP;
-        while d <= land + 0.12 {
+        while d <= land + GROUND_RUN {
             let [x, y] = at(d);
             line.push([x, y, t.drawn(x, y) + 0.05]);
             dist.push(d);
@@ -377,7 +394,8 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
         let k = dist.iter().position(|&e| e >= d - 1e-4).unwrap_or(dist.len() - 1);
         along[k]
     };
-    let (brink_along, land_along) = (along_at(brink), along_at(land));
+    // (a drawn fall on the ground: landed where its run along the ground ends, so it fades out on the ground)
+    let (brink_along, land_along) = (along_at(brink), if grounded { *along.last()? } else { along_at(land) });
     // (a ledge's landing the curtain's last rock: not the water it lands in)
     // (nor a bump in the last 1.5 m of rock: part of the landing, where a ledge's foam showed as a band across)
     let near = land_along - 1.5;
@@ -418,6 +436,8 @@ fn wave(x: f32, y: f32) -> f32 {
 }
 
 const DIRS: [(i64, i64); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+/// How many samples round a water's edge [`edge_normal`] reads.
+const EDGE_REACH: i64 = 4;
 
 /// The found column from wet sample (i, j) out across its dry neighbour (i + d.0, j + d.1), if it falls to lower water.
 pub fn found(hm: &heightmap::Heightmap, i: i64, j: i64, d: (i64, i64)) -> Option<Column> {
@@ -427,6 +447,63 @@ pub fn found(hm: &heightmap::Heightmap, i: i64, j: i64, d: (i64, i64)) -> Option
     }
     let s = hm.spacing;
     march(hm, [i as f32 * s, j as f32 * s], [d.0 as f32, d.1 as f32], top, Ends::Water)
+}
+
+/// The way the water's edge at wet sample (i, j), its water at `top`, faces out (unit): away from the low ground and lower water
+/// within 4 samples of it, so a diagonal or curving edge falls straight off it, not along the grid (high banks don't count).
+/// That far, a narrow stream's step falls on down the stream: nearer, the tight curve of its lip fanned it out round the bend
+/// as a horseshoe, its sides falling sideways onto the banks.
+fn edge_normal(hm: &heightmap::Heightmap, i: i64, j: i64, top: f32) -> Option<[f32; 2]> {
+    let s = hm.spacing;
+    let mut n = [0.0f32; 2];
+    for dj in -EDGE_REACH..=EDGE_REACH {
+        for di in -EDGE_REACH..=EDGE_REACH {
+            let (a, b) = (i + di, j + dj);
+            let low = match hm.surface_level(a, b) {
+                Some(l) => l < top - MIN_DROP,
+                None => hm.at(a as f32 * s, b as f32 * s) < top - BRINK,
+            };
+            let d2 = di * di + dj * dj;
+            if low && d2 > 0 && d2 <= EDGE_REACH * EDGE_REACH {
+                let w = 1.0 / (d2 as f32).sqrt();
+                n[0] += di as f32 * w;
+                n[1] += dj as f32 * w;
+            }
+        }
+    }
+    let l = n[0].hypot(n[1]);
+    (l > 1e-3).then(|| [n[0] / l, n[1] / l])
+}
+
+/// The columns the curtain draws from wet sample (i, j): its found falls ([`found`], along the grid) that face about the same
+/// way as one, falling straight off the water's edge ([`edge_normal`]); along the grid a diagonal edge drew a pane a sample
+/// wide each way at every step, crossed at odd angles.
+fn sheet_columns(hm: &heightmap::Heightmap, i: i64, j: i64) -> Vec<Column> {
+    let Some(top) = hm.surface_level(i, j) else { return Vec::new() };
+    let axis: Vec<((i64, i64), Column)> = DIRS.iter().filter_map(|&d| found(hm, i, j, d).map(|c| (d, c))).collect();
+    if axis.is_empty() {
+        return Vec::new();
+    }
+    let Some(n) = edge_normal(hm, i, j, top) else { return axis.into_iter().map(|(_, c)| c).collect() };
+    let dot = |d: (i64, i64)| d.0 as f32 * n[0] + d.1 as f32 * n[1];
+    let (mut with, mut out): (Vec<_>, Vec<Column>) = (Vec::new(), Vec::new());
+    for (d, c) in axis {
+        if dot(d) > 0.2 { with.push((d, c)) } else { out.push(c) }
+    }
+    if !with.is_empty() {
+        let s = hm.spacing;
+        // (straight off a straight edge: the found column itself)
+        let best = with.iter().map(|(d, _)| dot(*d)).fold(f32::MIN, f32::max);
+        let own = with.iter().position(|(d, _)| dot(*d) == best).unwrap_or(0);
+        let c = if best > 0.995 { None } else { march(hm, [i as f32 * s, j as f32 * s], n, top, Ends::Water) };
+        // (where it can't fall that way, the found column nearest that way, if near enough: one well off it drew a pane across)
+        match c {
+            Some(c) => out.push(c),
+            None if best > 0.7 => out.push(with.swap_remove(own).1),
+            None => {}
+        }
+    }
+    out
 }
 
 /// A drawn fall's lip, a point every `spacing` m along it, with the way it falls there (unit): to the side whose ground is
@@ -539,6 +616,8 @@ fn emit(
     origin: [f32; 3],
 ) {
     let side = [-me.dir[1], me.dir[0]];
+    // (drawn in a little over the last metre, so its foot's corners don't flare out over the ground)
+    let foot_in = |r: usize| 1.0 - 0.3 * (1.0 - smooth((me.land - me.along[r]) / 1.2));
     let edge = |other: Option<&Column>, k: f32| -> Vec<[f32; 3]> {
         (0..ROWS)
             .map(|r| match other {
@@ -549,18 +628,26 @@ fn emit(
                     let p = me.points[r];
                     let a = me.along[r];
                     let sway = half * 0.5
-                        + 0.9 * wave(lateral + k * 17.0, a / 3.5)
-                        + 0.35 * wave(lateral + k * 3.0, a / 1.6)
-                        + 0.2 * wave(lateral - k * 5.0, a / 0.9);
+                        + 0.5 * wave(lateral + k * 17.0, a / 4.5)
+                        + 0.18 * wave(lateral + k * 3.0, a / 1.8)
+                        + 0.08 * wave(lateral - k * 5.0, a / 0.9);
                     let round = 1.0 - 0.45 * (1.0 - smooth((a - me.brink + 0.2) / 1.6));
-                    let w = k * sway * round;
+                    let w = k * sway * round * foot_in(r);
                     [p[0] + side[0] * w, p[1] + side[1] * w, p[2]]
                 }
             })
             .collect()
     };
     let (l, r) = (edge(left, 1.0), edge(right, -1.0));
-    let (ul, ur) = (lateral + half, lateral - half);
+    // (at a join, halfway to the neighbour's place along the lip, so both give the seam the same u)
+    let start = |o: &Column| [o.points[0][0] + o.dir[0] * OVERLAP, o.points[0][1] + o.dir[1] * OVERLAP];
+    let seam = |o: Option<&Column>, k: f32| {
+        o.map_or(lateral + k * half, |o| {
+            let (a, b) = (start(me), start(o));
+            lateral + ((b[0] - a[0]) * side[0] + (b[1] - a[1]) * side[1]) / 2.0
+        })
+    };
+    let (ul, ur) = (seam(left, 1.0), seam(right, -1.0));
     let total = me.along[ROWS - 1] - me.along[0];
     let v = |row: usize| -(me.along[row].max(0.0) + 0.25).sqrt() * FLOW_DOWN;
     // (the first: from the edge it last left, negative before the brink, BACK and less over the upper water, and LEDGE_LIP on
@@ -599,8 +686,9 @@ fn emit(
                 .map(|(r, p)| {
                     let w = k
                         * FRINGE
-                        * (0.4 + 0.9 * wave(lateral - k * 31.0, me.along[r] / 1.3))
-                        * (0.7 + 0.45 * r as f32 / (ROWS - 1) as f32);
+                        * (0.6 + 0.5 * wave(lateral - k * 31.0, me.along[r] / 2.0))
+                        * (0.7 + 0.45 * r as f32 / (ROWS - 1) as f32)
+                        * foot_in(r);
                     [p[0] + side[0] * w, p[1] + side[1] * w, p[2]]
                 })
                 .collect();
@@ -646,12 +734,13 @@ fn drawn_sides(cols: &[([f32; 2], Option<Column>)], k: usize) -> (Option<&Column
     if next_left { (next, prev, true) } else { (prev, next, false) }
 }
 
-/// A drawn fall's column `k` (of `cols`, a sample `s` apart) into `c`; its place along the lip counted to the flow's left, as
-/// [`emit`] takes it.
+/// A drawn fall's column `k` (of `cols`, a sample `s` apart) into `c`.
 fn emit_drawn(c: &mut Curtain, cols: &[([f32; 2], Option<Column>)], k: usize, s: f32, look: Look, origin: [f32; 3]) {
     let Some(me) = cols[k].1.as_ref() else { return };
-    let (l, r, left) = drawn_sides(cols, k);
-    emit(c, me, l, r, s / 2.0, if left { k as f32 * s } else { -(k as f32) * s }, look, origin);
+    let (l, r, _) = drawn_sides(cols, k);
+    // (its place along the lip: across the flow, as each neighbour's seam takes it)
+    let p = cols[k].0;
+    emit(c, me, l, r, s / 2.0, -me.dir[1] * p[0] + me.dir[0] * p[1], look, origin);
 }
 
 /// The columns of each of the loaded area's drawn falls, made once an area (every tile's curtain and the sounds use them).
@@ -676,18 +765,34 @@ pub fn curtain(tx: usize, ty: usize, origin: [f32; 3], look: Look) -> Curtain {
     let Some(hm) = heightmap::current() else { return c };
     let s = hm.spacing;
     if !hm.water.is_empty() {
-        let mut cache: HashMap<(i64, i64, (i64, i64)), Option<Column>> = HashMap::new();
-        let mut get = |i: i64, j: i64, d: (i64, i64)| cache.entry((i, j, d)).or_insert_with(|| found(&hm, i, j, d)).clone();
+        let mut cache: HashMap<(i64, i64), Vec<Column>> = HashMap::new();
         for (i, j) in tile_samples(&hm, tx, ty) {
             if hm.surface_level(i, j).is_none() {
                 continue;
             }
-            for d in DIRS {
-                let Some(me) = get(i, j, d) else { continue };
-                let side = (-d.1, d.0);
-                let (l, r) = (get(i + side.0, j + side.1, d), get(i - side.0, j - side.1, d));
-                let lateral = (i * side.0 + j * side.1) as f32 * s;
-                emit(&mut c, &me, l.as_ref(), r.as_ref(), s / 2.0, lateral, look, origin);
+            for me in cache.entry((i, j)).or_insert_with(|| sheet_columns(&hm, i, j)).clone() {
+                let side = [-me.dir[1], me.dir[0]];
+                // (its neighbours along the lip: the nearest of the 8 samples round it falling about the same way, each side)
+                let (mut l, mut r): (Option<(f32, Column)>, Option<(f32, Column)>) = (None, None);
+                for (di, dj) in [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
+                    let near = cache.entry((i + di, j + dj)).or_insert_with(|| sheet_columns(&hm, i + di, j + dj));
+                    let across = (di as f32 * side[0] + dj as f32 * side[1]) * s;
+                    let dist = ((di * di + dj * dj) as f32).sqrt();
+                    for o in near.iter().filter(|o| o.dir[0] * me.dir[0] + o.dir[1] * me.dir[1] > 0.6) {
+                        let slot = if across > 0.25 * s {
+                            &mut l
+                        } else if across < -0.25 * s {
+                            &mut r
+                        } else {
+                            continue;
+                        };
+                        if slot.as_ref().is_none_or(|(d, _)| dist < *d) {
+                            *slot = Some((dist, o.clone()));
+                        }
+                    }
+                }
+                let lateral = (i as f32 * side[0] + j as f32 * side[1]) * s;
+                emit(&mut c, &me, l.as_ref().map(|x| &x.1), r.as_ref().map(|x| &x.1), s / 2.0, lateral, look, origin);
             }
         }
     }
@@ -765,8 +870,13 @@ pub fn group(cols: &[(Column, bool)], spacing: f32) -> Vec<Group> {
 }
 
 /// The spray at the feet of the loaded area's falls: (point, bearing), one every SPRAY_EVERY m along each.
-pub fn spray_points() -> Vec<([f32; 3], f32)> {
-    spray_of(&groups())
+/// With each its scale: [`DRY_SPRAY`] where a drawn fall lands on dry ground.
+pub fn spray_points() -> Vec<([f32; 3], f32, f32)> {
+    let Some(hm) = heightmap::current() else { return Vec::new() };
+    let cols = all_columns(&hm);
+    let key = |p: [f32; 3]| ((p[0] * 100.0).round() as i64, (p[1] * 100.0).round() as i64);
+    let dry: std::collections::HashSet<_> = cols.iter().filter(|(c, _)| !c.wet).map(|(c, _)| key(c.foot)).collect();
+    spray_of(&group(&cols, hm.spacing)).into_iter().map(|(p, b)| (p, b, if dry.contains(&key(p)) { DRY_SPRAY } else { 1.0 })).collect()
 }
 
 pub fn spray_of(groups: &[Group]) -> Vec<([f32; 3], f32)> {
@@ -814,20 +924,20 @@ pub fn sounds(groups: &[Group], spacing: f32, own: &[[f32; 2]]) -> Vec<(&'static
         .collect()
 }
 
-/// The curtain's colour: white water a third of the way to the area's water tint (Atmosphere), lit from within a little since
+/// The curtain's colour: white water half way to the area's water tint (Atmosphere), lit from within a little since
 /// a vertical face gets only the area's ambient light. As mesh properties, after its transparency hint.
 pub fn props(tint: Option<[f32; 3]>) -> String {
     let t = tint.unwrap_or([0.80, 0.88, 0.92]);
-    let c = t.map(|v| 1.0 - (1.0 - v) * 0.6);
+    let c = t.map(|v| 1.0 - (1.0 - v) * 0.5);
     let f = |v: f32| format!("{v:.3}");
     format!(
         "  transparencyhint 2\n  ambient {0} {1} {2}\n  diffuse {0} {1} {2}\n  selfillumcolor {3} {4} {5}\n",
         f(c[0]),
         f(c[1]),
         f(c[2]),
-        f(c[0] * 0.3),
-        f(c[1] * 0.3),
-        f(c[2] * 0.3)
+        f(c[0] * 0.45),
+        f(c[1] * 0.45),
+        f(c[2] * 0.45)
     )
 }
 
@@ -873,21 +983,26 @@ pub fn flow_texture(fringe: bool, debug: bool) -> Vec<u8> {
             let grain = noise(u, v, 96, 48, 6);
             let f = (streak * 0.75 + swell * 0.25 + (grain - 0.5) * 0.12).clamp(0.0, 1.0);
             let mut f = ((f - 0.3) / 0.45).clamp(0.0, 1.0);
+            if !fringe {
+                // (heavier and lighter bands of water across the sheet, slowly changing down it, so the streaks aren't even)
+                f = (f * (0.45 + 0.9 * noise(u, v, 5, 1, 12))).clamp(0.0, 1.0);
+            }
             let fx = x as f32 / (w - 1) as f32;
             if fringe {
-                // (no streaks out at the edge: there they ran along its waver as stacked lines; a soft broken mist instead)
-                let out = 1.0 - fx;
-                f = f * (1.0 - 0.8 * out) + 0.45 * out * noise(u, v, 6, 10, 9);
+                // (no streaks at all: out at the edge they ran along its waver as stacked lines, and one along its inner edge
+                // drew a bright border, so the side read as a ribbon; a soft broken mist continuing the sheet instead)
+                f = 0.2 + 0.5 * noise(u, v, 6, 10, 9) + 0.2 * noise(u, v, 12, 24, 11);
             }
             // (between the streaks the water is thin and tinted, the rock showing through; the streaks white and dense)
-            let (base, top) = ([0.66, 0.77, 0.76], [0.93, 0.97, 0.96]);
+            let (base, top) = ([0.78, 0.86, 0.86], [0.97, 0.99, 0.99]);
             let mut rgb: [f32; 3] = std::array::from_fn(|k| base[k] + (top[k] - base[k]) * f);
-            let mut a = 0.3 + 0.62 * f.powf(1.3);
+            let mut a = 0.42 + 0.55 * f.powf(1.2);
             if fringe {
                 // (ragged in broad soft tongues, not single strands: thin ones read as wires from afar)
                 let reach = 0.55 * noise(u, v, 4, 3, 7) + 0.25 * noise(u, v, 8, 5, 8) + 0.2 * noise(u, v, 16, 14, 10);
-                let t = ((fx - 0.8 * (1.0 - reach)) / 0.55).clamp(0.0, 1.0);
-                a *= t * t * (3.0 - 2.0 * t);
+                // (fading from its inner edge all the way across, so it has no edge of its own)
+                let t = ((fx - 0.5 * (1.0 - reach)) / (0.5 + 0.5 * reach)).clamp(0.0, 1.0);
+                a = (0.3 + 0.25 * f) * t * t * (3.0 - 2.0 * t);
             }
             if debug {
                 (rgb, a) = if y < H / 12 { ([1.0, 0.2, 0.2], 1.0) } else { ([0.1, 0.1, 0.3], 1.0) };
@@ -914,6 +1029,7 @@ pub fn flow_mtr(texture: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::f32::consts::FRAC_1_SQRT_2;
 
     /// Ground and water from closures, for columns over made-up terrain.
     struct T<G: Fn(f32, f32) -> f32, W: Fn(f32, f32) -> Option<f32>>(G, W);
@@ -1132,6 +1248,48 @@ mod tests {
     }
 
     #[test]
+    fn over_a_diagonal_lip_the_curtain_falls_straight_off_it_one_column_a_sample() {
+        // A pond south-west of the line x + y = 30, its edge a staircase of samples, over a cliff into a pool.
+        let (s, n) = (0.625f32, 64usize);
+        let mut data = vec![0.0; n * n];
+        let mut water = vec![f32::NAN; n * n];
+        for j in 0..n {
+            for i in 0..n {
+                let (x, y) = (i as f32 * s, j as f32 * s);
+                let (d, inside) = (x + y, (x - y).abs() < 12.0);
+                data[j * n + i] = if d < 30.0 {
+                    if inside && d > 14.0 { 7.0 } else { 8.0 }
+                } else if d < 30.7 {
+                    if inside { 7.52 } else { 8.0 }
+                } else if inside && d > 31.5 {
+                    0.3
+                } else {
+                    1.0
+                };
+                if inside && d > 14.6 && d < 30.0 {
+                    water[j * n + i] = 7.5;
+                } else if inside && d > 32.0 {
+                    water[j * n + i] = 0.8;
+                }
+            }
+        }
+        let hm = heightmap::Heightmap { spacing: s, width: n, height: n, data, water, ..heightmap::tests::plain() };
+        let (mut axis, mut sheet, mut straight) = (0, 0, 0);
+        for j in 0..n as i64 {
+            for i in 0..n as i64 {
+                axis += DIRS.iter().filter(|&&d| found(&hm, i, j, d).is_some()).count();
+                for c in sheet_columns(&hm, i, j) {
+                    sheet += 1;
+                    straight += usize::from((c.dir[0] - FRAC_1_SQRT_2).abs() < 0.05 && (c.dir[1] - FRAC_1_SQRT_2).abs() < 0.05);
+                }
+            }
+        }
+        assert!(axis > 20, "{axis} found along the grid");
+        assert!(sheet * 4 < axis * 3, "{sheet} columns of {axis}: one a sample, not one each way");
+        assert!(straight * 5 > sheet * 4, "{straight} of {sheet} fall straight off the lip");
+    }
+
+    #[test]
     fn falls_are_grouped_by_their_feet_with_one_sound_each() {
         let col = |x: f32, sound: bool| {
             (
@@ -1211,8 +1369,8 @@ mod tests {
 
     #[test]
     fn the_colour_follows_the_area_water_tint() {
-        assert!(props(None).contains("diffuse 0.880 0.928 0.952"), "{}", props(None));
+        assert!(props(None).contains("diffuse 0.900 0.940 0.960"), "{}", props(None));
         let p = props(Some([0.0, 0.5, 0.0]));
-        assert!(p.contains("diffuse 0.400 0.700 0.400") && p.contains("transparencyhint 2"), "{p}");
+        assert!(p.contains("diffuse 0.500 0.750 0.500") && p.contains("transparencyhint 2"), "{p}");
     }
 }

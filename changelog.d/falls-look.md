@@ -5,3 +5,5 @@
   fall, not as a bright strip. Its sides waver slowly in and out and its top corners are round. At its foot a ragged ring of
   splashes and a rising mist (the stock waterfall tiles' splash), in place of the flat foam mat that read as gravel and the
   mist puffs that lay flat and showed as streaks sideways.
+  Over a diagonal or curving lip, such as a stream's step at a bend, the water falls straight off it as one sheet, no longer
+  as panes along the grid crossed at odd angles like glass. Where a drawn fall lands on dry ground its splash is smaller.
