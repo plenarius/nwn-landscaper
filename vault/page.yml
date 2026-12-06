@@ -32,7 +32,7 @@ images:
   # size line from index.json (scripts/measure-showcase.mjs): change them together.
   - [docs/assets/showcase/lake-valley-camp-night.webp, "A lake valley at nightfall: 16 × 16 tiles (160 × 160 m) · 22 MB hak · 292 baked objects"]
   - [docs/assets/showcase/canyon-glide.webp, "A canyon in golden light: 16 × 12 tiles (160 × 120 m) · 21 MB hak · 103 baked objects"]
-  - [docs/assets/showcase/snowy-pass-cliffs.webp, "A snowy mountain pass at dawn: 16 × 14 tiles (160 × 140 m) · 28 MB hak · 84 baked objects"]
+  - [docs/assets/showcase/snowy-pass-cliffs.webp, "A snowy mountain pass at dawn: 16 × 14 tiles (160 × 140 m) · 28 MB hak · 88 baked objects"]
   - [docs/assets/showcase/forest-stream.webp, "A forest stream: 16 × 16 tiles (160 × 160 m) · 180 MB hak · 4,896 baked objects"]
   - [docs/assets/showcase/swamp-channel.webp, "A gloomy swamp: 16 × 16 tiles (160 × 160 m) · 289 MB hak · 4,766 baked objects"]
   - [docs/assets/showcase/dunes-sunset.webp, "A dune desert at sunset: 16 × 16 tiles (160 × 160 m) · 21 MB hak · 149 baked objects"]
