@@ -504,11 +504,8 @@ pub(crate) fn read(json_path: &Path) -> Result<Arc<Heightmap>> {
             let bodies: Vec<Body> = bodies
                 .iter()
                 .map(|b| {
-                    let bounds = b["bounds"].as_array().filter(|a| a.len() == 4).and_then(|a| {
-                        let v: Vec<usize> = a.iter().filter_map(|x| x.as_u64().map(|x| x as usize)).collect();
-                        (v.len() == 4).then(|| [v[0], v[1], v[2], v[3]])
-                    });
-                    Some(Body { i: b["i"].as_u64()? as usize, j: b["j"].as_u64()? as usize, level: b["level"].as_f64()?, bounds })
+                    let bounds = bounds_of(&b["bounds"]);
+                    Some(Body { i: seed_of(&b["i"])?, j: seed_of(&b["j"])?, level: b["level"].as_f64()?, bounds })
                 })
                 .collect::<Option<_>>()
                 .context("water: each body needs i, j and level")?;
@@ -712,6 +709,19 @@ pub fn falls_of(list: &serde_json::Value) -> Result<Vec<Fall>> {
             Ok(Fall { lip, height, sound: f["sound"].as_bool().unwrap_or(true) })
         })
         .collect()
+}
+
+/// A water body's seed sample index from `v`: a coast's sea past the area's edge is seeded there, below 0 without the halo, and
+/// floods nothing then (out of the grid).
+pub fn seed_of(v: &serde_json::Value) -> Option<usize> {
+    v.as_i64().map(|x| usize::try_from(x).unwrap_or(usize::MAX))
+}
+
+/// A water body's `bounds` (`[i0, j0, i1, j1]`), if it has four. A coast's sea may run out past the area's edge, its bounds
+/// then below 0: they stop at the grid's edge.
+pub fn bounds_of(v: &serde_json::Value) -> Option<[usize; 4]> {
+    let v: Vec<usize> = v.as_array().filter(|a| a.len() == 4)?.iter().filter_map(|x| x.as_i64().map(|x| x.max(0) as usize)).collect();
+    (v.len() == 4).then(|| [v[0], v[1], v[2], v[3]])
 }
 
 /// Each sample's water level (NaN: dry): each body floods from its sample through 4-connected samples lower than its level (within its
@@ -1636,6 +1646,18 @@ mod tests {
     }
 
     #[test]
+    fn a_sea_s_bounds_below_0_stop_at_the_edge_and_still_bound_it() {
+        // Low ground all over; a sea out past the west edge bounded to the first 10 columns: the rest stays dry.
+        let water = serde_json::json!({ "water": [{ "i": 2, "j": 2, "level": 3.0, "bounds": [-80, -80, 10, 128] }] });
+        let hm = read(&area("sea", water, None)).unwrap();
+        assert!(hm.water_at(1.0, 10.0).is_some() && hm.water_at(15.0, 10.0).is_none());
+        // A piece seeded past the edge, with no halo to flood: nothing, and no error.
+        let past = serde_json::json!({ "water": [{ "i": -5, "j": 2, "level": 3.0, "bounds": [-16, 0, -1, 15] }] });
+        let hm = read(&area("past", past, None)).unwrap();
+        assert!(hm.water_at(1.0, 10.0).is_none());
+    }
+
+    #[test]
     fn water_shallower_than_wet_depth_is_dry_but_still_carries_the_flood_and_the_surface() {
         // A lake to 1.5 m over ground at 1 m, half of it a shelf under a few centimetres of water, rising to dry land at the east.
         let n = 3 * 16 + 1;
@@ -1769,6 +1791,25 @@ mod tests {
         assert!((hm.at(-5.0, 0.0) - (0.8 + 0.16)).abs() < 1e-4, "{}", hm.at(-5.0, 0.0));
         assert!((hm.sample_height(-16, -16) - 0.0).abs() < 1e-6);
         assert!((hm.reach() - 10.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn water_at_the_edge_falls_out_into_the_halo_s_water() {
+        // A pond on high ground from the west edge to a cliff at x = 20 m, the sea below it to the east; past the west edge the
+        // halo's ground is low, with water of its own from 3.75 m out (bodies in the whole grid's samples) (the editor's falls.js reads its band the same).
+        let height = |gi: usize, _| if gi < 16 || (gi - 16) as f32 * 0.625 >= 20.0 { 5.0 } else { 10.0 };
+        let water = serde_json::json!({ "water": [
+            { "i": 18, "j": 18, "level": 10.3, "bounds": [16, 0, 47, 80] },
+            { "i": 56, "j": 18, "level": 5.5, "bounds": [52, 0, 80, 80] },
+            { "i": 4, "j": 18, "level": 5.5, "bounds": [0, 0, 10, 80] },
+        ] });
+        let hm = haloed("halo-falls", water, height);
+        let off =
+            |d| (0..48).filter_map(|j| crate::generator::falls::found(&hm, if d < 0 { 0 } else { 31 }, j, (d, 0))).collect::<Vec<_>>();
+        let (west, east) = (off(-1), off(1));
+        assert_eq!(east.len(), 48, "over the cliff into the sea");
+        assert_eq!(west.len(), 48, "out past the edge into the halo's water");
+        assert!(west.iter().all(|c| c.wet && c.foot[0] < 0.0 && (c.foot[2] - 5.5).abs() < 1e-4), "{:?}", west[0].foot);
     }
 
     #[test]

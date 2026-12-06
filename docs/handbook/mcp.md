@@ -87,6 +87,7 @@ part it changed, the objects added).
 | `stroke` | A brush stroke: raise, lower, smooth, flatten, paint, dig, chasm (radius 0.5 to 50 m, at most 2,000 points) |
 | `fill_shape`, `draw_road`, `remove_road` | Paint an outline's inside; a road along a curve (soft-edged, levelled, fording the streams it crosses, wider or narrower in sections), redrawn or removed by its id |
 | `draw_stream`, `remove_stream` | A stream's bed cut along a curve, dry or holding water, with pools or narrows in sections; cut anew or removed by its id |
+| `draw_lake`, `draw_coast` | A lake's bed inside an outline by a depth profile, or a sea bed beside a shore line, dry or holding water; `remove_stream` removes them |
 | `draw_cliff`, `remove_cliff` | One side of a curve raised (or both, or a plateau inside an outline); redrawn or removed by its id |
 | `draw_forest_edge`, `remove_forest_edge` | Placeables planted beside a curve or inside an outline, by spacing, density and seed |
 | `draw_waterfall`, `remove_waterfall` | A waterfall poured over a line on the lip of a drop, to the ground or a height, with or without its sound |

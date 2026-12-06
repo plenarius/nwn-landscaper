@@ -169,14 +169,13 @@ impl Ground {
     pub fn new(w: usize, h: usize, heights: Vec<f32>, paint: Vec<u8>, chasm: Vec<bool>, water: &Value) -> Result<Ground> {
         let mut bodies = Vec::new();
         for b in water.as_array().into_iter().flatten() {
-            let bounds = b["bounds"].as_array().filter(|a| a.len() == 4).and_then(|a| {
-                let v: Vec<usize> = a.iter().filter_map(|x| x.as_u64().map(|x| x as usize)).collect();
-                (v.len() == 4).then(|| [v[0], v[1], v[2], v[3]])
-            });
-            let (Some(i), Some(j), Some(level)) = (b["i"].as_u64(), b["j"].as_u64(), b["level"].as_f64()) else {
+            let bounds = crate::heightmap::bounds_of(&b["bounds"]);
+            let (Some(i), Some(j), Some(level)) =
+                (crate::heightmap::seed_of(&b["i"]), crate::heightmap::seed_of(&b["j"]), b["level"].as_f64())
+            else {
                 bail!("water: each body needs i, j and level");
             };
-            bodies.push(crate::heightmap::Body { i: i as usize, j: j as usize, level, bounds });
+            bodies.push(crate::heightmap::Body { i, j, level, bounds });
         }
         let levels = bodies.iter().map(|b| ((b.level as f32).to_bits(), b.level)).collect();
         let walled: Vec<f32> = heights.iter().zip(&chasm).map(|(&v, &c)| if c { f32::INFINITY } else { v }).collect();
