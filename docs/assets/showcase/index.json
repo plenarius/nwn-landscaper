@@ -51,13 +51,13 @@
     },
     {
         "title": "A forest stream",
-        "text": "Along a dirt path beside a stream through old misty woods, past rapids and a small fall, out over a glade.",
+        "text": "Up a dirt path beside a stream through old misty woods, to where the stream pours over a step in a small waterfall.",
         "still": "forest-stream.webp",
         "clip": "clips/forest-up-the-stream.mp4",
         "area": "areas/lsforest.json",
         "tiles": [16, 16],
         "baked": 4776,
-        "hak_bytes": 188370989
+        "hak_bytes": 188550265
     },
     {
         "title": "A gloomy swamp",
