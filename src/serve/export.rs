@@ -422,8 +422,9 @@ fn request_parts<'a>(query: &str, body: &'a [u8]) -> Result<Parts<'a>> {
     if let Some(objects) = extra.get("objects") {
         header["objects"] = objects.clone();
     }
-    // The things the editor placed (creatures, triggers...), the area's own settings, its particles and its export settings.
-    for key in ["things", "settings", "originals", "ambience", "export", "bridges"] {
+    // The things the editor placed (creatures, triggers...), the area's own settings, its particles, its drawn waterfalls and its
+    // export settings.
+    for key in ["things", "settings", "originals", "ambience", "falls", "export", "bridges"] {
         if let Some(v) = extra.get(key).filter(|v| !v.is_null()) {
             header[key] = v.clone();
         }
@@ -962,6 +963,14 @@ mod tests {
         let bad = body(serde_json::json!({ "layers": [{ "id": "a", "name": "A", "order": 0, "items": ["object:1"] }] }));
         let e = format!("{:#}", request_parts("name=grp&tiles=3", &bad).err().unwrap());
         assert!(e.contains("curve: or picture:"), "{e}");
+    }
+
+    #[test]
+    fn drawn_waterfalls_go_into_the_header() {
+        let mut b = vec![0u8; 49 * 49 * 5];
+        let falls = serde_json::json!([{ "height": 0, "lip": [[10.0, 12.0], [14.0, 12.0]], "sound": true }]);
+        b.extend(serde_json::to_vec(&serde_json::json!({ "palette": ["a"], "falls": falls })).unwrap());
+        assert_eq!(request_parts("name=wf&tiles=3", &b).unwrap().header["falls"], falls);
     }
 
     #[test]

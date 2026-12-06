@@ -199,3 +199,70 @@ fn an_export_posted_during_a_check_says_what_it_waits_for_then_finishes() {
     assert!(log.lines().nth(waits).unwrap().split(' ').next().is_some_and(|t| t.ends_with('Z') && t.len() == 13), "{log}");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+#[ignore = "needs the game's files: NWN_ROOT=<the game> cargo test --test export_job -- --ignored"]
+fn a_drawn_waterfall_reaches_the_tile_models() {
+    let root: PathBuf = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("export_fall-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let s = start(&root);
+    // 3 by 3 tiles, no water: high ground to y = 13 m, a cliff down to level ground from y = 17 m; a fall drawn along its top.
+    let n = 3 * 16 + 1;
+    let ground = |y: f32| {
+        if y <= 13.0 {
+            8.0
+        } else if y >= 17.0 {
+            2.0
+        } else {
+            8.0 - (y - 13.0) * 1.5
+        }
+    };
+    let mut body: Vec<u8> = (0..n * n).flat_map(|k| ground((k / n) as f32 * 0.625).to_le_bytes()).collect();
+    body.extend(std::iter::repeat_n(0u8, n * n));
+    let lip = [[6.0, 12.5], [24.0, 12.5]];
+    body.extend(
+        serde_json::json!({ "palette": ["grassMedium"], "falls": [{ "height": 0, "lip": lip, "sound": true }] }).to_string().into_bytes(),
+    );
+    let (status, job) = ask(&s, "POST", "/api/export/job?name=dfall&tiles=3", &body);
+    assert_eq!(status, 202, "{job}");
+    let started = Instant::now();
+    let job = loop {
+        let (_, job) = ask(&s, "GET", "/api/export/job", b"");
+        if job["running"] == false {
+            break job;
+        }
+        assert!(started.elapsed() < Duration::from_secs(900), "the export didn't end");
+        std::thread::sleep(Duration::from_millis(250));
+    };
+    assert_eq!(job["error"], serde_json::Value::Null, "{job}");
+    // Each tile model's curtain: its columns are ROWS points down, so its vertices over the faces of one column count them.
+    let hak = std::fs::read(root.join("home/hak/dfall.hak")).unwrap();
+    let erf = mg_erf::Erf::read(&hak).unwrap();
+    let mut tiles = 0;
+    let mut tops = std::collections::BTreeSet::new();
+    for e in erf.entries.iter().filter(|e| e.filename().to_ascii_lowercase().ends_with(".mdl")) {
+        let text = mg_mdl::decompile(&erf.data(e).unwrap()).unwrap();
+        let Some(node) = text.split("node trimesh ").skip(1).find(|n| n.lines().next().is_some_and(|l| l.trim().ends_with("_fall"))) else {
+            continue;
+        };
+        tiles += 1;
+        // (the lip's points: the curtain's highest vertices, by where they stand along the lip, x to the decimetre in the tile)
+        let lines: Vec<&str> = node.lines().map(str::trim).collect();
+        let at = lines.iter().position(|l| l.starts_with("verts ")).expect("verts");
+        let count: usize = lines[at]["verts ".len()..].trim().parse().unwrap();
+        let verts: Vec<[f32; 3]> = lines[at + 1..=at + count]
+            .iter()
+            .map(|l| l.split_whitespace().map(|x| x.parse().unwrap()).collect::<Vec<f32>>())
+            .map(|v| [v[0], v[1], v[2]])
+            .collect();
+        let top = verts.iter().map(|v| v[2]).fold(f32::MIN, f32::max);
+        for v in verts.iter().filter(|v| v[2] > top - 0.01) {
+            tops.insert((e.filename().clone(), (v[0] * 10.0).round() as i32));
+        }
+    }
+    // The lip crosses three tiles; 18 m of it is a column every 0.625 m, each column's two top corners shared with its neighbours.
+    assert_eq!(tiles, 3, "tiles with a curtain");
+    assert!(tops.len() >= 25, "only {} column edges at the lip", tops.len());
+    drop(s);
+    let _ = std::fs::remove_dir_all(&root);
+}
