@@ -1233,7 +1233,7 @@ impl Heightmap {
 pub(crate) use tests::plain;
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     impl Body {
