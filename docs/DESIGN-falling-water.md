@@ -83,21 +83,23 @@ single thin strand (a tri## Decisions
   falls straight off its water's edge, the way the low ground and lower water within six samples lie (so a narrow stream's step
   falls on down the stream, not fanned out round its lip's curve as a horseshoe), not along the grid: a diagonal or curving edge
   (a stream's step at a bend) found falls along both grid axes at every sample of its staircase, and drew a pane a sample wide
-  each way, crossed at odd angles, as glass or ice. One column a sample, its neighbours the nearest of the 8 samples round it
-  falling about the same way; the found falls along the grid still decide where water falls, its feet and its sounds. 30 cm back
-  over the upper water (rising out of it from 8 cm under, so its back edge never shows as a line) and 30 cm on into the lower
-  water or along the ground a drawn fall lands on, so neither join shows. Between leaving the brink and landing it bulges out from
-  the rock by up to 22 cm, by smooth noise across and down, so it is never one flat plane. Two-sided, with its normals each way,
-  so it is seen from behind, its normals smooth down the column, so the light turns with the water over a ledge; where it runs
-  flat (over the brink, along a ledge, onto the ground) its normals lean no more than 30 degrees off the sheet's, so a flat run is
-  lit like the fall and not as a bright strip in the sun. A side with no neighbour wavers slowly in and out down the fall, out
-  past its column, and is drawn in at the lip, so the outline is never a rectangle and its top corners are round; drawn in a
-  little over its last metre, so its foot's corners don't flare out over the ground. The waver is gentle (about 75 cm at most,
-  over 4 to 5 m down): stronger, near at hand the sides read as wavy ribbons. No foam mat lies at its foot: one on the water read
-  as gravel from afar (dark, as if the bed showed through it); the splash and mist do that work. A side with no neighbour gets a
-  fringe, 65 cm wide at the lip to about 1 m at the foot as the water spreads (more read as a flared hem), with no streaks out at
-  its edge (they ran along its waver as stacked lines), that fades out raggedly in broad soft tongues (thin strands read as wires
-  from afar) (`ls_fallf`). Render only: the walkmesh is unchanged.
+  each way, crossed at odd angles, as glass or ice. Where a sample falls one way only, the edge is straight there and it falls
+  along the grid: turned by the rock round it (lower to one side), the columns of a narrow fall crossed lower down and twisted it.
+  One column a sample, its neighbours the nearest of the 8 samples round it falling about the same way; the found falls along the
+  grid still decide where water falls, its feet and its sounds. 30 cm back over the upper water (rising out of it from 8 cm under,
+  so its back edge never shows as a line) and 30 cm on into the lower water or along the ground a drawn fall lands on, so neither
+  join shows. Between leaving the brink and landing it bulges out from the rock by up to 22 cm, by smooth noise across and down,
+  so it is never one flat plane. Two-sided, with its normals each way, so it is seen from behind, its normals smooth down the
+  column, so the light turns with the water over a ledge; where it runs flat (over the brink, along a ledge, onto the ground) its
+  normals lean no more than 30 degrees off the sheet's, so a flat run is lit like the fall and not as a bright strip in the sun. A
+  side with no neighbour wavers slowly in and out down the fall, out past its column, and is drawn in at the lip, so the outline
+  is never a rectangle and its top corners are round; drawn in a little over its last metre, so its foot's corners don't flare out
+  over the ground. The waver is gentle (about 75 cm at most, over 4 to 5 m down): stronger, near at hand the sides read as wavy
+  ribbons. No foam mat lies at its foot: one on the water read as gravel from afar (dark, as if the bed showed through it); the
+  splash and mist do that work. A side with no neighbour gets a fringe, 65 cm wide at the lip to about 1 m at the foot as the
+  water spreads (more read as a flared hem), with no streaks out at its edge (they ran along its waver as stacked lines), that
+  fades out raggedly in broad soft tongues (thin strands read as wires from afar) (`ls_fallf`). Render only: the walkmesh is
+  unchanged.
 - **The flow.** `ls_fl_vs` is the Landscaper's vertex shader with v += time × `lsFlow` (1.5 repeats a second), the clock taken a
   minute at a time so a float keeps its precision all day; v runs with the square root of the distance fallen, so the streaks run
   about 3 m/s at the lip and 8 m/s at the foot. `ls_flf_fs` foams each edge the water leaves and each place it lands, on a ledge

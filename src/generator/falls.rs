@@ -482,8 +482,10 @@ fn edge_normal(hm: &heightmap::Heightmap, i: i64, j: i64, top: f32) -> Option<[f
 fn sheet_columns(hm: &heightmap::Heightmap, i: i64, j: i64) -> Vec<Column> {
     let Some(top) = hm.surface_level(i, j) else { return Vec::new() };
     let axis: Vec<((i64, i64), Column)> = DIRS.iter().filter_map(|&d| found(hm, i, j, d).map(|c| (d, c))).collect();
-    if axis.is_empty() {
-        return Vec::new();
+    // (one way only: a straight edge here, falling straight off it; the rock round it may lie lower to one side, and turned
+    // that way the columns crossed lower down, twisting a narrow fall)
+    if axis.len() < 2 {
+        return axis.into_iter().map(|(_, c)| c).collect();
     }
     let Some(n) = edge_normal(hm, i, j, top) else { return axis.into_iter().map(|(_, c)| c).collect() };
     let dot = |d: (i64, i64)| d.0 as f32 * n[0] + d.1 as f32 * n[1];
@@ -1293,7 +1295,8 @@ mod tests {
         }
         assert!(axis > 20, "{axis} found along the grid");
         assert!(sheet * 4 < axis * 3, "{sheet} columns of {axis}: one a sample, not one each way");
-        assert!(straight * 5 > sheet * 4, "{straight} of {sheet} fall straight off the lip");
+        // (all but the lip's ends, which fall one way only along the grid)
+        assert!(straight * 10 > sheet * 6, "{straight} of {sheet} fall straight off the lip");
     }
 
     #[test]
