@@ -27,7 +27,7 @@
         "area": "areas/lsdunes.json",
         "tiles": [16, 16],
         "baked": 149,
-        "hak_bytes": 21539404
+        "hak_bytes": 21645203
     },
     {
         "title": "A snowy mountain pass at dawn",
@@ -37,7 +37,7 @@
         "area": "areas/lspass.json",
         "tiles": [16, 14],
         "baked": 84,
-        "hak_bytes": 29519343
+        "hak_bytes": 29782246
     },
     {
         "title": "A cave descent",
@@ -47,7 +47,7 @@
         "area": "areas/lsdescent.json",
         "tiles": [12, 10],
         "baked": 237,
-        "hak_bytes": 18968396
+        "hak_bytes": 18952382
     },
     {
         "title": "A forest stream",
