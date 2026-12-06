@@ -379,8 +379,10 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
     };
     let (brink_along, land_along) = (along_at(brink), along_at(land));
     // (a ledge's landing the curtain's last rock: not the water it lands in)
-    let launches = launches.into_iter().map(along_at).collect();
-    let ledges = ledges.into_iter().filter(|&e| e < land - 1e-4).map(along_at).collect();
+    // (nor a bump in the last 1.5 m of rock: part of the landing, where a ledge's foam showed as a band across)
+    let near = land_along - 1.5;
+    let launches = launches.into_iter().map(along_at).enumerate().filter(|&(k, a)| k == 0 || a < near).map(|(_, a)| a).collect();
+    let ledges = ledges.into_iter().filter(|&e| e < land - 1e-4).map(along_at).filter(|&a| a < near).collect();
     let (first, total) = (along[0], *along.last()?);
     let mut points = Vec::with_capacity(ROWS);
     let mut at_rows = Vec::with_capacity(ROWS);
@@ -568,7 +570,8 @@ fn emit(
             Some(0) => a - me.launches[0],
             Some(k) => a - me.launches[k] + LEDGE_LIP,
         };
-        let land = me.ledges.iter().map(|&l| (a - l).abs()).fold(me.land - a, f32::min);
+        // (a ledge counted 0.8 m further, so its foam shows but the sheet doesn't fade out there as at its foot)
+        let land = me.ledges.iter().map(|&l| (a - l).abs() + 0.8).fold(me.land - a, f32::min);
         [if a < 0.0 { BACK + a } else { lip }, land]
     };
     let uv = |on_left: bool, row: usize| -> ([f32; 2], [f32; 2]) {
