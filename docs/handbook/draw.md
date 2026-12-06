@@ -54,7 +54,9 @@ Click a point inside an open road or stream and **Section from this point** show
 ## Past the area's edge
 
 A road that runs off the area goes on into the scenery band round it (the ground the game shows past the edge), painted and
-levelled the same way. Moving or deleting it gives the band back what was there.
+levelled the same way. Moving or deleting it gives the band back what was there. A stream whose water reaches the edge goes on into the band
+the same way, straight on the way its line ends, its water too ([Streams](terrain.md#streams)). A canvas has no band: there a
+stream's water may not reach the canvas's edge.
 
 ## Change or delete a road
 
@@ -192,8 +194,10 @@ through them and back to the first. Enter cuts it.
   will cut and how deep, pale where shallow, dark where deepest. Nothing is cut until Enter.
 - Dry, the bed follows the ground. With **Water**, it is cut below the **Level** and holds water to it, and its banks slope up
   to the ground above the water, as a stream's do. The level starts at the lowest ground round the shore.
-- It follows a stream's rules: the ground only goes down; it isn't cut when its water would spill or reach the area's edge, or
-  its bed would cross a stream, another lake or coast, a chasm or other water; ground you changed by hand since stays yours; a
+- It follows a stream's rules: the ground only goes down; it isn't cut when its water would spill or reach the area's edge
+  (a lake has no band to run on into), when it would stand higher than a lake, sea or pond it meets, or when its bed would
+  cross a chasm;
+  water it meets at its own level joins it ([Where water meets](#where-water-meets)); ground you changed by hand since stays yours; a
   levelled road drawn over it lies on it as over a stream ([Roads across streams](#roads-across-streams)), or fords it.
 - **Paint its bed** paints the inside with Paint's texture or mix, fading in from the shore over **Soft edge** metres (up to
   10 m).
@@ -220,6 +224,27 @@ through them and back to the first. Enter cuts it.
   spill: landward past its shore, into other water or into a chasm, in the area or in the band. Changed with its water in, it
   needs no draining first.
 - It follows a stream's and a lake's rules in everything else: roads, paint, hand changes, undo.
+
+## Where water meets
+
+Streams, lakes, coasts and the Water tool's ponds join where their water meets, whichever you draw first.
+
+- **At one level** they are one water: a stream runs into a lake, a side stream into a main one, two streams cross, all with
+  no seam.
+- **A stream higher than the water it meets steps down to it.** The end of the stream in and beside the lower water becomes
+  its mouth, at that water's level, and the bed rises in a low sill (2 cm over the stream's water) right above it, so the
+  stream keeps its own water up to the lip and falls over it. A drop under 1 m is rapids (Ambience Fill puts its rapids
+  there); from 1 m it is a [waterfall](#waterfalls), with spray at its foot. Two streams crossing at different levels: the
+  higher steps down into the lower on both sides.
+- **A stream lower than the water it reaches is backed up by it**, an estuary: the lake's, the sea's or the pond's water (or
+  the main stream's, for a side stream ending in it) fills the stream's bed as far as the bed lies under it. A dry bed
+  reaching a lake fills too. A lake or a coast is never backed up, nor steps down: one that would meet a lower lake,
+  sea or pond isn't cut.
+- **A pond** the Water tool floods in a hollow that touches a stream's or a lake's water takes that water's level.
+- **Taking one away gives back only what it cut.** Delete the lake and a stream that ran into it keeps its own water above
+  its sill and ends in a dry bed; delete the stream and the lake keeps its own shore. Undo puts both back exactly.
+- On a canvas, a stream crossing from one piece into the next lines up on both sides when the canvas is cut into areas and
+  published, mouths and sills included.
 
 ## Cliffs
 
@@ -297,7 +322,8 @@ ground or water**. Pick them there first, then come back to Draw.
 ## Waterfalls
 
 Water falls by itself wherever it spills over a drop into water at least 1 m lower: a pond over a cliff into a pool, a stream
-stepping down (a [section](#sections) with its own **Water** level), a cascade of pools down ledges. The editor shows each fall
+stepping down (a [section](#sections) with its own **Water** level, or a stream running into lower water: [Where water
+meets](#where-water-meets)), a cascade of pools down ledges. The editor shows each fall
 as a sheet; the export makes it a moving curtain of white water tinted by the area's water colour (see
 [Atmosphere](atmosphere.md)), foaming at its lip and its foot, seen from in front and behind, with spray at its foot and the
 game's waterfall sound.

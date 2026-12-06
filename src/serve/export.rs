@@ -1022,4 +1022,56 @@ mod tests {
         assert_eq!(contents(&dir), names.map(|n| (n.to_string(), "new".to_string())));
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn the_editor_s_joins_flood_and_fall_as_the_engine_s() {
+        // An area the editor made with every kind of join (nwn-landscaper-web tests/joins.test.js `joinsArea`, written with
+        // WATER_JOINS_FIXTURE): a stream from past the west edge into a lake at its level, a side stream into it, one stepping
+        // down 0.6 m and one 2.5 m; with the editor's water surface over its band and its falls.
+        let f: serde_json::Value = serde_json::from_str(include_str!("../../tests/data/water-joins.json")).unwrap();
+        let r = crate::editor_area::request(&f["area"].to_string()).unwrap();
+        let p = request_parts(&r.query, &r.body).unwrap();
+        let dir = std::env::temp_dir().join(format!("landscaper-water-joins-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("joins.f32"), p.heights).unwrap();
+        let mut header = p.header;
+        header["data"] = "joins.f32".into();
+        std::fs::write(dir.join("joins.json"), header.to_string()).unwrap();
+        let hm = crate::heightmap::read(&dir.join("joins.json")).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        // The same water, sample for sample, in the area and its band.
+        let band = f["band"].as_i64().unwrap();
+        let w = hm.width as i64 + 2 * band;
+        let want: std::collections::HashMap<i64, f32> =
+            f["surface"].as_array().unwrap().iter().map(|e| (e[0].as_i64().unwrap(), e[1].as_f64().unwrap() as f32)).collect();
+        let mut wet = 0;
+        for k in 0..w * w {
+            let (i, j) = (k % w - band, k / w - band);
+            assert_eq!(hm.surface_level(i, j), want.get(&k).copied(), "sample {i}, {j}");
+            wet += usize::from(want.contains_key(&k));
+        }
+        assert!(want.keys().any(|k| k % w < band), "water past the west edge");
+        assert_eq!(wet, want.len());
+        // The same falls: from the same samples, the same way, to the same foot.
+        let falls = f["falls"].as_array().unwrap();
+        assert!(!falls.is_empty());
+        let mut found = 0;
+        for j in 0..hm.height as i64 - 1 {
+            for i in 0..hm.width as i64 - 1 {
+                for d in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let Some(c) = crate::generator::falls::found(&hm, i, j, d) else { continue };
+                    found += 1;
+                    let e = falls
+                        .iter()
+                        .find(|e| (e[0].as_i64(), e[1].as_i64(), e[2].as_i64(), e[3].as_i64()) == (Some(i), Some(j), Some(d.0), Some(d.1)))
+                        .unwrap_or_else(|| panic!("a fall from {i}, {j} the way {d:?} the editor hasn't"));
+                    for q in 0..3 {
+                        assert!((c.foot[q] - e[4 + q].as_f64().unwrap() as f32).abs() < 0.01, "{i}, {j}: foot {:?} vs {e}", c.foot);
+                    }
+                    assert_eq!(c.wet, e[7].as_bool().unwrap());
+                }
+            }
+        }
+        assert_eq!(found, falls.len(), "every fall the editor has");
+    }
 }

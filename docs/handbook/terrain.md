@@ -87,8 +87,13 @@ it. The bed is deepest along its line (**Depth**, 0.25 to 10 m) and shallows to 
   slope up to the ground at 45 degrees, past its width where the cut is deep, rather than standing as walls.
 - **Paint its bed** paints the bed, dry or wet, with Paint's texture or mix, its edge as soft as you like: see
   [Paint a stream's bed](draw.md#paint-a-streams-bed).
-- A stream isn't cut, and nothing changes, when its water would spill out of the bed or reach the area's edge, or its bed
-  would cross another stream, a chasm or other water. Streams don't join; a road may cross one.
+- A stream whose water reaches the area's edge runs on past it into the scenery band, straight on the way its line ends, bed
+  and water, so the water doesn't stop at a wall at the edge. Moving, changing or deleting it gives the band its ground back,
+  but where you changed the band's ground by hand since.
+- Where a stream meets other water, a lake, a coast's sea, a pond or another stream, they join: see
+  [Where water meets](draw.md#where-water-meets).
+- A stream isn't cut, and nothing changes, when its water would spill out of the bed (sideways past its banks, in the area or
+  in the band), or its bed would cross a chasm. A road may cross one.
 - Click a stream in Draw to open it: move it, change its width, depth or water, or delete it. The ground it leaves comes back,
   except where you changed the height since (with a brush, a room or any other tool); a new bed over such ground isn't cut. A
   levelled road drawn over the bed lies on it, and stays on it when you move the stream, filling the new bed (see
@@ -102,7 +107,7 @@ it. The bed is deepest along its line (**Depth**, 0.25 to 10 m) and shallows to 
 **Draw** > **Lake** cuts a lake's bed inside an outline you click round, its depth falling from the shore by a profile you
 pick. **Draw** > **Coast** cuts a sea bed on one side of a shore line: a shallow shelf, then deeper. Both are dry or hold
 water, and follow a stream's rules, except that a coast's sea runs on past the area's edge into the scenery band, its water
-too. See [Lakes](draw.md#lakes) and [Coasts](draw.md#coasts).
+too. Streams join them where they meet. See [Lakes](draw.md#lakes) and [Coasts](draw.md#coasts).
 
 ## Chasms
 

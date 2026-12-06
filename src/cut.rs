@@ -944,6 +944,62 @@ mod tests {
     }
 
     #[test]
+    fn streams_lakes_and_their_joins_across_cuts_flood_each_piece_as_the_canvas() {
+        // The editor's joins area (tests/data/water-joins.json: a stream into a lake at its level, a side stream, rapids and a
+        // fall) with its band, as an 18-tile canvas cut in four at the area's x = 40 m and y = 40 m: across the cuts run the
+        // stream, its sill and mouth, and the lake's water.
+        let f: Value = serde_json::from_str(include_str!("../tests/data/water-joins.json")).unwrap();
+        let r = crate::editor_area::request(&f["area"].to_string()).unwrap();
+        let w = 18 * 16 + 1;
+        let heights: Vec<f32> = r.body[..w * w * 4].as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect();
+        let json: Value = serde_json::from_slice(&r.body[w * w * 5..]).unwrap();
+        let water: Vec<Value> = json["water"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| {
+                let s = |v: &Value| v.as_i64().unwrap() + 80;
+                let bounds: Vec<i64> = b["bounds"].as_array().unwrap().iter().map(s).collect();
+                json!({ "i": s(&b["i"]), "j": s(&b["j"]), "level": b["level"], "bounds": bounds })
+            })
+            .collect();
+        let h = header(base(18, 18, json!([piece(1, 0, 0, 9, 9), piece(2, 9, 0, 9, 9), piece(3, 0, 9, 9, 9), piece(4, 9, 9, 9, 9)])));
+        let g = Ground::new(w, w, heights, vec![0; w * w], vec![false; w * w], &Value::Array(water)).unwrap();
+        // (the stream at y = 55 m and the lake both reach across the cut at x = 40 m: 9 tiles in)
+        let at = |x: f32, y: f32| g.water_at(g.at(80 + (x / 0.625) as isize, 80 + (y / 0.625) as isize));
+        assert!(at(39.0, 55.0) == 7.0 && at(41.0, 55.0) == 7.0, "the stream across the cut");
+        assert!(
+            at(60.0, 30.0) == 7.6 && at(60.0, 39.0) == 7.0 && at(60.0, 41.0) == 7.0,
+            "the rapids: its own water, then its mouth across the other cut"
+        );
+        for p in &pieces(&h) {
+            let a = area("rivl", &h, &g, p, &[], 32).unwrap();
+            let fw = 9 * 16 + 1 + 64;
+            let heights: Vec<f32> = a.heights.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect();
+            let bodies: Vec<crate::heightmap::Body> = a.header["water"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|b| {
+                    let v: Vec<usize> = b["bounds"].as_array().unwrap().iter().map(|x| x.as_u64().unwrap() as usize).collect();
+                    crate::heightmap::Body {
+                        i: b["i"].as_u64().unwrap() as usize,
+                        j: b["j"].as_u64().unwrap() as usize,
+                        level: b["level"].as_f64().unwrap(),
+                        bounds: Some([v[0], v[1], v[2], v[3]]),
+                    }
+                })
+                .collect();
+            let mine = crate::heightmap::flood(&heights, fw, &bodies);
+            let (i0, j0) = (p.x as isize * 16 - 32, p.y as isize * 16 - 32);
+            for (k, l) in mine.iter().enumerate() {
+                let want = g.water_at(g.at(i0 + (k % fw) as isize, j0 + (k / fw) as isize));
+                assert_eq!(l.to_bits(), want.to_bits(), "{} sample {k}", p.name);
+            }
+        }
+    }
+
+    #[test]
     fn a_piece_keeps_the_saved_groups_members_it_holds_and_a_group_of_one_is_none() {
         let mut j = base(30, 10, json!([piece(1, 0, 0, 10, 10), piece(2, 10, 0, 10, 10)]));
         j["objects"] = json!([
