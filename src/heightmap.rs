@@ -1794,6 +1794,25 @@ mod tests {
     }
 
     #[test]
+    fn water_at_the_edge_falls_out_into_the_halo_s_water() {
+        // A pond on high ground from the west edge to a cliff at x = 20 m, the sea below it to the east; past the west edge the
+        // halo's ground is low, with water of its own from 3.75 m out (bodies in the whole grid's samples) (the editor's falls.js reads its band the same).
+        let height = |gi: usize, _| if gi < 16 || (gi - 16) as f32 * 0.625 >= 20.0 { 5.0 } else { 10.0 };
+        let water = serde_json::json!({ "water": [
+            { "i": 18, "j": 18, "level": 10.3, "bounds": [16, 0, 47, 80] },
+            { "i": 56, "j": 18, "level": 5.5, "bounds": [52, 0, 80, 80] },
+            { "i": 4, "j": 18, "level": 5.5, "bounds": [0, 0, 10, 80] },
+        ] });
+        let hm = haloed("halo-falls", water, height);
+        let off =
+            |d| (0..48).filter_map(|j| crate::generator::falls::found(&hm, if d < 0 { 0 } else { 31 }, j, (d, 0))).collect::<Vec<_>>();
+        let (west, east) = (off(-1), off(1));
+        assert_eq!(east.len(), 48, "over the cliff into the sea");
+        assert_eq!(west.len(), 48, "out past the edge into the halo's water");
+        assert!(west.iter().all(|c| c.wet && c.foot[0] < 0.0 && (c.foot[2] - 5.5).abs() < 1e-4), "{:?}", west[0].foot);
+    }
+
+    #[test]
     fn with_a_halo_the_edge_s_normal_takes_the_ground_across_it() {
         // A ridge along the area's west edge: the uncut ground is level across its crest.
         let ridge = |i: usize, _| 5.0 - (i as f32 - 16.0).abs() * 0.3;
