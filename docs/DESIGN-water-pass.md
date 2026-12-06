@@ -96,11 +96,29 @@ Every lake, coast, pool and stream gets these at once, made from the shoreline t
   (`SetTileAnimationLoops`), as Ambience switches its scripted kinds. Puddles in low spots, and a wet sheen on stone and roads,
   shown the same way.
 - **Mist on the water at dawn**: the existing water mist, placed on the water by rule, thicker at dawn and night.
-- **Kinds of water** beside today's looks: hot springs (steam, a warm tint, bubbles), swamp (scum, gas bubbles), frozen (an
-  ice sheet that is walkable, icicles, a frozen fall), glowing water for caves, and underground rivers that run off into the
-  dark.
+- **Kinds of water** beside today's looks: hot springs (steam, a warm tint, bubbles), swamp (scum, gas bubbles), glowing
+  water for caves, and underground rivers that run off into the dark. Ice has its own section below.
 - **Built water**: fountains, wells, a mill with a turning wheel on a stream, sluice gates, stepping stones, and a bridge
   offered where a road crosses a stream.
+
+### Ice
+
+Ice is water that stopped, so it reuses every part above with the movement taken out. Unlike water and lava it can be walked
+on, which is the one thing it changes in the game.
+
+- **Frozen**, a choice for any lake, pool or stream beside its water look: an ice sheet at the water's level, pale and
+  cracked, frosted white where snow drifts on it and clear and dark over deep water. Its walkmesh is the ice's, so players
+  cross a frozen lake where they would otherwise go round it.
+- **Partly frozen:** shelf ice along the shores with open, moving water down the middle of a stream or the centre of a lake;
+  the shelves are walkable, the open water isn't. Thin ice over a moving stream shows the flow darkly under it.
+- **Frozen falls:** falling water's own sheet, still: an ice texture in place of the moving one, thick columns and icicles
+  where the water would have streamed, a frozen pool at its foot that can be walked on. **Half frozen:** an icy frame of
+  columns round a thin core still running, the most striking of the three and the one to film first. Draw > Waterfall gets
+  the same choice, and a fall found automatically follows the water it falls from.
+- **Around it:** icicles along overhangs, cliff lips and roofs by rule; frost and snow painted on the banks; breath-mist
+  and drifting snow from the Ambience pack; creaks and the odd crack as sound objects.
+- **Seasons:** a builder who wants one place in summer and winter exports it twice (each export is its own area). Switching
+  one area between running and frozen in play, through the tiles' animations, is worth a test but not promised.
 
 ### Lava and volcanoes
 
@@ -135,4 +153,5 @@ software client's 5 frames a second blurs it.
    where).
 3. Shore plants on by default for new areas, or off until a builder turns them on (game grass is off by default).
 4. Rain rings and puddles: the module script they need goes into every export that has them, or only when the builder ticks it.
-5. Ice: walkable ice changes the walkmesh over water; ship it with step 3 or leave it for later.
+5. Ice: walkable ice changes the walkmesh over water; ship it with step 3, or sooner as its own piece since it needs no
+   moving texture.
