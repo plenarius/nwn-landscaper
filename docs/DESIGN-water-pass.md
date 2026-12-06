@@ -114,8 +114,9 @@ so it comes after moving water, which builds most of what it needs.
   pooling lobes, with falls of lava where it steps down.
 - **Around it:** heat shimmer, embers, smoke and steam where lava meets water, scorched and ash ground painted by rule along
   its edges, and a low rumble and hiss as sound objects.
-- **In the game:** lava is drawn only, like water, and the walkmesh under it is marked so walking into it can hurt, through
-  a small module script the export adds (as rain rings do), or kept out of reach by banks.
+- **In the game:** lava is drawn only, like water. Whether it hurts is the builder's choice for each area: a **Lava hurts**
+  setting adds a small module script to the export (as rain rings do) that damages a character standing in it; left off,
+  lava is only seen, and the builder keeps it out of reach with banks or leaves it to their own scripts.
 - **Volcanoes:** a cone and crater shaped with the terrain brushes or a new Draw shape, a lava lake in the crater, flows down
   its flanks, a smoke plume from the top seen from far off, and ash fields and cooled black rock around its foot.
 
@@ -135,4 +136,3 @@ software client's 5 frames a second blurs it.
 3. Shore plants on by default for new areas, or off until a builder turns them on (game grass is off by default).
 4. Rain rings and puddles: the module script they need goes into every export that has them, or only when the builder ticks it.
 5. Ice: walkable ice changes the walkmesh over water; ship it with step 3 or leave it for later.
-6. Lava that hurts: a module script that damages a character in lava, or lava kept out of reach and only seen.
