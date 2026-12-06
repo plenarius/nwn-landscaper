@@ -1,6 +1,7 @@
 - **Waterfalls read as falling water**, no longer as flat white cards: the sheet is thin grey-cyan water between denser
-  streaks, the rock showing through; its sides fade out raggedly and spread wider lower down; it rises out of the upper water
-  with no hard top line, bulges unevenly off the rock as it falls, and reaches the ground a drawn fall lands on. Seen face on
-  it is more see-through than edge on. Its sides waver slowly in and out, its top corners are round and the water is glassy
-  in the first half metre over the lip. At its foot a ragged ring of splashes and a rising mist (the stock waterfall tiles'
-  splash), in place of the flat foam mat that read as gravel and the mist puffs that lay flat and showed as streaks sideways.
+  streaks, the rock showing through; its sides fade out raggedly and spread wider lower down; it comes over the lip by a
+  ragged line, glassy at first, with no pale bar along its top, bulges unevenly off the rock as it falls, and fades out
+  raggedly where it lands. Seen from beside it is thinner, not an opaque cloth; a flat run onto the ground is lit like the
+  fall, not as a bright strip. Its sides waver slowly in and out and its top corners are round. At its foot a ragged ring of
+  splashes and a rising mist (the stock waterfall tiles' splash), in place of the flat foam mat that read as gravel and the
+  mist puffs that lay flat and showed as streaks sideways.

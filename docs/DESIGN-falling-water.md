@@ -81,27 +81,31 @@ single thin strand (a tri## Decisions
   above, so each level's water stays its own; the found falls do the rest.
 - **The curtain.** 40 rows a column, a column a sample along the lip, neighbours joined into one sheet; 30 cm back over
   the upper water (rising out of it from 8 cm under, so its back edge never shows as a line) and 30 cm on into the lower
-  water or along the ground a drawn fall lands on, so neither join shows. Between leaving the brink and landing it bulges
-  out from the rock by up to 22 cm, by smooth noise across and down, so it is never one flat plane. Two-sided, with its
-  normals each way, so it is seen from behind, its normals smooth down the column, so the light turns with the water over
-  a ledge. A side with no neighbour wavers slowly in and out down the fall, out past its column, and is drawn in at the lip,
-  so the outline is never a rectangle and its top corners are round. No foam mat lies at its foot: one on the water read as
-  gravel from afar (dark, as if the bed showed through it); the splash and mist do that work. A side with no neighbour gets
-  a fringe, 55 cm wide at the lip to 1.25 m at the foot as the water spreads, that fades out raggedly in broad soft tongues
-  (thin strands read as wires from afar) (`ls_fallf`). Render only: the walkmesh is unchanged.
+  water or along the ground a drawn fall lands on, so neither join shows. Between leaving the brink and landing it
+  bulges out from the rock by up to 22 cm, by smooth noise across and down, so it is never one flat plane. Two-sided,
+  with its normals each way, so it is seen from behind, its normals smooth down the column, so the light turns with the
+  water over a ledge; where it runs flat (over the brink, along a ledge, onto the ground) its normals lean no more than
+  30 degrees off the sheet's, so a flat run is lit like the fall and not as a bright strip in the sun. A side with no
+  neighbour wavers slowly in and out down the fall, out past its column, and is drawn in at the lip, so the outline is
+  never a rectangle and its top corners are round. No foam mat lies at its foot: one on the water read as gravel from
+  afar (dark, as if the bed showed through it); the splash and mist do that work. A side with no neighbour gets a
+  fringe, 55 cm wide at the lip to 1.25 m at the foot as the water spreads, that fades out raggedly in broad soft
+  tongues (thin strands read as wires from afar) (`ls_fallf`). Render only: the walkmesh is unchanged.
 - **The flow.** `ls_fl_vs` is the Landscaper's vertex shader with v += time × `lsFlow` (1.5 repeats a second), the clock taken
   a minute at a time so a float keeps its precision all day; v runs with the square root of the distance fallen, so the
   streaks run about 3 m/s at the lip and 8 m/s at the foot. `ls_flf_fs` foams each edge the water leaves and each place it
   lands, on a ledge or the water below, from the second texture coordinates (metres from the nearest edge, and to the
   nearest landing). The foam is two layers of noise moving with the texture, one against the other, so it churns; there is
-  more of it nearer a landing. Over the upper water, behind the lip, the second coordinate's first is -20 and less, so the
-  sheet fades in there raggedly with no cascade ledge taken for it; in the first half metre over the lip the sheet is
-  glassy and thin, thickening into streaks a varying way down, so its top is no straight edge. The texture (`ls_fallw`) is
+  more of it nearer a landing. Over the upper water, behind the lip, the second coordinate's first is -20 and less, so no
+  cascade ledge is taken for it and nothing of the sheet shows there; it comes in over the brink by a ragged line, glassy
+  and thin, thickening into streaks a varying way down, so its top is no straight edge and no pale bar. The distance from
+  the lip runs on from ledge to ledge (each ledge's launch 3 m on), so no line shows across the sheet at a ledge. At its
+  foot it fades out raggedly into the water or ground it lands on, not on a straight line. The texture (`ls_fallw`) is
   near-white streaks, dense, over thin grey-cyan
   water the rock shows through (alpha about 0.3 between the streaks), repeating both ways; its noise lattice shifted per
   column so no row lines up across. The material's diffuse is the area's water tint, lightened, with a little
-  self-illumination so a face the sun doesn't reach isn't as dark as the rock. Seen face on the sheet is more see-through
-  than edge on.
+  self-illumination so a face the sun doesn't reach isn't as dark as the rock. Seen edge on (from beside the fall) the
+  sheet is thinner than face on, so it never reads as an opaque cloth.
 - **Spray and sound.** Each fall's foot gets the Ambience `waterfall` spray, one every 2.5 m of lip, through the same plan as
   placed ambience: a ring of splashes thrown every way (`fxpa_splash` billboards, as the stock tiles' `em_wt_fall01`; the
   motion-blurred spray it had first drew streaks) and a mist rising from it (`fxpa_mist` billboards facing the camera:
