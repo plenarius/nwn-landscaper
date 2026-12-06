@@ -17,7 +17,7 @@
         "area": "areas/lscanyon.json",
         "tiles": [16, 12],
         "baked": 103,
-        "hak_bytes": 27702060
+        "hak_bytes": 27695294
     },
     {
         "title": "A dune desert at sunset",
@@ -37,7 +37,7 @@
         "area": "areas/lspass.json",
         "tiles": [16, 14],
         "baked": 94,
-        "hak_bytes": 30681901
+        "hak_bytes": 30629822
     },
     {
         "title": "A cave descent",
