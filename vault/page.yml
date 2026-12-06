@@ -30,11 +30,11 @@ images:
   - [docs/assets/vault/ui-8-picker.webp, "File, Open a showcase"]
   # Showcase stills (docs/assets/showcase), converted to JPEG on upload: the Vault takes no WebP. Each caption ends with its
   # size line from index.json (scripts/measure-showcase.mjs): change them together.
-  - [docs/assets/showcase/lake-valley-camp-night.webp, "A lake valley at nightfall: 16 × 16 tiles (160 × 160 m) · 25 MB hak · 309 baked objects"]
+  - [docs/assets/showcase/lake-valley-camp-night.webp, "A lake valley at nightfall: 16 × 16 tiles (160 × 160 m) · 24 MB hak · 309 baked objects"]
   - [docs/assets/showcase/canyon-glide.webp, "A canyon in golden light: 16 × 12 tiles (160 × 120 m) · 26 MB hak · 103 baked objects"]
   - [docs/assets/showcase/snowy-pass-cliffs.webp, "A snowy mountain pass at dusk: 16 × 14 tiles (160 × 140 m) · 29 MB hak · 94 baked objects"]
   - [docs/assets/showcase/forest-stream.webp, "A forest stream: 16 × 16 tiles (160 × 160 m) · 180 MB hak · 4,776 baked objects"]
-  - [docs/assets/showcase/swamp-channel.webp, "A gloomy swamp: 16 × 16 tiles (160 × 160 m) · 270 MB hak · 4,698 baked objects"]
+  - [docs/assets/showcase/swamp-channel.webp, "A gloomy swamp: 16 × 16 tiles (160 × 160 m) · 271 MB hak · 4,775 baked objects"]
   - [docs/assets/showcase/dunes-sunset.webp, "A dune desert at sunset: 16 × 16 tiles (160 × 160 m) · 21 MB hak · 149 baked objects"]
   - [docs/assets/showcase/cave-ramp-brazier.webp, "A cave descent: 12 × 10 tiles (120 × 100 m) · 18 MB hak · 237 baked objects"]
   - [docs/assets/showcase/plains-crest.webp, "Rolling grassland: 16 × 16 tiles (160 × 160 m) · 20 MB hak · 446 baked objects"]

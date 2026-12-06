@@ -7,7 +7,7 @@
         "area": "areas/lsvale.json",
         "tiles": [16, 16],
         "baked": 309,
-        "hak_bytes": 25746057
+        "hak_bytes": 25655193
     },
     {
         "title": "A canyon in golden light",
@@ -61,13 +61,13 @@
     },
     {
         "title": "A gloomy swamp",
-        "text": "Low along a channel of dark water between drowned trees and reed beds, rising once to the hut on its island.",
+        "text": "Low along a reedy channel of still water between drowned trees, rising once to the hut on its island.",
         "still": "swamp-channel.webp",
         "clip": "clips/swamp-channel.mp4",
         "area": "areas/lsswamp.json",
         "tiles": [16, 16],
-        "baked": 4698,
-        "hak_bytes": 283502111
+        "baked": 4775,
+        "hak_bytes": 284617019
     },
     {
         "title": "Rolling grassland",
