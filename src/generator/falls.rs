@@ -591,13 +591,16 @@ fn emit(
             if nb.is_some() {
                 continue;
             }
-            // (wider lower down, as the water spreads; its u kept off the texture's wrap, which drew a line down the join)
+            // (a little wider lower down, as the water spreads; more read as a flared hem; its u kept off the texture's wrap,
+            // which drew a line down the join)
             let outer: Vec<[f32; 3]> = inner
                 .iter()
                 .enumerate()
                 .map(|(r, p)| {
-                    let w =
-                        k * FRINGE * (0.4 + 0.9 * wave(lateral - k * 31.0, me.along[r] / 1.3)) * (0.6 + 0.8 * r as f32 / (ROWS - 1) as f32);
+                    let w = k
+                        * FRINGE
+                        * (0.4 + 0.9 * wave(lateral - k * 31.0, me.along[r] / 1.3))
+                        * (0.7 + 0.45 * r as f32 / (ROWS - 1) as f32);
                     [p[0] + side[0] * w, p[1] + side[1] * w, p[2]]
                 })
                 .collect();
