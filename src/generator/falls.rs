@@ -56,6 +56,10 @@ const FLOW_DOWN: f32 = 0.8;
 const APRON: f32 = 2.2;
 const APRON_ROWS: usize = 4;
 const APRON_RUN: f32 = 1.4;
+/// The spray rim around a fall's foot: how far out and up (m) it leans, in how many rows.
+const PLUME_OUT: f32 = 0.6;
+const PLUME_UP: f32 = 0.8;
+const PLUME_ROWS: usize = 3;
 /// How wide (m) the fringe fading out each side of a fall is.
 const FRINGE: f32 = 0.9;
 /// One spray placement every this many metres along a lip.
@@ -533,8 +537,10 @@ fn emit(
             .map(|r| match other {
                 Some(o) => std::array::from_fn(|q| (me.points[r][q] + o.points[r][q]) / 2.0),
                 None => {
+                    // (a fall's own side wavers in and out down the fall, so its sides don't run parallel)
                     let p = me.points[r];
-                    [p[0] + side[0] * k * half, p[1] + side[1] * k * half, p[2]]
+                    let w = k * half * (1.0 - 0.6 * wave(lateral + k * 17.0, me.along[r] / 1.6));
+                    [p[0] + side[0] * w, p[1] + side[1] * w, p[2]]
                 }
             })
             .collect()
@@ -581,6 +587,24 @@ fn emit(
         };
         // (seen from above the flow's left comes first)
         strip(&mut c.main, &la, &ra, &apron_uv, origin, false);
+        // Spray thrown up and out around the impact: a ragged rim leaning out from the foot, its foam thinning upwards.
+        let rim = |e: &[[f32; 3]]| -> Vec<[f32; 3]> {
+            (0..=PLUME_ROWS)
+                .map(|k| {
+                    let t = k as f32 / PLUME_ROWS as f32;
+                    let p = e[foot_row];
+                    let out = 0.1 + PLUME_OUT * t;
+                    [p[0] + me.dir[0] * out, p[1] + me.dir[1] * out, me.foot[2] + lift + PLUME_UP * t]
+                })
+                .collect()
+        };
+        let (lp, rp) = (rim(&l), rim(&r));
+        let plume_uv = |on_left: bool, row: usize| -> ([f32; 2], [f32; 2]) {
+            let t = row as f32 / PLUME_ROWS as f32;
+            let (u, open) = if on_left { (ul, left.is_none()) } else { (ur, right.is_none()) };
+            ([u / FLOW_ACROSS * 1.7, v0 + t * 0.6], [if open { 101.0 } else { 100.0 }, -0.3 - 1.7 * t])
+        };
+        strip(&mut c.main, &lp, &rp, &plume_uv, origin, true);
     }
     // A side with no column beyond it: a fringe fading out (its texture's alpha runs 0 to 1 across u).
     if look == Look::Flow {
@@ -593,11 +617,16 @@ fn emit(
                 .iter()
                 .enumerate()
                 .map(|(r, p)| {
-                    let w = k * FRINGE * (0.6 + 0.8 * r as f32 / (ROWS - 1) as f32);
+                    let w =
+                        k * FRINGE * (0.4 + 0.9 * wave(lateral - k * 31.0, me.along[r] / 1.3)) * (0.6 + 0.8 * r as f32 / (ROWS - 1) as f32);
                     [p[0] + side[0] * w, p[1] + side[1] * w, p[2]]
                 })
                 .collect();
-            let fuv = |is_outer: bool, row: usize| ([if is_outer { 0.02 } else { 0.98 }, v(row)], second(row));
+            // (no foam on the fringe: stretched across it, the foam's noise drew sideways smears)
+            let fuv = |is_outer: bool, row: usize| {
+                let [lip, land] = second(row);
+                ([if is_outer { 0.02 } else { 0.98 }, v(row)], [lip.max(1.5), if land >= 0.0 { land + 3.0 } else { land }])
+            };
             if k > 0.0 {
                 strip(&mut c.fringe, &outer, inner, &fuv, origin, true);
             } else {
@@ -1016,7 +1045,7 @@ mod tests {
         // (foam where it lands, as a found fall's on its pool: white from above too)
         let mut out = Curtain::default();
         emit(&mut out, &c, None, None, 0.3125, 0.0, Look::Flow, [0.0; 3]);
-        assert_eq!(out.main.corners.len(), (ROWS - 1) * 12 + APRON_ROWS * 6);
+        assert_eq!(out.main.corners.len(), (ROWS - 1) * 12 + APRON_ROWS * 6 + PLUME_ROWS * 12);
         let c = march(&T(ground, dry), [9.8, 0.0], [1.0, 0.0], 6.04, Ends::Drawn { height: 2.0 }).expect("stops");
         assert!(!c.grounded && (c.foot[2] - 4.04).abs() < 1e-3, "{:?}", c.foot);
         // On level ground there is nothing to fall over.
@@ -1149,12 +1178,12 @@ mod tests {
         let mut out = Curtain::default();
         emit(&mut out, &c, None, None, 0.3125, 0.0, Look::Flow, [0.0; 3]);
         let rows = ROWS - 1;
-        // Front and back, then the apron (one-sided, facing up).
-        assert_eq!(out.main.corners.len(), rows * 12 + APRON_ROWS * 6);
+        // Front and back, then the apron (one-sided, facing up), then the spray rim (two-sided).
+        assert_eq!(out.main.corners.len(), rows * 12 + APRON_ROWS * 6 + PLUME_ROWS * 12);
         let front = out.main.normals[0];
         assert!(front[0] < -0.5 || front[2] > 0.5, "the front faces out from the rock: {front:?}");
         assert_eq!(out.main.normals[6], front.map(|v| -v));
-        assert!(out.main.normals[rows * 12..].iter().all(|n| n[2] > 0.99));
+        assert!(out.main.normals[rows * 12..rows * 12 + APRON_ROWS * 6].iter().all(|n| n[2] > 0.99));
         // Fringes on both open sides, two-sided too.
         assert_eq!(out.fringe.corners.len(), 2 * rows * 12);
         assert!(out.fringe.uvs.iter().all(|t| t[0] == 0.02 || t[0] == 0.98));
