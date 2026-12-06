@@ -17,7 +17,7 @@
         "area": "areas/lscanyon.json",
         "tiles": [16, 12],
         "baked": 103,
-        "hak_bytes": 22053465
+        "hak_bytes": 27702060
     },
     {
         "title": "A dune desert at sunset",
@@ -30,14 +30,14 @@
         "hak_bytes": 21645203
     },
     {
-        "title": "A snowy mountain pass at dawn",
-        "text": "Up the saddle between the cliffs along a gravel trail, past a snowmelt brook stepping down in falls and frosted outcrops, snow falling through the pines.",
+        "title": "A snowy mountain pass at dusk",
+        "text": "Up the saddle between the cliffs along a gravel trail, past a snowmelt brook that wells up among rocks and steps down in falls, snow falling through the pines.",
         "still": "snowy-pass-cliffs.webp",
         "clip": "clips/snowy-pass-up-the-saddle.mp4",
         "area": "areas/lspass.json",
         "tiles": [16, 14],
-        "baked": 88,
-        "hak_bytes": 29363686
+        "baked": 94,
+        "hak_bytes": 30681901
     },
     {
         "title": "A cave descent",
@@ -47,7 +47,7 @@
         "area": "areas/lsdescent.json",
         "tiles": [12, 10],
         "baked": 237,
-        "hak_bytes": 18952382
+        "hak_bytes": 18954900
     },
     {
         "title": "A forest stream",
