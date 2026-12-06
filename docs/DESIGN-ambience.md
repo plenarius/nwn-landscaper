@@ -307,6 +307,17 @@ stills showed:
 rapids and snow frames from its spot nearby; the tall puffs in the ground fog frame are the same fog drawn upright, for
 comparison](ambience-5-particle-pack.png)
 
+**Mist sheets (after step 7):** water mist and ground fog read as flat, bright, hard-edged slabs from the player's camera, cut
+through boulders, and glowed at night. The export now draws those two kinds as stacked faint meshes with a shader of their own
+over the painted spots, keyed by day and night through the mesh's self-illumination colour and alpha, and switched by
+`animloop01` through its scale. They add their light instead of blending, as blended see-through tile meshes hide each other
+tile by tile in the client and left dark stepped shapes ([the pack's README, "Mist sheets"](../packs/particles/README.md#mist-sheets); `src/mist.rs`).
+Areas keep their placements: they look different on their next export.
+
+![Water mist and ground fog on a meadow test area, filmed in the game client (CPU renderer): the player's camera walking from a
+body lying in the mist, and a crane from 40 m down to it, by day and by moonlight. Particles above, mist sheets
+below](ambience-6-mist-sheets.png)
+
 **Already stock:** mist (`tnp_gmist`, `placeables.2da` row 791), fog (`dag_fog_*`, rows 15080 to 15082; `silm_fog_*`, 15600 to
 15609), light shafts (`tnp_gsol*`, rows 762 to 764 and 825 to 828) and a dust plume (row 148). The pack doesn't repeat them; the
 filming presets use them.
