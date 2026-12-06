@@ -102,6 +102,23 @@ Every lake, coast, pool and stream gets these at once, made from the shoreline t
 - **Built water**: fountains, wells, a mill with a turning wheel on a stream, sluice gates, stepping stones, and a bridge
   offered where a road crosses a stream.
 
+### Lava and volcanoes
+
+The maintainer's note: "we need to think of lava too, volcanoes would be sweet". Lava is another liquid on the same parts,
+so it comes after moving water, which builds most of what it needs.
+
+- **Lava** as a kind beside water for any lake, pool, stream or fall: a glowing, slow-moving surface (the flow shader, far
+  slower, lit by itself so it shows at night), a dark crust that thickens toward cool edges and breaks over hot channels,
+  and orange light cast on the ground and walls around it.
+- **Lava flows** are flowing streams (step 1) of lava: the surface follows the bed downhill, gathered into slow tongues and
+  pooling lobes, with falls of lava where it steps down.
+- **Around it:** heat shimmer, embers, smoke and steam where lava meets water, scorched and ash ground painted by rule along
+  its edges, and a low rumble and hiss as sound objects.
+- **In the game:** lava is drawn only, like water, and the walkmesh under it is marked so walking into it can hurt, through
+  a small module script the export adds (as rain rings do), or kept out of reach by banks.
+- **Volcanoes:** a cone and crater shaped with the terrain brushes or a new Draw shape, a lava lake in the crater, flows down
+  its flanks, a smoke plume from the top seen from far off, and ash fields and cooled black rock around its foot.
+
 ## How each is checked
 
 The same as falling water: every piece is filmed in the game client with nwn-director, at eye level and from a distance,
@@ -118,3 +135,4 @@ software client's 5 frames a second blurs it.
 3. Shore plants on by default for new areas, or off until a builder turns them on (game grass is off by default).
 4. Rain rings and puddles: the module script they need goes into every export that has them, or only when the builder ticks it.
 5. Ice: walkable ice changes the walkmesh over water; ship it with step 3 or leave it for later.
+6. Lava that hurts: a module script that damages a character in lava, or lava kept out of reach and only seen.
