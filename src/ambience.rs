@@ -568,6 +568,9 @@ pub fn tile_nodes(tile: &str, baked: &[Baked], sheets: &[crate::mist::Sheet], pa
             crate::mist::node_text(&mut out, tile, &dummy_name(tile), s, look, kind.loops);
         }
     }
+    if !sheets.is_empty() {
+        crate::mist::gate_text(&mut out, tile, &dummy_name(tile), sheets);
+    }
     out
 }
 
@@ -1025,10 +1028,12 @@ mod tests {
         for (anim, t) in [("day", 0), ("night2day", 0), ("night", 1), ("day2night", 1)] {
             assert_eq!(key(&m, anim, &name, "alpha"), Some(vec![look.density[t]]), "{anim}");
             assert_eq!(key(&m, anim, &name, "selfillumcolor"), Some(look.color[t].to_vec()), "{anim}");
-            // Every sheet is listed; the ground mesh after them isn't.
+            // Every sheet is listed; the gate and the ground mesh after them aren't.
             let listed = &m.animation(anim).unwrap().nodes;
-            assert_eq!(listed.len(), m.nodes.len() - 1, "{anim}");
+            assert_eq!(listed.len(), m.nodes.len() - 2, "{anim}");
         }
+        // One gate a tile, under the dummy too.
+        assert_eq!(m.nodes[m.node("amb_0000mg").unwrap()].parent, Some(dummy));
     }
 
     #[test]

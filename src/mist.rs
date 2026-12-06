@@ -7,7 +7,8 @@
 //! - **Shape:** each tile under a painted spot gets a few faint meshes stacked from ankle to chest height (the kind's `layers`, metres
 //!   over the ground or the water, whichever is higher), following that surface smoothed over a few metres. Each vertex carries how
 //!   much of the spot covers it (its `u`): 1 within about half the kind's `reach` of a placement, 0 past it, and less where the
-//!   ground climbs out of the placement's hollow, averaged over a few metres. Faces covered nowhere are left out.
+//!   ground climbs out of the placement's hollow or drops far below it, softened over a few metres, and none where the smoothed
+//!   surface is in the air past a cliff's edge. Faces covered nowhere are left out.
 //! - **Look:** the shader `ls_mist_fs` draws drifting wisps from a tiling noise texture, thicker seen at a slant (the eye looks
 //!   through more mist) and again looking straight down, so a camera high over it sees drifting mist, not a tint; soft where a
 //!   sheet meets the ground, rocks or bodies (the scene's depth, which the material's `sample_framebuffer 1` makes readable), and
@@ -27,6 +28,11 @@ use crate::ambience::{Pack, SheetLook};
 pub const VS: &str = "ls_mist_vs";
 pub const FS: &str = "ls_mist_fs";
 pub const NOISE: &str = "ls_mistnoise";
+/// The gate: a mesh a tile with sheets draws, seen nowhere, whose material samples the framebuffer. The sheets are additive (their
+/// noise texture's TXI), and the game refreshes its copy of the picture and its depth only for a material that isn't: the gate makes
+/// it copy this frame's scene before the sheets read it.
+pub const GATE: &str = "ls_mistgate";
+const GATE_FS: &str = "ls_mistgate_fs";
 
 /// A tile's side and the sheets' grid step (m).
 const TILE: f32 = 10.0;
@@ -34,13 +40,20 @@ const STEP: f32 = 1.25;
 /// Cover falls from 1 at this share of a placement's reach to 0 at its reach.
 const CORE: f32 = 0.5;
 /// Ground this much higher than a placement's (m) starts to thin its mist, gone at `RISE_OUT`: fog stays in its hollow.
-const RISE_IN: f32 = 1.0;
-const RISE_OUT: f32 = 3.0;
+const RISE_IN: f32 = 0.5;
+const RISE_OUT: f32 = 2.0;
+/// Ground this much lower than a placement's (m) starts to thin its mist too, gone at `DROP_OUT`: fog on a ledge stays on it.
+const DROP_IN: f32 = 3.0;
+const DROP_OUT: f32 = 6.0;
 /// The surface a sheet follows is the mean of the ground or water over this square's corners, centre and sides (m from the middle).
 const SMOOTH: f32 = 1.5;
-/// Cover is averaged over this square (m from the middle, in grid steps), so it fades over a few metres even where a steep bank
-/// cuts it off.
+/// Cover is averaged over this square (m from the middle, in grid steps) and kept no higher than a vertex's own, so its edges soften
+/// without the mist climbing a bank.
 const BLUR: f32 = 2.5;
+/// A sheet whose smoothed surface is this much above the ground there (m) starts to thin, gone at `HANG_OUT`: past a cliff's edge
+/// it would hang in the air.
+const HANG_IN: f32 = 0.3;
+const HANG_OUT: f32 = 1.0;
 /// Faces whose corners are all covered less than this are left out.
 const BARE: f32 = 0.02;
 /// The top sheet's share of the bottom one's density: mist thins upwards.
@@ -111,7 +124,9 @@ pub fn tile_sheets(origin: [f32; 3], spots: &[Spot], pack: &Pack, surface: &dyn 
                 .iter()
                 .map(|(s, sz)| {
                     let d = ((x - s.x).powi(2) + (y - s.y).powi(2)).sqrt() / (look.reach * s.scale);
-                    1.0 - (1.0 - smoothstep(CORE, 1.0, d)) * (1.0 - smoothstep(RISE_IN, RISE_OUT, z - sz))
+                    1.0 - (1.0 - smoothstep(CORE, 1.0, d))
+                        * (1.0 - smoothstep(RISE_IN, RISE_OUT, z - sz))
+                        * (1.0 - smoothstep(DROP_IN, DROP_OUT, sz - z))
                 })
                 .product();
             1.0 - open
@@ -122,7 +137,8 @@ pub fn tile_sheets(origin: [f32; 3], spots: &[Spot], pack: &Pack, surface: &dyn 
             for i in 0..n {
                 let (lx, ly) = (i as f32 * STEP - TILE / 2.0, j as f32 * STEP - TILE / 2.0);
                 let (x, y) = (origin[0] + lx, origin[1] + ly);
-                base.push([lx, ly, smoothed(x, y) - origin[2]]);
+                let z = smoothed(x, y);
+                base.push([lx, ly, z - origin[2]]);
                 let k = (BLUR / STEP).round() as i32;
                 let mut sum = 0.0;
                 for by in -k..=k {
@@ -130,7 +146,8 @@ pub fn tile_sheets(origin: [f32; 3], spots: &[Spot], pack: &Pack, surface: &dyn 
                         sum += raw(x + bx as f32 * STEP, y + by as f32 * STEP);
                     }
                 }
-                cover.push(sum / ((2 * k + 1) * (2 * k + 1)) as f32);
+                let blurred = sum / ((2 * k + 1) * (2 * k + 1)) as f32;
+                cover.push(blurred.min(raw(x, y)) * (1.0 - smoothstep(HANG_IN, HANG_OUT, z - surface(x, y))));
             }
         }
         let mut faces = Vec::new();
@@ -201,6 +218,22 @@ pub fn node_text(out: &mut String, tile: &str, parent: &str, s: &Sheet, look: &S
     out.push_str("endnode\n");
 }
 
+/// The tile's gate ([`GATE`]): a square under its sheets, under `parent`.
+pub fn gate_text(out: &mut String, tile: &str, parent: &str, sheets: &[Sheet]) {
+    let num = mg_mdl::ascii_write::num;
+    let z = sheets.iter().flat_map(|s| s.verts.iter().map(|v| v[2])).fold(f32::INFINITY, f32::min);
+    let h = TILE / 2.0;
+    let _ = writeln!(
+        out,
+        "node trimesh {tile}mg\n  parent {parent}\n  ambient 1 1 1\n  diffuse 1 1 1\n  specular 0 0 0\n  shininess 1\n  render 1\n  \
+         shadow 0\n  beaming 0\n  rotatetexture 0\n  tilefade 0\n  bitmap {GATE}\n  materialname {GATE}\n  verts 4"
+    );
+    for (x, y) in [(-h, -h), (h, -h), (h, h), (-h, h)] {
+        let _ = writeln!(out, "    {} {} {}", num(x), num(y), num(z));
+    }
+    out.push_str("  tverts 4\n    0 0 0\n    1 0 0\n    1 1 0\n    0 1 0\n  faces 2\n    0 1 2 1 0 1 2 0\n    0 2 3 1 0 2 3 0\nendnode\n");
+}
+
 /// The controllers keyed by day and night for sheet kind `look`: (name, by day, at night).
 pub fn looks(look: &SheetLook) -> [(&'static str, Vec<f32>, Vec<f32>); 2] {
     [("selfillumcolor", look.color[0].to_vec(), look.color[1].to_vec()), ("alpha", vec![look.density[0]], vec![look.density[1]])]
@@ -212,6 +245,16 @@ pub fn files(stacks: &BTreeSet<usize>) -> Vec<(String, ResType, Vec<u8>)> {
         (VS.to_string(), ResType::SHD, VS_TEXT.as_bytes().to_vec()),
         (FS.to_string(), ResType::SHD, FS_TEXT.as_bytes().to_vec()),
         (NOISE.to_string(), ResType::TGA, noise_tga()),
+        // Added to what is behind, which the game draws last and without laying its depth: no sheet hides another.
+        (NOISE.to_string(), ResType::TXI, b"blending additive\n".to_vec()),
+        (GATE.to_string(), ResType::TGA, gate_tga()),
+        (
+            GATE.to_string(),
+            ResType::MTR,
+            format!("// Landscaper mist gate\ncustomshadervs {VS}\ncustomshaderfs {GATE_FS}\ntexture0 {GATE}\ntransparency 1\nsample_framebuffer 1\n")
+                .into_bytes(),
+        ),
+        (GATE_FS.to_string(), ResType::SHD, GATE_FS_TEXT.as_bytes().to_vec()),
     ];
     for &n in stacks {
         for layer in 0..n {
@@ -227,7 +270,7 @@ fn mtr(layers: usize, layer: usize) -> String {
     let up = if layers > 1 { layer as f32 / (layers - 1) as f32 } else { 0.0 };
     format!(
         "// Landscaper mist sheet {layer} of {layers}\ncustomshadervs {VS}\ncustomshaderfs {FS}\ntexture0 {NOISE}\ntransparency 1\n\
-         sample_framebuffer 1\nparameter float lsMistLayer {}\nparameter float lsMistSeed {}\n",
+         sample_framebuffer 1\nparameter float lsMistLayer {}\nparameter float lsMistSeed {}\nparameter float lsMistLayers {layers}\n",
         num(1.0 - (1.0 - TOP_SHARE) * up),
         num(layer as f32 * 1.7)
     )
@@ -275,6 +318,8 @@ uniform mediump vec4 materialFrontEmissive;
 // This sheet's share of the density, and a seed that sets its wisps apart from the sheets above and below.
 uniform float lsMistLayer;
 uniform float lsMistSeed;
+// How many sheets its kind stacks.
+uniform float lsMistLayers;
 
 void main ()
 {
@@ -305,14 +350,46 @@ void main ()
     a *= smoothstep(0.3, 2.0, dist);
     // Nothing at all near a sheet's cut edge (`BARE`), so no stepped outline.
     a *= smoothstep(0.02, 0.05, vVertexTexCoords.x);
-    // The game writes see-through meshes' depth: an unseen fragment would hide the sheets drawn after it.
     if (a < 0.004) discard;
 
+    // Added, not blended: what alpha blending would add over the scene behind (the gate's copy of it, without the mist), each sheet
+    // its share of what the stack would hide, so the mist never outshines its colour nor brightens what is brighter than it.
+    a = (1.0 - pow(1.0 - a, lsMistLayers)) / lsMistLayers;
     vec3 c = materialFrontEmissive.rgb;
     ApplyFog(c);
-    gl_FragColor = vec4(c, a);
+    vec3 behind = texture2D(texFBColor, gl_FragCoord.xy * vPixelSize).rgb;
+    gl_FragColor = vec4(max(c - behind, vec3(0.0)), a);
 }
 ";
+
+const GATE_FS_TEXT: &str =
+    "// The Landscaper's mist gate (its src/mist.rs): draws nothing; its material makes the game copy the frame first.
+#define SHADER_TYPE 2
+#define LIGHTING 0
+#define FOG 1
+#define KEYHOLING 0
+#define NORMAL_MAP 0
+#define SPECULAR_MAP 0
+#define ROUGHNESS_MAP 0
+#define HEIGHT_MAP 0
+#define SELF_ILLUMINATION_MAP 0
+#define ENVIRONMENT_MAP 0
+#define POSITION_WORLD 1
+#include \"inc_uniforms\"
+#include \"inc_standard\"
+
+void main ()
+{
+    discard;
+}
+";
+
+/// The gate's texture: 2 px white (its own, so it isn't additive).
+fn gate_tga() -> Vec<u8> {
+    let mut out = vec![0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 32, 8];
+    out.extend_from_slice(&[255; 8]);
+    out
+}
 
 /// The noise the wisps are drawn from: 256 px of smooth value noise in five octaves that repeats at its edges, in the alpha of a
 /// white 32-bit TGA.
@@ -378,11 +455,29 @@ mod tests {
     fn each_layer_has_a_material_thinning_upwards() {
         let f = files(&BTreeSet::from([3]));
         let names: Vec<&str> = f.iter().map(|(n, _, _)| n.as_str()).collect();
-        assert_eq!(names, ["ls_mist_vs", "ls_mist_fs", "ls_mistnoise", "ls_mist3_0", "ls_mist3_1", "ls_mist3_2"]);
+        assert_eq!(
+            names,
+            [
+                "ls_mist_vs",
+                "ls_mist_fs",
+                "ls_mistnoise",
+                "ls_mistnoise",
+                "ls_mistgate",
+                "ls_mistgate",
+                "ls_mistgate_fs",
+                "ls_mist3_0",
+                "ls_mist3_1",
+                "ls_mist3_2"
+            ]
+        );
         let text = |k: usize| String::from_utf8(f[k].2.clone()).unwrap();
-        assert!(text(3).contains("parameter float lsMistLayer 1\n") && text(5).contains("parameter float lsMistLayer 0.45\n"));
+        // The sheets are additive (their texture's TXI); the gate's own texture isn't, and its material samples the frame.
+        assert_eq!((f[3].1, text(3).as_str()), (ResType::TXI, "blending additive\n"));
+        assert!(f[5].1 == ResType::MTR && text(5).contains("sample_framebuffer 1") && text(5).contains("customshaderfs ls_mistgate_fs"));
+        assert!(text(7).contains("parameter float lsMistLayer 1\n") && text(9).contains("parameter float lsMistLayer 0.45\n"));
+        assert!(text(8).contains("parameter float lsMistLayers 3\n"));
         assert!(
-            text(4).contains("sample_framebuffer 1") && text(4).contains("transparency 1") && text(4).contains("texture0 ls_mistnoise")
+            text(8).contains("sample_framebuffer 1") && text(8).contains("transparency 1") && text(8).contains("texture0 ls_mistnoise")
         );
         assert!(names.iter().all(|n| n.len() <= 16));
     }
@@ -427,6 +522,18 @@ mod tests {
         assert!(!s.faces.is_empty() && s.faces.len() < 8 * 8 * 2);
         // Out of its reach: no sheets.
         assert!(tile_sheets([5.0, 5.0, 0.0], &[spot(&pack, "mist", 25.0, 5.0)], &pack, &flat).is_empty());
+    }
+
+    #[test]
+    fn fog_on_a_ledge_does_not_hang_past_its_edge() {
+        let pack = pack();
+        // A ledge at 0 m dropping 10 m from x 0 on, fog on the ledge 3 m from its edge.
+        let ledge = |x: f32, _y: f32| if x < 0.0 { 0.0 } else { -10.0 };
+        let sheets = tile_sheets([0.0, 0.0, 0.0], &[spot(&pack, "groundfog", -3.0, 0.0)], &pack, &ledge);
+        let s = &sheets[0];
+        let cover = |x: f32| s.cover[s.verts.iter().position(|v| (v[0] - x).abs() < 1e-4 && v[1] == 0.0).unwrap()];
+        // Covered on the ledge; nothing over its edge, where the smoothed surface is in the air, nor 10 m down at its foot.
+        assert!(cover(-3.75) > 0.5 && cover(1.25) == 0.0 && cover(2.5) == 0.0, "{} {} {}", cover(-3.75), cover(1.25), cover(2.5));
     }
 
     #[test]

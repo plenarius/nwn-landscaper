@@ -310,7 +310,8 @@ comparison](ambience-5-particle-pack.png)
 **Mist sheets (after step 7):** water mist and ground fog read as flat, bright, hard-edged slabs from the player's camera, cut
 through boulders, and glowed at night. The export now draws those two kinds as stacked faint meshes with a shader of their own
 over the painted spots, keyed by day and night through the mesh's self-illumination colour and alpha, and switched by
-`animloop01` through its scale ([the pack's README, "Mist sheets"](../packs/particles/README.md#mist-sheets); `src/mist.rs`).
+`animloop01` through its scale. They add their light instead of blending, as blended see-through tile meshes hide each other
+tile by tile in the client and left dark stepped shapes ([the pack's README, "Mist sheets"](../packs/particles/README.md#mist-sheets); `src/mist.rs`).
 Areas keep their placements: they look different on their next export.
 
 ![Water mist and ground fog on a meadow test area, filmed in the game client (CPU renderer): the player's camera walking from a

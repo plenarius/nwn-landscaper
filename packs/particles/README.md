@@ -61,7 +61,10 @@ The models are written from scratch: no stock model is copied. *Derived from* na
 slabs that cut through rocks, and they glowed at night. A kind with `sheets` in `pack.json` gets, over every tile its placements
 reach, a few faint meshes stacked from the ground (or the water) up to chest height, drawn by the shader `ls_mist_fs`: drifting
 wisps, thicker at a slant and from high above, soft where they meet the ground, rocks or bodies, and clear at the camera.
-Its model stays the placeable version. The engine's `src/mist.rs` has the details.
+The sheets add their light rather than blend: the client has each see-through tile mesh hide what lies behind it, so blended
+sheets on neighbouring tiles cut into each other in stepped shapes. Each sheet adds only the difference between its colour and
+the scene under it, which looks like blending, and an invisible mesh per tile (`ls_mistgate`) makes the client copy the
+scene before the sheets draw. Its model stays the placeable version. The engine's `src/mist.rs` has the details.
 
 ```json
 "sheets": {
@@ -72,8 +75,9 @@ Its model stays the placeable version. The engine's `src/mist.rs` has the detail
 }
 ```
 
-- `reach`: metres of mist around each placement (times its scale), thinning over its outer part; ground climbing 1 to 3 m above a
-  placement's own thins it too, so fog stays in its hollow.
+- `reach`: metres of mist around each placement (times its scale), thinning over its outer part; ground climbing 0.5 to 2 m above a
+  placement's own or dropping 3 to 6 m below it thins it too, so fog stays in its hollow, and none hangs in the air past a
+  cliff's edge.
 - `layers`: the sheets' heights over the ground or the water, lowest first (at most 8, up to 6 m). Upper sheets are thinner.
 - `color` and `density` by day and at night: the mist's colour, and how much one sheet hides seen from straight above at its
   thickest wisp (0 to 1). They are keyed in the tile's `day` and `night` animations, as the particles' looks are. Keep the night
