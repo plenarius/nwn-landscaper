@@ -180,6 +180,8 @@ fn area(name: &str, palette: &[&str]) -> Vec<u8> {
     json!({
         "name": name, "tiles": 3, "tilesY": 3, "heights": b64.encode(vec![0u8; n * 4]), "materials": b64.encode(vec![0u8; n]),
         "palette": palette, "module": name, "created": format!("{name}-1"),
+        // (its underlay picture, which the file carries: one the area doesn't name stays behind)
+        "underlay": { "x": 15, "y": 15, "w": 30, "h": 30, "angle": 0, "opacity": 0.6, "shown": true },
     })
     .to_string()
     .into_bytes()

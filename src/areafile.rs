@@ -8,7 +8,7 @@
 //!   textures it carries, the ones it paints with that it couldn't, and the imports it uses with where each came from.
 //! - `area.json`: the area as the editor saves it (its sculpting, paint, water, objects, things, settings...).
 //! - `textures/<id>.png`: the library textures it paints with, but the starter set's ([`crate::textures::brought`]).
-//! - `underlay`: its underlay picture, if it has one.
+//! - `underlay`: its underlay picture, if it has one; `underlays/<id>`: its other pictures (an area may have several).
 //! - `blueprints/<resref>.<ext>.json` and `scripts/<resref>.nss`: the builder's own blueprints, conversations and scripts it
 //!   names, and the ones those name ([`crate::newbp::used_by`], as Publish finds them).
 //!
@@ -68,8 +68,10 @@ pub struct AreaFile {
     pub missing_textures: Vec<String>,
     /// The imports it uses.
     pub imports: Vec<Import>,
-    /// Its underlay picture.
+    /// Its underlay picture (picture `main`).
     pub underlay: Option<Vec<u8>>,
+    /// Its other underlay pictures: (id, bytes).
+    pub pictures: Vec<(String, Vec<u8>)>,
     /// The builder's own blueprints and conversations: (resref, extension, GFF JSON).
     pub blueprints: Vec<(String, String, String)>,
     /// The builder's own scripts: (resref, source).
@@ -153,11 +155,19 @@ impl AreaFile {
             missing_textures: carry.missing,
             imports,
             underlay,
+            pictures: Vec::new(),
             blueprints,
             scripts,
             made_by: format!("NWN Landscaper {}", crate::version::text()),
             plain: false,
         })
+    }
+
+    /// The pictures besides `main` an area opened from this file keeps: the area's most ([`crate::serve::PICTURES_MAX`]) with
+    /// `main` counted.
+    pub fn pictures_kept(&self) -> &[(String, Vec<u8>)] {
+        let room = crate::serve::PICTURES_MAX - usize::from(self.underlay.is_some());
+        &self.pictures[..self.pictures.len().min(room)]
     }
 
     /// The manifest of this file for area `name`.
@@ -168,6 +178,7 @@ impl AreaFile {
             "missing_textures": self.missing_textures,
             "imports": self.imports.iter().map(|i| json!({ "name": i.name, "area": i.area, "from": i.from })).collect::<Vec<_>>(),
             "underlay": self.underlay.as_ref().map(|_| "underlay"),
+            "underlays": self.pictures.iter().map(|(id, _)| format!("underlays/{id}")).collect::<Vec<_>>(),
             "blueprints": self.blueprints.iter().map(|(r, e, _)| format!("blueprints/{r}.{e}.json")).collect::<Vec<_>>(),
             "scripts": self.scripts.iter().map(|(r, _)| format!("scripts/{r}.nss")).collect::<Vec<_>>(),
         })
@@ -190,6 +201,10 @@ impl AreaFile {
         }
         if let Some(u) = &self.underlay {
             z.start_file("underlay", stored)?;
+            z.write_all(u)?;
+        }
+        for (id, u) in &self.pictures {
+            z.start_file(format!("underlays/{id}"), stored)?;
             z.write_all(u)?;
         }
         for (r, e, text) in &self.blueprints {
@@ -222,6 +237,7 @@ enum Part {
     Manifest,
     Area,
     Underlay,
+    Picture(String),
     Texture(String),
     Blueprint(String, String),
     Script(String),
@@ -236,7 +252,9 @@ impl Part {
             "area.json" => Part::Area,
             "underlay" => Part::Underlay,
             _ => {
-                if let Some(id) = name.strip_prefix("textures/").and_then(|f| f.strip_suffix(".png")).filter(|id| id_ok(id)) {
+                if let Some(id) = name.strip_prefix("underlays/").filter(|id| crate::serve::picture_ok(id) && *id != "main") {
+                    Part::Picture(id.to_string())
+                } else if let Some(id) = name.strip_prefix("textures/").and_then(|f| f.strip_suffix(".png")).filter(|id| id_ok(id)) {
                     Part::Texture(id.to_string())
                 } else if let Some((r, e)) =
                     name.strip_prefix("blueprints/").and_then(|f| f.strip_suffix(".json")).and_then(|f| f.split_once('.'))
@@ -257,7 +275,7 @@ impl Part {
         match self {
             Part::Manifest => MAX_MANIFEST,
             Part::Area => MAX_AREA,
-            Part::Underlay => MAX_UNDERLAY,
+            Part::Underlay | Part::Picture(_) => MAX_UNDERLAY,
             Part::Texture(_) => brought::MAX_PNG as u64,
             Part::Blueprint(..) => MAX_BLUEPRINT,
             Part::Script(_) => crate::newscript::MAX_BYTES as u64,
@@ -274,7 +292,7 @@ fn read_zip(bytes: &[u8]) -> Result<AreaFile> {
     for k in 0..archive.len() {
         let mut entry = archive.by_index(k)?;
         let name = entry.name().to_string();
-        if entry.is_dir() && ["textures/", "blueprints/", "scripts/"].contains(&name.as_str()) {
+        if entry.is_dir() && ["textures/", "blueprints/", "scripts/", "underlays/"].contains(&name.as_str()) {
             continue;
         }
         let part = Part::of(&name)
@@ -293,6 +311,7 @@ fn read_zip(bytes: &[u8]) -> Result<AreaFile> {
             Part::Manifest => manifest = Some(serde_json::from_slice::<Value>(&data).context("manifest.json isn't JSON")?),
             Part::Area => file.area = data,
             Part::Underlay => file.underlay = Some(data),
+            Part::Picture(id) => file.pictures.push((id, data)),
             Part::Texture(id) => {
                 pictures.insert(id, data);
             }
@@ -388,12 +407,27 @@ mod tests {
             area: AREA.to_vec(),
             imports: vec![Import { name: "bay1".into(), area: Some(String::new()), from: "mine.mod:cave1".into() }],
             underlay: Some(b"\x89PNG\r\n\x1a\n".to_vec()),
+            pictures: vec![("p1".into(), b"\xff\xd8\xff\xe0".to_vec())],
             blueprints: vec![("my_wolf".into(), "utc".into(), "{}".into())],
             made_by: "NWN Landscaper 0.9.0".into(),
             ..AreaFile::default()
         };
         assert_eq!(f.zip("bay1").unwrap(), f.zip("bay1").unwrap(), "the same bytes each time");
         let back = AreaFile::read(&f.zip("bay1").unwrap()).unwrap();
-        assert_eq!((back.area, back.imports, back.underlay, back.blueprints), (f.area, f.imports, f.underlay, f.blueprints));
+        assert_eq!(
+            (back.area, back.imports, back.underlay, back.pictures, back.blueprints),
+            (f.area, f.imports, f.underlay, f.pictures, f.blueprints)
+        );
+    }
+
+    #[test]
+    fn an_area_opened_from_a_file_keeps_at_most_16_pictures_main_counted() {
+        let many = |n: usize| (0..n).map(|k| (format!("p{k}"), vec![0u8])).collect::<Vec<_>>();
+        let f = AreaFile { underlay: Some(vec![0]), pictures: many(16), ..AreaFile::default() };
+        assert_eq!(f.pictures_kept().len(), 15);
+        let f = AreaFile { underlay: None, pictures: many(20), ..AreaFile::default() };
+        assert_eq!(f.pictures_kept().len(), 16);
+        let f = AreaFile { underlay: Some(vec![0]), pictures: many(3), ..AreaFile::default() };
+        assert_eq!(f.pictures_kept().len(), 3);
     }
 }

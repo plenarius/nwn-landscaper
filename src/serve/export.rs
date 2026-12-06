@@ -438,6 +438,13 @@ fn request_parts<'a>(query: &str, body: &'a [u8]) -> Result<Parts<'a>> {
             header["groups"] = groups.clone();
         }
     }
+    // The design layers too (crate::layers): the builder's organisation of the curves; a hidden one's are exported as any.
+    if let Some(layers) = extra.get("layers").filter(|l| !l.is_null()) {
+        crate::layers::check(layers)?;
+        if layers.as_array().is_some_and(|l| !l.is_empty()) {
+            header["layers"] = layers.clone();
+        }
+    }
     // (The editor gives the water's samples and the chasm's in the area's own grid; with a halo the header counts them in the
     // larger one.)
     if let Some(water) = extra.get("water") {
@@ -932,6 +939,27 @@ mod tests {
         let bad = body(serde_json::json!({ "groups": [{ "id": "a", "name": "A", "members": ["object:1"] }] }));
         let e = format!("{:#}", request_parts("name=grp&tiles=3", &bad).err().unwrap());
         assert!(e.contains("2 to 1024 members"), "{e}");
+    }
+
+    #[test]
+    fn design_layers_go_into_the_header_checked_and_an_area_without_them_has_no_key() {
+        let n = 49 * 49;
+        let body = |extra: serde_json::Value| {
+            let mut b = vec![0u8; n * 5];
+            b.extend(serde_json::to_vec(&extra).unwrap());
+            b
+        };
+        let layers =
+            serde_json::json!([{ "id": "l1", "name": "Survey", "order": 0, "items": ["curve:1", "picture:main"], "hidden": true }]);
+        let with = body(serde_json::json!({ "palette": ["a"], "layers": layers }));
+        assert_eq!(request_parts("name=grp&tiles=3", &with).unwrap().header["layers"], layers);
+        for extra in [serde_json::json!({ "palette": ["a"] }), serde_json::json!({ "palette": ["a"], "layers": [] })] {
+            let b = body(extra);
+            assert!(request_parts("name=grp&tiles=3", &b).unwrap().header.get("layers").is_none());
+        }
+        let bad = body(serde_json::json!({ "layers": [{ "id": "a", "name": "A", "order": 0, "items": ["object:1"] }] }));
+        let e = format!("{:#}", request_parts("name=grp&tiles=3", &bad).err().unwrap());
+        assert!(e.contains("curve: or picture:"), "{e}");
     }
 
     #[test]

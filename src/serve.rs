@@ -29,6 +29,7 @@ mod session;
 mod skies;
 mod team;
 mod underlay;
+pub(crate) use underlay::{PICTURES_MAX, picture_ok};
 
 use std::path::Path;
 

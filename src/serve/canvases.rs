@@ -371,6 +371,12 @@ fn save(name: &str, body: &[u8]) -> Result<canvas::Versions> {
     if let Some(g) = header.as_ref().and_then(|h| h.0.get("groups")).filter(|g| !g.is_null()) {
         crate::groups::check(g)?;
     }
+    if let Some(l) = header.as_ref().and_then(|h| h.0.get("layers")).filter(|l| !l.is_null()) {
+        crate::layers::check(l)?;
+    }
+    if let Some(u) = header.as_ref().and_then(|h| h.0.get("underlays")).filter(|u| !u.is_null()) {
+        crate::layers::check_pictures(u)?;
+    }
     // (Checked against the header as it will be: a save can't add an import or a piece name its builder isn't assigned.)
     guard(name, header.as_ref().map_or(&old.json, |h| &h.0))?;
     let plan = c.plan(canvas::Save { header, blocks })?;

@@ -351,6 +351,12 @@ pub(crate) fn request(text: &str) -> Result<Request> {
     {
         extra.insert("groups", g.clone());
     }
+    // (`export.js` sends the design layers only when there are some: crate::layers)
+    if o["layers"].as_array().is_some_and(|l| !l.is_empty())
+        && let Some(l) = r.get("layers")
+    {
+        extra.insert("layers", l.clone());
+    }
     // The particles stand on the ground or the water as they are now (ambience.js ambienceForExport).
     let ambience = o["ambience"].as_array().filter(|a| valid_ambience(a)).and_then(|_| objects_of(r.get("ambience"))).unwrap_or_default();
     let water_level = area.water_level();
@@ -1085,6 +1091,17 @@ mod tests {
         );
         let none = request(&saved(json!({})).to_string()).unwrap();
         assert!(!String::from_utf8_lossy(&none.body).contains("falls"));
+    }
+
+    #[test]
+    fn design_layers_go_with_the_area_and_an_area_without_them_is_as_before() {
+        let layers = json!([{ "id": "l1", "name": "Survey", "order": 0, "items": ["curve:1"], "hidden": true }]);
+        let with = request(&saved(json!({ "layers": layers })).to_string()).unwrap();
+        let w = 49 + 160;
+        assert_eq!(split(&with, w * w).2["layers"], layers);
+        let none = request(&saved(json!({ "layers": [] })).to_string()).unwrap();
+        let before = request(&saved(json!({})).to_string()).unwrap();
+        assert!(none.body == before.body, "no layers: the request as before, byte for byte");
     }
 
     #[test]
