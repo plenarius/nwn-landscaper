@@ -38,12 +38,12 @@ function measure(file) {
         const area = JSON.parse(fs.readFileSync(path.join(showcase, file), 'utf8'));
         const start = Date.now();
         try {
-            execFileSync(bin, ['export', path.join(showcase, file)], { env, stdio: ['ignore', 'ignore', 'pipe'] });
+            execFileSync(bin, ['export', '--work-dir', path.join(tmp, 'work'), path.join(showcase, file)], { env, stdio: ['ignore', 'ignore', 'pipe'] });
         } catch (e) {
             throw new Error(`${file}: ${e.stderr?.toString().slice(-2000) ?? e.message}`);
         }
         const seconds = (Date.now() - start) / 1000;
-        const report = JSON.parse(fs.readFileSync(path.join(env.XDG_DATA_HOME, 'landscaper/exports', `${area.name}_nwn`, 'report.json'), 'utf8'));
+        const report = JSON.parse(fs.readFileSync(path.join(tmp, 'work', 'report.json'), 'utf8'));
         // (a model the game lacks is left out of the tiles, and the hak measured smaller than a builder's)
         if (report.missing_models?.length) throw new Error(`${file}: models missing: ${JSON.stringify(report.missing_models)}`);
         return {
