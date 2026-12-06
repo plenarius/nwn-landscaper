@@ -87,25 +87,25 @@
       "loops": false,
       "budget": 34,
       "live": {
-        "day": 34.0,
-        "night": 34.0
+        "day": 33.2,
+        "night": 33.2
       },
-      "stock": "plc_shrine's FountainSpray and splash: fxpa_splash, Motion_Blur",
+      "stock": "the waterfall tiles' splash (trs02_v02_03 em_wt_fall01): fxpa_splash; plc_shrine's mist",
       "emitters": {
         "spray": {
           "day": {
-            "birthrate": 16.0,
+            "birthrate": 40.0,
             "colorStart": [0.9, 0.95, 1.0],
             "colorEnd": [0.7, 0.8, 0.9],
-            "alphaStart": 0.8,
-            "alphaEnd": 0.1
+            "alphaStart": 0.7,
+            "alphaEnd": 0.0
           },
           "night": {
-            "birthrate": 16.0,
+            "birthrate": 40.0,
             "colorStart": [0.3, 0.35, 0.45],
             "colorEnd": [0.2, 0.25, 0.32],
-            "alphaStart": 0.8,
-            "alphaEnd": 0.1
+            "alphaStart": 0.7,
+            "alphaEnd": 0.0
           }
         },
         "puff": {
@@ -113,14 +113,14 @@
             "birthrate": 6.0,
             "colorStart": [0.92, 0.94, 0.96],
             "colorEnd": [0.88, 0.9, 0.93],
-            "alphaStart": 0.4,
+            "alphaStart": 0.3,
             "alphaEnd": 0.0
           },
           "night": {
             "birthrate": 6.0,
             "colorStart": [0.3, 0.34, 0.43],
             "colorEnd": [0.26, 0.3, 0.38],
-            "alphaStart": 0.4,
+            "alphaStart": 0.3,
             "alphaEnd": 0.0
           }
         }

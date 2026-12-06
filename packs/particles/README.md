@@ -30,7 +30,7 @@ kind stays within the design's budget and under 60 a placement.
 | Kind | Model | Shows | Live by day | Live at night | Budget | Derived from | Texture |
 |---|---|---|---|---|---|---|---|
 | `mist` | `lsp_mist` | always, thicker at night | 18 | 18 | 18 | `tnp_gmist`, `dag_fog_med` | `fxpa_mist` |
-| `waterfall` | `lsp_fallspray` | always | 34 | 34 | 34 | `plc_shrine`'s spray and splash | `fxpa_splash`, `fxpa_mist` |
+| `waterfall` | `lsp_fallspray` | always | 33 | 33 | 34 | the waterfall tiles' splash, `plc_shrine`'s mist | `fxpa_splash`, `fxpa_mist` |
 | `rapids` | `lsp_rapids` | always | 6 | 6 | 6 | `plc_j02`'s small fountain | `fxpa_splash` |
 | `fireflies` | `lsp_fireflies` | night only | 0 | 18 | 18 | `c_fairy`'s fairy dust | `lspt_firefly` |
 | `motes` | `lsp_motes` | day only | 30 | 0 | 30 | `c_drgfaerie`'s fairy dust, slowed | `lspt_motes` |
