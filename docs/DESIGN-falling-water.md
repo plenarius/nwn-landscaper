@@ -80,7 +80,7 @@ single thin strand (a tri## Decisions
   face it cuts a groove its depth deep, not a canyon to its water; the first ground past the step stands 2 cm over the water
   above, so each level's water stays its own; the found falls do the rest.
 - **The curtain.** 40 rows a column, a column a sample along the lip, neighbours joined into one sheet. A found fall's column
-  falls straight off its water's edge, the way the low ground and lower water within four samples lie (so a narrow stream's step
+  falls straight off its water's edge, the way the low ground and lower water within six samples lie (so a narrow stream's step
   falls on down the stream, not fanned out round its lip's curve as a horseshoe), not along the grid: a diagonal or curving edge
   (a stream's step at a bend) found falls along both grid axes at every sample of its staircase, and drew a pane a sample wide
   each way, crossed at odd angles, as glass or ice. One column a sample, its neighbours the nearest of the 8 samples round it
@@ -116,16 +116,16 @@ single thin strand (a tri## Decisions
   material's diffuse is the area's water tint, lightened, with a little self-illumination so a face the sun doesn't reach isn't as
   dark as the rock. Seen edge on (from beside the fall) the sheet is thinner than face on, and thinner from 10 to 30 m away, so it
   never reads as an opaque cloth or a pale box.
-- **Spray and sound.** Each fall's foot gets the Ambience `waterfall` spray, one in each 2.5 m square of lip, at a foot
-  a hash picks (the first foot in each read as an evenly spaced row of puffs), through the same plan as placed ambience:
-  a ring of splashes thrown every way (`fxpa_splash` billboards, as the stock tiles' `em_wt_fall01`; the motion-blurred
-  spray it had first drew streaks) and a mist rising from it (`fxpa_mist` billboards facing the camera: drawn
-  `Billboard_to_World_Z` they lay flat, and seen from beside the foot each was a thin streak sideways). Where a drawn fall
-  lands on dry ground the spray is at 70% size: full size, its splashes on grass read as grey shrubs. Its columns'
-  feet grouped into falls get one sound each at their middle. A sound already in the area within 8 m stands for a fall's
-  (one the editor placed, an imported area's own, or one the toolset placed, at a re-export), and a drawn fall turned
-  silent keeps a fall it joins silent. The sounds carry their own tag (`ls_fall_sound`), so a re-export over an
-  installed module takes the last export's out and puts this one's in.
+- **Spray and sound.** Each fall's foot gets the Ambience `waterfall` spray, one in each 2.5 m square of lip, at a foot a hash
+  picks (the first foot in each read as an evenly spaced row of puffs), through the same plan as placed ambience: a ring of
+  splashes thrown every way (`fxpa_splash` billboards, as the stock tiles' `em_wt_fall01`; the motion-blurred spray it had first
+  drew streaks) and a mist rising from it (`fxpa_mist` billboards facing the camera: drawn `Billboard_to_World_Z` they lay flat,
+  and seen from beside the foot each was a thin streak sideways). Where a drawn fall lands on dry ground the spray is at 70% size:
+  full size, its splashes on grass read as grey shrubs. The spray stands at the feet of the columns the curtain draws (along the
+  grid, a fall at a bend had its mist beside it); the found columns' feet, grouped into falls, get one sound each at their middle.
+  A sound already in the area within 8 m stands for a fall's (one the editor placed, an imported area's own, or one the toolset
+  placed, at a re-export), and a drawn fall turned silent keeps a fall it joins silent. The sounds carry their own tag
+  (`ls_fall_sound`), so a re-export over an installed module takes the last export's out and puts this one's in.
 - **The shared hak** holds the shaders, materials and textures once; its stamp hashes every resource it makes, so a switch
   that changes one (`LS_FALL_DEBUG_BAR`) builds it again.
 - **The editor** shows each fall as a sheet whitening to its foot, with the same streaks scrolled down at the same speed as

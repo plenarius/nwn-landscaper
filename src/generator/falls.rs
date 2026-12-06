@@ -438,7 +438,7 @@ fn wave(x: f32, y: f32) -> f32 {
 
 const DIRS: [(i64, i64); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 /// How many samples round a water's edge [`edge_normal`] reads.
-const EDGE_REACH: i64 = 4;
+const EDGE_REACH: i64 = 6;
 
 /// The found column from wet sample (i, j) out across its dry neighbour (i + d.0, j + d.1), if it falls to lower water.
 pub fn found(hm: &heightmap::Heightmap, i: i64, j: i64, d: (i64, i64)) -> Option<Column> {
@@ -451,7 +451,7 @@ pub fn found(hm: &heightmap::Heightmap, i: i64, j: i64, d: (i64, i64)) -> Option
 }
 
 /// The way the water's edge at wet sample (i, j), its water at `top`, faces out (unit): away from the low ground and lower water
-/// within 4 samples of it, so a diagonal or curving edge falls straight off it, not along the grid (high banks don't count).
+/// within 6 samples of it, so a diagonal or curving edge falls straight off it, not along the grid (high banks don't count).
 /// That far, a narrow stream's step falls on down the stream: nearer, the tight curve of its lip fanned it out round the bend
 /// as a horseshoe, its sides falling sideways onto the banks.
 fn edge_normal(hm: &heightmap::Heightmap, i: i64, j: i64, top: f32) -> Option<[f32; 2]> {
@@ -807,15 +807,20 @@ pub fn curtain(tx: usize, ty: usize, origin: [f32; 3], look: Look) -> Curtain {
     c
 }
 
-/// Every column of the area, found and drawn, with whether it wants a sound (a drawn fall may not).
-fn all_columns(hm: &Arc<heightmap::Heightmap>) -> Vec<(Column, bool)> {
+/// Every column of the area, found and drawn, with whether it wants a sound (a drawn fall may not). `sheet`: the found ones as
+/// the curtain draws them ([`sheet_columns`]), else along the grid.
+fn all_columns(hm: &Arc<heightmap::Heightmap>, sheet: bool) -> Vec<(Column, bool)> {
     let mut out = Vec::new();
     if !hm.water.is_empty() {
         for ty in 0..super::tiles_y() {
             for tx in 0..super::tiles_x() {
                 for (i, j) in tile_samples(hm, tx, ty) {
                     if hm.surface_level(i, j).is_some() {
-                        out.extend(DIRS.iter().filter_map(|&d| found(hm, i, j, d)).map(|c| (c, true)));
+                        if sheet {
+                            out.extend(sheet_columns(hm, i, j).into_iter().map(|c| (c, true)));
+                        } else {
+                            out.extend(DIRS.iter().filter_map(|&d| found(hm, i, j, d)).map(|c| (c, true)));
+                        }
                     }
                 }
             }
@@ -833,7 +838,7 @@ pub type Group = (Vec<[f32; 3]>, f32, bool);
 /// The loaded area's falls.
 pub fn groups() -> Vec<Group> {
     let Some(hm) = heightmap::current() else { return Vec::new() };
-    group(&all_columns(&hm), hm.spacing)
+    group(&all_columns(&hm, false), hm.spacing)
 }
 
 /// Columns `cols` grouped into falls: those whose feet touch.
@@ -871,10 +876,11 @@ pub fn group(cols: &[(Column, bool)], spacing: f32) -> Vec<Group> {
 }
 
 /// The spray at the feet of the loaded area's falls: (point, bearing), one every SPRAY_EVERY m along each.
-/// With each its scale: [`DRY_SPRAY`] where a drawn fall lands on dry ground.
+/// With each its scale: [`DRY_SPRAY`] where a drawn fall lands on dry ground. At the feet of the columns the curtain draws:
+/// along the grid, a fall at a bend had its mist beside it.
 pub fn spray_points() -> Vec<([f32; 3], f32, f32)> {
     let Some(hm) = heightmap::current() else { return Vec::new() };
-    let cols = all_columns(&hm);
+    let cols = all_columns(&hm, true);
     let key = |p: [f32; 3]| ((p[0] * 100.0).round() as i64, (p[1] * 100.0).round() as i64);
     let dry: std::collections::HashSet<_> = cols.iter().filter(|(c, _)| !c.wet).map(|(c, _)| key(c.foot)).collect();
     spray_of(&group(&cols, hm.spacing)).into_iter().map(|(p, b)| (p, b, if dry.contains(&key(p)) { DRY_SPRAY } else { 1.0 })).collect()
