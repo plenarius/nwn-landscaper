@@ -61,7 +61,7 @@
     },
     {
         "title": "A gloomy swamp",
-        "text": "Low along a reedy channel of still water between drowned trees, rising once to the hut on its island.",
+        "text": "Low along a reedy channel of dark water between drowned trees, rising once to the hut on its island.",
         "still": "swamp-channel.webp",
         "clip": "clips/swamp-channel.mp4",
         "area": "areas/lsswamp.json",
