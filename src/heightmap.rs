@@ -1099,7 +1099,7 @@ impl Heightmap {
     /// The water's surface over the cell whose low corner is sample (i, j), if any of its corners (i, j), (i + 1, j),
     /// (i + 1, j + 1), (i, j + 1) is under water: a quad per level of water there, each corner as (u, v, z), u and v 0 or 1
     /// across the cell. A corner on its level, or under ground standing higher, is at the level (running on under the bank).
-    /// One a little lower ([`DROP_SLOPE`]) is where it is, the surface sloping down to it: to its own water's level, or just
+    /// One a little lower ([`DROP_SLOPE`]) is where it is, the surface sloping down to it: to its own water's level, or a dip
     /// under its dry ground ([`DROP_DIP`]). One further down (past a stream's step, or ground beyond a body's bounds) is
     /// moved onto a neighbour on the level, so the water ends there and the fall's curtain carries it over the lip: drawn
     /// flat it hung in the air out over the drop, and sloped down to the foot it stood out in front of the step.
