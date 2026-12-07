@@ -238,6 +238,10 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
             if water.is_some() && lower.is_none() && ends == Ends::Water {
                 return None;
             }
+            // (ground past the brink standing over its water: a hump it can't run over)
+            if g > top + BANK {
+                return None;
+            }
             match flight {
                 Some((d0, z0)) => {
                     let s = (d - d0) / LIP_SPEED;
@@ -834,6 +838,13 @@ fn all_columns(hm: &Arc<heightmap::Heightmap>, sheet: bool) -> Vec<(Column, bool
     out
 }
 
+/// The loaded area's columns as the curtain draws them, and the falls they make (for the export's log).
+pub fn counts() -> (usize, usize) {
+    let Some(hm) = heightmap::current() else { return (0, 0) };
+    let cols = all_columns(&hm, true);
+    (cols.len(), group(&cols, hm.spacing).len())
+}
+
 /// A fall: its columns' feet, the way it falls (a bearing, radians anticlockwise from east), whether it wants a sound (none when a drawn fall in it was turned silent).
 pub type Group = (Vec<[f32; 3]>, f32, bool);
 
@@ -1114,6 +1125,45 @@ mod tests {
     }
 
     #[test]
+    fn no_fall_runs_over_a_dry_hump_standing_over_its_water() {
+        // Past a stream's step: its lip 2 cm over the water above, a dip a sample wide, a hump, then the cliff to the water
+        // below. The water is still in flight at the hump's side, and landed on top of it.
+        // (its sides rising across it, as a stream's cut does: the water rests on the highest across its width)
+        let ground = |hump: f32| {
+            move |x: f32, y: f32| {
+                let side = if (22.5..25.0).contains(&x) { 0.3 * y.abs() } else { 0.0 };
+                side + if x < 20.0 {
+                    8.9
+                } else if x < 22.5 {
+                    9.52
+                } else if x < 23.125 {
+                    9.52 - (9.52 - 8.4) * (x - 22.5) / 0.625
+                } else if x < 23.75 {
+                    8.4 + (hump - 8.4) * (x - 23.125) / 0.625
+                } else if x < 25.0 {
+                    hump
+                } else if x < 27.0 {
+                    hump - 3.75 * (x - 25.0)
+                } else {
+                    1.9
+                }
+            }
+        };
+        let water = |x: f32, _: f32| {
+            if x < 20.0 {
+                Some(9.5)
+            } else if x >= 27.0 {
+                Some(2.5)
+            } else {
+                None
+            }
+        };
+        assert!(march(&T(ground(9.9), water), [19.4, 0.0], [1.0, 0.0], 9.5, Ends::Water).is_none(), "over the hump");
+        // (a hump as high as the water: it runs over it, and falls)
+        assert!(march(&T(ground(9.5), water), [19.4, 0.0], [1.0, 0.0], 9.5, Ends::Water).is_some_and(|c| c.wet));
+    }
+
+    #[test]
     fn a_cascade_runs_over_dry_ledges_and_falls_again() {
         let water = |x: f32, _: f32| {
             if x < 9.0 {
@@ -1384,3 +1434,7 @@ mod tests {
         assert!(p.contains("diffuse 0.500 0.750 0.500") && p.contains("transparencyhint 2"), "{p}");
     }
 }
+
+#[cfg(test)]
+#[path = "falls_areas.rs"]
+mod areas;
