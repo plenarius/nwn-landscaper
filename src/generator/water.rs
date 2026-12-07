@@ -43,9 +43,18 @@ pub fn own(texture: Option<&str>, tint: Option<[f32; 3]>) -> Option<&'static Own
     OWN.iter().find(|o| texture == Some(o.stock) && tint == o.tint.map(rgb))
 }
 
-/// The TXI of the game's own water (ttr01_water01): its environment map and bumps, and the ripples' wobble.
+impl Own {
+    /// The tint a fall into this water takes (falls.rs `props`): its deep colour half way to its ripples', as the pool looks.
+    pub fn fall_tint(&self) -> [f32; 3] {
+        std::array::from_fn(|i| (self.deep[i] + self.sheen[i]) * 0.5)
+    }
+}
+
+/// The TXI of the game's own water (ttr01_water01), line for line: its environment map and bumps, and the ripples' wobble and
+/// speed (left out, `speed` is 1 and the ripples crawl).
 pub const TXI: &str = "bumpyshinytexture ttr01__env\nbumpmaptexture shinywater\n\nproceduretype arturo\nchannelscale 4\n0\n0\n0\n0\n\t\n\
-                       channeltranslate 4\n0\n0\n1\n0.5\n\ndistort 1\narturowidth 32\narturoheight 32\ndistortionamplitude 6\n";
+                       channeltranslate 4\n0\n0\n1\n0.5\n\ndistort 1\narturowidth 32\narturoheight 32\ndistortionamplitude 6\nspeed 20\n\n\
+                       defaultheight 64\ndefaultwidth 64\n\ndownsamplemin 0\ndownsamplemax 0\n\nalphamean 0.999\n";
 
 const N: usize = 128;
 
