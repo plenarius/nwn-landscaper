@@ -1,0 +1,1 @@
+- **serde_json 1.0.157**, past the advisories RUSTSEC-2026-0649 and RUSTSEC-2026-0650 against 1.0.154.
