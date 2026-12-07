@@ -980,6 +980,26 @@ mod tests {
     }
 
     #[test]
+    fn a_merged_node_past_the_face_limit_is_split_though_its_vertices_are_few() {
+        // Copies of one model share their corners: R-354's halo trees made 49,108 faces of far fewer vertices.
+        let mut b = mdl::Batches::apart(false);
+        let n = mdl::NODE_FACES + 10;
+        let part = b.get(0, 0, mdl::Look::new("tree", 0, false, None, false));
+        for t in 0..n {
+            let x = (t % 7) as f32;
+            part.verts.extend([[x, 0.0, 0.0], [x + 0.5, 0.0, 0.0], [x, 1.0, 0.0]]);
+            part.uvs.extend([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]);
+        }
+        let mut s = String::new();
+        let mut node = 0;
+        b.write(&mut s, "t_o", &mut node, "t", |_| String::new());
+        assert_eq!(node, 2, "two nodes");
+        let faces: Vec<usize> = s.lines().filter_map(|l| l.trim().strip_prefix("faces ")).map(|n| n.parse().unwrap()).collect();
+        assert!(faces.iter().all(|&f| f <= mdl::NODE_FACES), "{faces:?}");
+        assert_eq!(faces.iter().sum::<usize>(), n);
+    }
+
+    #[test]
     fn a_merged_node_past_the_vertex_limit_is_split_between_triangles() {
         let mut b = mdl::Batches::apart(false);
         let n = mdl::NODE_VERTICES / 3 + 10;
