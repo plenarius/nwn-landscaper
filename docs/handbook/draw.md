@@ -65,7 +65,7 @@ In Draw, the area's roads show as faint lines. Click one to open it: its points 
 - Drag its points and handles, put points in or take them out, add points at its end, or change **Width**, **Soft edge** or
   **Level the ground under it**, then press Enter. The ground it leaves gets back what was under it, and the road is laid where
   it now runs.
-- **Keep its texture** is ticked while a road is open. Untick it to paint it with the texture or mix chosen in the panel.
+- **Keep its texture or mix** is ticked while a road is open. Untick it to paint it with the texture or mix chosen in the panel.
 - **Delete road** (or the Delete key) takes it away and puts back the ground under it, paint and heights.
 - **Escape** leaves an open road as it was.
 
