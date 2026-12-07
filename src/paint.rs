@@ -70,11 +70,55 @@ pub fn texture_dir() -> PathBuf {
     data_dir().join("textures")
 }
 
-/// The resref a library texture gets in the hak (16 characters at most).
+/// The resref a library texture gets in the hak (16 characters at most). A turned one ([`turn_of`]) is `ls`, its turn's digit
+/// (1 to 7) and the first 13 of its texture's id, so it never meets a library texture's `ls_` nor another turn of it.
 pub fn resref(id: &str) -> String {
-    let mut s = format!("ls_{}", id.to_ascii_lowercase());
+    let (base, turn) = turn_of(id);
+    let mut s = if turn == 0 { format!("ls_{}", id.to_ascii_lowercase()) } else { format!("ls{turn}{}", base.to_ascii_lowercase()) };
     s.truncate(16);
     s
+}
+
+/// What a palette id turned or mirrored ends with: `~` and its quarter turns clockwise (90, 180 or 270), then `m` when it is
+/// mirrored first (left for right): `rootyRoad~90`, `rootyRoad~m`, `rootyRoad~270m`.
+pub const TURN: char = '~';
+
+/// The library texture palette id `id` paints with, and its turn: quarter turns clockwise seen from above (0 to 3) plus 4 when
+/// mirrored, 0 for none. An id without a turn, or with one this doesn't know, is its own texture.
+pub fn turn_of(id: &str) -> (&str, u8) {
+    let Some((base, t)) = id.rsplit_once(TURN).filter(|(b, _)| !b.is_empty() && !b.starts_with(IMPORT)) else { return (id, 0) };
+    let (t, mirror) = t.strip_suffix('m').map_or((t, 0), |t| (t, 4));
+    let quarter = match t {
+        "" => 0,
+        "90" => 1,
+        "180" => 2,
+        "270" => 3,
+        _ => return (id, 0),
+    };
+    if quarter + mirror == 0 { (id, 0) } else { (base, quarter + mirror) }
+}
+
+/// `img` (rows from the bottom, north up) mirrored left for right when `turn` says so ([`turn_of`]), then turned its quarter turns
+/// clockwise seen from above: what the ground shows of a turned palette id.
+pub fn turned(img: &Rgba, turn: u8) -> Rgba {
+    let (w, h) = (img.width as usize, img.height as usize);
+    let quarter = turn & 3;
+    let (ow, oh) = if quarter % 2 == 1 { (h, w) } else { (w, h) };
+    let mut out = Rgba::new(ow as u32, oh as u32);
+    for y in 0..oh {
+        for x in 0..ow {
+            // The source pixel turned onto (x, y): a clockwise turn takes north to east.
+            let (sx, sy) = match quarter {
+                0 => (x, y),
+                1 => (w - 1 - y, x),
+                2 => (w - 1 - x, h - 1 - y),
+                _ => (y, h - 1 - x),
+            };
+            let sx = if turn & 4 != 0 { w - 1 - sx } else { sx };
+            out.data[(y * ow + x) * 4..][..4].copy_from_slice(&img.data[(sy * w + sx) * 4..][..4]);
+        }
+    }
+    out
 }
 
 /// A library texture, loaded for painting tile models, baked textures and minimaps.
@@ -298,8 +342,8 @@ pub fn load_library(ids: &[String]) -> Result<HashMap<String, Texture>> {
     let entries = catalog["textures"].as_array().context("catalog.json: textures")?;
     // All of them at once, as the editor says when the area opens: one at a time took an export per missing texture to find.
     let mut missing: Vec<&str> = Vec::new();
-    for id in ids.iter().filter(|id| !id.starts_with(IMPORT) && !entries.iter().any(|t| t["id"] == id.as_str())) {
-        if !missing.contains(&id.as_str()) {
+    for id in ids.iter().map(|id| turn_of(id).0).filter(|id| !id.starts_with(IMPORT) && !entries.iter().any(|t| t["id"] == *id)) {
+        if !missing.contains(&id) {
             missing.push(id);
         }
     }
@@ -313,9 +357,11 @@ pub fn load_library(ids: &[String]) -> Result<HashMap<String, Texture>> {
             out.insert(id.clone(), load_import(name)?);
             continue;
         }
-        let entry = entries.iter().find(|t| t["id"] == id.as_str()).with_context(|| format!("texture '{id}' is not in the library"))?;
+        let (base, turn) = turn_of(id);
+        let entry = entries.iter().find(|t| t["id"] == base).with_context(|| format!("texture '{id}' is not in the library"))?;
         let file = entry["render"].as_str().or(entry["file"].as_str()).context("catalog entry without a file")?;
         let image = read_png(&dir.join(file))?;
+        let image = if turn == 0 { image } else { turned(&image, turn) };
         let mut sum = [0f64; 3];
         for px in image.data.as_chunks::<4>().0 {
             for k in 0..3 {
@@ -603,5 +649,52 @@ mod tests {
     fn texture_resrefs_are_lower_case_and_fit_16_characters() {
         assert_eq!(resref("autumnLeaves"), "ls_autumnleaves");
         assert!(resref("aVeryLongTextureName").len() <= 16);
+    }
+
+    #[test]
+    fn a_turned_texture_is_its_texture_and_turn_under_its_own_resref() {
+        assert_eq!(turn_of("rootyRoad"), ("rootyRoad", 0));
+        assert_eq!(turn_of("rootyRoad~90"), ("rootyRoad", 1));
+        assert_eq!(turn_of("rootyRoad~180"), ("rootyRoad", 2));
+        assert_eq!(turn_of("rootyRoad~270"), ("rootyRoad", 3));
+        assert_eq!(turn_of("rootyRoad~m"), ("rootyRoad", 4));
+        assert_eq!(turn_of("rootyRoad~270m"), ("rootyRoad", 7));
+        for odd in ["rootyRoad~45", "rootyRoad~", "~90", "@import:bay~90", "rootyRoad~0"] {
+            assert_eq!(turn_of(odd), (odd, 0), "{odd}");
+        }
+        assert_eq!(resref("rootyForestPa~90m"), "ls5rootyforestpa");
+        assert_eq!(resref("rootyForestPa"), "ls_rootyforestpa");
+        let names: std::collections::HashSet<String> =
+            ["", "~90", "~180", "~270", "~m", "~90m", "~180m", "~270m"].map(|t| resref(&format!("rootyForestP2{t}"))).into();
+        assert_eq!(names.len(), 8, "{names:?}");
+        assert!(names.iter().all(|n| n.len() == 16));
+    }
+
+    #[test]
+    fn a_turn_goes_clockwise_seen_from_above_after_its_mirror() {
+        // A 3 by 2 picture, rows from the south: its pixel (x, y) is 10 * x + y, in red.
+        let mut img = Rgba::new(3, 2);
+        for y in 0..2 {
+            for x in 0..3 {
+                img.data[(y * 3 + x) * 4..][..4].copy_from_slice(&[(10 * x + y) as u8, 0, 0, 255]);
+            }
+        }
+        let at = |i: &Rgba, x: usize, y: usize| i.data[(y * i.width as usize + x) * 4];
+        assert_eq!((turned(&img, 0).width, turned(&img, 0).data.clone()), (3, img.data.clone()));
+        // A quarter turn: north (the top row) goes east, the north-west corner to the north-east.
+        let q = turned(&img, 1);
+        assert_eq!((q.width, q.height), (2, 3));
+        assert_eq!((at(&q, 1, 2), at(&q, 0, 2), at(&q, 1, 0)), (at(&img, 0, 1), at(&img, 0, 0), at(&img, 2, 1)));
+        let half = turned(&img, 2);
+        assert_eq!((at(&half, 0, 0), at(&half, 2, 1)), (at(&img, 2, 1), at(&img, 0, 0)));
+        let three = turned(&img, 3);
+        assert_eq!(at(&three, 0, 0), at(&img, 0, 1), "north goes west");
+        // Mirrored, west and east swap; mirrored and turned is the mirror turned.
+        let m = turned(&img, 4);
+        assert_eq!((at(&m, 0, 0), at(&m, 2, 1)), (at(&img, 2, 0), at(&img, 0, 1)));
+        assert_eq!(turned(&img, 5).data, turned(&m, 1).data);
+        // Four quarter turns, or a mirror twice, give the picture back.
+        assert_eq!(turned(&turned(&q, 1), 2).data, img.data);
+        assert_eq!(turned(&m, 4).data, img.data);
     }
 }

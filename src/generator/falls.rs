@@ -238,6 +238,10 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
             if water.is_some() && lower.is_none() && ends == Ends::Water {
                 return None;
             }
+            // (ground past the brink standing over its water: a hump it can't run over)
+            if g > top + BANK {
+                return None;
+            }
             match flight {
                 Some((d0, z0)) => {
                     let s = (d - d0) / LIP_SPEED;
@@ -437,6 +441,11 @@ fn wave(x: f32, y: f32) -> f32 {
 }
 
 const DIRS: [(i64, i64); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+/// The diagonals, tried where the grid's own ways find no fall straight off the edge: down a narrow stream running across the
+/// grid every way along it is into a bank or more stream.
+const DIAGONALS: [(i64, i64); 4] = [(1, 1), (1, -1), (-1, 1), (-1, -1)];
+/// How far (the cosine, 40°) a sample's one found fall along the grid may face off its edge before the diagonals are tried too.
+const SIDEWAYS: f32 = 0.766;
 /// How many samples round a water's edge [`edge_normal`] reads.
 const EDGE_REACH: i64 = 6;
 
@@ -446,8 +455,22 @@ pub fn found(hm: &heightmap::Heightmap, i: i64, j: i64, d: (i64, i64)) -> Option
     if hm.surface_level(i + d.0, j + d.1).is_some() {
         return None;
     }
-    let s = hm.spacing;
-    march(hm, [i as f32 * s, j as f32 * s], [d.0 as f32, d.1 as f32], top, Ends::Water)
+    let (s, l) = (hm.spacing, ((d.0 * d.0 + d.1 * d.1) as f32).sqrt());
+    // (a diagonal between two samples of a bank standing over the water: through the bank)
+    let bank = |a: i64, b: i64| hm.surface_level(a, b).is_none() && hm.at(a as f32 * s, b as f32 * s) > top + BANK;
+    if d.0 != 0 && d.1 != 0 && bank(i + d.0, j) && bank(i, j + d.1) {
+        return None;
+    }
+    march(hm, [i as f32 * s, j as f32 * s], [d.0 as f32 / l, d.1 as f32 / l], top, Ends::Water)
+}
+
+/// The found columns from wet sample (i, j) along the grid, else along its diagonals.
+fn grid_columns(hm: &heightmap::Heightmap, i: i64, j: i64) -> Vec<Column> {
+    let axis: Vec<Column> = DIRS.iter().filter_map(|&d| found(hm, i, j, d)).collect();
+    if !axis.is_empty() {
+        return axis;
+    }
+    DIAGONALS.iter().filter_map(|&d| found(hm, i, j, d)).collect()
 }
 
 /// The way the water's edge at wet sample (i, j), its water at `top`, faces out (unit): away from the low ground and lower water
@@ -481,14 +504,23 @@ fn edge_normal(hm: &heightmap::Heightmap, i: i64, j: i64, top: f32) -> Option<[f
 /// wide each way at every step, crossed at odd angles.
 fn sheet_columns(hm: &heightmap::Heightmap, i: i64, j: i64) -> Vec<Column> {
     let Some(top) = hm.surface_level(i, j) else { return Vec::new() };
-    let axis: Vec<((i64, i64), Column)> = DIRS.iter().filter_map(|&d| found(hm, i, j, d).map(|c| (d, c))).collect();
+    let mut axis: Vec<((i64, i64), Column)> = DIRS.iter().filter_map(|&d| found(hm, i, j, d).map(|c| (d, c))).collect();
+    let dot = |d: (i64, i64), n: [f32; 2]| (d.0 as f32 * n[0] + d.1 as f32 * n[1]) / ((d.0 * d.0 + d.1 * d.1) as f32).sqrt();
     // (one way only: a straight edge here, falling straight off it; the rock round it may lie lower to one side, and turned
     // that way the columns crossed lower down, twisting a narrow fall)
+    let mut edge = None;
     if axis.len() < 2 {
-        return axis.into_iter().map(|(_, c)| c).collect();
+        // (unless the edge runs across the grid: down a narrow diagonal stream the grid found nothing, or a pane sideways)
+        // (one within 40° of straight off the edge stays, so a straight edge falls straight right up to a corner)
+        edge = edge_normal(hm, i, j, top).filter(|&n| axis.first().is_none_or(|(d, _)| dot(*d, n) < SIDEWAYS));
+        let Some(n) = edge else { return axis.into_iter().map(|(_, c)| c).collect() };
+        axis.extend(DIAGONALS.iter().filter(|&&d| dot(d, n) > 0.2).filter_map(|&d| found(hm, i, j, d).map(|c| (d, c))));
+        if axis.len() < 2 {
+            return axis.into_iter().map(|(_, c)| c).collect();
+        }
     }
-    let Some(n) = edge_normal(hm, i, j, top) else { return axis.into_iter().map(|(_, c)| c).collect() };
-    let dot = |d: (i64, i64)| d.0 as f32 * n[0] + d.1 as f32 * n[1];
+    let Some(n) = edge.or_else(|| edge_normal(hm, i, j, top)) else { return axis.into_iter().map(|(_, c)| c).collect() };
+    let dot = |d: (i64, i64)| dot(d, n);
     let (mut with, mut out): (Vec<_>, Vec<Column>) = (Vec::new(), Vec::new());
     for (d, c) in axis {
         if dot(d) > 0.2 { with.push((d, c)) } else { out.push(c) }
@@ -821,7 +853,7 @@ fn all_columns(hm: &Arc<heightmap::Heightmap>, sheet: bool) -> Vec<(Column, bool
                         if sheet {
                             out.extend(sheet_columns(hm, i, j).into_iter().map(|c| (c, true)));
                         } else {
-                            out.extend(DIRS.iter().filter_map(|&d| found(hm, i, j, d)).map(|c| (c, true)));
+                            out.extend(grid_columns(hm, i, j).into_iter().map(|c| (c, true)));
                         }
                     }
                 }
@@ -832,6 +864,13 @@ fn all_columns(hm: &Arc<heightmap::Heightmap>, sheet: bool) -> Vec<(Column, bool
         out.extend(cols.iter().filter_map(|(_, c)| c.clone()).map(|c| (c, fall.sound)));
     }
     out
+}
+
+/// The loaded area's columns as the curtain draws them, and the falls they make (for the export's log).
+pub fn counts() -> (usize, usize) {
+    let Some(hm) = heightmap::current() else { return (0, 0) };
+    let cols = all_columns(&hm, true);
+    (cols.len(), group(&cols, hm.spacing).len())
 }
 
 /// A fall: its columns' feet, the way it falls (a bearing, radians anticlockwise from east), whether it wants a sound (none when a drawn fall in it was turned silent).
@@ -1114,6 +1153,45 @@ mod tests {
     }
 
     #[test]
+    fn no_fall_runs_over_a_dry_hump_standing_over_its_water() {
+        // Past a stream's step: its lip 2 cm over the water above, a dip a sample wide, a hump, then the cliff to the water
+        // below. The water is still in flight at the hump's side, and landed on top of it.
+        // (its sides rising across it, as a stream's cut does: the water rests on the highest across its width)
+        let ground = |hump: f32| {
+            move |x: f32, y: f32| {
+                let side = if (22.5..25.0).contains(&x) { 0.3 * y.abs() } else { 0.0 };
+                side + if x < 20.0 {
+                    8.9
+                } else if x < 22.5 {
+                    9.52
+                } else if x < 23.125 {
+                    9.52 - (9.52 - 8.4) * (x - 22.5) / 0.625
+                } else if x < 23.75 {
+                    8.4 + (hump - 8.4) * (x - 23.125) / 0.625
+                } else if x < 25.0 {
+                    hump
+                } else if x < 27.0 {
+                    hump - 3.75 * (x - 25.0)
+                } else {
+                    1.9
+                }
+            }
+        };
+        let water = |x: f32, _: f32| {
+            if x < 20.0 {
+                Some(9.5)
+            } else if x >= 27.0 {
+                Some(2.5)
+            } else {
+                None
+            }
+        };
+        assert!(march(&T(ground(9.9), water), [19.4, 0.0], [1.0, 0.0], 9.5, Ends::Water).is_none(), "over the hump");
+        // (a hump as high as the water: it runs over it, and falls)
+        assert!(march(&T(ground(9.5), water), [19.4, 0.0], [1.0, 0.0], 9.5, Ends::Water).is_some_and(|c| c.wet));
+    }
+
+    #[test]
     fn a_cascade_runs_over_dry_ledges_and_falls_again() {
         let water = |x: f32, _: f32| {
             if x < 9.0 {
@@ -1283,20 +1361,62 @@ mod tests {
             }
         }
         let hm = heightmap::Heightmap { spacing: s, width: n, height: n, data, water, ..heightmap::tests::plain() };
-        let (mut axis, mut sheet, mut straight) = (0, 0, 0);
+        let (mut axis, mut sheet, mut straight, mut twice) = (0, 0, 0, 0);
         for j in 0..n as i64 {
             for i in 0..n as i64 {
                 axis += DIRS.iter().filter(|&&d| found(&hm, i, j, d).is_some()).count();
-                for c in sheet_columns(&hm, i, j) {
+                let cols = sheet_columns(&hm, i, j);
+                twice += usize::from(cols.len() > 1);
+                for c in cols {
                     sheet += 1;
                     straight += usize::from((c.dir[0] - FRAC_1_SQRT_2).abs() < 0.05 && (c.dir[1] - FRAC_1_SQRT_2).abs() < 0.05);
                 }
             }
         }
         assert!(axis > 20, "{axis} found along the grid");
-        assert!(sheet * 4 < axis * 3, "{sheet} columns of {axis}: one a sample, not one each way");
-        // (all but the lip's ends, which fall one way only along the grid)
-        assert!(straight * 10 > sheet * 6, "{straight} of {sheet} fall straight off the lip");
+        assert_eq!(twice, 0, "one a sample, not one each way");
+        // (the staircase's inner corners too, which find none along the grid)
+        assert!(sheet > axis, "{sheet} columns, {axis} along the grid");
+        assert!(straight * 10 > sheet * 9, "{straight} of {sheet} fall straight off the lip");
+    }
+
+    #[test]
+    fn a_narrow_stream_running_diagonally_over_a_cliff_falls_down_it() {
+        // A stream a sample or two wide along x = y, over a cliff at x + y = 30 into a pool: along the grid its every way is
+        // into a bank or more stream.
+        let (s, n) = (0.625f32, 64usize);
+        let mut data = vec![0.0; n * n];
+        let mut water = vec![f32::NAN; n * n];
+        for j in 0..n {
+            for i in 0..n {
+                let (x, y) = (i as f32 * s, j as f32 * s);
+                let (d, inside) = (x + y, (x - y).abs() < 0.7);
+                data[j * n + i] = if d < 30.0 {
+                    if inside { 7.0 } else { 8.0 }
+                } else if d < 30.7 {
+                    if inside { 7.52 } else { 8.0 }
+                } else if inside && d > 31.5 {
+                    0.3
+                } else {
+                    1.0
+                };
+                if inside && d > 6.0 && d < 30.0 {
+                    water[j * n + i] = 7.5;
+                } else if (x - y).abs() < 3.0 && d > 32.0 {
+                    water[j * n + i] = 0.8;
+                }
+            }
+        }
+        let hm = heightmap::Heightmap { spacing: s, width: n, height: n, data, water, ..heightmap::tests::plain() };
+        let cols: Vec<Column> =
+            (0..n as i64).flat_map(|j| (0..n as i64).map(move |i| (i, j))).flat_map(|(i, j)| sheet_columns(&hm, i, j)).collect();
+        assert!(!cols.is_empty(), "no fall down the stream");
+        for c in &cols {
+            assert!(c.wet && (c.foot[2] - 0.8).abs() < 1e-3, "{:?}", c.foot);
+            assert!(c.dir[0] > 0.5 && c.dir[1] > 0.5, "falls {:?}, not down the stream", c.dir);
+        }
+        // (its sound and spray too: the middle of its lip finds none along the grid)
+        assert!(grid_columns(&hm, 23, 23).iter().any(|c| c.wet && c.dir[0] > 0.5 && c.dir[1] > 0.5));
     }
 
     #[test]
@@ -1384,3 +1504,7 @@ mod tests {
         assert!(p.contains("diffuse 0.500 0.750 0.500") && p.contains("transparencyhint 2"), "{p}");
     }
 }
+
+#[cfg(test)]
+#[path = "falls_areas.rs"]
+mod areas;

@@ -208,6 +208,9 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
     let strength = shadow_strength();
     // The library textures, the entrance black and the tile shaders are in the shared hak.
     let shared_dir = workspace::nwn_user_dir().context("no user dir")?.join("hak");
+    if let Some(p) = &painter {
+        shared::want_turns(&p.hm.palette)?;
+    }
     if !shared::current(&shared_dir)? {
         progress::step("textures")?;
     }
@@ -594,6 +597,8 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
     let levels: Vec<String> =
         (0..tiles_y()).rev().map(|ty| (0..tiles_x()).map(|tx| tile_level(tx, ty).to_string()).collect::<Vec<_>>().join("")).collect();
     println!("tile levels (north row first): {}", levels.join(" "));
+    let (columns, falls) = super::falls::counts();
+    println!("falls: {columns} columns in {falls} falls");
     println!(
         "hak: {} ({} tiles, {walk_faces} walkmesh faces (at most {most} a tile), {render_bytes} bytes of models)",
         hak_path.display(),
