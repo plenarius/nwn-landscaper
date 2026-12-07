@@ -6,17 +6,24 @@
 //! did shares its copy. Ignored by default, because it needs the game's files:
 //! `NWN_ROOT=<the game> cargo test --test texture_turns -- --ignored`. It works in scratch folders.
 
+mod common;
+
 use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use base64::Engine;
+use serde_json::{Value, json};
 
 struct Run {
     root: PathBuf,
 }
 
 impl Run {
-    fn new() -> Run {
-        let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("texture_turns-{}", std::process::id()));
+    fn new(tag: &str) -> Run {
+        let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("texture_turns-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         for d in ["home/hak", "home/modules", "xdg", "areas"] {
             std::fs::create_dir_all(root.join(d)).unwrap();
@@ -60,6 +67,58 @@ impl Run {
     }
 }
 
+/// `landscaper serve` on `run`'s folders; killed when dropped.
+struct Server {
+    child: std::process::Child,
+    port: u16,
+}
+
+impl Server {
+    fn start(run: &Run) -> Server {
+        std::fs::create_dir_all(run.root.join("web")).unwrap();
+        std::fs::write(run.root.join("web/index.html"), "<!doctype html><title>t</title>").unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_landscaper"))
+            .args(["serve", "--port", "0", "--web"])
+            .arg(run.root.join("web"))
+            .env("NWN_ROOT", std::env::var_os("NWN_ROOT").expect("NWN_ROOT: this test needs the game's files"))
+            .env("NWN_HOME", run.root.join("home"))
+            .env("XDG_DATA_HOME", run.root.join("xdg"))
+            .env("HOME", &run.root)
+            .env_remove("LANDSCAPER_MODULE_REPO")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let port = lines
+            .by_ref()
+            .map_while(Result::ok)
+            .find_map(|l| l.split("http://127.0.0.1:").nth(1).and_then(|r| r.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()))
+            .expect("the server printed no address");
+        std::thread::spawn(move || lines.for_each(drop));
+        Server { child, port }
+    }
+
+    /// (status, JSON body) of a request as the editor sends it.
+    fn send(&self, method: &str, target: &str, body: &[u8]) -> (u16, Value) {
+        let host = format!("127.0.0.1:{}", self.port);
+        let head = format!(
+            "{method} {target} HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\nX-Landscaper: 1\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        );
+        let text = String::from_utf8_lossy(&common::exchange(self.port, &head, body, Duration::from_secs(60))).into_owned();
+        let status = text.split(' ').nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
+        (status, text.split_once("\r\n\r\n").and_then(|(_, b)| serde_json::from_str(b).ok()).unwrap_or(Value::Null))
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
 impl Drop for Run {
     fn drop(&mut self) {
         if !std::thread::panicking() {
@@ -79,7 +138,7 @@ fn materials(hak: &BTreeMap<String, Vec<u8>>) -> String {
 #[test]
 #[ignore = "needs the game's files: NWN_ROOT=<the game> cargo test --test texture_turns -- --ignored"]
 fn each_turn_is_its_own_copy_in_the_shared_hak_shared_by_the_areas_painting_it() {
-    let run = Run::new();
+    let run = Run::new("export");
     let (area, shared) = run.export("turna", &["dirt", "dirt~90", "dirt~270m", "grassMedium"]);
     let mtr = materials(&area);
     for name in ["ls_dirt", "ls1dirt", "ls7dirt"] {
@@ -122,4 +181,47 @@ fn each_turn_is_its_own_copy_in_the_shared_hak_shared_by_the_areas_painting_it()
     let (area, _) = run.export("turnc", &["dirt", "grassMedium"]);
     assert!(!materials(&area).lines().any(|l| l.contains(" ls1") || l.contains(" ls4") || l.contains(" ls7")));
     assert_eq!(std::fs::read(run.root.join("xdg/landscaper/ls_textures.stamp")).unwrap(), stamp);
+}
+
+#[test]
+#[ignore = "needs the game's files: NWN_ROOT=<the game> cargo test --test texture_turns -- --ignored"]
+fn a_turn_first_seen_by_look_in_game_still_goes_into_the_real_shared_hak() {
+    let run = Run::new("look");
+    // A real export leaves the shared hak current, with no turns.
+    let (_, shared) = run.export("looka", &["dirt"]);
+    assert!(!shared.contains_key("ls1dirt.dds"));
+    // Look in game at an area painted with a turn no area had: it exports into a scratch folder.
+    let server = Server::start(&run);
+    let n = 49 * 49;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let sky = json!({ "ambient": "#606060", "diffuse": "#c0c0c0", "fog": "#808080", "fogAmount": 0, "shadows": true });
+    let area = json!({
+        "name": "lookb", "tiles": 3, "tilesY": 3,
+        "heights": b64.encode((0..n).flat_map(|_| 2.0f32.to_le_bytes()).collect::<Vec<u8>>()),
+        "materials": b64.encode(vec![0u8; n]), "palette": ["dirt~90"],
+        "atmosphere": { "preset": "day", "time": "day", "sun": sky, "moon": sky },
+    })
+    .to_string();
+    assert_eq!(server.send("PUT", "/api/save?name=lookb", area.as_bytes()).0, 200);
+    let (st, joined) = server.send("POST", "/api/session/join?area=lookb", br#"{"name":"t"}"#);
+    assert_eq!(st, 200, "{joined}");
+    let q = format!("area=lookb&pid={}", joined["pid"].as_str().unwrap());
+    let (st, job) = server.send("POST", &format!("/api/session/look?{q}&view=top"), area.as_bytes());
+    assert_eq!(st, 202, "{job}");
+    let started = Instant::now();
+    // (Its export is done once it draws: the picture itself doesn't matter here, and takes long in a debug build.)
+    loop {
+        let (_, j) = server.send("GET", &format!("/api/session/look?{q}&job={}", job["job"]), b"");
+        assert!(j["error"].is_null(), "the look failed: {}", j["error"]);
+        if j["running"] == false || j["step"] == "drawing the area in game" {
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(30 * 60), "the look's export didn't end: {j}");
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    drop(server);
+    // The next real export painting that turn builds the shared hak again with its copy.
+    let (area, shared) = run.export("lookc", &["dirt~90"]);
+    assert!(materials(&area).lines().any(|l| l.ends_with(" ls1dirt")));
+    assert!(shared.contains_key("ls1dirt.dds"), "the tiles draw ls1dirt, which the shared hak hasn't got");
 }

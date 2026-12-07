@@ -101,6 +101,18 @@ fn turns_in_use() -> Vec<String> {
 /// Adds the turned textures among `palette` (an area's) to those the shared hak holds, before [`current`] and [`ensure`]: a turn
 /// no area had before builds the hak again with its copy, which every area painting that turn then shares.
 pub fn want_turns(palette: &[String]) -> Result<()> {
+    if !palette.iter().any(|id| paint::turn_of(id).1 != 0) {
+        return Ok(());
+    }
+    std::fs::create_dir_all(paint::data_dir())?;
+    // (Locked while read, added to and written, so an export beside the server can't drop the other's new turn.)
+    let lock = std::fs::File::options().create(true).truncate(false).write(true).open(turns_path().with_extension("turns.lock"))?;
+    // (WASI has no locks, and its page runs one engine.)
+    if let Err(e) = lock.lock()
+        && e.kind() != std::io::ErrorKind::Unsupported
+    {
+        return Err(e.into());
+    }
     let mut turns = turns_in_use();
     let before = turns.len();
     turns.extend(palette.iter().filter(|id| paint::turn_of(id).1 != 0).cloned());
@@ -109,7 +121,6 @@ pub fn want_turns(palette: &[String]) -> Result<()> {
     if turns.len() == before {
         return Ok(());
     }
-    std::fs::create_dir_all(paint::data_dir())?;
     crate::atomic::write(&turns_path(), turns.iter().map(|t| format!("{t}\n")).collect::<String>().as_bytes())
 }
 

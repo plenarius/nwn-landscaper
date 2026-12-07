@@ -68,6 +68,7 @@ The mix brush paints a blend of textures in patches: grass with dry patches and 
   patches into each other over about a third of the patch size. Without it, patches meet at a sharp line.
 - **Reshuffle** lays the patches out anew for the next strokes.
 - **Clear** takes every texture out of the mix.
+- A mix has one turn, the panel's **Turn** and **Mirror**. A Shift-pick that starts a mix takes the turn of the ground it picks.
 
 ![The Paint tool painting a mix](../assets/handbook/mix.webp)
 

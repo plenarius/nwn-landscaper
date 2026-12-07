@@ -272,7 +272,9 @@ fn draw(text: &str, name: &str, view: View, scratch: &Path, step: impl Fn(&'stat
         std::fs::create_dir_all(user.join("hak"))?;
         std::fs::create_dir_all(user.join("modules"))?;
         std::fs::create_dir_all(scratch.join("exports"))?;
-        let stamp_was = lend_shared(&user.join("hak"), &scratch.join("exports"))?;
+        let palette: Vec<String> =
+            area["palette"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(str::to_string)).collect();
+        let stamp_was = lend_shared(&palette, &user.join("hak"), &scratch.join("exports"))?;
         let exported = crate::workspace::with_scratch(scratch, || super::export::export_request(&request.query, &request.body, false));
         // (A shared hak built in the scratch folder wrote the data folder's stamp: put back, so the user's own is still rebuilt.)
         if let Some(was) = stamp_was {
@@ -336,9 +338,11 @@ fn scale_for(view: View, size: [f32; 2]) -> f32 {
 /// Lends the scratch export what a real export reads from the user's folders without changing them: the shared texture hak
 /// when it is current (else the export builds one in the scratch folder) and the imports' folders (an imported area's tiles and
 /// pictures). The shared hak's stamp as it was, when the export will build its own: `Some(None)` for none.
-fn lend_shared(scratch_hak: &Path, scratch_exports: &Path) -> Result<Option<Option<Vec<u8>>>> {
+fn lend_shared(palette: &[String], scratch_hak: &Path, scratch_exports: &Path) -> Result<Option<Option<Vec<u8>>>> {
     let hak = format!("{}.hak", crate::shared::HAK);
     let real = crate::workspace::nwn_user_dir().map(|u| u.join("hak"));
+    // (A turn no area had makes the real hak out of date: lending it would leave its stamp saying current without the copy.)
+    crate::shared::want_turns(palette)?;
     let stamp_was = match real {
         Some(real) if crate::shared::current(&real)? => {
             lend(&real.join(&hak), &scratch_hak.join(&hak));
