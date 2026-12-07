@@ -1,3 +1,6 @@
+SPDX-FileCopyrightText: 2026 plenarius
+SPDX-License-Identifier: GPL-3.0-or-later
+
 Showcase flights: the camera paths that film each showcase clip with nwn-director
 (https://github.com/plenarius/nwn-director), so a refilm is exact. MOD is the area exported alone into a
 module (landscaper export), with its hak and tlk folders beside it.
