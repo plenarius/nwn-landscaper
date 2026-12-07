@@ -108,11 +108,12 @@ fn made() -> Result<Vec<Resource>> {
     Ok(out)
 }
 
-/// The pictures and materials drawn here: black, the chasm's fade, falling water's (its texture a debug bar with `debug_bar`).
+/// The pictures and materials drawn here: black, the chasm's fade, falling water's (its texture a debug bar with `debug_bar`), and
+/// the dark water looks' textures (water.rs).
 fn pictures(debug_bar: bool) -> Result<Vec<Resource>> {
     use crate::generator::falls;
     let fade = paint::picture(FADE_WIDTH, 4, |x, _| [chasm_fade(x as f32 / (FADE_WIDTH - 1) as f32); 3]);
-    Ok(vec![
+    let mut out = vec![
         (ResRef::from_str(BLACK)?, ResType::DDS, paint::dds(&paint::picture(4, 4, |_, _| [0.0, 0.0, 0.0]))),
         (ResRef::from_str(CHASM_FADE)?, ResType::DDS, paint::dds(&fade)),
         (ResRef::from_str(CHASM_FADE)?, ResType::TXI, b"clamp 3\r\n".to_vec()),
@@ -120,7 +121,12 @@ fn pictures(debug_bar: bool) -> Result<Vec<Resource>> {
         (ResRef::from_str(falls::FLOW_TEXTURE)?, ResType::TGA, falls::flow_texture(false, debug_bar)),
         (ResRef::from_str(falls::FRINGE_MTR)?, ResType::MTR, falls::flow_mtr(falls::FRINGE_TEXTURE).into_bytes()),
         (ResRef::from_str(falls::FRINGE_TEXTURE)?, ResType::TGA, falls::flow_texture(true, debug_bar)),
-    ])
+    ];
+    for o in &crate::generator::water::OWN {
+        out.push((ResRef::from_str(o.texture)?, ResType::TGA, crate::generator::water::texture(o)));
+        out.push((ResRef::from_str(o.texture)?, ResType::TXI, crate::generator::water::TXI.as_bytes().to_vec()));
+    }
+    Ok(out)
 }
 
 /// A hash of resources `made` (names, types and bytes).

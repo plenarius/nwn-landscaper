@@ -33,6 +33,7 @@ mod split;
 mod stack;
 mod terrain;
 mod tile;
+pub(crate) mod water;
 
 use self::analyse::start_point;
 pub(crate) use self::analyse::{START, check, describe, export, long_note, routes_work, sim_area};
@@ -116,6 +117,13 @@ fn water_mesh() -> (String, String) {
 fn water_mesh_of(look: Option<&crate::atmosphere::WaterLook>) -> (String, String) {
     let mut props = "  transparencyhint 1\n".to_string();
     let Some(w) = look else { return (WATER_TEXTURE.to_string(), props) };
+    // (a dark look as the editor sets it draws with its own texture, coloured already: water.rs)
+    if let Some(o) = water::own(w.texture.as_deref(), w.tint) {
+        if let Some(a) = w.opacity.filter(|o| *o < 1.0) {
+            let _ = writeln!(props, "  alpha {}", num(a));
+        }
+        return (o.texture.to_string(), props);
+    }
     if let Some([r, g, b]) = w.tint {
         let _ = write!(props, "  ambient {0} {1} {2}\n  diffuse {0} {1} {2}\n", num(r), num(g), num(b));
     }
