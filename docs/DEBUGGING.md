@@ -144,6 +144,6 @@ ground is simplified); where the export writes `feet.txt` (the feet whose paint 
 only teeth near them count.
 
 ```sh
-LS_DUMP=1 landscaper export area.json
-scripts/faces-map.py ~/.local/share/landscaper/exports/area_nwn feet.svg --box 40,20,60,35
+LS_DUMP=1 landscaper export --work-dir area_nwn area.json
+scripts/faces-map.py area_nwn feet.svg --box 40,20,60,35
 ```

@@ -325,14 +325,17 @@ fn run(cli: cli::Cli) -> Result<()> {
             let report = serve::canvas_export(&name, &pieces, check)?;
             println!("{}", serde_json::to_string_pretty(&report)?);
         }
-        C::Export { area } => match editor_file(&area)? {
-            Some(saved) => {
-                serve::export_saved(&saved, false)?;
+        C::Export { area, work_dir } => {
+            generator::set_work_dir(work_dir);
+            match editor_file(&area)? {
+                Some(saved) => {
+                    serve::export_saved(&saved, false)?;
+                }
+                None => {
+                    generator::export(&area, &generator::Before::default())?;
+                }
             }
-            None => {
-                generator::export(&area, &generator::Before::default())?;
-            }
-        },
+        }
         C::Check { area, json } => {
             let report = match editor_file(&area)? {
                 Some(saved) => serve::export_saved(&saved, true)?,
