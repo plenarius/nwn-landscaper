@@ -133,30 +133,30 @@ texture** keeps its paint; untick it for the one chosen in the panel, or untick 
 Roads and streams stack their heights as they stack paint: each is laid over the ground beneath it, in the order you drew
 them, and changing or deleting one lays the ones over it again over the ground as it now is.
 
-- A road drawn across a stream lies on top of it, its paint over the bed's paint and, with **Level the ground under it**, its
+- A stream with water cuts through a road with **Level the ground under it** that crosses it, whichever you drew first: the
+  road levels as it would without the stream on either side, and the stream's bed, paint and water run on through it at
+  the stream's one level. Tick **Ford the streams it crosses** to cross at wading depth instead (see [Fords](#fords)). Where
+  the water would run out along the road past the stream's banks, the road isn't drawn and Draw says so: lower the stream's
+  water, or cross where the ground is higher.
+- A road drawn across a dry stream (one with no water) lies on top of it, its paint over the bed's paint and, levelled, its
   ground over the bed. It keeps the level it would have without the stream, so it crosses flat: a causeway filling the bed
-  under it. Within the stream's bed and banks its sides drop straight to the bed at 45 degrees, as steep as a wet stream's
-  banks, so a road 5 m above the bed stands on faces about 5 m long, and the bed and its water run right up to their foot on
-  both sides; a stream that starts or ends a few metres past the road keeps its water there. Outside the stream the road
-  eases into the slope beside it as anywhere else. The faces are the road's built embankment: they take the road's texture
-  or mix, and its soft edge fades into them rather than into the bed. The water stops against them as at a bank, its edge
-  where the ground meets it, and stands at the stream's one level either side. In the game the shallowest water at their foot
-  shows almost clear, so from above the water seems to start a little way out from the face. In the rare place where the
-  road's level is below the water (low ground along the road pulls it down), the water runs over the road within the
-  stream's banks: a ford. Where it would run out along the road past the banks, the road isn't drawn and Draw says so: lower
-  the stream's water, or cross where the ground is higher.
-- A stream you move or reshape keeps its place under the roads drawn over it, so you can move it under a road: the road
-  levels again over the new bed, and the water stops at it or runs over it as above. A stream drawn after a road lies on top
-  of it and cuts through it; move the road (a road you change comes on top) to lay it over the stream again. A road that
-  [fords](#fords) is the exception: a stream drawn across it goes under it.
+  under it. Within the stream's bed and banks its sides drop straight to the bed at 45 degrees, so a road 5 m above the bed
+  stands on faces about 5 m long, the bed running right up to their foot on both sides. Outside the stream the road eases
+  into the slope beside it as anywhere else. The faces are the road's built embankment: they take the road's texture or mix,
+  and its soft edge fades into them rather than into the bed.
+- A stream you move or reshape keeps its place in the stack: a dry one under the roads drawn over it, so the road levels
+  again over the new bed; one with water over the levelled roads it crosses, cutting them where it now runs. A dry stream
+  drawn after a road lies on top of it and cuts through it; move the road (a road you change comes on top) to lay it over the
+  stream again.
 - Deleting the road shows the stream's bed, paint and water beneath it. Deleting the stream lets the road level over the
   ground again, as if the stream had never been there.
 - Heights you change by hand over either stay yours, as everywhere else in Draw.
 
 ## Fords
 
-A causeway dams a stream: the water stops at its faces on both sides. Tick **Ford the streams it crosses** (with **Level the
-ground under it**) and the road dips through every stream it crosses instead, and the stream's water runs on over it.
+A levelled road is cut through by the streams with water it crosses, so it can't be walked across there. Tick **Ford the
+streams it crosses** (with **Level the ground under it**) and the road dips through every stream it crosses instead, at
+wading depth, and the stream's water runs on over it.
 
 - **How deep.** Over a stream with water the road lies 0.3 m under the water, or on the bed where the bed is shallower: wading
   depth, which the export walks, as it walks any water up to 0.5 m deep (deeper water is closed unless the export's **Deep
