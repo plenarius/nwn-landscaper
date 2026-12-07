@@ -440,6 +440,8 @@ const DIRS: [(i64, i64); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 /// The diagonals, tried where the grid's own ways find no fall straight off the edge: down a narrow stream running across the
 /// grid every way along it is into a bank or more stream.
 const DIAGONALS: [(i64, i64); 4] = [(1, 1), (1, -1), (-1, 1), (-1, -1)];
+/// How far (the cosine, 40°) a sample's one found fall along the grid may face off its edge before the diagonals are tried too.
+const SIDEWAYS: f32 = 0.766;
 /// How many samples round a water's edge [`edge_normal`] reads.
 const EDGE_REACH: i64 = 6;
 
@@ -450,6 +452,11 @@ pub fn found(hm: &heightmap::Heightmap, i: i64, j: i64, d: (i64, i64)) -> Option
         return None;
     }
     let (s, l) = (hm.spacing, ((d.0 * d.0 + d.1 * d.1) as f32).sqrt());
+    // (a diagonal between two samples of a bank standing over the water: through the bank)
+    let bank = |a: i64, b: i64| hm.surface_level(a, b).is_none() && hm.at(a as f32 * s, b as f32 * s) > top + BANK;
+    if d.0 != 0 && d.1 != 0 && bank(i + d.0, j) && bank(i, j + d.1) {
+        return None;
+    }
     march(hm, [i as f32 * s, j as f32 * s], [d.0 as f32 / l, d.1 as f32 / l], top, Ends::Water)
 }
 
@@ -500,7 +507,8 @@ fn sheet_columns(hm: &heightmap::Heightmap, i: i64, j: i64) -> Vec<Column> {
     let mut edge = None;
     if axis.len() < 2 {
         // (unless the edge runs across the grid: down a narrow diagonal stream the grid found nothing, or a pane sideways)
-        edge = edge_normal(hm, i, j, top).filter(|&n| axis.first().is_none_or(|(d, _)| dot(*d, n) <= 0.995));
+        // (one within 40° of straight off the edge stays, so a straight edge falls straight right up to a corner)
+        edge = edge_normal(hm, i, j, top).filter(|&n| axis.first().is_none_or(|(d, _)| dot(*d, n) < SIDEWAYS));
         let Some(n) = edge else { return axis.into_iter().map(|(_, c)| c).collect() };
         axis.extend(DIAGONALS.iter().filter(|&&d| dot(d, n) > 0.2).filter_map(|&d| found(hm, i, j, d).map(|c| (d, c))));
         if axis.len() < 2 {
@@ -1446,3 +1454,7 @@ mod tests {
         assert!(p.contains("diffuse 0.500 0.750 0.500") && p.contains("transparencyhint 2"), "{p}");
     }
 }
+
+#[cfg(test)]
+#[path = "falls_areas.rs"]
+mod areas;
