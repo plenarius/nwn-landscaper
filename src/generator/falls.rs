@@ -194,12 +194,15 @@ impl Terrain for heightmap::Heightmap {
 /// The column from area point `start` (on the water, or on a drawn lip) the way `dir` (unit), its water at `top`.
 pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: Ends) -> Option<Column> {
     let at = |d: f32| [start[0] + dir[0] * d, start[1] + dir[1] * d];
-    // The lowest the water may run at `d`: off the highest rock across its width, as the game draws it.
+    // The lowest the water may run at `d`, coming down from `z`: off the highest rock across its width, as the game draws it, but
+    // never more than a stand-off over where it is or over its own water. Rock beside it standing higher is a wall it passes:
+    // taken as its floor, a bank beside a stream's step lifted the sheet metres up the bank.
     let side = [-dir[1], dir[0]];
-    let floor = |d: f32| {
+    let floor = |d: f32, z: f32| {
         let [x, y] = at(d);
-        [-1.0, -0.5, 0.0, 0.5, 1.0].iter().map(|k| t.drawn(x + side[0] * k * BESIDE, y + side[1] * k * BESIDE)).fold(f32::MIN, f32::max)
-            + OFF_ROCK
+        let cap = z.min(top) + OFF_ROCK + BANK;
+        let rock = |k: f32| t.drawn(x + side[0] * k * BESIDE, y + side[1] * k * BESIDE) + OFF_ROCK;
+        [-1.0, -0.5, 0.5, 1.0].iter().map(|&k| rock(k)).filter(|&f| f <= cap).fold(rock(0.0).min(cap), f32::max)
     };
     let mut line: Vec<[f32; 3]> = Vec::new();
     let mut dist: Vec<f32> = Vec::new();
@@ -245,8 +248,8 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
             match flight {
                 Some((d0, z0)) => {
                     let s = (d - d0) / LIP_SPEED;
+                    let f = floor(d, z);
                     z = z0 - 4.9 * s * s;
-                    let f = floor(d);
                     if z < f {
                         z = f;
                         flight = None;
@@ -262,8 +265,9 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
                     if g + OFF_ROCK > z + BANK {
                         return None;
                     }
-                    let steep = z - floor(d) > STEP;
-                    z = floor(d);
+                    let f = floor(d, z);
+                    let steep = z - f > STEP;
+                    z = f;
                     let [ax, ay] = at(d + STEP);
                     let ahead = t.ground(ax, ay);
                     if ahead < g - STEP * 0.5 {
@@ -1139,6 +1143,16 @@ mod tests {
         let into = c.points.iter().filter(|p| pools(p[0], 0.0).is_none()).map(|p| cliff(p[0], 0.0) - p[2]).fold(f32::MIN, f32::max);
         assert!(into <= 1e-3, "into the rock by {into}");
         assert!(c.brink > 0.0 && c.land > c.brink);
+    }
+
+    #[test]
+    fn a_fall_beside_a_higher_wall_stays_under_its_water() {
+        // (a wall to 12 m along its north side, inside its width: the sheet once climbed it, metres over the pool it fell from)
+        let walled = |x: f32, y: f32| if y > 0.6 && (9.0..14.0).contains(&x) { 12.0 } else { cliff(x, y) };
+        let c = march(&T(walled, pools), [9.4, 0.0], [1.0, 0.0], 7.2, Ends::Water).expect("a fall");
+        let top = c.points.iter().map(|p| p[2]).fold(f32::MIN, f32::max);
+        assert!(top <= 7.2 + OFF_ROCK + BANK + 1e-4, "up to {top}");
+        assert!(c.wet && (c.foot[2] - 0.7).abs() < 1e-4);
     }
 
     #[test]
