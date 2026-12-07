@@ -31,13 +31,13 @@
     },
     {
         "title": "A snowy mountain pass at dusk",
-        "text": "Up the saddle between the cliffs along a gravel trail, past a snowmelt brook that wells up among rocks and steps down in falls, snow falling through the pines.",
+        "text": "Up the saddle between the cliffs along a trodden snow trail, past a snowmelt brook that wells up among rocks and steps down in falls, snow falling through the pines.",
         "still": "snowy-pass-cliffs.webp",
         "clip": "clips/snowy-pass-up-the-saddle.mp4",
         "area": "areas/lspass.json",
         "tiles": [16, 14],
         "baked": 94,
-        "hak_bytes": 30629822
+        "hak_bytes": 30560797
     },
     {
         "title": "A cave descent",
