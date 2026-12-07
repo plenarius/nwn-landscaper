@@ -1,0 +1,8 @@
+{"area": "lspass", "name": "snowy-pass-up-the-saddle", "pivot": 2, "ease": 3,
+ "keys": [
+  {"t": 0,  "at": [156, 74], "height": 5, "pitch": 76, "lookAt": [120, 70]},
+  {"t": 16, "at": [140, 73], "height": 5, "pitch": 74, "lookAt": [115, 68]},
+  {"t": 30, "at": [118, 74], "height": 5, "pitch": 74, "lookAt": [95, 72]},
+  {"t": 44, "at": [92, 74],  "height": 6, "pitch": 74, "lookAt": [60, 70]},
+  {"t": 56, "at": [75, 72],  "height": 14, "pitch": 62, "lookAt": [40, 70]}
+ ]}

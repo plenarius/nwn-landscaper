@@ -1,0 +1,34 @@
+{
+ "area": "lsvale",
+ "name": "lake-valley-camp-night",
+ "pivot": 2.29,
+ "ease": 1,
+ "keys": [
+  {
+   "t": 0,
+   "at": [
+    50.0,
+    60.59
+   ],
+   "height": 5.14,
+   "pitch": 81.0,
+   "lookAt": [
+    75.0,
+    103.89
+   ]
+  },
+  {
+   "t": 4,
+   "at": [
+    50.0,
+    60.59
+   ],
+   "height": 5.14,
+   "pitch": 81.0,
+   "lookAt": [
+    75.0,
+    103.89
+   ]
+  }
+ ]
+}

@@ -1,13 +1,13 @@
 [
     {
         "title": "A lake valley at nightfall",
-        "text": "Over the south ridge and down to a lakeside camp as night falls and the fireflies come out.",
+        "text": "Over the south ridge and down to a lakeside camp as night falls, then along the shore to where a stream steps down in small falls into the lake.",
         "still": "lake-valley-camp-night.webp",
         "clip": "clips/lake-valley-dusk-to-night.mp4",
         "area": "areas/lsvale.json",
         "tiles": [16, 16],
-        "baked": 292,
-        "hak_bytes": 23310578
+        "baked": 309,
+        "hak_bytes": 25655193
     },
     {
         "title": "A canyon in golden light",
@@ -51,32 +51,32 @@
     },
     {
         "title": "A forest stream",
-        "text": "Along a dirt path beside a stream through old misty woods, past rapids and a small fall, out over a glade.",
+        "text": "Up a dirt path beside a stream through old misty woods, to where the stream pours over a step in a small waterfall.",
         "still": "forest-stream.webp",
         "clip": "clips/forest-up-the-stream.mp4",
         "area": "areas/lsforest.json",
         "tiles": [16, 16],
-        "baked": 4896,
-        "hak_bytes": 188867631
+        "baked": 4776,
+        "hak_bytes": 188494209
     },
     {
         "title": "A gloomy swamp",
-        "text": "Low over dark water between drowned trees and reed beds, rising once to the hut on its island.",
+        "text": "Low along a reedy channel of dark water between drowned trees, rising once to the hut on its island.",
         "still": "swamp-channel.webp",
         "clip": "clips/swamp-channel.mp4",
         "area": "areas/lsswamp.json",
         "tiles": [16, 16],
-        "baked": 4766,
-        "hak_bytes": 303015366
+        "baked": 4775,
+        "hak_bytes": 284617019
     },
     {
         "title": "Rolling grassland",
-        "text": "Up a stony track through the game's own grass, over the crest to a pond and a stone circle.",
+        "text": "Up a stony track through the game's own grass, past a pond fringed with reeds, rising over the crest.",
         "still": "plains-crest.webp",
         "clip": "clips/plains-over-the-crest.mp4",
         "area": "areas/lsplains.json",
         "tiles": [16, 16],
-        "baked": 334,
-        "hak_bytes": 18680912
+        "baked": 446,
+        "hak_bytes": 20905648
     }
 ]

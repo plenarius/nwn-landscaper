@@ -1,0 +1,48 @@
+{
+ "area": "lsdunes",
+ "name": "dunes-low-pass",
+ "pivot": 3,
+ "ease": 4,
+ "keys": [
+  {
+   "t": 0,
+   "at": [
+    20,
+    76
+   ],
+   "height": 8,
+   "pitch": 80,
+   "heading": 50
+  },
+  {
+   "t": 30,
+   "at": [
+    65,
+    80
+   ],
+   "height": 8,
+   "pitch": 80,
+   "heading": 40
+  },
+  {
+   "t": 55,
+   "at": [
+    102,
+    84
+   ],
+   "height": 9.5,
+   "pitch": 78,
+   "heading": 25
+  },
+  {
+   "t": 78,
+   "at": [
+    130,
+    88
+   ],
+   "height": 21,
+   "pitch": 62,
+   "heading": 10
+  }
+ ]
+}
