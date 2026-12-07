@@ -866,9 +866,19 @@ fn all_columns(hm: &Arc<heightmap::Heightmap>, sheet: bool) -> Vec<(Column, bool
     out
 }
 
-/// The loaded area's columns as the curtain draws them, and the falls they make (for the export's log).
+/// The columns and falls [`spray_points`] last found, with the area it found them in.
+static FOUND: Mutex<Option<(u64, usize, usize, usize)>> = Mutex::new(None);
+
+/// The loaded area's columns as the curtain draws them, and the falls they make (for the export's log): as [`spray_points`]
+/// found them, else found now.
 pub fn counts() -> (usize, usize) {
     let Some(hm) = heightmap::current() else { return (0, 0) };
+    let key = (hm.serial, Arc::as_ptr(&hm) as usize);
+    if let Some((serial, at, columns, falls)) = *FOUND.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        && (serial, at) == key
+    {
+        return (columns, falls);
+    }
     let cols = all_columns(&hm, true);
     (cols.len(), group(&cols, hm.spacing).len())
 }
@@ -924,7 +934,10 @@ pub fn spray_points() -> Vec<([f32; 3], f32, f32)> {
     let cols = all_columns(&hm, true);
     let key = |p: [f32; 3]| ((p[0] * 100.0).round() as i64, (p[1] * 100.0).round() as i64);
     let dry: std::collections::HashSet<_> = cols.iter().filter(|(c, _)| !c.wet).map(|(c, _)| key(c.foot)).collect();
-    spray_of(&group(&cols, hm.spacing)).into_iter().map(|(p, b)| (p, b, if dry.contains(&key(p)) { DRY_SPRAY } else { 1.0 })).collect()
+    let groups = group(&cols, hm.spacing);
+    *FOUND.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+        Some((hm.serial, Arc::as_ptr(&hm) as usize, cols.len(), groups.len()));
+    spray_of(&groups).into_iter().map(|(p, b)| (p, b, if dry.contains(&key(p)) { DRY_SPRAY } else { 1.0 })).collect()
 }
 
 pub fn spray_of(groups: &[Group]) -> Vec<([f32; 3], f32)> {
