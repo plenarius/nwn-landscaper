@@ -57,7 +57,7 @@
         "area": "areas/lsforest.json",
         "tiles": [16, 16],
         "baked": 4776,
-        "hak_bytes": 188500948
+        "hak_bytes": 188494209
     },
     {
         "title": "A gloomy swamp",
