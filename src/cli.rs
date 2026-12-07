@@ -86,6 +86,9 @@ pub enum Command {
         /// The area's file: as the editor keeps it (in the data folder's areas/, or File → Download area), or an export's
         /// header (`<name>.json` in the exports folder)
         area: PathBuf,
+        /// Build the hak and module in this folder and keep it [default: a folder of the export's own, removed after]
+        #[arg(long)]
+        work_dir: Option<PathBuf>,
     },
     /// Check an area file as the editor's Check paths does: a summary and its warnings (the whole report with --json)
     Check {

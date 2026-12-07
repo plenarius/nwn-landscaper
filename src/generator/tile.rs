@@ -453,7 +453,10 @@ pub(super) fn tile_model(
         use super::falls;
         let look = falls::look();
         let c = falls::curtain(tx, ty, origin, look);
-        let tint = hm.as_ref().and_then(|h| crate::atmosphere::water_look(h.atmosphere.as_ref()).ok().flatten()).and_then(|w| w.tint);
+        let tint = hm.as_ref().and_then(|h| crate::atmosphere::water_look(h.atmosphere.as_ref()).ok().flatten()).and_then(|w| {
+            // (a dark look's water is drawn in its own colour, not its stock tint: water.rs)
+            super::water::own(w.texture.as_deref(), w.tint).map_or(w.tint, |o| Some(o.fall_tint()))
+        });
         let props = falls::props(tint);
         let main = if look == falls::Look::Flow { falls::FLOW_MTR } else { falls::STOCK_TEXTURE };
         for (mesh, node, bitmap) in [(&c.main, "fall", main), (&c.fringe, "falf", falls::FRINGE_MTR)] {

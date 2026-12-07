@@ -202,7 +202,7 @@ fn closed_passages(before: &seams::Connectivity, conn: &seams::Connectivity, aw:
     places.into_iter().map(|(x, y, c)| (x / c as f32, y / c as f32)).collect()
 }
 
-/// Generates a painted terrain's hak and module (next to the heightmap, in `<name>_nwn/`) and checks it with the simulator, writing
+/// Generates a painted terrain's hak and module (in its build folder, [`Work`]) and checks it with the simulator, writing
 /// report.json: how many random routes the engine completes, walkable coverage, and warnings with area coordinates (routes the engine
 /// fails, in-tile crossings too expensive for it). Then installs the module in the user folder's `modules/` (see [`super::install`]);
 /// the report says where.
@@ -217,10 +217,11 @@ pub(crate) fn export(json: &std::path::Path, before: &super::install::Before) ->
     super::progress::begin();
     let clock = std::time::Instant::now();
     let mut ends = Ends(false);
-    let mut report = super::plan::as_export(|| analyse(json, true))?;
+    let work = Work::new(json)?;
+    let mut report = super::plan::as_export(|| analyse(json, Some(&work.dir)))?;
     // (The last point it can stop at: installing replaces the module.)
     super::progress::step("installing")?;
-    super::install::install(json, before, &mut report)?;
+    super::install::install(json, before, &mut report, &work.dir)?;
     // How long it took, for the editor's Export dialog beside its estimate.
     report["seconds"] = ((clock.elapsed().as_secs_f64() * 10.0).round() / 10.0).into();
     ends.0 = true;
@@ -232,12 +233,64 @@ pub(crate) fn export(json: &std::path::Path, before: &super::install::Before) ->
 
 /// The export's analysis alone (the editor's Check paths): the same planning, route simulation and warnings, no files built.
 pub(crate) fn check(json: &std::path::Path) -> Result<serde_json::Value> {
-    analyse(json, false)
+    analyse(json, None)
+}
+
+/// Where [`export`] builds (`--work-dir`; None: a folder of its own for each export, removed after). Set by the command line.
+static WORK_DIR: std::sync::RwLock<Option<std::path::PathBuf>> = std::sync::RwLock::new(None);
+
+/// Has every export build its hak and module in `dir`, kept after, rather than in a folder of its own removed after.
+pub(crate) fn set_work_dir(dir: Option<std::path::PathBuf>) {
+    *WORK_DIR.write().unwrap_or_else(std::sync::PoisonError::into_inner) = dir;
+}
+
+/// An export's build folder: `--work-dir`'s, or one of its own beside its header (`.work/<name>-<process>-<n>`), so two exports
+/// of the same area at once don't build over each other. Its own is removed when dropped, unless the module is only there (no
+/// user folder to install it in: the browser build hands it out from there).
+struct Work {
+    dir: std::path::PathBuf,
+    remove: bool,
+}
+
+impl Work {
+    fn new(json: &std::path::Path) -> Result<Work> {
+        if let Some(dir) = WORK_DIR.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone() {
+            std::fs::create_dir_all(&dir)?;
+            return Ok(Work { dir, remove: false });
+        }
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let stem = json.file_stem().map_or_default(|s| s.to_string_lossy().into_owned());
+        let root = json.parent().unwrap_or(std::path::Path::new(".")).join(".work");
+        std::fs::create_dir_all(&root)?;
+        loop {
+            let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let dir = root.join(format!("{stem}-{}-{n}", std::process::id()));
+            // (create_dir fails on one that is there: a folder left by an earlier process with this id isn't shared)
+            match std::fs::create_dir(&dir) {
+                Ok(()) => return Ok(Work { dir, remove: crate::workspace::nwn_user_dir().is_some() }),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        if self.remove {
+            let _ = std::fs::remove_dir_all(&self.dir);
+            if let Some(root) = self.dir.parent() {
+                // (only when empty: another export may be building beside it)
+                let _ = std::fs::remove_dir(root);
+            }
+        }
+    }
 }
 
 /// Loads a painted terrain, builds its hak and module when `build`, and
 /// analyses its pathing: the report (also written as report.json when built).
-fn analyse(json: &std::path::Path, build: bool) -> Result<serde_json::Value> {
+fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<serde_json::Value> {
+    let build = work.is_some();
     let clock = std::time::Instant::now();
     let lap = |what: &str| {
         if std::env::var_os("LS_TIMING").is_some() {
@@ -250,7 +303,8 @@ fn analyse(json: &std::path::Path, build: bool) -> Result<serde_json::Value> {
     lap("load");
     // Models this install lacks (an area from another, or the web demo): those objects block nothing and aren't baked.
     let missing_models = objects::missing();
-    let out = json.parent().unwrap_or(std::path::Path::new(".")).join(format!("{}_nwn", hm.name));
+    let out = work
+        .map_or_else(|| json.parent().unwrap_or(std::path::Path::new(".")).join(format!("{}_nwn", hm.name)), std::path::Path::to_path_buf);
     if build {
         std::fs::create_dir_all(&out)?;
         generate(&out, Some(""))?;
@@ -593,7 +647,24 @@ fn fixed_routes(
 
 #[cfg(test)]
 mod tests {
-    use super::{crossing_why, routes_work, thousands};
+    use super::{Work, crossing_why, routes_work, thousands};
+
+    #[test]
+    fn two_exports_of_one_area_build_in_folders_of_their_own_removed_after() {
+        let exports = std::env::temp_dir().join(format!("ls-work-{}", std::process::id()));
+        let json = exports.join("cave.json");
+        let (mut a, mut b) = (Work::new(&json).unwrap(), Work::new(&json).unwrap());
+        assert_ne!(a.dir, b.dir);
+        assert!(a.dir.is_dir() && b.dir.is_dir() && a.dir.starts_with(exports.join(".work")), "{}", a.dir.display());
+        (a.remove, b.remove) = (true, true);
+        std::fs::write(a.dir.join("cave.mod"), b"mod").unwrap();
+        let (da, db) = (a.dir.clone(), b.dir.clone());
+        drop(a);
+        assert!(!da.exists() && db.is_dir(), "the other's stays while it builds");
+        drop(b);
+        assert!(!db.exists() && !exports.join(".work").exists());
+        let _ = std::fs::remove_dir_all(&exports);
+    }
 
     #[test]
     fn the_crossing_warning_names_the_limit() {

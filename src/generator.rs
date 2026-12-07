@@ -33,9 +33,10 @@ mod split;
 mod stack;
 mod terrain;
 mod tile;
+pub(crate) mod water;
 
 use self::analyse::start_point;
-pub(crate) use self::analyse::{START, check, describe, export, long_note, routes_work, sim_area};
+pub(crate) use self::analyse::{START, check, describe, export, long_note, routes_work, set_work_dir, sim_area};
 pub(crate) use self::entrance::{DOOR_MARK, door_mark};
 pub(crate) use self::generate::{generate, ground_report, module_haks, our_haks};
 pub(crate) use self::install::Before;
@@ -116,6 +117,13 @@ fn water_mesh() -> (String, String) {
 fn water_mesh_of(look: Option<&crate::atmosphere::WaterLook>) -> (String, String) {
     let mut props = "  transparencyhint 1\n".to_string();
     let Some(w) = look else { return (WATER_TEXTURE.to_string(), props) };
+    // (a dark look as the editor sets it draws with its own texture, coloured already: water.rs)
+    if let Some(o) = water::own(w.texture.as_deref(), w.tint) {
+        if let Some(a) = w.opacity.filter(|o| *o < 1.0) {
+            let _ = writeln!(props, "  alpha {}", num(a));
+        }
+        return (o.texture.to_string(), props);
+    }
     if let Some([r, g, b]) = w.tint {
         let _ = write!(props, "  ambient {0} {1} {2}\n  diffuse {0} {1} {2}\n", num(r), num(g), num(b));
     }
@@ -172,5 +180,26 @@ mod water_look_tests {
         let mut s = String::new();
         super::mdl::trimesh_listed(&mut s, "w", "r", "ttr01_water01", "  transparencyhint 1\n", &[[0.0; 3]; 3], &[[0.0; 2]; 3], None, None);
         assert!(s.contains("  ambient 1 1 1\n  diffuse 1 1 1\n"));
+    }
+
+    #[test]
+    fn each_dark_look_as_the_editor_saves_it_exports_its_own_texture_with_the_whole_stock_txi() {
+        // (the atmosphere's `water` as the editor's copyPreset writes it: WATER_LOOKS in nwn-landscaper-web js/atmosphere.js)
+        let editor = [
+            (serde_json::json!({ "texture": "trm02_water01", "tint": "#a09880" }), "ls_wmurky"),
+            (serde_json::json!({ "texture": "tds01_water01", "tint": "#948c70" }), "ls_wstagnant"),
+            (serde_json::json!({ "texture": "ttf01_water01" }), "ls_wdark"),
+        ];
+        for (water, texture) in editor {
+            let atmosphere = serde_json::json!({ "preset": "x", "water": water });
+            let look = crate::atmosphere::water_look(Some(&atmosphere)).unwrap();
+            assert_eq!(water_mesh_of(look.as_ref()).0, texture, "{atmosphere}");
+        }
+        // ttr01_water01.txi, the rural tiles' water, line for line (CRLF in the game)
+        let stock = "bumpyshinytexture ttr01__env\r\nbumpmaptexture shinywater\r\n\r\nproceduretype arturo\r\nchannelscale 4\r\n0\r\n0\r\n\
+                     0\r\n0\r\n\t\r\nchanneltranslate 4\r\n0\r\n0\r\n1\r\n0.5\r\n\r\ndistort 1\r\narturowidth 32\r\narturoheight 32\r\n\
+                     distortionamplitude 6\r\nspeed 20\r\n\r\ndefaultheight 64\r\ndefaultwidth 64\r\n\r\ndownsamplemin 0\r\ndownsamplemax 0\r\n\
+                     \r\nalphamean 0.999";
+        assert_eq!(super::water::TXI.lines().collect::<Vec<_>>(), stock.lines().collect::<Vec<_>>());
     }
 }
