@@ -19,6 +19,26 @@ To find a texture, type in **Search textures…** above the categories: part of 
 
 ![The Paint tool with the texture library](../assets/handbook/paint.webp)
 
+## Turn or mirror a texture
+
+Some textures run one way: the roots across a rooty road, the planks of a floor, the layers of a rock face. **Turn** and
+**Mirror**, above the texture search, lay the texture another way round.
+
+- **Turn** lays it 0°, 90°, 180° or 270° round, clockwise as seen from above. 0° is the texture as it comes.
+- **Mirror** lays it mirrored, left for right, before it is turned. Mirrored and turned 180° is the texture upside down.
+
+The swatches show each texture as it will be laid. The setting holds for the brush, Fill a shape and the roads, stream beds
+and cliff faces Draw paints. With **Mix**, every texture in the mix is laid the same way, so the mix keeps one direction
+across its patches. Picking a texture up from the ground (`I`) picks its turn too.
+
+Only quarter turns are offered: a texture repeats every few metres, and turned to any other angle its repeats would meet in
+seams.
+
+Each turn or mirror of a texture is a texture of its own in the area. It counts towards the area's limit of 255 textures,
+and the editor says so when a stroke would go past it. In the game, each is its own turned copy of the picture in the shared
+texture hak, made the first time an area paints with it and shared by every area that paints the same turn. An area saved
+before turns existed opens and exports as it was.
+
 ## Pick a texture up from the ground
 
 Press `I` (or click **Pick from the ground**, or Alt-click) and click the ground. On ground you painted it picks that texture.
@@ -48,6 +68,7 @@ The mix brush paints a blend of textures in patches: grass with dry patches and 
   patches into each other over about a third of the patch size. Without it, patches meet at a sharp line.
 - **Reshuffle** lays the patches out anew for the next strokes.
 - **Clear** takes every texture out of the mix.
+- A mix has one turn, the panel's **Turn** and **Mirror**. A Shift-pick that starts a mix takes the turn of the ground it picks.
 
 ![The Paint tool painting a mix](../assets/handbook/mix.webp)
 

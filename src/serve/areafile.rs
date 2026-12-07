@@ -258,6 +258,9 @@ fn open(file: AreaFile, target: &str, replace: bool) -> Result<Value> {
             let Some(s) = id.as_str() else { continue };
             if let Some(to) = remap.get(s) {
                 *id = to.clone().into();
+            } else if let Some(to) = remap.get(crate::paint::turn_of(s).0) {
+                // (A turned texture keeps its turn.)
+                *id = format!("{to}{}", &s[crate::paint::turn_of(s).0.len()..]).into();
             } else if let Some(r) = renamed_import(s, &own, target).filter(|_| target != own) {
                 *id = r.into();
             }

@@ -405,10 +405,10 @@ pub fn areas_using(ids: &[String]) -> Vec<String> {
 /// The texture ids an area's ground is painted with: the entries of its `palette` that some sample's material names. A working
 /// copy carries its materials as base64, an export's header names its `.materials` file beside it; without materials that read,
 /// every entry of the palette counts. (The editor's palette only grows: a texture painted over stays in it.) A blend layer's
-/// second textures (`blend`, the same way) count where their weight isn't 0.
+/// second textures (`blend`, the same way) count where their weight isn't 0. A turned entry counts as its texture ([`paint::turn_of`]).
 pub(super) fn painted_ids(dir: &Path, palette: &[Value], materials: Option<&str>, blend: Option<&str>) -> Vec<String> {
     use base64::Engine;
-    let names: Vec<&str> = palette.iter().map(|p| p.as_str().unwrap_or("")).collect();
+    let names: Vec<&str> = palette.iter().map(|p| paint::turn_of(p.as_str().unwrap_or("")).0).collect();
     let read = |m: &str, ext: &str| {
         if m.ends_with(ext) && plain_name(m) {
             crate::atomic::read(&dir.join(m)).ok()
