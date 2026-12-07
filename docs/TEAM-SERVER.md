@@ -123,7 +123,7 @@ ground or objects; the answer's `used_by` names them), and when the area was sav
   and its picture `exports/<name>.import.view.png`), moved as they are into `workspaces/<user>/deleted/<name>-<Unix seconds>/`,
   under the same `areas/` and `exports/` folders. The newest 3 deleted copies of each name stay.
 - **Removed, since an export makes them again:** the copy before the last save (`<name>.json.bak`), the last export
-  (`exports/<name>.json`, `.f32`, `.materials`), its build folder (`exports/<name>_nwn/`) and what the editor's Check left
+  (`exports/<name>.json`, `.f32`, `.materials`), its build folder from an older engine (`exports/<name>_nwn/`) and what the editor's Check left
   (`exports/.check/<name>.*`).
 - **Kept as they are:** the installed module (`nwn/modules/<module>.mod`) and the area's hak (`nwn/hak/<name>.hak`). The
   module is the builder's own work and may hold other areas, and it needs the hak to load this one. Assignments stay too: they
