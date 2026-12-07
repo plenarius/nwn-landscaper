@@ -2,7 +2,8 @@
 
 **Draw** lays a road along a curve you can change later: its points and their handles stay with the area, so you can move the
 road, widen it, give it another texture or delete it, and the ground under it comes back. The same curves make
-[streams](terrain.md#streams), [lakes](#lakes), [coasts](#coasts), [cliffs](#cliffs) and [forest edges](#forest-edges).
+[streams](terrain.md#streams), [lakes](#lakes), [coasts](#coasts), [cliffs](#cliffs), [forest edges](#forest-edges) and
+[waterfalls](#waterfalls); **Megalith** places a [stone circle](#stone-circles).
 
 ## Draw a road
 
@@ -22,7 +23,7 @@ road, widen it, give it another texture or delete it, and the ground under it co
 
 ## The panel
 
-Draw's box sits at the top of Paint's panel: the six kinds, one line on what to do (its **?** opens this page), the kind's
+Draw's box sits at the top of Paint's panel: the eight kinds, one line on what to do (its **?** opens this page), the kind's
 fields, then **Apply**, **Cancel** and, for a curve you opened, **Delete**. Every kind lists its fields in the same order,
 each with its unit: **Width** first, then the kind's own, then **Side**, then **Soft edge**; its ticks come after them.
 
@@ -34,6 +35,8 @@ each with its unit: **Width** first, then the kind's own, then **Side**, then **
 | Coast | Width, Depth, Shelf, Sea, Water level, Soft edge | Water, Paint its bed |
 | Cliff | Width, Height, Falloff, Rough, Side | Closed outline, Paint its face |
 | Forest edge | Width, Spacing, Density, Side | Closed outline |
+| Waterfall | Drop | Sound |
+| Megalith | Find a placeable, Stone type, Stone count | |
 
 A field that waits on a tick is greyed out until you tick it (a stream's **Water level** on **Water**, its **Soft edge** on
 **Paint its bed**, a road's **Ford** on **Level the ground under it**), and a closed outline greys out **Width** and **Side**.
@@ -65,7 +68,7 @@ In Draw, the area's roads show as faint lines. Click one to open it: its points 
 - Drag its points and handles, put points in or take them out, add points at its end, or change **Width**, **Soft edge** or
   **Level the ground under it**, then press Enter. The ground it leaves gets back what was under it, and the road is laid where
   it now runs.
-- **Keep its texture** is ticked while a road is open. Untick it to paint it with the texture or mix chosen in the panel.
+- **Keep its texture or mix** is ticked while a road is open. Untick it to paint it with the texture or mix chosen in the panel.
 - **Delete road** (or the Delete key) takes it away and puts back the ground under it, paint and heights.
 - **Escape** leaves an open road as it was.
 
@@ -341,6 +344,22 @@ game's waterfall sound.
 - The sound of every fall, found or drawn, can be turned off for the area: Export's **Waterfall sounds**. A sound you place
   yourself (Things) within 8 m of a fall's foot stands for its own, so move one there to move it.
 - On a canvas, a waterfall goes with the piece its lip is in; one whose lip crosses a cut is refused when the canvas is cut.
+
+## Stone circles
+
+**Megalith** places a ring of standing stones, or of any placeable. It came from ajh-finux's fork.
+
+1. Type a word under **Find a placeable** (it starts as "stone") and press **Search**; pick one in **Stone type**.
+2. Set **Stone count**: 3 to 64.
+3. Click the circle's centre, then a point on its rim: the first stone stands there, the rest evenly round the ring, each
+   turned along it. A preview shows the ring and the stones; drag the centre or the rim to change it.
+4. Press Enter (or **Apply**).
+
+- The stones are placeables, as Things places them, and one [group](scatter.md#groups) called "Stone circle": a click on
+  one selects them all in Select, to move or turn the circle as one. Ctrl+Z takes the stones and their group back together.
+- Placeables are ticked in the **Show** menu as the stones go down, so they stay in view outside the Things tool.
+- The circle must stay inside the area, every stone on ground (not over a chasm), and the stones at least 0.5 m apart.
+- It isn't a curve: once placed, change the stones with Select or Things, not by opening the circle again.
 
 ## Layers
 
