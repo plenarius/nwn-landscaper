@@ -31,13 +31,13 @@
     },
     {
         "title": "A snowy mountain pass at dawn",
-        "text": "Up the saddle between the cliffs along a gravel trail, snow falling through the pines.",
+        "text": "Up the saddle between the cliffs along a trodden snow trail, snow falling through the pines.",
         "still": "snowy-pass-cliffs.webp",
         "clip": "clips/snowy-pass-up-the-saddle.mp4",
         "area": "areas/lspass.json",
         "tiles": [16, 14],
         "baked": 117,
-        "hak_bytes": 28257823
+        "hak_bytes": 29300359
     },
     {
         "title": "A cave descent",
