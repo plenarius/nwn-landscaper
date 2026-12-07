@@ -159,6 +159,9 @@ impl Library {
         {
             bail!("'{}' and '{other}' would both be {hak_name} in the hak: give one another id", spec.id);
         }
+        if crate::shared::drawn_clash([spec.id.as_str()])?.is_some() {
+            bail!("'{}' would be {hak_name} in the hak, a texture the Landscaper draws itself: give it another id", spec.id);
+        }
         let (render, swatch) = library_pictures(picture);
         std::fs::create_dir_all(&self.dir).with_context(|| format!("creating {}", self.dir.display()))?;
         let (file, small) = (format!("{}.png", spec.id), format!("{}_128.png", spec.id));
@@ -1117,6 +1120,10 @@ mod tests {
         let e = library.put(&spec("wallFieldston2"), "test", "b", picture(8, 8)).unwrap_err().to_string();
         assert!(e.contains("ls_wallfieldston"), "{e}");
         library.put(&spec("wallField"), "test", "c", picture(8, 8)).unwrap();
+        assert_eq!(library.entries.len(), 2);
+        // (nor one named as a texture the Landscaper draws itself, the dark water looks' among them)
+        let e = library.put(&spec("wMurky"), "test", "d", picture(8, 8)).unwrap_err().to_string();
+        assert!(e.contains("ls_wmurky"), "{e}");
         assert_eq!(library.entries.len(), 2);
     }
 

@@ -56,6 +56,11 @@ pub fn ensure(hak_dir: &Path) -> Result<bool> {
         let library = paint::load_library(std::slice::from_ref(id))?;
         Ok(paint::dds(&library[id].image))
     });
+    if let Some((id, name)) = drawn_clash(ids.iter().map(String::as_str))? {
+        anyhow::bail!(
+            "library texture '{id}' would be {name} in the shared hak, a texture the Landscaper draws itself: give it another id"
+        );
+    }
     for (id, dds) in ids.iter().zip(compressed) {
         owned.push((ResRef::from_str(&paint::resref(id))?, ResType::DDS, dds?));
     }
@@ -90,6 +95,13 @@ fn library_ids() -> Result<Vec<String>> {
         .iter()
         .filter_map(|t| t["id"].as_str().map(str::to_string))
         .collect())
+}
+
+/// The first of library texture `ids` whose hak name is a texture drawn here ([`pictures`]), which it would stand in for, and
+/// that name.
+pub fn drawn_clash<'a>(ids: impl IntoIterator<Item = &'a str>) -> Result<Option<(&'a str, String)>> {
+    let drawn: Vec<String> = pictures(false)?.iter().map(|(r, _, _)| r.to_string().to_ascii_lowercase()).collect();
+    Ok(ids.into_iter().map(|id| (id, paint::resref(id))).find(|(_, r)| drawn.contains(r)))
 }
 
 /// A resource of the shared hak: its name, type and bytes.
@@ -758,6 +770,17 @@ pub fn write_shaders(out: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_library_texture_named_as_one_drawn_here_is_caught() {
+        for id in ["wMurky", "wstagnant", "wdark", "black", "chasmFade", "fallw"] {
+            assert!(drawn_clash([id]).unwrap().is_some(), "{id}");
+        }
+        assert!(drawn_clash(["grassMedium", "wdarker", "murky"]).unwrap().is_none());
+        let starter: serde_json::Value = serde_json::from_str(include_str!("starter_textures.json")).unwrap();
+        let ids = starter["textures"].as_array().unwrap().iter().filter_map(|t| t["id"].as_str());
+        assert_eq!(drawn_clash(ids).unwrap(), None);
+    }
 
     #[test]
     fn a_switch_that_changes_what_the_hak_holds_changes_its_stamp() {
