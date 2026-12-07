@@ -64,6 +64,15 @@ pub fn ensure(hak_dir: &Path) -> Result<bool> {
     for (id, dds) in ids.iter().zip(compressed) {
         owned.push((ResRef::from_str(&paint::resref(id))?, ResType::DDS, dds?));
     }
+    // The turned copies areas paint with ([`want_turns`]), each once for every area, of the textures still in the library.
+    let turns: Vec<String> = turns_in_use().into_iter().filter(|t| ids.iter().any(|id| id == paint::turn_of(t).0)).collect();
+    let compressed = crate::generator::in_parallel(&turns.iter().collect::<Vec<_>>(), |id| -> Result<Vec<u8>> {
+        let library = paint::load_library(std::slice::from_ref(id))?;
+        Ok(paint::dds(&library[id].image))
+    });
+    for (id, dds) in turns.iter().zip(compressed) {
+        owned.push((ResRef::from_str(&paint::resref(id))?, ResType::DDS, dds?));
+    }
     owned.extend(made()?);
     for (r, t, d) in &owned {
         hak.add(*r, *t, d.as_slice())?;
@@ -71,8 +80,37 @@ pub fn ensure(hak_dir: &Path) -> Result<bool> {
     std::fs::create_dir_all(hak_dir)?;
     crate::atomic::write(&path, &hak.to_bytes()?)?;
     std::fs::write(stamp_path(), &stamp)?;
-    println!("shared hak: {} ({} library textures)", path.display(), ids.len());
+    println!("shared hak: {} ({} library textures, {} turned)", path.display(), ids.len(), turns.len());
     Ok(true)
+}
+
+/// The file listing the turned textures ([`paint::turn_of`]) any export has painted with: the shared hak holds a copy of each.
+fn turns_path() -> std::path::PathBuf {
+    paint::data_dir().join(format!("{HAK}.turns"))
+}
+
+/// The turned textures the shared hak holds copies of ([`turns_path`]), one id a line.
+fn turns_in_use() -> Vec<String> {
+    let text = std::fs::read_to_string(turns_path()).unwrap_or_default();
+    let mut out: Vec<String> = text.lines().map(str::trim).filter(|l| paint::turn_of(l).1 != 0).map(str::to_string).collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Adds the turned textures among `palette` (an area's) to those the shared hak holds, before [`current`] and [`ensure`]: a turn
+/// no area had before builds the hak again with its copy, which every area painting that turn then shares.
+pub fn want_turns(palette: &[String]) -> Result<()> {
+    let mut turns = turns_in_use();
+    let before = turns.len();
+    turns.extend(palette.iter().filter(|id| paint::turn_of(id).1 != 0).cloned());
+    turns.sort();
+    turns.dedup();
+    if turns.len() == before {
+        return Ok(());
+    }
+    std::fs::create_dir_all(paint::data_dir())?;
+    crate::atomic::write(&turns_path(), turns.iter().map(|t| format!("{t}\n")).collect::<String>().as_bytes())
 }
 
 /// The file that says which library the last shared hak was built from: the data folder's, whichever `hak/` it went into.
@@ -168,6 +206,7 @@ fn stamp() -> Result<String> {
         }
     }
     made_hash(&made()?).hash(&mut h);
+    turns_in_use().hash(&mut h);
     // (2: the chasm fade joined the black; 3: the triplanar shader; 4: the edge scenery's fade; 5: the blended ground's; 6: baked
     // objects' lsNoBounce; 7: falling water)
     7u32.hash(&mut h);

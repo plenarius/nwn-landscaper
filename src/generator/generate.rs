@@ -208,6 +208,9 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
     let strength = shadow_strength();
     // The library textures, the entrance black and the tile shaders are in the shared hak.
     let shared_dir = workspace::nwn_user_dir().context("no user dir")?.join("hak");
+    if let Some(p) = &painter {
+        shared::want_turns(&p.hm.palette)?;
+    }
     if !shared::current(&shared_dir)? {
         progress::step("textures")?;
     }
