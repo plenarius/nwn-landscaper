@@ -1,0 +1,7 @@
+{"area": "lsswamp", "name": "swamp-channel", "pivot": 2, "ease": 3,
+ "keys": [
+  {"t": 0,  "at": [157, 96], "height": 2.5, "pitch": 82, "lookAt": [130, 96]},
+  {"t": 16, "at": [142, 93], "height": 2.5, "pitch": 82, "lookAt": [118, 96]},
+  {"t": 30, "at": [128, 92], "height": 2.5, "pitch": 82, "lookAt": [112, 100]},
+  {"t": 44, "at": [124, 95], "height": 9,  "pitch": 66, "lookAt": [119, 112]}
+ ]}

@@ -1,0 +1,73 @@
+{
+ "area": "lscanyon",
+ "name": "canyon-floor-to-rim-golden",
+ "pivot": 2,
+ "ease": 3,
+ "keys": [
+  {
+   "t": 0,
+   "at": [
+    82,
+    55
+   ],
+   "height": 4,
+   "pitch": 78,
+   "lookAt": [
+    100,
+    64
+   ]
+  },
+  {
+   "t": 12,
+   "at": [
+    96,
+    53
+   ],
+   "height": 4.5,
+   "pitch": 77,
+   "lookAt": [
+    100,
+    64
+   ]
+  },
+  {
+   "t": 24,
+   "at": [
+    106,
+    50
+   ],
+   "height": 5,
+   "pitch": 75,
+   "lookAt": [
+    132,
+    50
+   ]
+  },
+  {
+   "t": 36,
+   "at": [
+    122,
+    46
+   ],
+   "height": 8,
+   "pitch": 70,
+   "lookAt": [
+    155,
+    52
+   ]
+  },
+  {
+   "t": 48,
+   "at": [
+    138,
+    48
+   ],
+   "height": 22,
+   "pitch": 58,
+   "lookAt": [
+    165,
+    52
+   ]
+  }
+ ]
+}
