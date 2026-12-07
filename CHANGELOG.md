@@ -6,6 +6,96 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.13.0
+
+- **Handbook: a stream with water cuts through a levelled road across it.** [Roads across streams](docs/handbook/draw.md#roads-across-streams)
+  now says the editor's stream cuts such a road whichever was drawn first (editor change), and that only a dry stream's
+  groove is crossed flat on a causeway.
+- **A narrow stream running diagonally over a cliff gets its waterfall:** where the grid's own ways find no fall straight off
+  its lip, the diagonals are tried too, so it no longer gets none or two panes falling sideways across it, and its sound and
+  spray come with it. A diagonal lip's inner corners fall too, so its sheet has no gap at every other sample.
+  None falls diagonally between two samples of a bank standing over the water, and a straight edge still falls straight
+  right up to a pond's corner.
+- **Drawn waterfalls reach the export.** A fall drawn with Draw > Waterfall was dropped from the editor's export request
+  (and from a saved editor area exported from the command line), so no tile got its curtain, spray or sound; only falls
+  found from the water were made. The request keeps the area's `falls` now.
+- **Exports build in a folder of their own.** `landscaper export` built every export of an area in the same folder
+  (`exports/<name>_nwn`), so two exports of one area at once built over each other. Each export now builds in its own
+  folder (`exports/.work/<name>-<process>-<n>`) and removes it when done; `--work-dir DIR` builds in DIR and keeps it, for
+  looking at what was built (report.json, `LS_DUMP` files).
+- **The export's fall count costs nothing extra:** the `falls: N columns in M falls` line reuses the falls found for their
+  spray instead of finding them all again. Pond edges at 30° and 60° to the grid join the falls shared with the editor's tests.
+- **No waterfall over a dry hump past a stream's step:** water thrown off a brink that met the side of a hump standing over
+  its own level landed on top of it and ran on over it to the cliff beyond. It now stops there, as the editor's view does.
+  The export's log counts the falls it builds: `falls: N columns in M falls`.
+- **Falling water.** Where water spills over a drop of 1 m or more into lower water, the export makes a waterfall: a curtain of
+  white water tinted by the area's water colour (Atmosphere), moving down by a shader, seen from in front and behind, thrown
+  off the brink and resting on ledges, so a cascade of pools falls step by step. Churning foam where it leaves each edge and
+  where it lands, thinning out over the pool. A fall drawn with the editor's Draw > Waterfall (`falls` in the area header:
+  its lip, height and sound) pours over any drop. Each fall gets the Ambience waterfall spray at its foot and the game's
+  `waterfallsmal` or `waterfalllarge` sound (4 m wide or more), unless a sound within 8 m stands for it (placed in the
+  editor, an imported area's own, or the toolset's) or the export says `"fall_sounds": false`; a re-export moves the sounds
+  with the falls. The shared hak gains the falls' shaders, materials and textures, and is built again whenever a switch
+  changes what it holds. Design: [Falling water](docs/DESIGN-falling-water.md).
+- **Waterfalls read as falling water**, no longer as flat white cards: the sheet is thin grey-cyan water between denser
+  streaks, the rock showing through; its sides fade out raggedly and spread wider lower down; it comes over the lip by a
+  ragged line, glassy at first, with no pale bar along its top, bulges unevenly off the rock as it falls, and fades out
+  raggedly where it lands. Seen from beside it is thinner, not an opaque cloth; a flat run onto the ground is lit like the
+  fall, not as a bright strip. Its sides waver slowly in and out and its top corners are round. At its foot a ragged ring of
+  splashes and a rising mist (the stock waterfall tiles' splash), in place of the flat foam mat that read as gravel and the
+  mist puffs that lay flat and showed as streaks sideways.
+  Over a diagonal or curving lip, such as a stream's step at a bend, the water falls straight off it as one sheet, no longer
+  as panes along the grid crossed at odd angles like glass. Where a drawn fall lands on dry ground its splash is smaller.
+- **Saved groups go with the area.** The editor's groups ([Groups](docs/handbook/scatter.md#groups)) are kept in the
+  export's header, checked as it takes them; an editor area file exported from the command line keeps them too. A canvas keeps
+  its groups, and each piece the members it holds, a group cut down to one member there left out. An area or canvas without
+  groups has no key, as before. From ajh-finux's fork.
+- **Handbook: Draw > Lake and Draw > Coast.** How to cut a lake's bed inside an outline by a depth profile (smooth bell, steep
+  bank, bell with a flat floor, bowl, shelf, flat), and a sea bed beside a shore line with a shelf then a deeper fall, running
+  on with its water past the area's edge into the scenery band; the AI tools' `draw_lake` and `draw_coast`. From ajh-finux's
+  fork.
+- **A water body bounded out past the area's edge** (a coast's sea) is bounded at the edge in the export and the cut, where it
+  flooded the whole area before.
+- **Water seeded past the area's edge** (a coast's sea in the band, in pieces of one tile each) is read and flooded in the halo.
+- **Layers and several underlay pictures go with the area.** The editor's design layers (Draw > Layers: named, hidden or
+  locked sets of curves and pictures) are kept in saves, canvases and the export's header, checked as they are taken in; a
+  hidden layer's curves are exported as any. An area keeps up to 16 underlay pictures (`/api/underlay?picture=<id>`, `&list=1`
+  for the ids; none given: the one picture an area had before), carried in area files (`underlays/<id>`), removed with the
+  area, and set aside with it on delete. An area with one picture keeps its one file. Handbook: Draw > Layers, Start from a
+  picture. From ajh-finux's fork.
+- **Mist sheets.** The Ambience tool's water mist and ground fog are drawn as faint stacked sheets with a shader of their own
+  instead of flat particles: drifting wisps over the painted spots, following the ground or the water, soft where they meet the
+  ground, rocks and bodies, with no seams between tiles and none hanging past a cliff's edge, thicker at eye level and seen
+  from high above, and dark at night. Areas keep their placements and look different on their next export. The pack sets each
+  kind's reach, heights, and colour and density by day and at night (`sheets` in `pack.json`); `SetTileAnimationLoops` still
+  clears them for a tile.
+- **serde_json 1.0.157**, past the advisories RUSTSEC-2026-0649 and RUSTSEC-2026-0650 against 1.0.154.
+- **The showcase's vale, forest, swamp and grassland use the new Draw tools.** The vale's lake is a Draw > Lake with a deep
+  middle, and a stream steps down the north ridge in falls and runs into it; a road comes over the south ridge to the camp.
+  The forest stream is one Draw > Stream with gentle banks, rapids and a small fall, running on past both edges, with the path
+  as a road, a track fording the stream and young birches round the glade. The swamp's channels are streams and a pool at
+  one level, joined, with murky water, reeds along the channel by the hut, footpaths to the hut and drowned trees fringing
+  its islands. The grassland's track is a road and
+  its pond a lake fringed with reeds. Each feature is in a named layer. They open in 0.13.0's editor.
+- **Turned and mirrored textures.** A palette entry can name a library texture turned a quarter, half or three quarters
+  clockwise, mirrored or both (`rootyRoad~90`, `rootyRoad~m`, `rootyRoad~270m`), as the editor's Paint > Turn and Mirror
+  lay them. The export reads the texture's picture turned, everywhere the ground is drawn and baked, and the shared hak
+  holds one turned copy of each (`ls1rootyroad` to `ls7rootyroad`), shared by every area painting that turn; the turns
+  areas have asked for are listed in `ls_textures.turns` in the data folder. Area files carry, check and rename a turned
+  texture as its texture. Areas saved before keep their textures as they were. Handbook: Paint and the mix brush.
+- **Handbook: where water meets.** Streams run on past the area's edge into the scenery band; streams, lakes, coasts and ponds
+  join where their water meets: one surface at one level, a stream stepping down into lower water (rapids, a waterfall),
+  higher water backing up a stream, tributaries and crossings, and what deleting one gives back (Terrain > Streams, Draw >
+  Where water meets).
+- **Tests: the editor's joined water floods and falls as the engine's**, in an area and its band and in each piece of a
+  canvas cut across a stream, its mouth and a lake (`tests/data/water-joins.json`, made by the editor's `joinsArea`).
+- **Murky, Stagnant green and Dark pool water read as water.** The game textures they used were drawn as its swamp and
+  forest shallows' beds, and on camera, or with shiny water off, the water showed as a flat strip of brown, green or black
+  ground. Each now has its own texture in the shared hak: dark in its own colour, under a fine sheen of lighter ripples
+  that catch the sky. Their ripples move as Clear water's do, and a waterfall into them takes their colour. Areas pick
+  them up when exported again; water set by hand to another texture or tint keeps it. A library texture can no longer take
+  the name of a texture the Landscaper draws itself (ls_wdark, ls_black and the like).
+
 ## 0.12.0
 
 - **Where an area came from, and where its doors lead.** `/api/areas` gives each area's `origin`, from its import's note or
