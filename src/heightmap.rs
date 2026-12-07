@@ -770,6 +770,10 @@ pub fn flood(heights: &[f32], n: usize, bodies: &[Body]) -> Vec<f32> {
 /// doesn't split a river in two.
 pub const WET_DEPTH: f32 = 0.15;
 
+/// How far (m) the water's surface dips under dry ground lower than its level ([`Heightmap::cell_surface`]): well past the
+/// ground's 1 cm tolerance near water (generator/simplify.rs), so the ground hides it.
+pub const DROP_DIP: f32 = 0.1;
+
 /// A rock sample is void from this far below its ceiling up.
 pub const VOID_BELOW: f32 = 0.3;
 
@@ -1086,6 +1090,25 @@ impl Heightmap {
     pub fn surface_level(&self, i: i64, j: i64) -> Option<f32> {
         let g = self.grids();
         g.water.get(Self::index(&g, i, j)).copied().filter(|l| !l.is_nan())
+    }
+
+    /// The water's surface over the cell whose low corner is sample (i, j), at its corners (i, j), (i + 1, j), (i + 1, j + 1) and
+    /// (i, j + 1), if any of them is under water: at the highest of their levels, running on under the bank. A corner under lower
+    /// water takes that water's level, and one on dry ground under the level (the foot of a step in a stream, ground past a body's
+    /// bounds) dips just under that ground: flat, the surface hung in the air over the drop, up to a cell past the lip.
+    pub fn cell_surface(&self, i: i64, j: i64) -> Option<[f32; 4]> {
+        let corners = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
+        let levels = corners.map(|(a, b)| self.surface_level(a, b));
+        let top = levels.iter().flatten().copied().fold(f32::NAN, f32::max);
+        if top.is_nan() {
+            return None;
+        }
+        Some(std::array::from_fn(|k| {
+            levels[k].unwrap_or_else(|| {
+                let ground = self.sample_height(corners[k].0, corners[k].1);
+                if ground >= top { top } else { ground - DROP_DIP }
+            })
+        }))
     }
 
     /// The water's surface at area point (x, y): the nearest sample's [`Self::surface_level`].

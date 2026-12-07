@@ -420,18 +420,22 @@ impl Overhang {
         s
     }
 
-    /// Halo tile (i, j)'s water: each row's run of wet sample cells at one level as a rectangle (two triangles, three vertices each,
-    /// area metres); None when dry.
+    /// Halo tile (i, j)'s water: each row's run of wet sample cells at one level as a rectangle, and each sloping cell as its own quad
+    /// (two triangles, three vertices each, area metres); None when dry.
     fn water(&self, i: i64, j: i64) -> Option<Vec<[f32; 3]>> {
         let hm = &self.hm;
         let per = (TILE / hm.spacing).round() as i64;
         let sp = hm.spacing;
-        // (A cell is wet when any of its corners is, at the highest of their levels, as the area's tiles draw water.)
-        let level = |a: i64, b: i64| {
-            let l =
-                [(0, 0), (1, 0), (0, 1), (1, 1)].iter().filter_map(|(da, db)| hm.surface_level(a + da, b + db)).fold(f32::NAN, f32::max);
-            (!l.is_nan()).then_some(l)
-        };
+        // (A cell's surface as the area's tiles draw it; one that slopes, down a step or a drop, is a quad of its own.)
+        let mut out = Vec::new();
+        let level = |a: i64, b: i64| hm.cell_surface(a, b).filter(|z| z.iter().all(|&v| v.to_bits() == z[0].to_bits())).map(|z| z[0]);
+        for b in j * per..(j + 1) * per {
+            for a in i * per..(i + 1) * per {
+                let Some(z) = hm.cell_surface(a, b).filter(|_| level(a, b).is_none()) else { continue };
+                let (x0, y0, x1, y1) = (a as f32 * sp, b as f32 * sp, (a + 1) as f32 * sp, (b + 1) as f32 * sp);
+                out.extend([[x0, y0, z[0]], [x1, y0, z[1]], [x1, y1, z[2]], [x0, y0, z[0]], [x1, y1, z[2]], [x0, y1, z[3]]]);
+            }
+        }
         // Runs per row, then runs that repeat on the next row joined into one rectangle.
         let mut open: HashMap<(i64, i64, u32), i64> = HashMap::new();
         let mut rects: Vec<(i64, i64, i64, i64, f32)> = Vec::new();
@@ -460,11 +464,10 @@ impl Overhang {
             }
             open = next;
         }
-        if rects.is_empty() {
+        if rects.is_empty() && out.is_empty() {
             return None;
         }
         rects.sort_by_key(|r| (r.1, r.0));
-        let mut out = Vec::new();
         for (a0, b0, a1, b1, l) in rects {
             let (x0, y0, x1, y1) = (a0 as f32 * sp, b0 as f32 * sp, a1 as f32 * sp, b1 as f32 * sp);
             out.extend([[x0, y0, l], [x1, y0, l], [x1, y1, l], [x0, y0, l], [x1, y1, l], [x0, y1, l]]);
