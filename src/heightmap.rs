@@ -770,9 +770,13 @@ pub fn flood(heights: &[f32], n: usize, bodies: &[Body]) -> Vec<f32> {
 /// doesn't split a river in two.
 pub const WET_DEPTH: f32 = 0.15;
 
-/// How far (m) the water's surface dips under dry ground lower than its level ([`Heightmap::cell_surface`]): well past the
-/// ground's 1 cm tolerance near water (generator/simplify.rs), so the ground hides it.
+/// How far (m) the water's surface dips under dry ground a little lower than its level ([`Heightmap::cell_surface`]): well past
+/// the ground's 1 cm tolerance near water (generator/simplify.rs), so the ground hides it.
 pub const DROP_DIP: f32 = 0.1;
+
+/// The most (m) a cell's water slopes down to a corner lower than its level ([`Heightmap::cell_surface`]); past it the water
+/// ends at the corners on its level instead.
+pub const DROP_SLOPE: f32 = 0.3;
 
 /// A rock sample is void from this far below its ceiling up.
 pub const VOID_BELOW: f32 = 0.3;
@@ -1092,23 +1096,50 @@ impl Heightmap {
         g.water.get(Self::index(&g, i, j)).copied().filter(|l| !l.is_nan())
     }
 
-    /// The water's surface over the cell whose low corner is sample (i, j), at its corners (i, j), (i + 1, j), (i + 1, j + 1) and
-    /// (i, j + 1), if any of them is under water: at the highest of their levels, running on under the bank. A corner under lower
-    /// water takes that water's level, and one on dry ground under the level (the foot of a step in a stream, ground past a body's
-    /// bounds) dips just under that ground: flat, the surface hung in the air over the drop, up to a cell past the lip.
-    pub fn cell_surface(&self, i: i64, j: i64) -> Option<[f32; 4]> {
+    /// The water's surface over the cell whose low corner is sample (i, j), if any of its corners (i, j), (i + 1, j),
+    /// (i + 1, j + 1), (i, j + 1) is under water: a quad per level of water there, each corner as (u, v, z), u and v 0 or 1
+    /// across the cell. A corner on its level, or under ground standing higher, is at the level (running on under the bank).
+    /// One a little lower ([`DROP_SLOPE`]) is where it is, the surface sloping down to it: to its own water's level, or just
+    /// under its dry ground ([`DROP_DIP`]). One further down (past a stream's step, or ground beyond a body's bounds) is
+    /// moved onto a neighbour on the level, so the water ends there and the fall's curtain carries it over the lip: drawn
+    /// flat it hung in the air out over the drop, and sloped down to the foot it stood out in front of the step.
+    pub fn cell_surface(&self, i: i64, j: i64) -> Vec<[[f32; 3]; 4]> {
+        const UV: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
         let corners = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
         let levels = corners.map(|(a, b)| self.surface_level(a, b));
-        let top = levels.iter().flatten().copied().fold(f32::NAN, f32::max);
-        if top.is_nan() {
-            return None;
+        let ground = corners.map(|(a, b)| self.sample_height(a, b));
+        let mut todo: Vec<f32> = levels.iter().flatten().copied().collect();
+        todo.sort_by(|a, b| b.total_cmp(a));
+        todo.dedup();
+        let mut served = [false; 4];
+        let mut out = Vec::new();
+        for top in todo {
+            // (a lower level whose corners a higher one's slope already reached has nothing left to draw)
+            if (0..4).all(|k| levels[k] != Some(top) || served[k]) {
+                continue;
+            }
+            // Each corner's height on this level's surface, or None where it is too far down.
+            let z: [Option<f32>; 4] = std::array::from_fn(|k| match levels[k] {
+                Some(l) if l == top => Some(top),
+                _ if ground[k] >= top => Some(top),
+                Some(l) if l > top => None,
+                Some(l) => (top - l <= DROP_SLOPE).then_some(l),
+                None => (top - ground[k] <= DROP_SLOPE).then_some(ground[k] - DROP_DIP),
+            });
+            // A corner too far down moves onto a neighbour on the cell's edge that isn't: with three corners left, the cell's
+            // water is a triangle; with two or fewer it ends along an edge or the diagonal, nothing to draw.
+            if z.iter().flatten().count() < 3 {
+                continue;
+            }
+            for k in 0..4 {
+                served[k] |= z[k].is_some() && levels[k].is_some_and(|l| l < top);
+            }
+            out.push(std::array::from_fn(|k| {
+                let from = [k, (k + 3) % 4, (k + 1) % 4].into_iter().find(|&c| z[c].is_some()).unwrap_or(k);
+                [UV[from][0], UV[from][1], z[from].unwrap_or(top)]
+            }));
         }
-        Some(std::array::from_fn(|k| {
-            levels[k].unwrap_or_else(|| {
-                let ground = self.sample_height(corners[k].0, corners[k].1);
-                if ground >= top { top } else { ground - DROP_DIP }
-            })
-        }))
+        out
     }
 
     /// The water's surface at area point (x, y): the nearest sample's [`Self::surface_level`].

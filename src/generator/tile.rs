@@ -622,7 +622,8 @@ pub(super) fn crlf(s: &str) -> Vec<u8> {
 
 /// Tile models: `<name>_<xx><yy>` (up to 14 characters). The water over tile (tx, ty), in its own coordinates: a quad over each
 /// 0.625 m cell with a corner under water, the shallows too, at the water's level ([`heightmap::Heightmap::cell_surface`]), so it
-/// runs on under the bank and the ground hides it beyond the shore: the shore is where they meet, not the cells' edges.
+/// runs on under the bank and the ground hides it beyond the shore: the shore is where they meet, not the cells' edges. Where
+/// the ground drops away instead, it ends at the last corner on its level.
 fn water_surface(tx: usize, ty: usize) -> Option<Grid> {
     let hm = heightmap::current().filter(|h| !h.water.is_empty())?;
     water_cells(&hm, tx, ty, tile_level(tx, ty) as f32 * transition())
@@ -635,12 +636,12 @@ fn water_cells(hm: &heightmap::Heightmap, tx: usize, ty: usize, base: f32) -> Op
     for cj in 0..k {
         for ci in 0..k {
             let (i, j) = (tx as i64 * k + ci, ty as i64 * k + cj);
-            let Some(z) = hm.cell_surface(i, j).map(|z| z.map(|z| z - base)) else { continue };
-            let at = verts.len() as u32;
             let (x0, y0) = (ci as f32 * hm.spacing - TILE / 2.0, cj as f32 * hm.spacing - TILE / 2.0);
-            let (x1, y1) = (x0 + hm.spacing, y0 + hm.spacing);
-            verts.extend([[x0, y0, z[0]], [x1, y0, z[1]], [x1, y1, z[2]], [x0, y1, z[3]]]);
-            tris.extend([[at, at + 1, at + 2], [at, at + 2, at + 3]]);
+            for q in hm.cell_surface(i, j) {
+                let at = verts.len() as u32;
+                verts.extend(q.map(|[u, v, z]| [x0 + u * hm.spacing, y0 + v * hm.spacing, z - base]));
+                tris.extend([[at, at + 1, at + 2], [at, at + 2, at + 3]]);
+            }
         }
     }
     (!tris.is_empty()).then_some(Grid { verts, tris })
@@ -1189,13 +1190,16 @@ mod tests {
                 assert!(v[2] <= under + 1e-4, "water at {} over {under} at ({x}, {y})", v[2]);
             }
         }
-        // (the upper pool still meets the lower water at the cliff, and the dry ground past a body's bounds by dipping under it)
+        // (the upper pool ends at the cliff's lip, the lower water runs on under the cliff, and a body ends at its bounds over
+        // the drop to dry ground past them)
         let w = water_cells(&hm, 1, 0, 0.0).unwrap();
         let at =
             |x: f32, y: f32| w.verts.iter().filter(move |v| (v[0] + 1.5 * TILE - x).abs() < 1e-3 && (v[1] + 0.5 * TILE - y).abs() < 1e-3);
         assert!(at(15.0, 5.0).all(|v| (v[2] - 1.0).abs() < 1e-6));
         assert!(at(14.375, 5.0).any(|v| (v[2] - 3.5).abs() < 1e-6));
+        assert!(at(15.0, 5.0).count() > 0 && at(14.375, 5.0).all(|v| (v[2] - 3.5).abs() < 1e-6 || (v[2] - 1.0).abs() < 1e-6));
+        assert!(w.verts.iter().all(|v| v[2] != 3.5 || v[0] + 1.5 * TILE <= 14.375 + 1e-3));
         let w = water_cells(&hm, 2, 1, 0.0).unwrap();
-        assert!(w.verts.iter().any(|v| (v[2] - (0.5 - heightmap::DROP_DIP)).abs() < 1e-6));
+        assert!(w.verts.iter().all(|v| (v[2] - 1.0).abs() < 1e-6 && v[1] + 1.5 * TILE <= 30.0 * 0.625 + 1e-3));
     }
 }

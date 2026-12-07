@@ -428,12 +428,21 @@ impl Overhang {
         let sp = hm.spacing;
         // (A cell's surface as the area's tiles draw it; one that slopes, down a step or a drop, is a quad of its own.)
         let mut out = Vec::new();
-        let level = |a: i64, b: i64| hm.cell_surface(a, b).filter(|z| z.iter().all(|&v| v.to_bits() == z[0].to_bits())).map(|z| z[0]);
+        const FULL: [[f32; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        let flat = |q: &[[f32; 3]; 4]| (0..4).all(|k| q[k][2].to_bits() == q[0][2].to_bits() && q[k][..2] == FULL[k]);
+        let level = |a: i64, b: i64| match hm.cell_surface(a, b).as_slice() {
+            [q] if flat(q) => Some(q[0][2]),
+            _ => None,
+        };
         for b in j * per..(j + 1) * per {
             for a in i * per..(i + 1) * per {
-                let Some(z) = hm.cell_surface(a, b).filter(|_| level(a, b).is_none()) else { continue };
-                let (x0, y0, x1, y1) = (a as f32 * sp, b as f32 * sp, (a + 1) as f32 * sp, (b + 1) as f32 * sp);
-                out.extend([[x0, y0, z[0]], [x1, y0, z[1]], [x1, y1, z[2]], [x0, y0, z[0]], [x1, y1, z[2]], [x0, y1, z[3]]]);
+                if level(a, b).is_some() {
+                    continue;
+                }
+                for q in hm.cell_surface(a, b) {
+                    let p = q.map(|[u, v, z]| [(a as f32 + u) * sp, (b as f32 + v) * sp, z]);
+                    out.extend([p[0], p[1], p[2], p[0], p[2], p[3]]);
+                }
             }
         }
         // Runs per row, then runs that repeat on the next row joined into one rectangle.
