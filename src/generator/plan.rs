@@ -290,7 +290,14 @@ pub(super) fn sim_area_of(walks: &[Walk], nodes: &[(char, u8)]) -> sim::Area {
             level: tile_level(i % tiles_x(), i / tiles_x()),
         })
         .collect();
-    sim::Area::new(tiles_x() as i32, tiles_y() as i32, tiles, transition())
+    let mut area = sim::Area::new(tiles_x() as i32, tiles_y() as i32, tiles, transition());
+    area.placeables = placeable_walls();
+    area
+}
+
+/// The placeables' walkmesh footprints the simulator tests straight lines against ([`crate::objects::Scene::placeable_walls`]).
+fn placeable_walls() -> Vec<[[f32; 3]; 3]> {
+    crate::objects::scene().map_or_else(Vec::new, |s| s.placeable_walls.clone())
 }
 
 /// A digest of a plan as the simulator sees it ([`sim_area_of`]'s inputs).
@@ -299,6 +306,9 @@ pub(super) fn plan_digest(walks: &[Walk], nodes: &[(char, u8)]) -> [u8; 20] {
     let mut h = sha1::Sha1::new();
     h.update((tiles_x() as u64).to_le_bytes());
     h.update((tiles_y() as u64).to_le_bytes());
+    for v in placeable_walls().iter().flatten().flatten() {
+        h.update(v.to_le_bytes());
+    }
     for (i, (w, (letter, orient))) in walks.iter().zip(nodes).enumerate() {
         h.update(tile_level(i % tiles_x(), i / tiles_x()).to_le_bytes());
         h.update((*letter as u32).to_le_bytes());

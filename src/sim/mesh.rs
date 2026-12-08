@@ -322,85 +322,89 @@ impl Mesh {
     /// y1)->(x2, y2). With `flag` 0 a half-width over 0.1 and up to 0.65 counts as 0.1 (so ordinary creatures pass close to walls);
     /// `flag` 1 keeps it. Tile-local canonical coordinates.
     pub fn clear_of_blockers(&self, x1: f32, y1: f32, x2: f32, y2: f32, zl: f32, zh: f32, w: f32, flag: i32) -> bool {
-        let mut w = w;
-        if flag == 0 && 0.1 < w && w <= 0.65 {
-            w = 0.1;
+        band_clear(self.deny_tris.iter().map(|tri| tri.map(|i| self.deny_verts[i as usize])), x1, y1, x2, y2, zl, zh, w, flag)
+    }
+}
+
+/// [`Mesh::clear_of_blockers`] over the triangles `tris`, in the line's coordinates.
+pub fn band_clear(tris: impl Iterator<Item = [V3; 3]>, x1: f32, y1: f32, x2: f32, y2: f32, zl: f32, zh: f32, w: f32, flag: i32) -> bool {
+    let mut w = w;
+    if flag == 0 && 0.1 < w && w <= 0.65 {
+        w = 0.1;
+    }
+    if (x1 == x2 && y1 == y2) || zl > zh {
+        return true;
+    }
+    let dx = x2 - x1;
+    let dy = y2 - y1;
+    let l = (dy * dy + dx * dx).sqrt();
+    let uy = (dy / l) * w;
+    let ux = w * (dx / l);
+    let xs = [x1 - uy, (x2 - uy) + ux, (x2 + uy) + ux, uy + x1];
+    let ys = [y1 + ux, (y2 + ux) + uy, (y2 - ux) + uy, y1 - ux];
+    let (max_x, max_y, min_x, min_y);
+    if x2 < x1 {
+        let m = y1 <= y2;
+        min_x = if m { xs[1] } else { xs[2] };
+        min_y = if m { ys[0] } else { ys[1] };
+        max_x = if m { xs[3] } else { xs[0] };
+        max_y = if m { ys[2] } else { ys[3] };
+    } else {
+        let b = if y1 <= y2 { 1 } else { 0 };
+        max_y = ys[b];
+        max_x = xs[b + 1];
+        min_x = xs[(b + 3) & 3];
+        min_y = ys[b + 2];
+    }
+    // There is deliberately no test for a triangle lying wholly inside
+    // the rectangle: as on the server, such a triangle does not block.
+    for tv in tris {
+        let any = |f: &dyn Fn(&V3) -> bool| tv.iter().any(f);
+        if !(any(&|v| v[0] <= max_x)
+            && any(&|v| v[1] <= max_y)
+            && any(&|v| v[0] >= min_x)
+            && any(&|v| v[1] >= min_y)
+            && any(&|v| v[2] <= zh)
+            && any(&|v| v[2] >= zl))
+        {
+            continue;
         }
-        if (x1 == x2 && y1 == y2) || zl > zh {
-            return true;
-        }
-        let dx = x2 - x1;
-        let dy = y2 - y1;
-        let l = (dy * dy + dx * dx).sqrt();
-        let uy = (dy / l) * w;
-        let ux = w * (dx / l);
-        let xs = [x1 - uy, (x2 - uy) + ux, (x2 + uy) + ux, uy + x1];
-        let ys = [y1 + ux, (y2 + ux) + uy, (y2 - ux) + uy, y1 - ux];
-        let (max_x, max_y, min_x, min_y);
-        if x2 < x1 {
-            let m = y1 <= y2;
-            min_x = if m { xs[1] } else { xs[2] };
-            min_y = if m { ys[0] } else { ys[1] };
-            max_x = if m { xs[3] } else { xs[0] };
-            max_y = if m { ys[2] } else { ys[3] };
-        } else {
-            let b = if y1 <= y2 { 1 } else { 0 };
-            max_y = ys[b];
-            max_x = xs[b + 1];
-            min_x = xs[(b + 3) & 3];
-            min_y = ys[b + 2];
-        }
-        // There is deliberately no test for a triangle lying wholly inside
-        // the rectangle: as on the server, such a triangle does not block.
-        for tri in &self.deny_tris {
-            let tv = tri.map(|i| self.deny_verts[i as usize]);
-            let any = |f: &dyn Fn(&V3) -> bool| tv.iter().any(f);
-            if !(any(&|v| v[0] <= max_x)
-                && any(&|v| v[1] <= max_y)
-                && any(&|v| v[0] >= min_x)
-                && any(&|v| v[1] >= min_y)
-                && any(&|v| v[2] <= zh)
-                && any(&|v| v[2] >= zl))
-            {
-                continue;
-            }
-            let mut ef = [true; 3];
-            for r in 0..4 {
-                let r1 = (r + 1) & 3;
-                let mut vin = [true; 3];
-                for v in 0..3 {
-                    let side = (tv[v][0] - xs[r]) * (ys[r1] - ys[r]) + (tv[v][1] - ys[r]) * (xs[r] - xs[r1]);
-                    #[expect(clippy::neg_cmp_op_on_partial_ord, reason = "a NaN side counts as inside, as on the server")]
-                    let inside = !(side < 0.0);
-                    vin[v] = inside;
-                }
-                for e in 0..3 {
-                    if !vin[e] && !vin[(e + 1) % 3] {
-                        ef[e] = false;
-                    }
-                }
+        let mut ef = [true; 3];
+        for r in 0..4 {
+            let r1 = (r + 1) & 3;
+            let mut vin = [true; 3];
+            for v in 0..3 {
+                let side = (tv[v][0] - xs[r]) * (ys[r1] - ys[r]) + (tv[v][1] - ys[r]) * (xs[r] - xs[r1]);
+                #[expect(clippy::neg_cmp_op_on_partial_ord, reason = "a NaN side counts as inside, as on the server")]
+                let inside = !(side < 0.0);
+                vin[v] = inside;
             }
             for e in 0..3 {
-                if ef[e] {
-                    for r in 0..4 {
-                        let r1 = (r + 1) & 3;
-                        if intersect_line_segments_3d([xs[r], ys[r], 0.0], [xs[r1], ys[r1], 0.0], tv[e], tv[(e + 1) % 3]).is_some() {
-                            return false;
-                        }
+                if !vin[e] && !vin[(e + 1) % 3] {
+                    ef[e] = false;
+                }
+            }
+        }
+        for e in 0..3 {
+            if ef[e] {
+                for r in 0..4 {
+                    let r1 = (r + 1) & 3;
+                    if intersect_line_segments_3d([xs[r], ys[r], 0.0], [xs[r1], ys[r1], 0.0], tv[e], tv[(e + 1) % 3]).is_some() {
+                        return false;
                     }
                 }
             }
-            let (t0, t1, t2) = (tv[0], tv[1], tv[2]);
-            let (cx, cy) = (xs[0], ys[0]);
-            if (cx - t0[0]) * (t0[1] - t1[1]) + (t1[0] - t0[0]) * (cy - t0[1]) >= 0.0
-                && (t1[1] - t2[1]) * (cx - t1[0]) + (t2[0] - t1[0]) * (cy - t1[1]) >= 0.0
-                && (t2[1] - t0[1]) * (cx - t2[0]) + (cy - t2[1]) * (t0[0] - t2[0]) >= 0.0
-            {
-                return false;
-            }
         }
-        true
+        let (t0, t1, t2) = (tv[0], tv[1], tv[2]);
+        let (cx, cy) = (xs[0], ys[0]);
+        if (cx - t0[0]) * (t0[1] - t1[1]) + (t1[0] - t0[0]) * (cy - t0[1]) >= 0.0
+            && (t1[1] - t2[1]) * (cx - t1[0]) + (t2[0] - t1[0]) * (cy - t1[1]) >= 0.0
+            && (t2[1] - t0[1]) * (cx - t2[0]) + (cy - t2[1]) * (t0[0] - t2[0]) >= 0.0
+        {
+            return false;
+        }
     }
+    true
 }
 
 /// Which triangle is across each edge: matched by welded vertex index; an edge on the tile's border is TILE_END, an unmatched one

@@ -150,6 +150,8 @@ pub struct Area {
     pub tiles: Vec<Tile>,
     /// The path node tables, by letter and orientation.
     pub tables: &'static HashMap<(u8, u8), PathNode>,
+    /// The placeables' walkmesh triangles (world), which the server tests a straight line against apart from the tiles.
+    pub placeables: Vec<[mesh::V3; 3]>,
 }
 
 impl Area {
@@ -167,7 +169,7 @@ impl Area {
                 mesh: Mesh::load(t.letter as u8, t.pn_orient, &t.verts, &t.faces),
             })
             .collect();
-        Area { width, height, tiles, tables }
+        Area { width, height, tiles, tables, placeables: Vec::new() }
     }
 
     /// The tile at column `x`, row `y`; None outside the area.
