@@ -19,6 +19,7 @@ path = [
     "app/icons/**",
     "**/*.webp",
     "vault/description.html",
+    "vault/notes.html",
     "**/.gitignore",
     "**/.dockerignore",
     "**/Dockerfile",

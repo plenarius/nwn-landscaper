@@ -253,7 +253,9 @@ A release, step by step:
 
 1. In each repository, a pull request that runs `scripts/changelog.sh release X.Y.Z`: `## Unreleased`, if there is one, and
    every `changelog.d/` file become the version's section, which the release's notes are made from. Here, also bump by
-   hand `Cargo.toml`'s and `app/Cargo.toml`'s versions, `Cargo.lock` (`cargo update -w`) and the self-host image's `WEB_REF`.
+   hand `Cargo.toml`'s and `app/Cargo.toml`'s versions, `Cargo.lock` (`cargo update -w`) and the self-host image's `WEB_REF`,
+   and write the release's update notes for the Vault page in `vault/notes.html`, with `notes_for` in `vault/page.yml` set
+   to the version.
 2. Merge both, tag the editor `vX.Y.Z`, then this repository. The release workflow fails if a `changelog.d/` file is left at
    the tag.
 3. Check the draft release and publish it.

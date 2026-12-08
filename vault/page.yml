@@ -1,9 +1,13 @@
 # The Neverwinter Vault page, copied there after each release by the maintainer's Vault update step.
 # description.html is the page body; {{app}} is the version of the latest published release.
+# notes.html is that release's update notes, shown after the first sentence ({{notes}}): each release's pull request
+# rewrites them and sets notes_for to its version, and the Vault update refuses notes written for another release.
 # The page: https://neverwintervault.org/project/nwnee/other/tool/nwn-landscaper (created 2026-11-28).
 node: 31825
 version: "{{app}}"
 description: description.html
+notes: notes.html
+notes_for: "0.13.0"
 releases:
   app: plenarius/nwn-landscaper
 checksums:
@@ -19,8 +23,9 @@ new:
   tags: "terrain, tileset, area, landscape, tool"
   summary: "Sculpt and paint terrain, get a real NWN:EE area: a tileset made for it, its walkmesh, and the module and haks it needs. Desktop app for Windows, macOS and Linux, or try it in your browser."
 images:
-  # The editor (0.8.1, the showcase areas open, 1600 by 1000), then the showcase stills; all converted to JPEG on upload.
+  # The editor (0.13.0, the showcase areas open, 1600 by 1000), then the showcase stills; all converted to JPEG on upload.
   - [docs/assets/vault/ui-1-overview.webp, "The editor, with the lake valley showcase open"]
+  - [docs/assets/vault/ui-9-draw.webp, "Draw: roads, streams, lakes and falls along curves you click, sorted in layers"]
   - [docs/assets/vault/ui-2-paint.webp, "Paint: your game's textures, with soft edges"]
   - [docs/assets/vault/ui-3-scatter.webp, "Scatter: trees, rocks and plants, your hak placeables too"]
   - [docs/assets/vault/ui-4-sky.webp, "Sky & fog: looks and skies"]
@@ -30,7 +35,7 @@ images:
   - [docs/assets/vault/ui-8-picker.webp, "File, Open a showcase"]
   # Showcase stills (docs/assets/showcase), converted to JPEG on upload: the Vault takes no WebP. Each caption ends with its
   # size line from index.json (scripts/measure-showcase.mjs): change them together.
-  - [docs/assets/showcase/lake-valley-camp-night.webp, "A lake valley at nightfall: 16 × 16 tiles (160 × 160 m) · 24 MB hak · 309 baked objects"]
+  - [docs/assets/showcase/lake-valley-camp-dusk.webp, "A lake valley at dusk: 16 × 16 tiles (160 × 160 m) · 25 MB hak · 309 baked objects"]
   - [docs/assets/showcase/canyon-glide.webp, "A canyon in golden light: 16 × 12 tiles (160 × 120 m) · 26 MB hak · 103 baked objects"]
   - [docs/assets/showcase/snowy-pass-cliffs.webp, "A snowy mountain pass at dusk: 16 × 14 tiles (160 × 140 m) · 29 MB hak · 94 baked objects"]
   - [docs/assets/showcase/forest-stream.webp, "A forest stream: 16 × 16 tiles (160 × 160 m) · 180 MB hak · 4,776 baked objects"]
