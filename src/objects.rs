@@ -134,6 +134,10 @@ pub struct Scene {
     tops: std::collections::HashMap<(i32, i32), Vec<([[f32; 3]; 3], u32)>>,
     /// Walkable tops' footprints by 2 m cell: they block only where no top covers them.
     under: std::collections::HashMap<(i32, i32), Vec<[[f32; 2]; 3]>>,
+    /// The footprints of the objects written as placeables, at their height (area metres): the game tests a straight walk
+    /// against a placeable's own walkmesh, whether or not it is solid in the editor, and the tiles' walkmesh has only what the
+    /// ground's samples caught of it.
+    pub placeable_walls: Vec<[[f32; 3]; 3]>,
     serial: u64,
 }
 
@@ -197,6 +201,7 @@ fn build_with(
     let mut cells: std::collections::HashMap<(i32, i32), Vec<[[f32; 2]; 3]>> = Default::default();
     let mut under: std::collections::HashMap<(i32, i32), Vec<[[f32; 2]; 3]>> = Default::default();
     let mut tops: std::collections::HashMap<(i32, i32), Vec<([[f32; 3]; 3], u32)>> = Default::default();
+    let mut placeable_walls = Vec::new();
     // (Each model's digest once: a forest places a few models thousands of times. The model is held, so its address isn't
     // another's later.)
     let mut digests: std::collections::HashMap<*const Flat, ([u8; 20], Arc<Flat>)> = Default::default();
@@ -218,6 +223,9 @@ fn build_with(
         p.halo = halo && !((0.0..=aw).contains(&o.x) && (0.0..=ah).contains(&o.y));
         // (A placeable can't stand past the edge, and needs a placeables.2da row and a tag.)
         p.placeable |= trees && o.baked && !p.halo && o.top.is_none() && o.appearance.is_some() && o.id.is_some() && is_tree(&p);
+        if p.placeable && !p.halo {
+            placeable_walls.extend(p.footprint.iter().map(|t| t.map(|q| [q[0], q[1], o.z])));
+        }
         // A walkable top: only baked objects (a placeable's own walkmesh blocks), never the halo's.
         let top = o.top.filter(|_| o.baked && !p.halo);
         // Decoration (not solid) doesn't block walking, nor does the halo's.
@@ -246,7 +254,7 @@ fn build_with(
         objects.push(p);
     }
     let occluders = crate::occluders::Occluders::build(&objects);
-    Scene { objects, cells, occluders, lowest: 0.0, missing: missing.into_iter().collect(), tops, under, serial }
+    Scene { objects, cells, occluders, lowest: 0.0, missing: missing.into_iter().collect(), tops, under, placeable_walls, serial }
 }
 
 /// The bake fades what stands higher than this (m) over a model's base (generator/tile.rs `FADE_HEIGHT`): a tree's crown.

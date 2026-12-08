@@ -213,6 +213,10 @@ not blocked and has no marker; the report says how many there are and how many c
 
 ![Check paths on the sample descending cave: all 400 routes work, 105 of them in 2 or 3 shorter clicks](../assets/handbook/long-routes.webp)
 
+The path check tests a straight walk against each placeable's own walkmesh, as the game does, not only against the ground the
+tiles leave walkable: a walk that stops short stops before a torch on its line, where the game's stops. Its search for a way
+round within a tile doesn't count placeables yet.
+
 ## Check without exporting
 
 - **Check paths** runs the path check with nothing exported.

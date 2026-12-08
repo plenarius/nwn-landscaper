@@ -236,8 +236,8 @@ impl<'a> Planner<'a> {
 
     /// Whether a creature of radius `rad` and height `hgt` can walk straight from (x1, y1) to (x2, y2): tile by tile, the line must
     /// stay on the walkmesh and a band of the creature's width along it must clear the blocker triangles within the heights walked.
-    /// Returns 1 clear, 0 off the area, -1 walkmesh blocked (-2 placeables and -3 creatures, which the server also reports, cannot
-    /// happen offline).
+    /// Returns 1 clear, 0 off the area, -1 walkmesh blocked, -2 a placeable's walkmesh in the way (-3 creatures, which the server
+    /// also reports, cannot happen offline).
     pub fn test_direct_line(&self, x1: f32, y1: f32, x2: f32, y2: f32, rad: f32, hgt: f32) -> i32 {
         let area = self.area;
         let dir_x: i32 = if x1 <= x2 { 1 } else { -1 };
@@ -288,7 +288,10 @@ impl<'a> Planner<'a> {
         if ((x2 * 0.1) as i32 != (xm * 0.1) as i32 || (y2 * 0.1) as i32 != (ym * 0.1) as i32) && !self.line_walkable(x2, y2, xm, ym) {
             return -1;
         }
-        // The server then checks placeables, doors and creatures: there are none offline.
+        // Then the placeables (and doors and creatures, none offline), over the heights the whole line walked.
+        if !mesh::band_clear(area.placeables.iter().copied(), x1, y1, x2, y2, acc_min, acc_max, rad, 0) {
+            return -2;
+        }
         1
     }
 
@@ -621,7 +624,7 @@ pub fn simulate(area: &Area, q: &Query, trace: bool) -> SimResult {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::{Query, simulate};
+    use super::{Planner, Query, simulate};
     use crate::sim::{Area, TileInput};
 
     /// One tile, 1 m squares, walkable but for a wall across x 4..6 from the south edge to y 8: a U.
@@ -678,5 +681,25 @@ pub(crate) mod tests {
         assert_eq!(simulate(&area, &Query::new((2.0, 3.0), spot), false).stats.intra_used, 0);
         // None inside the bounds: none.
         assert_eq!(crate::sim::spawn::standing_spot(&area, face, 2.0, (3.9, 0.4, 4.1, 9.6)), None);
+    }
+
+    #[test]
+    fn a_placeable_on_a_straight_line_blocks_it_unless_it_stands_on_another_floor() {
+        let mut area = u_tile();
+        let line = |a: &Area| Planner::new(a, &Query::new((2.0, 1.0), (2.0, 9.0)), false).test_direct_line(2.0, 1.0, 2.0, 9.0, 0.4, 1.0);
+        assert_eq!(line(&area), 1);
+        // A torch's walkmesh, 0.64 m square, on the line: the tiles' walkmesh is clear, the placeable's isn't.
+        let square = |z: f32| {
+            let (a, b, c, d) = ([1.68, 4.68, z], [2.32, 4.68, z], [2.32, 5.32, z], [1.68, 5.32, z]);
+            vec![[a, b, c], [a, c, d]]
+        };
+        area.placeables = square(0.0);
+        assert_eq!(line(&area), -2);
+        // Beside the line: clear.
+        area.placeables = square(0.0).into_iter().map(|t| t.map(|v| [v[0] + 1.0, v[1], v[2]])).collect();
+        assert_eq!(line(&area), 1);
+        // 5 m up, above the heights the line walks: clear.
+        area.placeables = square(5.0);
+        assert_eq!(line(&area), 1);
     }
 }
