@@ -425,23 +425,26 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
         if arrived {
             ok += 1;
         } else {
-            failed.push((p, r));
+            failed.push((checked.len() - 1, p, r));
         }
     }
     lap("routes");
     // A failed route that shorter clicks along the way complete is too long for one click, not blocked: its own list, apart from
     // the warnings, with how many clicks.
-    let clicks = in_parallel(&failed.iter().map(|(p, _)| (p.from, p.to)).collect::<Vec<_>>(), |(from, to)| {
+    let clicks = in_parallel(&failed.iter().map(|(_, p, _)| (p.from, p.to)).collect::<Vec<_>>(), |(from, to)| {
         super::hops::hops(&area, &wide, &conn, from, to)
     });
     let mut long_routes = Vec::new();
-    for ((p, r), clicks) in failed.into_iter().zip(clicks) {
+    for ((at, p, r), clicks) in failed.into_iter().zip(clicks) {
         let mut route = serde_json::json!({
             "kind": "failed_route", "from": [p.from.0, p.from.1], "to": [p.to.0, p.to.1],
             "stops_at": [r.end.0, r.end.1], "why": describe(&r),
         });
         match clicks {
-            Some(n) => {
+            Some(points) => {
+                let n = points.len();
+                // The points to click, in order (the goal last), so an outside run can walk the route as the check did.
+                checked[at]["waypoints"] = points.iter().map(|p| serde_json::json!([p.0, p.1])).collect::<Vec<_>>().into();
                 route["kind"] = "long_route".into();
                 route["clicks"] = n.into();
                 route["why"] = format!(

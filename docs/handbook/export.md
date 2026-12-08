@@ -200,7 +200,7 @@ module.
 
 A module already there takes only the new tiles. The module before is kept as `<module>.mod.bak`, and a failed export leaves the
 module and the hak as they were. `report.json`, beside the module, holds the whole report, with every route checked in
-`checked_routes`.
+`checked_routes`; a route too long for one click also lists the points its clicks aim at, in order (`waypoints`).
 
 The path check walks each route as a player's click: a player character's size, and the time the game gives a player's request
 to find its way, 5 calls of 12 ms. A creature the game moves for itself gets 100 calls of 1 ms and a coarser search, so a
