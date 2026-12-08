@@ -6,7 +6,7 @@
 use anyhow::Result;
 
 use super::{
-    CROSSING_LIMIT, TILE, WALKABLE_NZ, area_plan, generate, hak_name, in_parallel, plan_digest, sim_area_of, simulate_all,
+    CROSSING_LIMIT, TILE, WALKABLE_NZ, area_plan, generate, hak_name, in_parallel, plan_digest, sim_area_of, simulate_clicks,
     tile_crossings_for, tile_mesh, tiles_x, tiles_y, walkmesh_raw,
 };
 use crate::{heightmap, objects, oracle, seams, sim};
@@ -403,13 +403,13 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
     let routes = if std::env::var_os("LS_DEBUG_ROUTES").is_some() {
         in_parallel(&pairs.iter().collect::<Vec<_>>(), |p| {
             eprintln!("route ({:.2},{:.2}) -> ({:.2},{:.2})", p.from.0, p.from.1, p.to.0, p.to.1);
-            let r = sim::area::simulate(&area, &sim::Query::new(p.from, p.to), false);
+            let r = sim::area::simulate(&area, &sim::Query::player(p.from, p.to), false);
             eprintln!("done  ({:.2},{:.2}) -> ({:.2},{:.2})", p.from.0, p.from.1, p.to.0, p.to.1);
             r
         })
     } else {
         let ends: Vec<_> = pairs.iter().map(|p| (p.from, p.to)).collect();
-        simulate_all(&area, plan_digest(&plan.0, &plan.1), &ends, i64::MAX)
+        simulate_clicks(&area, plan_digest(&plan.0, &plan.1), &ends)
     };
     let mut failed = Vec::new();
     // Every route checked, with its ends and where the simulator stops it: an outside run (a robot walking them in the game) compares
@@ -625,7 +625,7 @@ fn fixed_routes(
             break;
         }
         let ends: Vec<_> = batch.iter().map(|&(a, b)| (at(a), at(b))).collect();
-        let routes = simulate_all(area, plan_digest(&plan.0, &plan.1), &ends, i64::MAX);
+        let routes = simulate_clicks(area, plan_digest(&plan.0, &plan.1), &ends);
         let missed: Vec<usize> =
             (0..batch.len()).filter(|&k| (routes[k].end.0 - ends[k].1.0).hypot(routes[k].end.1 - ends[k].1.1) >= 1.5).collect();
         let clicks =
