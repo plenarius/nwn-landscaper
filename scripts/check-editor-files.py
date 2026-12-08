@@ -2,9 +2,10 @@
 # SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Checks a packed copy of the editor (.github/workflows/release.yml): every file index.html names, every relative import in
-# its scripts and every picture its styles name must be in the package. One left out stops the editor while it starts (0.7.0 to
-# 0.7.2 shipped without try/). So must the showcase (scripts/pack-showcase.sh): its list and each still and area it names.
+# Checks a packed copy of the editor (.github/workflows/release.yml): every file index.html and look.html name, every relative
+# import in its scripts and every picture its styles name must be in the package. One left out stops the editor while it
+# starts (0.7.0 to 0.7.2 shipped without try/). So must the showcase (scripts/pack-showcase.sh): its list and each still and
+# area it names.
 #
 # Usage: scripts/check-editor-files.py WEB_DIR
 import json
@@ -24,9 +25,11 @@ def need(base, ref, by):
         missing.append(f"{by}: {ref}")
 
 
-with open(os.path.join(root, "index.html"), encoding="utf-8") as f:
-    for ref in page_refs.findall(f.read()):
-        need(root, ref, "index.html")
+# (look.html: the 3D view alone, which the MCP server draws its pictures with)
+for page in ("index.html", "look.html"):
+    with open(os.path.join(root, page), encoding="utf-8") as f:
+        for ref in page_refs.findall(f.read()):
+            need(root, ref, page)
 for d, _, files in os.walk(root):
     for name in files:
         if name.endswith(".js"):

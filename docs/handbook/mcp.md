@@ -98,7 +98,21 @@ part it changed, the objects added).
 | `set_area` | The area's settings: light, fog, weather and the rest |
 | `undo`, `redo` | Its own last change, as yours |
 | `chat_send`, `wait_for_chat` | Talk; wait until a person says something |
+| `look_around` | Pictures from cameras it places, as the editor's 3D view draws the area: a person's eye on a path, or higher (below) |
 | `look_in_game` | The area as the game draws it (below) |
+
+## Look around
+
+`look_around` is how the AI sees what it changed the way someone there would: it stands a camera at a point, at a height above
+the ground (1.7 m is a person's eye), looks at another point, and gets the editor's 3D view of its own copy of the area from
+there, in the area's light, with its objects and an import's own doors and placeables. It draws in a hidden Chrome or Chromium
+on the machine the AI's server runs on, with its GPU when it can reach one: the first picture loads the area's models (a few
+seconds), each one after takes a fraction of a second. Without a GPU it draws in software, a few seconds a picture.
+
+- **It needs Chrome or Chromium:** an installed Google Chrome, or `LANDSCAPER_BROWSER` set to a Chrome or Chromium program.
+  Without one it says so; the other tools work as before.
+- **It only reads:** the hidden page asks the engine for textures, models and the import's objects, and saves nothing.
+- **It is the editor's drawing,** not the game's: for that, `look_in_game`.
 
 ## Look in game
 

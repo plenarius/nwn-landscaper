@@ -104,7 +104,7 @@ jobs:
           set -eu
           # The editor needs no build step: the page, its styles, scripts and vendored libraries, with its licences.
           mkdir -p bundle-extras/web
-          (cd nwn-landscaper-web && cp -r index.html css js vendor try LICENSE LICENSES README.md CHANGELOG.md REUSE.toml ../bundle-extras/web/)
+          (cd nwn-landscaper-web && cp -r index.html look.html css js vendor try LICENSE LICENSES README.md CHANGELOG.md REUSE.toml ../bundle-extras/web/)
           scripts/pack-showcase.sh bundle-extras/web
           scripts/check-editor-files.py bundle-extras/web
           cp THIRD-PARTY-LICENSES.html bundle-extras/
