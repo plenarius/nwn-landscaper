@@ -137,7 +137,8 @@ pub struct Query {
     pub range: f32,
     /// Refuse a partial path: a request that can't reach the goal fails instead of walking part way.
     pub no_partial: bool,
-    /// The creature is an NPC (coarse mode, 100-call cap).
+    /// The creature is an NPC (coarse mode, 100 calls of 1 ms); otherwise a player's click (every level of the in-tile search, 5
+    /// calls of 12 ms).
     pub npc: bool,
     /// The creature is created at `from` first (creating it moves it to a safe location), as in the oracle runs.
     pub spawn: bool,
@@ -150,6 +151,12 @@ impl Query {
     pub fn new(from: (f32, f32), to: (f32, f32)) -> Query {
         // Radius and height of the oracle's creature (nw_dog).
         Query { from, to, rad: 0.4, hgt: 1.0, range: 0.0, no_partial: false, npc: true, spawn: true, intra_cap: i64::MAX }
+    }
+
+    /// A player's click from `from` to `to`: what the path check asks, as a player walks the area. A player character's radius
+    /// (PERSPACE 0.3) and height (HEIGHT 2.0) are appearance.2da's human row.
+    pub fn player(from: (f32, f32), to: (f32, f32)) -> Query {
+        Query { rad: 0.3, hgt: 2.0, npc: false, ..Query::new(from, to) }
     }
 }
 
@@ -218,8 +225,10 @@ impl<'a> Planner<'a> {
             subdivide_first_pass: std::env::var_os("LS_SIM_SUB").is_some(),
             line_us: std::env::var("LS_SIM_LINE_US").ok().and_then(|v| v.parse().ok()).unwrap_or(0.7),
             grid_line_us: std::env::var("LS_SIM_GRID_US").ok().and_then(|v| v.parse().ok()).unwrap_or(0.7),
-            call_us: 1000.0,
-            calls_cap: 100,
+            // CNWSModule::PlotPathInArea: an NPC gets 100 calls of the AI time slice (1 ms); a player's request gets the module's
+            // pathfinding level's, and the module's constructor sets level 2: 5 calls of 12 ms.
+            call_us: if q.npc { 1000.0 } else { 12000.0 },
+            calls_cap: if q.npc { 100 } else { 5 },
             line_cap: u64::MAX,
             intra_cap: q.intra_cap,
         }

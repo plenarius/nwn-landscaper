@@ -202,6 +202,10 @@ A module already there takes only the new tiles. The module before is kept as `<
 module and the hak as they were. `report.json`, beside the module, holds the whole report, with every route checked in
 `checked_routes`.
 
+The path check walks each route as a player's click: a player character's size, and the time the game gives a player's request
+to find its way, 5 calls of 12 ms. A creature the game moves for itself gets 100 calls of 1 ms and a coarser search, so a
+monster can find a way, or fail to, where a player doesn't.
+
 ![Check paths on a wooded valley: every route gets there, and orange markers show the tiles too winding](../assets/handbook/export.webp)
 
 ## Routes too long for one click

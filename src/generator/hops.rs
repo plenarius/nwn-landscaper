@@ -75,7 +75,7 @@ pub(super) fn hops(
         off_edge(x) && off_edge(y) && conn.component(x, y) == Some(goal)
     };
     let arrives = |a: (f32, f32), b: (f32, f32)| {
-        let r = sim::area::simulate(area, &sim::Query::new(a, b), false);
+        let r = sim::area::simulate(area, &sim::Query::player(a, b), false);
         ((r.end.0 - b.0).powi(2) + (r.end.1 - b.1).powi(2)).sqrt() < 1.5
     };
     let last = path.len() - 1;

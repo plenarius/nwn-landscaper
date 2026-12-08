@@ -328,8 +328,9 @@ pub(super) fn plan_digest(walks: &[Walk], nodes: &[(char, u8)]) -> [u8; 20] {
     h.finalize().into()
 }
 
-/// Simulated routes by their ends (the bits of `from` and `to`) and in-tile cap: a capped result never stands in for a full one.
-type Routes = std::collections::HashMap<([u32; 4], i64), sim::SimResult>;
+/// Simulated routes by their ends (the bits of `from` and `to`), in-tile cap and walker (a player's click or not): a capped result
+/// never stands in for a full one, nor an NPC's for a player's.
+type Routes = std::collections::HashMap<([u32; 4], i64, bool), sim::SimResult>;
 
 /// The simulated routes of the last plans, by [`plan_digest`], oldest first: an area exported (or checked) again with the same
 /// walkmeshes (only its paint, light, settings or objects that don't block changed) has the same routes.
@@ -341,15 +342,26 @@ const SIMULATED_PLANS: usize = 6;
 /// The oracle creature's route between each pair of points (`sim::Query::new`, in-tile searches stopped past `cap`) in `area`, the
 /// simulator's view of the plan whose digest is `plan`, on the cores; the last ones where the plan and cap were the same.
 pub(super) fn simulate_all(area: &sim::Area, plan: [u8; 20], pairs: &[((f32, f32), (f32, f32))], cap: i64) -> Vec<sim::SimResult> {
-    let key = |(a, b): ((f32, f32), (f32, f32))| ([a.0.to_bits(), a.1.to_bits(), b.0.to_bits(), b.1.to_bits()], cap);
+    simulate_pairs(area, plan, pairs, cap, false)
+}
+
+/// A player's click between each pair of points (`sim::Query::player`), as [`simulate_all`]: the path check's routes.
+pub(super) fn simulate_clicks(area: &sim::Area, plan: [u8; 20], pairs: &[((f32, f32), (f32, f32))]) -> Vec<sim::SimResult> {
+    simulate_pairs(area, plan, pairs, i64::MAX, true)
+}
+
+fn simulate_pairs(area: &sim::Area, plan: [u8; 20], pairs: &[((f32, f32), (f32, f32))], cap: i64, player: bool) -> Vec<sim::SimResult> {
+    let key = |(a, b): ((f32, f32), (f32, f32))| ([a.0.to_bits(), a.1.to_bits(), b.0.to_bits(), b.1.to_bits()], cap, player);
     let kept = || SIMULATED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let (_, mut known) = {
         let mut kept = kept();
         kept.iter().position(|(d, _)| *d == plan).map_or_else(|| (plan, Routes::new()), |i| kept.remove(i))
     };
     let fresh: Vec<_> = pairs.iter().copied().filter(|&p| !known.contains_key(&key(p))).collect();
-    let made =
-        in_parallel(&fresh, |(from, to)| sim::area::simulate(area, &sim::Query { intra_cap: cap, ..sim::Query::new(from, to) }, false));
+    let made = in_parallel(&fresh, |(from, to)| {
+        let q = if player { sim::Query::player(from, to) } else { sim::Query::new(from, to) };
+        sim::area::simulate(area, &sim::Query { intra_cap: cap, ..q }, false)
+    });
     known.extend(fresh.into_iter().map(key).zip(made));
     let out = pairs.iter().map(|&p| known[&key(p)].clone()).collect();
     let mut kept = kept();
