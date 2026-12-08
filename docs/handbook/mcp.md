@@ -94,6 +94,7 @@ part it changed, the objects added).
 | `draw_megalith` | A stone circle: a placeable blueprint placed evenly round a centre and a rim, as one group that one `undo` takes back |
 | `room`, `ramp`, `water_add`, `water_level`, `water_drain` | Rooms in a cave, ramps, and water |
 | `edit_by_rule` | Paint, raise, lower or scatter wherever the ground meets conditions (slope, height, distance from water, cliffs, objects or a texture), broken into patches by noise (below) |
+| `rebuild_brief`, `clear_for_rebuild`, `move_originals`, `remove_originals`, `check_paths` | Rebuild an imported area on a clean slate in its spirit, its transitions kept and joined (below) |
 | `place_objects`, `scatter`, `remove_objects` | Objects one by one, or scattered along a stroke from a seed |
 | `add_things`, `edit_thing`, `remove_things` | Creatures, waypoints, triggers, doors and the rest |
 | `set_area` | The area's settings: light, fog, weather and the rest |
@@ -101,6 +102,24 @@ part it changed, the objects added).
 | `chat_send`, `wait_for_chat` | Talk; wait until a person says something |
 | `look_around` | Pictures from cameras it places, as the editor's 3D view draws the area: a person's eye on a path, or higher (below) |
 | `look_in_game` | The area as the game draws it (below) |
+
+## Rebuild an imported area
+
+Reworking an import keeps its tiles and improves them. Rebuilding starts again: the AI keeps what the area connects to and
+what it is like, and makes new landscape. You choose which when you start the AI on an area.
+
+- **`rebuild_brief`** reads the area: its transitions to other areas, each on its edge; its other doors, waypoints,
+  creatures, placeables, sounds and triggers; the structures its tiles had; its tileset, ground textures by share, what its
+  pieces were made of, and its light and fog; and a map a tile to a cell of its water, cliffs, land and heights.
+- **`clear_for_rebuild`** paints the old tile ground over with one texture, takes out the tiles' baked pieces (but those it
+  is told to keep), rounds off the tiles' terraces while keeping the big shape, and sets every original back on the new
+  ground. It says how many undo steps take it back. The export then builds every tile as the Landscaper's own, and keeps
+  the area's tag, scripts, sky and original doors and transitions.
+- **`move_originals`** and **`remove_originals`** move or take out the area's own things where the new landscape wants
+  them. A transition can't be taken out, and moves only along its edge, where it meets the next area.
+- **`check_paths`** runs the export's path check on the AI's copy: a player's clicks across the area, and whether every
+  transition and door can be walked to from the others (a door from ground within 4 m of it). Waypoints the transitions
+  don't reach are listed apart, as a bird's perch may be meant so.
 
 ## Look around
 

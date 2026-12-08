@@ -180,19 +180,32 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                 }
             }
         }
-        // What each ground sample of an imported area walked as in its original tiles (surfacemat rows, one byte a sample, base64):
-        // the AI's rules keep off a dock's planks and paving, or follow the old roads. Read only.
+        // What each ground sample of an imported area walked as in its original tiles (surfacemat rows, one byte a sample, base64),
+        // its tileset and its textures by share: the AI's rules keep off a dock's planks, and a rebuild keeps the area's look. Read only.
         (Method::Get, "/api/import-ground") => {
             let name = query.text("name");
             if !area_name_ok(&name) {
                 refuse(400, "bad area name")
             } else {
                 match guard_assignment(&name, &[]).and_then(|()| crate::import::ground_surfaces(&crate::paint::import_dir(&name))) {
-                    Ok((nx, ny, rows)) => {
+                    Ok(g) => {
                         use base64::Engine as _;
-                        let surface = base64::engine::general_purpose::STANDARD.encode(rows);
-                        json_response(200, &serde_json::json!({ "nx": nx, "ny": ny, "surface": surface }))
-                            .with_header(response_header("Cache-Control", "no-store"))
+                        let surface = base64::engine::general_purpose::STANDARD.encode(&g.surface);
+                        let textures: Vec<_> = g
+                            .textures
+                            .iter()
+                            .map(|(name, surface, n)| serde_json::json!({ "name": name, "surface": surface, "samples": n }))
+                            .collect();
+                        // (the tileset the import's tiles came from, as keep.json recorded it)
+                        let tileset = std::fs::read(crate::paint::import_dir(&name).join("keep.json"))
+                            .ok()
+                            .and_then(|d| serde_json::from_slice::<serde_json::Value>(&d).ok())
+                            .and_then(|v| v["tileset"].as_str().map(str::to_string));
+                        json_response(
+                            200,
+                            &serde_json::json!({ "nx": g.nx, "ny": g.ny, "surface": surface, "textures": textures, "tileset": tileset }),
+                        )
+                        .with_header(response_header("Cache-Control", "no-store"))
                     }
                     Err(e) => match e.downcast_ref::<Denied>() {
                         Some(_) => fail(403, &e),

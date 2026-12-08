@@ -5,3 +5,5 @@
 - **What an imported area's ground was:** `/api/import-ground` says what each ground sample of an import walked as in its
   original tiles (dirt, grass, wood, stone and the rest), so the AI's rules can keep off a dock's planks or follow an old road
   though the editor draws the whole ground as one picture.
+- **An import's original look, for a rebuild:** `/api/import-ground` also gives the import's tileset and its ground
+  textures by share.
