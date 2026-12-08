@@ -1,10 +1,8 @@
-{"area": "lsforest", "name": "forest-up-the-stream", "pivot": 2, "ease": 3,
+{"area": "lsforest", "name": "forest-up-the-stream", "pivot": 2.3, "ease": 3,
  "keys": [
-  {"t": 0,  "at": [85, 110],  "height": 3.5, "pitch": 78, "lookAt": [80, 92]},
-  {"t": 12, "at": [86.5, 95], "height": 3,   "pitch": 80, "lookAt": [81, 80]},
-  {"t": 24, "at": [87.5, 86], "height": 2.6, "pitch": 81, "lookAt": [80, 66]},
-  {"t": 34, "at": [84, 75],   "height": 2.4, "pitch": 82, "lookAt": [80, 63]},
-  {"t": 42, "at": [82.5, 69], "height": 2.6, "pitch": 80, "lookAt": [80, 60]},
-  {"t": 52, "at": [84, 55],   "height": 3.5, "pitch": 79, "lookAt": [86, 35]},
-  {"t": 64, "at": [88, 32],   "height": 3.5, "pitch": 80, "lookAt": [88, 10]}
+  {"t": 0, "at": [86.7, 90.2], "height": 5.55, "pitch": 68, "lookAt": [80, 74], "pivot": 4.74},
+  {"t": 14, "at": [86.8, 81.6], "height": 5.29, "pitch": 68, "lookAt": [80.5, 66], "pivot": 4.48},
+  {"t": 28, "at": [86.0, 73.3], "height": 5.06, "pitch": 69, "lookAt": [80, 63], "pivot": 4.29},
+  {"t": 40, "at": [85.8, 67.4], "height": 5.25, "pitch": 68, "lookAt": [80, 60], "pivot": 4.44},
+  {"t": 52, "at": [86.0, 63.1], "height": 6.59, "pitch": 68, "lookAt": [81, 45], "pivot": 5.79}
  ]}

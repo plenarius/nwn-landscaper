@@ -1,0 +1,8 @@
+{"area": "lsplains", "name": "plains-over-the-crest", "pivot": 2, "ease": 3,
+ "keys": [
+  {"t": 0, "at": [64.0, 58.9], "height": 2.59, "pitch": 79, "lookAt": [77, 95]},
+  {"t": 12, "at": [71.1, 74.8], "height": 3.89, "pitch": 78, "lookAt": [78, 112]},
+  {"t": 24, "at": [73.4, 81.0], "height": 7.18, "pitch": 74, "lookAt": [78, 125], "pivot": 6.04},
+  {"t": 38, "at": [79.8, 101.0], "height": 7.04, "pitch": 71, "lookAt": [78, 130], "pivot": 5.66},
+  {"t": 52, "at": [94.2, 113.9], "height": 5.49, "pitch": 74, "lookAt": [78, 131], "pivot": 4.35}
+ ]}
