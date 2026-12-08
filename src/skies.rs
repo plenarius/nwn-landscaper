@@ -654,12 +654,40 @@ fn row_model(table: &mg_2da::TwoDa, row: usize, col: &str) -> Option<String> {
     table.get(row, col).map(str::trim).filter(|m| !m.is_empty() && *m != "****").map(str::to_ascii_lowercase)
 }
 
-/// A picture of `sky` at `time` for the editor, as PNG ([`picture`]; `sky` as for [`model_of`]).
-pub fn picture_of(sky: &str, time: &str, kind: picture::Kind) -> Result<Vec<u8>> {
-    let game = crate::models::game().ok();
+/// A picture of `sky` at `time` for the editor, as PNG ([`picture`]; `sky` as for [`model_of`]). For an imported area (`area`),
+/// a row of `skyboxes.2da` is its module's: the row its original names is read with the haks its import kept, which the editor's
+/// own haks may not be (an area imported from a module whose skies are in its haks drew no sky).
+pub fn picture_of(sky: &str, time: &str, kind: picture::Kind, area: Option<&str>) -> Result<Vec<u8>> {
+    let imported = match area {
+        Some(a) if sky.starts_with("row-") => import_game(a)?,
+        _ => None,
+    };
+    let game = imported.or_else(|| crate::models::game().ok());
     let model = model_of(sky, time, game)?;
     let dir = sky_dir();
     picture::picture(&picture::Files { library: &dir, game }, &model, kind, &dir.join("pictures"))
+}
+
+/// The game with the haks imported area `name` was imported with (its import's `haks.json`), opened once for each list and kept;
+/// None for an area that wasn't imported or whose module named no haks.
+fn import_game(name: &str) -> Result<Option<&'static mg_rules::GameData>> {
+    static GAMES: std::sync::Mutex<BTreeMap<Vec<String>, &'static nwn_bake::game::Game>> = std::sync::Mutex::new(BTreeMap::new());
+    let dir = crate::paint::import_dir(name);
+    let Some(haks) = std::fs::read(dir.join("haks.json")).ok().and_then(|d| serde_json::from_slice::<Vec<String>>(&d).ok()) else {
+        return Ok(None);
+    };
+    if haks.is_empty() {
+        return Ok(None);
+    }
+    // (held while one opens: the panel and the view ask for the strip and the panorama at once)
+    let mut games = GAMES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(g) = games.get(&haks) {
+        return Ok(Some(&g.data));
+    }
+    let game = crate::models::open_game(nwn_bake::game::Haks::List(haks.clone()), nwn_bake::game::Tlk::None)?;
+    let game: &'static nwn_bake::game::Game = Box::leak(Box::new(game));
+    games.insert(haks, game);
+    Ok(Some(&game.data))
 }
 
 // --- The module's table and the export ---------------------------------------------------------------------------------------

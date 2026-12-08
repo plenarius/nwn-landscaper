@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The skies' routes, for the Sky & fog panel: what it offers (`/api/skies`) and a sky's pictures
-//! (`/api/sky-picture/<sky>?time=day&kind=strip`), which the panel and the 3D view load as pictures. Installing and removing sky
-//! packs stays on the command line (docs/SKY-PACKS.md).
+//! (`/api/sky-picture/<sky>?time=day&kind=strip&area=`, `area` the area shown), which the panel and the 3D view load as
+//! pictures. Installing and removing sky packs stays on the command line (docs/SKY-PACKS.md).
 
 use tiny_http::{Method, Response};
 
@@ -26,7 +26,9 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                 return Some(refuse(400, "that is not a sky"));
             }
             let Some(kind) = Kind::parse(&kind) else { return Some(refuse(400, "kind is strip or panorama")) };
-            match crate::skies::picture_of(sky, &time, kind) {
+            // (an imported area's row is its module's: `area` names it)
+            let area = cx.query.get("area").filter(|a| crate::workspace::plain_name(a));
+            match crate::skies::picture_of(sky, &time, kind, area.as_deref()) {
                 // (A sky keeps its id when its pack is updated: kept a short while only.)
                 Ok(png) => Response::from_data(png)
                     .with_header(response_header("Content-Type", "image/png"))
