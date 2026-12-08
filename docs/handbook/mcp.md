@@ -126,8 +126,12 @@ condition is a range of something the ground has, and the edit happens only wher
   its ends the edit fades in, so its edges blend.
 - **Noise** breaks it into patches: `scale` metres across, keeping `cover` of the ground. `region` keeps it inside a rectangle.
 - **Actions:** `paint` a texture, `raise` or `lower` by up to `amount` metres, or `scatter` placeables at a `density` per
-  100 m². On an import, a rule keeps off what its tiles built (ground walked as wood, stone, metal or carpet: docks, decks,
-  paving) unless `over_built` is set, and raise and lower keep 3 m from its cliffs unless `over_cliffs` is set.
+  100 m². On an import, a rule keeps off what its tiles built (ground walked as wood, metal, carpet or paving stone: docks,
+  decks, squares; the stone at its cliffs' feet is rock and isn't kept off) unless `over_built` is set; paint keeps off its
+  cliff faces, whose texture would stretch, and raise and lower keep 3 m from its cliffs, unless `over_cliffs` is set.
+- **A scatter says what it did:** how many it placed and where, and how many places it skipped as too near a thing or too
+  steep. An import tile's fixed part counts as no thing here, nor for `objects`: it stands at the tile's middle but spans
+  the tile.
 - **It says how much ground it took,** fully and partly, and what it kept off, and changes nothing when no ground meets the
   rule.
   Every editor works out the same result from the same area and rule, so the edit is one command, and one `undo` takes it back.
