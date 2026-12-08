@@ -523,24 +523,30 @@ impl Overhang {
             for (n, (verts, normals, uvs)) in map {
                 let Some(model) = self.atlases.iter().find(|(_, (_, m))| *m == n).map(|(model, _)| model) else { continue };
                 self.counts.cards.fetch_add(verts.len() / 3, Ordering::Relaxed);
-                let faces: Vec<[u32; 3]> = (0..verts.len() as u32 / 3).map(|t| [3 * t, 3 * t + 1, 3 * t + 2]).collect();
                 let props = format!("  transparencyhint 1\n  materialname {}\n", self.card_mtr(n, top));
-                let node = format!("{name}_{}{n}", if top { "bt" } else { "bc" });
-                mdl::write_node(
-                    s,
-                    &node,
-                    name,
-                    &cards::atlas_name(model),
-                    &props,
-                    &verts,
-                    Some(&normals),
-                    &uvs,
-                    None,
-                    None,
-                    &faces,
-                    &faces,
-                    &[],
-                );
+                // (in nodes the game can hold: every card's corners are its own, so the vertices run out first)
+                let per = 3 * mdl::NODE_FACES.min(mdl::NODE_VERTICES / 3);
+                for (part, start) in (0..verts.len()).step_by(per).enumerate() {
+                    let end = (start + per).min(verts.len());
+                    let faces: Vec<[u32; 3]> = (0..(end - start) as u32 / 3).map(|t| [3 * t, 3 * t + 1, 3 * t + 2]).collect();
+                    let kind = if top { "bt" } else { "bc" };
+                    let node = if part == 0 { format!("{name}_{kind}{n}") } else { format!("{name}_{kind}{n}_{part}") };
+                    mdl::write_node(
+                        s,
+                        &node,
+                        name,
+                        &cards::atlas_name(model),
+                        &props,
+                        &verts[start..end],
+                        Some(&normals[start..end]),
+                        &uvs[start..end],
+                        None,
+                        None,
+                        &faces,
+                        &faces,
+                        &[],
+                    );
+                }
             }
         }
     }

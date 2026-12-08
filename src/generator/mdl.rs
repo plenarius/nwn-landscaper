@@ -183,6 +183,10 @@ fn merged(verts: &[[f32; 3]], uvs: &[[f32; 2]], normals: Option<&[[f32; 3]]>, uv
 /// the game may clone each once for its tangent's handedness (engine/behaviour.md E10): half, to be safe.
 pub(super) const NODE_VERTICES: usize = 32_000;
 
+/// The most faces one node of baked objects gets: a compiled mesh counts its faces in a signed 16 bits (at most 32,767), and
+/// copies of one model share their corners, so a clump of them reached that well under [`NODE_VERTICES`].
+pub(super) const NODE_FACES: usize = 32_000;
+
 /// How a baked object's mesh draws: what it shares a node with other objects' meshes by. (Its model's other node properties don't
 /// reach the bake: nwn-bake keeps a mesh's texture and transparency, and models.rs its glow and normals.)
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -260,8 +264,8 @@ impl Batches {
         self.map.entry((self.apart.then_some((object, group)), look)).or_default()
     }
 
-    /// Writes them as trimeshes `{prefix}{n}` under `root`, `n` counting on from `node`, each at most [`NODE_VERTICES`] vertices,
-    /// with `extra` properties for each look.
+    /// Writes them as trimeshes `{prefix}{n}` under `root`, `n` counting on from `node`, each at most [`NODE_VERTICES`] vertices
+    /// and [`NODE_FACES`] faces, with `extra` properties for each look.
     pub(super) fn write(self, out: &mut String, prefix: &str, node: &mut usize, root: &str, extra: impl Fn(&Look) -> String) {
         for ((_, look), b) in self.map {
             if b.verts.is_empty() {
@@ -281,7 +285,8 @@ impl Batches {
     }
 }
 
-/// The corners of `verts` (three a triangle) in runs of whole triangles of at most [`NODE_VERTICES`] vertices each.
+/// The corners of `verts` (three a triangle) in runs of whole triangles of at most [`NODE_VERTICES`] vertices and [`NODE_FACES`]
+/// faces each.
 fn node_ranges(
     verts: &[[f32; 3]],
     uvs: &[[f32; 2]],
@@ -292,7 +297,7 @@ fn node_ranges(
     let uvs1 = uvs1.filter(|u| u.len() == verts.len());
     let (mut out, mut start, mut seen) = (Vec::new(), 0, HashSet::new());
     for t in 0..verts.len() / 3 {
-        if seen.len() + 3 > NODE_VERTICES {
+        if seen.len() + 3 > NODE_VERTICES || t - start / 3 >= NODE_FACES {
             out.push(start..3 * t);
             start = 3 * t;
             seen.clear();
