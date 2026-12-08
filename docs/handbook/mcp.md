@@ -80,9 +80,9 @@ part it changed, the objects added).
 
 | Tools | What they do |
 |---|---|
-| `join_area`, `session_info` | Join an area's live session; the area's size, kind and textures, who is in, the last chat |
-| `view_map` | The map from above, drawn in a fraction of a second: textures, slopes, water, objects and things, a grid in metres |
-| `inspect_region` | A rectangle in numbers: heights, textures by share, water, objects and things in it |
+| `join_area`, `session_info` | Join an area's live session; the area's size, kind and textures, who is in, the last chat; an import's own objects by kind and its transitions, with where they lead |
+| `view_map` | The map from above, drawn in a fraction of a second: textures, slopes, water, objects and things (an import's own too, transitions in yellow), a grid in metres |
+| `inspect_region` | A rectangle in numbers: heights, textures by share, water, objects, things and an import's own objects in it |
 | `list_textures`, `list_placeables`, `list_blueprints`, `list_starters` | What there is to paint, place and add |
 | `stroke` | A brush stroke: raise, lower, smooth, flatten, paint, dig, chasm (radius 0.5 to 50 m, at most 2,000 points); paint takes `turn` and `mirror` |
 | `fill_shape`, `draw_road`, `remove_road` | Paint an outline's inside (with `turn` and `mirror`, as every tool that takes a `texture`); a road along a curve (soft-edged, levelled, fording the streams it crosses, wider or narrower in sections), redrawn or removed by its id |
