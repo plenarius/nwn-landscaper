@@ -1,0 +1,9 @@
+{"area": "lsdescent", "name": "cave-down-the-halls", "pivot": 1.6, "ease": 3,
+ "keys": [
+  {"t": 0, "at": [15, 70], "height": 3.0, "pitch": 72, "heading": 90},
+  {"t": 10, "at": [14.6, 78], "height": 3.4, "pitch": 70, "heading": 80},
+  {"t": 18, "at": [14.2, 85.2], "height": 3.0, "pitch": 72, "lookAt": [74, 92], "pivot": 2.2},
+  {"t": 26, "at": [19, 90], "height": 3.0, "pitch": 74, "lookAt": [74, 92], "pivot": 1.8},
+  {"t": 46, "at": [54, 89.5], "height": 3.2, "pitch": 74, "lookAt": [74, 92], "pivot": 1.6},
+  {"t": 58, "at": [62, 88.5], "height": 4.0, "pitch": 70, "lookAt": [76, 92], "pivot": 1.6}
+ ]}

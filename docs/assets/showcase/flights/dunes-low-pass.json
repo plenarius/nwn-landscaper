@@ -1,48 +1,8 @@
-{
- "area": "lsdunes",
- "name": "dunes-low-pass",
- "pivot": 3,
- "ease": 4,
+{"area": "lsdunes", "name": "dunes-low-pass", "pivot": 3, "ease": 4,
  "keys": [
-  {
-   "t": 0,
-   "at": [
-    20,
-    76
-   ],
-   "height": 8,
-   "pitch": 80,
-   "heading": 50
-  },
-  {
-   "t": 30,
-   "at": [
-    65,
-    80
-   ],
-   "height": 8,
-   "pitch": 80,
-   "heading": 40
-  },
-  {
-   "t": 55,
-   "at": [
-    102,
-    84
-   ],
-   "height": 9.5,
-   "pitch": 78,
-   "heading": 25
-  },
-  {
-   "t": 78,
-   "at": [
-    130,
-    88
-   ],
-   "height": 21,
-   "pitch": 62,
-   "heading": 10
-  }
- ]
-}
+  {"t": 0, "at": [41.4, 77.9], "height": 4.95, "pitch": 82, "lookAt": [82, 106]},
+  {"t": 14, "at": [59.8, 83.9], "height": 3.96, "pitch": 82, "lookAt": [82, 107]},
+  {"t": 28, "at": [75.1, 82.9], "height": 9.01, "pitch": 77, "lookAt": [82, 108], "pivot": 8.09},
+  {"t": 41, "at": [96.8, 87.3], "height": 6.78, "pitch": 75, "lookAt": [82, 110], "pivot": 5.71},
+  {"t": 55, "at": [106.0, 106.5], "height": 11.7, "pitch": 70, "lookAt": [80, 110], "pivot": 10.25}
+ ]}
