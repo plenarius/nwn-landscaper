@@ -50,16 +50,17 @@ pub(super) fn walk(ground: &oracle::Reach, from: usize, to: usize) -> Option<Vec
     Some(path)
 }
 
-/// How many clicks get from `from` to `to` (area metres), each a route the simulator completes, None when none found does. The
-/// clicks follow the shortest walk over `ground`, each as far along it as one click gets ([`TRIES`]); the points clicked are on
-/// the walkmesh's part that holds `to` and away from tile edges, as the route check's own ends are.
+/// The points to click to get from `from` to `to` (area metres), in order and `to` last, each a route the simulator completes;
+/// None when none found does. The clicks follow the shortest walk over `ground`, each as far along it as one click gets
+/// ([`TRIES`]); the points clicked are on the walkmesh's part that holds `to` and away from tile edges, as the route check's own
+/// ends are.
 pub(super) fn hops(
     area: &sim::Area,
     ground: &oracle::Reach,
     conn: &seams::Connectivity,
     from: (f32, f32),
     to: (f32, f32),
-) -> Option<usize> {
+) -> Option<Vec<(f32, f32)>> {
     let sample = |(x, y): (f32, f32)| {
         let (i, j) = ((x / ground.step).round() as usize, (y / ground.step).round() as usize);
         (i < ground.w && j < ground.h).then(|| j * ground.w + i)
@@ -78,13 +79,27 @@ pub(super) fn hops(
         let r = sim::area::simulate(area, &sim::Query::player(a, b), false);
         ((r.end.0 - b.0).powi(2) + (r.end.1 - b.1).powi(2)).sqrt() < 1.5
     };
-    let last = path.len() - 1;
-    let (mut at, mut here, mut clicks) = (0usize, from, 0usize);
+    clicks(path.len(), ground.step, from, to, point, aim, arrives)
+}
+
+/// The clicks along a walk of `samples` samples `step` m apart, from `from` (its first) to `to` (its last): `point` is a
+/// sample's place, `aim` whether a click can aim at it, `arrives` whether one click from a place gets to another.
+fn clicks(
+    samples: usize,
+    step: f32,
+    from: (f32, f32),
+    to: (f32, f32),
+    point: impl Fn(usize) -> (f32, f32),
+    aim: impl Fn(usize) -> bool,
+    arrives: impl Fn((f32, f32), (f32, f32)) -> bool,
+) -> Option<Vec<(f32, f32)>> {
+    let last = samples - 1;
+    let (mut at, mut here, mut clicked) = (0usize, from, Vec::new());
     while at < last {
-        if clicks == MAX_HOPS {
+        if clicked.len() == MAX_HOPS {
             return None;
         }
-        let ahead = |m: f32| (at + (m / ground.step) as usize).min(last);
+        let ahead = |m: f32| (at + (m / step) as usize).min(last);
         // The goal itself first when it is within the farthest try, then points along the walk, each moved back to one a
         // click can aim at.
         let mut tries: Vec<usize> = Vec::new();
@@ -101,14 +116,15 @@ pub(super) fn hops(
             }
         }
         let (k, p) = tries.into_iter().map(|k| (k, if k == last { to } else { point(k) })).find(|&(_, p)| arrives(here, p))?;
-        (at, here, clicks) = (k, p, clicks + 1);
+        (at, here) = (k, p);
+        clicked.push(p);
     }
-    Some(clicks)
+    Some(clicked)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::walk;
+    use super::{clicks, walk};
     use crate::oracle::Reach;
 
     /// A U: two 10 m halls joined at their east end by a 4 m passage, a wall between them.
@@ -136,5 +152,20 @@ mod tests {
         let at = |x: f32, y: f32| (y / 0.5) as usize * r.w + (x / 0.5) as usize;
         assert!(walk(&r, at(2.0, 1.0), at(2.0, 9.0)).is_none());
         assert_eq!(walk(&r, at(2.0, 1.0), at(12.0, 2.0)).map(|p| p.len() > 1), Some(true));
+    }
+
+    /// A straight 100 m walk in 1 m samples where one click gets 50 m at most: two clicks, the first as far along as a try gets
+    /// (40 m, the farthest within reach), the goal last.
+    #[test]
+    fn the_clicks_are_listed_in_order_with_the_goal_last() {
+        let point = |k: usize| (k as f32, 0.0);
+        let arrives = |a: (f32, f32), b: (f32, f32)| (b.0 - a.0).abs() <= 50.0;
+        let got = clicks(101, 1.0, (0.0, 0.0), (100.0, 0.0), point, |_| true, arrives).unwrap();
+        assert_eq!(got, vec![(40.0, 0.0), (80.0, 0.0), (100.0, 0.0)]);
+        // A point a click can't aim at moves the click back to the nearest one before it.
+        let got = clicks(101, 1.0, (0.0, 0.0), (100.0, 0.0), point, |k| k != 40, arrives).unwrap();
+        assert_eq!(got[0], (39.0, 0.0));
+        // No click gets anywhere: no way through.
+        assert_eq!(clicks(101, 1.0, (0.0, 0.0), (100.0, 0.0), point, |_| true, |_, _| false), None);
     }
 }
