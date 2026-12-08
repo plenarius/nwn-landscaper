@@ -7,7 +7,7 @@
         "area": "areas/lsvale.json",
         "tiles": [16, 16],
         "baked": 309,
-        "hak_bytes": 25655193
+        "hak_bytes": 25729209
     },
     {
         "title": "A canyon in golden light",
@@ -17,7 +17,7 @@
         "area": "areas/lscanyon.json",
         "tiles": [16, 12],
         "baked": 103,
-        "hak_bytes": 27695294
+        "hak_bytes": 27684462
     },
     {
         "title": "A dune desert at sunset",
@@ -27,7 +27,7 @@
         "area": "areas/lsdunes.json",
         "tiles": [16, 16],
         "baked": 149,
-        "hak_bytes": 21645203
+        "hak_bytes": 21644791
     },
     {
         "title": "A snowy mountain pass at dusk",
@@ -37,7 +37,7 @@
         "area": "areas/lspass.json",
         "tiles": [16, 14],
         "baked": 94,
-        "hak_bytes": 30560797
+        "hak_bytes": 30548685
     },
     {
         "title": "A cave descent",
@@ -57,7 +57,7 @@
         "area": "areas/lsforest.json",
         "tiles": [16, 16],
         "baked": 4776,
-        "hak_bytes": 188494209
+        "hak_bytes": 188494597
     },
     {
         "title": "A gloomy swamp",
