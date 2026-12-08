@@ -28,7 +28,7 @@ use glam::{Mat4, Vec3};
 use mg_image::Rgba;
 use mg_rules::GameData;
 
-pub use self::files::pick_at;
+pub use self::files::{ground_surfaces, pick_at};
 pub use self::original::{KEPT, adopt, legacy_tiles, original, production_name, recorded, remove_imports_of};
 use self::picture::{fill_gaps, fill_holes, inpaint, load_texture, patch, pick_blocks, raster, sample};
 pub use self::source::{Source, import_to, reimport_to, run, sources};

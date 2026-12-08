@@ -180,6 +180,27 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                 }
             }
         }
+        // What each ground sample of an imported area walked as in its original tiles (surfacemat rows, one byte a sample, base64):
+        // the AI's rules keep off a dock's planks and paving, or follow the old roads. Read only.
+        (Method::Get, "/api/import-ground") => {
+            let name = query.text("name");
+            if !area_name_ok(&name) {
+                refuse(400, "bad area name")
+            } else {
+                match guard_assignment(&name, &[]).and_then(|()| crate::import::ground_surfaces(&crate::paint::import_dir(&name))) {
+                    Ok((nx, ny, rows)) => {
+                        use base64::Engine as _;
+                        let surface = base64::engine::general_purpose::STANDARD.encode(rows);
+                        json_response(200, &serde_json::json!({ "nx": nx, "ny": ny, "surface": surface }))
+                            .with_header(response_header("Cache-Control", "no-store"))
+                    }
+                    Err(e) => match e.downcast_ref::<Denied>() {
+                        Some(_) => fail(403, &e),
+                        None => fail(400, &e),
+                    },
+                }
+            }
+        }
         (Method::Get, p) if p.starts_with("/api/import/") => {
             // An imported area's picture, for the editor.
             let name = percent_decode(p.trim_start_matches("/api/import/"));

@@ -93,6 +93,7 @@ part it changed, the objects added).
 | `draw_waterfall`, `remove_waterfall` | A waterfall poured over a line on the lip of a drop, to the ground or a height, with or without its sound |
 | `draw_megalith` | A stone circle: a placeable blueprint placed evenly round a centre and a rim, as one group that one `undo` takes back |
 | `room`, `ramp`, `water_add`, `water_level`, `water_drain` | Rooms in a cave, ramps, and water |
+| `edit_by_rule` | Paint, raise, lower or scatter wherever the ground meets conditions (slope, height, distance from water, cliffs, objects or a texture), broken into patches by noise (below) |
 | `place_objects`, `scatter`, `remove_objects` | Objects one by one, or scattered along a stroke from a seed |
 | `add_things`, `edit_thing`, `remove_things` | Creatures, waypoints, triggers, doors and the rest |
 | `set_area` | The area's settings: light, fog, weather and the rest |
@@ -113,6 +114,26 @@ seconds), each one after takes a fraction of a second. Without a GPU it draws in
   Without one it says so; the other tools work as before.
 - **It only reads:** the hidden page asks the engine for textures, models and the import's objects, and saves nothing.
 - **It is the editor's drawing,** not the game's: for that, `look_in_game`.
+
+## Edit by rule
+
+A brush goes where the hand takes it; nature puts things where the ground calls for them. `edit_by_rule` works that way: each
+condition is a range of something the ground has, and the edit happens only where every one holds.
+
+- **Conditions:** `slope` in degrees, `height` in metres, and distance in metres from `water` (0.1 m deep or more), from a
+  `cliff` (ground steeper than 45°), from `objects` (or only some models), from a `texture`, or on an import from its
+  `original` ground of some surfaces (its old dirt roads, its beaches). Each has `min`, `max` and `soft`, how far inside
+  its ends the edit fades in, so its edges blend.
+- **Noise** breaks it into patches: `scale` metres across, keeping `cover` of the ground. `region` keeps it inside a rectangle.
+- **Actions:** `paint` a texture, `raise` or `lower` by up to `amount` metres, or `scatter` placeables at a `density` per
+  100 m². On an import, a rule keeps off what its tiles built (ground walked as wood, stone, metal or carpet: docks, decks,
+  paving) unless `over_built` is set, and raise and lower keep 3 m from its cliffs unless `over_cliffs` is set.
+- **It says how much ground it took,** fully and partly, and what it kept off, and changes nothing when no ground meets the
+  rule.
+  Every editor works out the same result from the same area and rule, so the edit is one command, and one `undo` takes it back.
+
+For example, flowers in the grass near a shore: paint where `water` is 1 to 25 m (soft 6), `slope` at most 15° and, on an
+import, the `original` ground was grass (at most 0 m from it), with noise 10 m across covering half.
 
 ## Look in game
 
