@@ -319,6 +319,53 @@ pub fn check(are: &Struct, git: &Struct, ctx: &Ctx<'_>) -> Vec<Finding> {
     out
 }
 
+/// A door or transition the area has, for [`links`]: its tag (or blueprint), where it leads (`LinkedTo`), and to what (`LinkedToFlags`:
+/// 1 a door, 2 a waypoint, else either).
+#[derive(serde::Deserialize)]
+pub struct Link {
+    pub what: String,
+    pub to: String,
+    #[serde(default)]
+    pub flags: i64,
+    /// An import's own, untouched: it was already so in production, so it only warns.
+    #[serde(default)]
+    pub original: bool,
+}
+
+/// Whether each of `links` leads somewhere in the module (`refs`) or the area itself (`own_waypoints`, `own_doors`, lower case),
+/// before an export: what [`check`] says of an exported area's doors and transitions.
+pub fn links(links: &[Link], refs: &Refs, own_waypoints: &HashSet<String>, own_doors: &HashSet<String>) -> Vec<Finding> {
+    let mut out = Vec::new();
+    for l in links {
+        let (level, note) = if l.original { ("warn", " (already so in the original)") } else { ("error", "") };
+        let mut add = |level: &'static str, msg: String| out.push(Finding { level, what: l.what.clone(), msg: format!("{msg}{note}") });
+        if l.to.is_empty() {
+            add(level, "a transition with no destination tag".into());
+            continue;
+        }
+        let key = l.to.to_ascii_lowercase();
+        let wp = own_waypoints.contains(&key) || refs.waypoints.contains_key(&key);
+        let door = own_doors.contains(&key) || refs.doors.contains_key(&key);
+        let (ok, wanted) = match l.flags {
+            1 => (door, "door"),
+            2 => (wp, "waypoint"),
+            _ => {
+                add("warn", format!("leads to {} but 'leads to a' is 0, so it won't take anyone there", l.to));
+                continue;
+            }
+        };
+        if !ok {
+            let hint = match l.flags {
+                1 if wp => " (there is a waypoint of that tag: lead to a waypoint, 2)",
+                2 if door => " (there is a door of that tag: lead to a door, 1)",
+                _ => "",
+            };
+            add(level, format!("leads to {}, but the module has no {wanted} with that tag{hint}", l.to));
+        }
+    }
+    out
+}
+
 /// Counts of each level.
 #[cfg(test)]
 pub fn counts(f: &[Finding]) -> (usize, usize) {
@@ -329,6 +376,33 @@ pub fn counts(f: &[Finding]) -> (usize, usize) {
 mod tests {
     use super::*;
     use mg_gff::Value;
+
+    #[test]
+    fn a_link_must_lead_to_a_tag_the_module_or_area_has() {
+        let refs = Refs {
+            waypoints: [("wp_far".to_string(), vec!["far".to_string()])].into(),
+            doors: [("door_far".to_string(), vec!["far".to_string()])].into(),
+            ..Refs::default()
+        };
+        let own_wp: HashSet<String> = ["wp_here".to_string()].into();
+        let l = |to: &str, flags| Link { what: "t".into(), to: to.into(), flags, original: false };
+        let found = links(
+            &[l("WP_FAR", 2), l("wp_here", 2), l("door_far", 1), l("nowhere", 2), l("wp_far", 1), l("", 0)],
+            &refs,
+            &own_wp,
+            &HashSet::new(),
+        );
+        let msgs: Vec<&str> = found.iter().map(|f| f.msg.as_str()).collect();
+        assert_eq!(found.len(), 3, "{msgs:?}");
+        assert!(msgs[0].contains("no waypoint with that tag"));
+        assert!(msgs[1].contains("lead to a waypoint, 2"));
+        assert!(msgs[2].contains("no destination"));
+        let old = Link { what: "t".into(), to: "nowhere".into(), flags: 2, original: true };
+        let flagless = Link { what: "t".into(), to: "wp_far".into(), flags: 0, original: false };
+        let found = links(&[old, flagless], &refs, &own_wp, &HashSet::new());
+        assert!(found.iter().all(|f| f.level == "warn"));
+        assert!(found[0].msg.ends_with("(already so in the original)") && found[1].msg.contains("is 0"));
+    }
 
     fn obj(fields: &[(&str, Value)]) -> Struct {
         let mut s = Struct::new(0);

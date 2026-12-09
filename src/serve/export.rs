@@ -32,6 +32,18 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
             let (status, answer) = export_answer(query.as_str(), &body, check, &area, &|| true);
             json_response(status, &answer)
         }
+        // What the game will make of the area before it is exported: its sky as the module's tables give it, where its doors and
+        // transitions lead. Writes nothing.
+        (Method::Post, "/api/game-check") => {
+            let body = match read_body(cx.req, super::body_max::FIELDS) {
+                Ok(b) => b,
+                Err(refused) => return Some(refused),
+            };
+            match game_check(&query.text("name"), &body) {
+                Ok(v) => json_response(200, &v),
+                Err(e) => fail(400, &e),
+            }
+        }
         // The same export as a job (the editor's, with its progress bar): answered at once, its progress asked for after.
         (Method::Post, "/api/export/job") => {
             if cfg!(target_family = "wasm") {
@@ -164,6 +176,40 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
 
 /// An export or a check of area `area` from the editor's request (`query`, `body`), recorded in the activity log: its status and
 /// JSON (the report, or `{ error }`). `turn` is called once the heavy jobs before it are done; false: it was cancelled meanwhile.
+/// [`/api/game-check`](route): `body` is `{kind, atmosphere, links: [validate::Link], waypoints: [tag], doors: [tag]}`, the last two
+/// the area's own. Answers `{findings, skipped}`.
+fn game_check(area: &str, body: &[u8]) -> Result<serde_json::Value> {
+    #[derive(serde::Deserialize)]
+    struct Ask {
+        #[serde(default)]
+        kind: String,
+        #[serde(default)]
+        atmosphere: serde_json::Value,
+        #[serde(default)]
+        links: Vec<crate::validate::Link>,
+        #[serde(default)]
+        waypoints: Vec<String>,
+        #[serde(default)]
+        doors: Vec<String>,
+    }
+    let ask: Ask = serde_json::from_slice(body).context("the game check's JSON")?;
+    let (mut findings, mut skipped) = (Vec::new(), Vec::new());
+    if ask.kind.is_empty() || ask.kind == "surface" {
+        crate::skies::game_check(area, &ask.atmosphere, &mut findings, &mut skipped);
+    }
+    if !ask.links.is_empty() {
+        match crate::review::refs() {
+            Some(refs) => {
+                let low = |v: &[String]| v.iter().map(|t| t.to_ascii_lowercase()).collect();
+                findings.extend(crate::validate::links(&ask.links, &refs, &low(&ask.waypoints), &low(&ask.doors)));
+            }
+            None => skipped.push("links: this engine has no review service, so the module's door and waypoint tags are unknown".into()),
+        }
+    }
+    findings.sort_by_key(|f| if f.level == "error" { 0 } else { 1 });
+    Ok(serde_json::json!({ "findings": findings, "skipped": skipped }))
+}
+
 fn export_answer(query: &str, body: &[u8], check: bool, area: &str, turn: &dyn Fn() -> bool) -> (u16, serde_json::Value) {
     let done = {
         let _job = super::job_as(format!("the {} of {area}", if check { "path check" } else { "export" }));
