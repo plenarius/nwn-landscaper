@@ -878,6 +878,8 @@ fn prepare_in(dir: &Path, id: &str, table: &mg_2da::TwoDa, codepage: mg_core::Co
     // Rebuilt when the table or a file changes: a sky's textures run to megabytes.
     let mut h = sha2::Sha256::new();
     h.update(&data);
+    // (how the models are written: a hak made before they ignored fog is made again)
+    h.update(b"ignorefog\n");
     for (r, t, p) in &owned {
         let m = std::fs::metadata(p).with_context(|| format!("the sky library's {} is missing: install its pack again", p.display()))?;
         h.update(format!("{r}.{t:?} {} {:?}\n", m.len(), m.modified().ok()).as_bytes());
@@ -889,7 +891,8 @@ fn prepare_in(dir: &Path, id: &str, table: &mg_2da::TwoDa, codepage: mg_core::Co
         let mut hak = mg_erf::ErfWriter::new(*b"HAK ");
         let mut files = Vec::with_capacity(owned.len());
         for (r, t, p) in &owned {
-            files.push((*r, *t, std::fs::read(p)?));
+            let d = std::fs::read(p)?;
+            files.push((*r, *t, if *t == ResType::MDL { ignoring_fog(d) } else { d }));
         }
         for (r, t, d) in &files {
             hak.add(*r, *t, d.as_slice())?;
@@ -901,6 +904,25 @@ fn prepare_in(dir: &Path, id: &str, table: &mg_2da::TwoDa, codepage: mg_core::Co
         println!("skies hak: {} ({} skies)", path.display(), library.skies.len());
     }
     u8::try_from(row).context("a sky's row is over 255")
+}
+
+/// An ASCII sky model told to ignore the area's fog, as the game's own skies are: without it the game draws the sky in the fog's
+/// colour wherever the fog reaches, and a night sky is a flat sheet of it. A binary model, or one that says already, as it is.
+fn ignoring_fog(data: Vec<u8>) -> Vec<u8> {
+    let Ok(text) = std::str::from_utf8(&data) else { return data };
+    if data.first() == Some(&0) || text.lines().any(|l| l.trim_start().to_ascii_lowercase().starts_with("ignorefog")) {
+        return data;
+    }
+    let mut out = String::with_capacity(text.len() + 16);
+    let mut done = false;
+    for line in text.split_inclusive('\n') {
+        out.push_str(line);
+        if !done && line.trim_start().to_ascii_lowercase().starts_with("classification") {
+            out.push_str(if line.ends_with('\n') { "ignorefog 1\n" } else { "\nignorefog 1\n" });
+            done = true;
+        }
+    }
+    if done { out.into_bytes() } else { data }
 }
 
 // --- Making a pack -----------------------------------------------------------------------------------------------------------
@@ -1178,6 +1200,15 @@ mod tests {
 
     fn install_with(dir: &Path, zip: &Path, module: &Module<'_>) -> Result<Installed> {
         install_into(dir, &Source::File(zip.to_path_buf()), &Expect::default(), &quiet, module, &nobody)
+    }
+
+    #[test]
+    fn a_sky_model_ignores_fog_once() {
+        let m = "newmodel a\nsetsupermodel a NULL\nclassification EFFECT\nsetanimationscale 1.0\nbeginmodelgeom a\n";
+        let out = String::from_utf8(super::ignoring_fog(m.as_bytes().to_vec())).unwrap();
+        assert!(out.contains("classification EFFECT\nignorefog 1\nsetanimationscale"));
+        assert_eq!(super::ignoring_fog(out.clone().into_bytes()), out.into_bytes(), "said already: as it is");
+        assert_eq!(super::ignoring_fog(vec![0, 1, 2]), vec![0, 1, 2], "binary: as it is");
     }
 
     #[test]
