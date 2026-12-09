@@ -6,6 +6,47 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.14.0
+
+- **A waterfall beside a higher bank no longer climbs it.** A curtain stands off the highest rock across its width, so where
+  a bank rose beside a stream's step, the sheet's edge was lifted up the bank as a slanted pane of water, up to 2.2 m over the
+  pool it fell from (the showcase's snowy pass). It now stays under its own water and falls past rock beside it.
+- **The engine says what the game will make of an area before it is exported** (`/api/game-check`). Its sky is read
+  from the module's own `skyboxes.2da` as its haks give it: a row with no model for the area's time of day is no sky in
+  game, only the fog's colour, and a model the game doesn't have is the same; a Landscaper sky hidden by another hak's
+  table is said too. Its doors and transitions must lead to a door or waypoint the module or the area has, as the check
+  before publishing says of an export. Nothing is written.
+- **An imported area's sky is drawn from its own haks.** A sky named by a row of `skyboxes.2da` that only the import's haks
+  have was looked up in the editor's game and drawn as no sky; the sky picture now asks for the area, and the engine reads
+  that row and its model from the haks the import was made with.
+- **What an imported area's ground was:** `/api/import-ground` says what each ground sample of an import walked as in its
+  original tiles (dirt, grass, wood, stone and the rest), so the AI's rules can keep off a dock's planks or follow an old road
+  though the editor draws the whole ground as one picture.
+- **An import's original look, for a rebuild:** `/api/import-ground` also gives the import's tileset and its ground
+  textures by share.
+- **An export with dense trees past the area's edge no longer stops at "a mesh holds at most 32,767" faces.** Copies of one tree
+  model share their corners, so the trees drawn round the area's edge (and the far trees drawn as cards) could gather more faces
+  into one piece than the game allows while staying under its vertex limit. They are now split into pieces the game can hold.
+- **The path check's straight walks stop at placeables, as the game's do.** It tested a straight line against the tiles'
+  walkmesh only, while the game also tests each placeable's own walkmesh; a small one, such as a torch, leaves the tiles' ground
+  walkable. A route that stops short now stops where the game stops it: in the sample descending cave, two routes that passed a
+  torch stopped 3.4 and 4.3 m further on in the check than a robot walking them in the game. The search for a way round within a
+  tile doesn't count placeables yet ([export](docs/handbook/export.md)).
+- **The path check walks routes as a player's click, not an NPC's.** The game gives a player's click a finer search but less
+  time to find its way (5 calls of 12 ms against 100 of 1 ms) than a creature it moves itself, and a player character is
+  smaller and taller than the dog the simulator was matched against. In a sample forest of 615 tree placeables, a robot
+  clicking as a player in the game stopped differently from the check on 11 of 366 routes, and 52 of the check's 83 lists of
+  shorter clicks failed; with the player's click, 3 and 23 of 61. On the two failing clicks traced, the check now stops
+  0.01 and 0.39 m from where the game did ([export](docs/handbook/export.md)).
+- **report.json lists the clicks of a route too long for one click**: its entry in `checked_routes` has `waypoints`, the
+  points the path check clicked in order (the goal last), so an outside run can walk the route as the check did
+  ([export](docs/handbook/export.md)).
+- **No water hangs in the air at a stream's step.** Each 0.625 m cell with a corner under water was drawn flat at the highest
+  corner's level, so where a stream stepped down to lower water, or a body's bounds stopped it on lower ground, a piece of the
+  upper surface stood out past the lip, up to 2.6 m over the water or ground below. The upper water now ends at the lip, where
+  the fall's curtain carries it over, and the lower water runs on under the step. Water only a little lower (30 cm or less)
+  still meets it in a short slope.
+
 ## 0.13.0
 
 - **Handbook: a stream with water cuts through a levelled road across it.** [Roads across streams](docs/handbook/draw.md#roads-across-streams)
