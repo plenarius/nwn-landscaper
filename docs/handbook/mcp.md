@@ -94,7 +94,7 @@ part it changed, the objects added).
 | `draw_megalith` | A stone circle: a placeable blueprint placed evenly round a centre and a rim, as one group that one `undo` takes back |
 | `room`, `ramp`, `water_add`, `water_level`, `water_drain` | Rooms in a cave, ramps, and water |
 | `edit_by_rule` | Paint, raise, lower or scatter wherever the ground meets conditions (slope, height, distance from water, cliffs, objects or a texture), broken into patches by noise (below) |
-| `rebuild_brief`, `clear_for_rebuild`, `move_originals`, `remove_originals`, `check_paths` | Rebuild an imported area on a clean slate in its spirit, its transitions kept and joined (below) |
+| `rebuild_brief`, `clear_for_rebuild`, `move_originals`, `remove_originals`, `refill_band`, `check_paths` | Rebuild an imported area on a clean slate in its spirit, its transitions kept and joined (below) |
 | `place_objects`, `scatter`, `remove_objects` | Objects one by one, or scattered along a stroke from a seed |
 | `add_things`, `edit_thing`, `remove_things` | Creatures, waypoints, triggers, doors and the rest |
 | `set_area` | The area's settings: light, fog, weather and the rest |
@@ -113,12 +113,17 @@ what it is like, and makes new landscape. You choose which when you start the AI
   pieces were made of, and its light and fog; and a map a tile to a cell of its water, cliffs, land and heights.
 - **`clear_for_rebuild`** paints the old tile ground over with one texture, takes out the tiles' baked pieces (but those it
   is told to keep), rounds off the tiles' terraces while keeping the big shape, and sets every original back on the new
-  ground. It says how many undo steps take it back. The export then builds every tile as the Landscaper's own, and keeps
+  ground. The pieces it keeps, a dock or a ship, keep their height from then on, whatever is done to the ground under them,
+  and the rounding leaves their ground alone. The import's water, a body a tile, is joined into whole seas, and the band
+  past the edge is filled again from the new ground, so the scenery beyond the edge goes on with the new land and sea. It
+  says how many undo steps take it back. The export then builds every tile as the Landscaper's own, and keeps
   the area's tag, scripts, sky and original doors and transitions.
 - **`move_originals`** and **`remove_originals`** move or take out the area's own things where the new landscape wants
   them. A transition can't be taken out, and moves only along its edge, where it meets the next area.
+- **`refill_band`** fills the band past the edge again from the area's edge as it is when the rebuild is done.
 - **`check_paths`** runs the export's path check on the AI's copy: a player's clicks across the area, and whether every
-  transition and door can be walked to from the others (a door from ground within 4 m of it). Waypoints the transitions
+  transition and door can be walked to from the others (a door from ground within 4 m of it), the Landscaper's own
+  waypoints, transitions and entrances among them. It names those cut off from most of the rest. Waypoints the transitions
   don't reach are listed apart, as a bird's perch may be meant so.
 
 ## Look around
