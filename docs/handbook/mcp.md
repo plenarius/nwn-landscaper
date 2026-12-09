@@ -101,6 +101,7 @@ part it changed, the objects added).
 | `undo`, `redo` | Its own last change, as yours |
 | `chat_send`, `wait_for_chat` | Talk; wait until a person says something |
 | `look_around` | Pictures from cameras it places, as the editor's 3D view draws the area: a person's eye on a path, or higher (below) |
+| `review_area` | The area reviewed as a player would find it before the work is called done: eye-level pictures at each transition, past each edge and along the roads, and checks for streaks past the edge, floating or sunk objects, bare steep faces, empty ground and the paths |
 | `look_in_game` | The area as the game draws it (below) |
 
 ## Rebuild an imported area
