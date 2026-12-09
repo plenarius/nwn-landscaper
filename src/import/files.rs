@@ -24,44 +24,106 @@ fn write_pick(pick: &Pick, dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// An import's pick map, read back: which texture covers each patch of its ground.
+struct PickMap {
+    head: serde_json::Value,
+    map: Vec<u8>,
+    width: usize,
+    height: usize,
+    /// Metres a patch.
+    metres: f32,
+}
+
+impl PickMap {
+    fn read(dir: &Path) -> Result<Self> {
+        let head: serde_json::Value = std::fs::read(dir.join("pick.json"))
+            .ok()
+            .and_then(|d| serde_json::from_slice(&d).ok())
+            .context("this import has no texture map: import the area again to pick its textures")?;
+        let (per, width, height) = (
+            head["per"].as_u64().unwrap_or(0) as usize,
+            head["width"].as_u64().unwrap_or(0) as usize,
+            head["height"].as_u64().unwrap_or(0) as usize,
+        );
+        let map = std::fs::read(dir.join("pick.bin")).unwrap_or_default();
+        anyhow::ensure!(per > 0 && width > 0 && map.len() == width * height, "this import's texture map is damaged: import the area again");
+        Ok(Self { head, map, width, height, metres: TILE / per as f32 })
+    }
+
+    /// The texture (1-based; 0: none) nearest (x, y) metres within half a metre, nearest first (a hole under a rock).
+    fn near(&self, x: f32, y: f32) -> Option<u8> {
+        let (cx, cy) = ((x / self.metres).floor() as i64, (y / self.metres).floor() as i64);
+        let reach = (0.5 / self.metres).ceil() as i64;
+        let mut best: Option<(i64, u8)> = None;
+        for dy in -reach..=reach {
+            for dx in -reach..=reach {
+                let (i, j) = (cx + dx, cy + dy);
+                if i < 0 || j < 0 || i >= self.width as i64 || j >= self.height as i64 {
+                    continue;
+                }
+                let v = self.map[j as usize * self.width + i as usize];
+                let d = dx * dx + dy * dy;
+                if v != 0 && best.is_none_or(|(bd, _)| d < bd) {
+                    best = Some((d, v));
+                }
+            }
+        }
+        best.map(|(_, v)| v)
+    }
+
+    fn surface(&self, v: u8) -> u8 {
+        self.head["surface"][v as usize - 1].as_u64().unwrap_or(0).min(255) as u8
+    }
+}
+
 /// The tileset texture that covers the ground at (x, y) metres of an import (in its folder `dir`), with the surfacemat row it walks
 /// as (0: unknown): the nearest covered sample within half a metre when that one has none (a hole under a rock). An import made
 /// before this existed has no map: it has to be imported again.
 pub fn pick_at(dir: &Path, x: f32, y: f32) -> Result<(String, u32)> {
-    let head: serde_json::Value = std::fs::read(dir.join("pick.json"))
-        .ok()
-        .and_then(|d| serde_json::from_slice(&d).ok())
-        .context("this import has no texture map: import the area again to pick its textures")?;
-    let (per, width, height) = (
-        head["per"].as_u64().unwrap_or(0) as usize,
-        head["width"].as_u64().unwrap_or(0) as usize,
-        head["height"].as_u64().unwrap_or(0) as usize,
+    let pick = PickMap::read(dir)?;
+    anyhow::ensure!(
+        x >= 0.0 && y >= 0.0 && ((x / pick.metres) as usize) < pick.width && ((y / pick.metres) as usize) < pick.height,
+        "that point is outside the area"
     );
-    let map = std::fs::read(dir.join("pick.bin")).unwrap_or_default();
-    anyhow::ensure!(per > 0 && width > 0 && map.len() == width * height, "this import's texture map is damaged: import the area again");
-    let metres = TILE / per as f32;
-    let (cx, cy) = ((x / metres).floor() as i64, (y / metres).floor() as i64);
-    anyhow::ensure!(x >= 0.0 && y >= 0.0 && cx < width as i64 && cy < height as i64, "that point is outside the area");
-    let reach = (0.5 / metres).ceil() as i64;
-    // Rings outwards: the nearest sample with a texture.
-    let mut best: Option<(i64, u8)> = None;
-    for dy in -reach..=reach {
-        for dx in -reach..=reach {
-            let (i, j) = (cx + dx, cy + dy);
-            if i < 0 || j < 0 || i >= width as i64 || j >= height as i64 {
-                continue;
-            }
-            let v = map[j as usize * width + i as usize];
-            let d = dx * dx + dy * dy;
-            if v != 0 && best.is_none_or(|(bd, _)| d < bd) {
-                best = Some((d, v));
+    let v = pick.near(x, y).context("no tileset texture is under that spot (it may be hidden under something): try beside it")?;
+    let name =
+        pick.head["names"][v as usize - 1].as_str().context("this import's texture map is damaged: import the area again")?.to_string();
+    Ok((name, u32::from(pick.surface(v))))
+}
+
+/// What an import's original ground was, sample by sample ([`ground_surfaces`]).
+pub struct Ground {
+    /// Samples across and up (16 a tile and one).
+    pub nx: usize,
+    pub ny: usize,
+    /// The surfacemat row each sample walks as (0: none known), rows south to north.
+    pub surface: Vec<u8>,
+    /// Each tileset texture under the ground, with its surfacemat row and how many samples it covers, most first.
+    pub textures: Vec<(String, u32, usize)>,
+}
+
+/// The surfacemat row each ground sample (SPACING apart, rows south to north) of an import walks as, from its original tiles'
+/// textures, and the textures by share: what was a dock's planks or a paved square before the editor painted over it.
+pub fn ground_surfaces(dir: &Path) -> Result<Ground> {
+    let pick = PickMap::read(dir)?;
+    let per = (TILE / pick.metres).round() as usize;
+    let (nx, ny) = (pick.width / per * 16 + 1, pick.height / per * 16 + 1);
+    let mut surface = vec![0u8; nx * ny];
+    let mut count = std::collections::BTreeMap::<u8, usize>::new();
+    for j in 0..ny {
+        for i in 0..nx {
+            if let Some(v) = pick.near(i as f32 * SPACING, j as f32 * SPACING) {
+                surface[j * nx + i] = pick.surface(v);
+                *count.entry(v).or_default() += 1;
             }
         }
     }
-    let (_, v) = best.context("no tileset texture is under that spot (it may be hidden under something): try beside it")?;
-    let at = v as usize - 1;
-    let name = head["names"][at].as_str().context("this import's texture map is damaged: import the area again")?.to_string();
-    Ok((name, head["surface"][at].as_u64().unwrap_or(0) as u32))
+    let mut textures: Vec<(String, u32, usize)> = count
+        .into_iter()
+        .filter_map(|(v, n)| Some((pick.head["names"][v as usize - 1].as_str()?.to_string(), u32::from(pick.surface(v)), n)))
+        .collect();
+    textures.sort_by_key(|a| std::cmp::Reverse(a.2));
+    Ok(Ground { nx, ny, surface, textures })
 }
 
 /// Writes the import where the editor and export find it: the heights and a heightmap header in `dir` (as an export's), each tile's
@@ -198,5 +260,22 @@ mod tests {
         assert!(pick_at(&dir, 25.0, 2.0).is_err());
         let _ = std::fs::remove_dir_all(&dir);
         assert!(pick_at(&dir, 2.0, 2.0).unwrap_err().to_string().contains("import the area again"));
+    }
+
+    #[test]
+    fn each_ground_sample_says_what_its_original_tile_walked_as() {
+        // Two tiles wide, one high: grass (3) on the left tile, wood planks (5) on the right.
+        let (width, height) = (2 * PICK, PICK);
+        let map: Vec<u8> = (0..width * height).map(|k| if k % width < PICK { 1 } else { 2 }).collect();
+        let pick = Pick { names: vec!["tcn01_grass01".into(), "tcn01_wood01".into()], surface: vec![3, 5], map, width, height };
+        let dir = std::env::temp_dir().join(format!("ls-ground-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        write_pick(&pick, &dir).unwrap();
+        let g = ground_surfaces(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!((g.nx, g.ny, g.surface.len()), (33, 17, 33 * 17));
+        assert_eq!(g.surface[5 * g.nx + 3], 3);
+        assert_eq!(g.surface[5 * g.nx + 20], 5);
+        assert_eq!(g.textures.iter().map(|t| t.0.as_str()).collect::<Vec<_>>().len(), 2);
     }
 }

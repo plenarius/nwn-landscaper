@@ -80,11 +80,11 @@ part it changed, the objects added).
 
 | Tools | What they do |
 |---|---|
-| `join_area`, `session_info` | Join an area's live session; the area's size, kind and textures, who is in, the last chat |
-| `view_map` | The map from above, drawn in a fraction of a second: textures, slopes, water, objects and things, a grid in metres |
-| `inspect_region` | A rectangle in numbers: heights, textures by share, water, objects and things in it |
+| `join_area`, `session_info` | Join an area's live session; the area's size, kind and textures, who is in, the last chat; an import's own objects by kind and its transitions, with where they lead; an import's baked pieces by kind |
+| `view_map` | The map from above, drawn in a fraction of a second: textures, slopes, water, objects and things (an import's own too, transitions in yellow), a grid in metres |
+| `inspect_region` | A rectangle in numbers: heights, textures by share, water, objects, things and an import's own objects in it; each baked piece with its kind (tile, tree, plant, rock, structure), size and textures |
 | `list_textures`, `list_placeables`, `list_blueprints`, `list_starters` | What there is to paint, place and add |
-| `stroke` | A brush stroke: raise, lower, smooth, flatten, paint, dig, chasm (radius 0.5 to 50 m, at most 2,000 points); paint takes `turn` and `mirror` |
+| `stroke` | A brush stroke: raise, lower, smooth, flatten, paint, dig, chasm (radius 0.5 to 50 m, at most 2,000 points); paint takes `turn` and `mirror`; a stroke that would move an import's cliffs is refused, naming the tiles, unless `over_cliffs` is set |
 | `fill_shape`, `draw_road`, `remove_road` | Paint an outline's inside (with `turn` and `mirror`, as every tool that takes a `texture`); a road along a curve (soft-edged, levelled, fording the streams it crosses, wider or narrower in sections), redrawn or removed by its id |
 | `draw_stream`, `remove_stream` | A stream's bed cut along a curve, dry or holding water, with pools or narrows in sections; cut anew or removed by its id |
 | `draw_lake`, `draw_coast` | A lake's bed inside an outline by a depth profile, or a sea bed beside a shore line, dry or holding water; `remove_stream` removes them |
@@ -93,12 +93,78 @@ part it changed, the objects added).
 | `draw_waterfall`, `remove_waterfall` | A waterfall poured over a line on the lip of a drop, to the ground or a height, with or without its sound |
 | `draw_megalith` | A stone circle: a placeable blueprint placed evenly round a centre and a rim, as one group that one `undo` takes back |
 | `room`, `ramp`, `water_add`, `water_level`, `water_drain` | Rooms in a cave, ramps, and water |
+| `edit_by_rule` | Paint, raise, lower or scatter wherever the ground meets conditions (slope, height, distance from water, cliffs, objects or a texture), broken into patches by noise (below) |
+| `rebuild_brief`, `clear_for_rebuild`, `move_originals`, `remove_originals`, `refill_band`, `check_paths` | Rebuild an imported area on a clean slate in its spirit, its transitions kept and joined (below) |
 | `place_objects`, `scatter`, `remove_objects` | Objects one by one, or scattered along a stroke from a seed |
 | `add_things`, `edit_thing`, `remove_things` | Creatures, waypoints, triggers, doors and the rest |
 | `set_area` | The area's settings: light, fog, weather and the rest |
 | `undo`, `redo` | Its own last change, as yours |
 | `chat_send`, `wait_for_chat` | Talk; wait until a person says something |
+| `look_around` | Pictures from cameras it places, as the editor's 3D view draws the area: a person's eye on a path, or higher (below) |
+| `references` | The pictures the people gave the area (Area > Underlay): looks to match with what to take from each, and maps laid on the ground with where they lie |
+| `add_reference` | Keeps a picture file on the MCP's machine with the area, as a look to match (with a note) or a map laid over it, so everyone in the session has it |
+| `review_area` | The area reviewed as a player would find it before the work is called done: eye-level pictures at each transition, past each edge and along the roads, and checks for streaks past the edge, floating or sunk objects, bare steep faces, empty ground and the paths; and what the game will make of it that no picture shows: its sky as the module's `skyboxes.2da` gives it, where each door and transition leads (on a server with the review service), and models the engine can't load; the area's looks to match come after its pictures, to judge them against |
 | `look_in_game` | The area as the game draws it (below) |
+
+## Rebuild an imported area
+
+Reworking an import keeps its tiles and improves them. Rebuilding starts again: the AI keeps what the area connects to and
+what it is like, and makes new landscape. You choose which when you start the AI on an area.
+
+- **`rebuild_brief`** reads the area: its transitions to other areas, each on its edge; its other doors, waypoints,
+  creatures, placeables, sounds and triggers; the structures its tiles had; its tileset, ground textures by share, what its
+  pieces were made of, and its light and fog; and a map a tile to a cell of its water, cliffs, land and heights.
+- **`clear_for_rebuild`** paints the old tile ground over with one texture, takes out the tiles' baked pieces (but those it
+  is told to keep), rounds off the tiles' terraces while keeping the big shape, and sets every original back on the new
+  ground. The pieces it keeps, a dock or a ship, keep their height from then on, whatever is done to the ground under them,
+  and the rounding leaves their ground alone. The import's water, a body a tile, is joined into whole seas, and the band
+  past the edge is filled again from the new ground, so the scenery beyond the edge goes on with the new land and sea. It
+  says how many undo steps take it back. The export then builds every tile as the Landscaper's own, and keeps
+  the area's tag, scripts, sky and original doors and transitions.
+- **`move_originals`** and **`remove_originals`** move or take out the area's own things where the new landscape wants
+  them. A transition can't be taken out, and moves only along its edge, where it meets the next area.
+- **`refill_band`** fills the band past the edge again from the area's edge as it is when the rebuild is done.
+- **`check_paths`** runs the export's path check on the AI's copy: a player's clicks across the area, and whether every
+  transition and door can be walked to from the others (a door from ground within 4 m of it), the Landscaper's own
+  waypoints, transitions and entrances among them. It names those cut off from most of the rest. Waypoints the transitions
+  don't reach are listed apart, as a bird's perch may be meant so.
+
+## Look around
+
+`look_around` is how the AI sees what it changed the way someone there would: it stands a camera at a point, at a height above
+the ground (1.7 m is a person's eye), looks at another point, and gets the editor's 3D view of its own copy of the area from
+there, in the area's light, with its objects and an import's own doors and placeables. It draws in a hidden Chrome or Chromium
+on the machine the AI's server runs on, with its GPU when it can reach one: the first picture loads the area's models (a few
+seconds), each one after takes a fraction of a second. Without a GPU it draws in software, a few seconds a picture.
+
+- **It needs Chrome or Chromium:** an installed Google Chrome, or `LANDSCAPER_BROWSER` set to a Chrome or Chromium program.
+  Without one it says so; the other tools work as before.
+- **It only reads:** the hidden page asks the engine for textures, models and the import's objects, and saves nothing.
+- **It is the editor's drawing,** not the game's: for that, `look_in_game`.
+
+## Edit by rule
+
+A brush goes where the hand takes it; nature puts things where the ground calls for them. `edit_by_rule` works that way: each
+condition is a range of something the ground has, and the edit happens only where every one holds.
+
+- **Conditions:** `slope` in degrees, `height` in metres, and distance in metres from `water` (0.1 m deep or more), from a
+  `cliff` (ground steeper than 45°), from `objects` (or only some models), from a `texture`, or on an import from its
+  `original` ground of some surfaces (its old dirt roads, its beaches). Each has `min`, `max` and `soft`, how far inside
+  its ends the edit fades in, so its edges blend.
+- **Noise** breaks it into patches: `scale` metres across, keeping `cover` of the ground. `region` keeps it inside a rectangle.
+- **Actions:** `paint` a texture, `raise` or `lower` by up to `amount` metres, or `scatter` placeables at a `density` per
+  100 m². On an import, a rule keeps off what its tiles built (ground walked as wood, metal, carpet or paving stone: docks,
+  decks, squares; the stone at its cliffs' feet is rock and isn't kept off) unless `over_built` is set; paint keeps off its
+  cliff faces, whose texture would stretch, and raise and lower keep 3 m from its cliffs, unless `over_cliffs` is set.
+- **A scatter says what it did:** how many it placed and where, and how many places it skipped as too near a thing or too
+  steep. An import tile's fixed part counts as no thing here, nor for `objects`: it stands at the tile's middle but spans
+  the tile.
+- **It says how much ground it took,** fully and partly, and what it kept off, and changes nothing when no ground meets the
+  rule.
+  Every editor works out the same result from the same area and rule, so the edit is one command, and one `undo` takes it back.
+
+For example, flowers in the grass near a shore: paint where `water` is 1 to 25 m (soft 6), `slope` at most 15° and, on an
+import, the `original` ground was grass (at most 0 m from it), with noise 10 m across covering half.
 
 ## Look in game
 

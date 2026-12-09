@@ -654,12 +654,40 @@ fn row_model(table: &mg_2da::TwoDa, row: usize, col: &str) -> Option<String> {
     table.get(row, col).map(str::trim).filter(|m| !m.is_empty() && *m != "****").map(str::to_ascii_lowercase)
 }
 
-/// A picture of `sky` at `time` for the editor, as PNG ([`picture`]; `sky` as for [`model_of`]).
-pub fn picture_of(sky: &str, time: &str, kind: picture::Kind) -> Result<Vec<u8>> {
-    let game = crate::models::game().ok();
+/// A picture of `sky` at `time` for the editor, as PNG ([`picture`]; `sky` as for [`model_of`]). For an imported area (`area`),
+/// a row of `skyboxes.2da` is its module's: the row its original names is read with the haks its import kept, which the editor's
+/// own haks may not be (an area imported from a module whose skies are in its haks drew no sky).
+pub fn picture_of(sky: &str, time: &str, kind: picture::Kind, area: Option<&str>) -> Result<Vec<u8>> {
+    let imported = match area {
+        Some(a) if sky.starts_with("row-") => import_game(a)?,
+        _ => None,
+    };
+    let game = imported.or_else(|| crate::models::game().ok());
     let model = model_of(sky, time, game)?;
     let dir = sky_dir();
     picture::picture(&picture::Files { library: &dir, game }, &model, kind, &dir.join("pictures"))
+}
+
+/// The game with the haks imported area `name` was imported with (its import's `haks.json`), opened once for each list and kept;
+/// None for an area that wasn't imported or whose module named no haks.
+fn import_game(name: &str) -> Result<Option<&'static mg_rules::GameData>> {
+    static GAMES: std::sync::Mutex<BTreeMap<Vec<String>, &'static nwn_bake::game::Game>> = std::sync::Mutex::new(BTreeMap::new());
+    let dir = crate::paint::import_dir(name);
+    let Some(haks) = std::fs::read(dir.join("haks.json")).ok().and_then(|d| serde_json::from_slice::<Vec<String>>(&d).ok()) else {
+        return Ok(None);
+    };
+    if haks.is_empty() {
+        return Ok(None);
+    }
+    // (held while one opens: the panel and the view ask for the strip and the panorama at once)
+    let mut games = GAMES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(g) = games.get(&haks) {
+        return Ok(Some(&g.data));
+    }
+    let game = crate::models::open_game(nwn_bake::game::Haks::List(haks.clone()), nwn_bake::game::Tlk::None)?;
+    let game: &'static nwn_bake::game::Game = Box::leak(Box::new(game));
+    games.insert(haks, game);
+    Ok(Some(&game.data))
 }
 
 // --- The module's table and the export ---------------------------------------------------------------------------------------
@@ -699,6 +727,24 @@ fn module_table(game: &mg_rules::GameData) -> Result<mg_2da::TwoDa> {
 fn hak_above(haks: &[String], has_table: impl Fn(&str) -> bool) -> Option<String> {
     let ours = haks.iter().position(|h| h.eq_ignore_ascii_case(HAK))?;
     haks[..ours].iter().find(|h| has_table(h)).cloned()
+}
+
+/// The hak of the module's list (`haks`) above [`HAK`] whose own `skyboxes.2da` the game would read instead ([`hak_above`]).
+fn hiding_hak(game: &mg_rules::GameData, haks: &[String]) -> Option<String> {
+    let key = ResKey::new(ResRef::from_str(TABLE).expect("a resref"), ResType::TWODA);
+    hak_above(haks, |hak| {
+        game.resman
+            .layers()
+            .iter()
+            .any(|l| l.label.strip_prefix("hak:").is_some_and(|h| h.eq_ignore_ascii_case(hak)) && l.container.contains(&key))
+    })
+}
+
+fn hidden_by(h: &str) -> String {
+    format!(
+        "the module lists {h}.hak above {HAK}.hak, and {h} has its own skyboxes.2da: the game would read that one, without the \
+         Landscaper's skies. Move {HAK} above {h} in the module's haks"
+    )
 }
 
 /// `table` with the installed `skies`' rows: label, no name in the talk table, cycling with the time of day, and the four models.
@@ -801,18 +847,8 @@ pub fn area_sky_row() -> Option<u8> {
 pub fn prepare(id: &str, hak_dir: &Path) -> Result<u8> {
     let game = module_game()?;
     let haks = crate::models::editor_haks().list;
-    let layer_has = |hak: &str| {
-        let key = ResKey::new(ResRef::from_str(TABLE).expect("a resref"), ResType::TWODA);
-        game.resman
-            .layers()
-            .iter()
-            .any(|l| l.label.strip_prefix("hak:").is_some_and(|h| h.eq_ignore_ascii_case(hak)) && l.container.contains(&key))
-    };
-    if let Some(h) = hak_above(&haks, layer_has) {
-        bail!(
-            "the module lists {h}.hak above {HAK}.hak, and {h} has its own skyboxes.2da: the game would read that one, without the \
-             Landscaper's skies. Move {HAK} above {h} in the module's haks"
-        );
+    if let Some(h) = hiding_hak(game, &haks) {
+        bail!("{}", hidden_by(&h));
     }
     if !haks.is_empty() && !haks.iter().any(|h| h.eq_ignore_ascii_case(HAK)) {
         eprintln!("note: the module's haks don't list {HAK}: the exported module does, but the module this area goes into needs it too");
@@ -873,6 +909,77 @@ fn prepare_in(dir: &Path, id: &str, table: &mg_2da::TwoDa, codepage: mg_core::Co
         println!("skies hak: {} ({} skies)", path.display(), library.skies.len());
     }
     u8::try_from(row).context("a sky's row is over 255")
+}
+
+// --- What the game will draw ------------------------------------------------------------------------------------------------
+
+/// The columns of `skyboxes.2da` an area of `time` (`cycle`, `day` or `night`) shows.
+fn columns_of(time: &str) -> &'static [&'static str] {
+    match time {
+        "day" => &["DAY"],
+        "night" => &["NIGHT"],
+        _ => &["DAWN", "DAY", "DUSK", "NIGHT"],
+    }
+}
+
+/// What the game will draw for outdoor area `area`'s sky from its `atmosphere`, found the way the export and the module will:
+/// a row of the module's `skyboxes.2da` with no model (the game draws only the fog's colour), a model the game doesn't have, a hak
+/// that hides the Landscaper's skies. What couldn't be checked goes in `skipped`.
+pub fn game_check(area: &str, atmosphere: &Value, out: &mut Vec<crate::validate::Finding>, skipped: &mut Vec<String>) {
+    let mut add = |level: &'static str, msg: String| out.push(crate::validate::Finding { level, what: "sky".into(), msg });
+    let game = module_game().or_else(|e| import_game(area).ok().flatten().ok_or(e));
+    if let Some(id) = sky_of(atmosphere) {
+        match Library::open(&sky_dir()) {
+            Ok(l) if l.sky(id).is_none() => add("error", format!("the sky '{id}' is not installed here: the export will refuse it")),
+            Err(e) => skipped.push(format!("sky: the sky library can't be read ({e:#})")),
+            Ok(_) => {}
+        }
+        match &game {
+            Ok(g) => {
+                if let Some(h) = hiding_hak(g, &crate::models::editor_haks().list) {
+                    add("error", hidden_by(&h));
+                }
+            }
+            Err(e) => skipped.push(format!("sky: the module's haks can't be read ({e:#})")),
+        }
+        return;
+    }
+    let Ok(game) = game.map_err(|e| skipped.push(format!("sky: the module's skyboxes.2da can't be read ({e:#})"))) else { return };
+    let table = match module_table(game) {
+        Ok(t) => t,
+        Err(e) => return skipped.push(format!("sky: {e:#}")),
+    };
+    // (no row picked: the export writes none, which is row 0)
+    let row = atmosphere["skyRow"].as_u64().map_or(0, |r| r as usize);
+    let label = match table.get(row, "LABEL").map(str::trim).filter(|l| !l.is_empty() && *l != "****") {
+        Some(l) if l.starts_with('(') => l.to_string(),
+        Some(l) => format!("({l})"),
+        None => "(no label)".into(),
+    };
+    let time = atmosphere["time"].as_str().unwrap_or("cycle");
+    let mut none = Vec::new();
+    for col in columns_of(time) {
+        let when = col.to_ascii_lowercase();
+        match row_model(&table, row, col) {
+            None => none.push(when),
+            Some(model) if game.resman.get_named(&model, ResType::MDL).is_err() => add(
+                "error",
+                format!("row {row} {label} names the {when} model {model}, which the game and the module's haks don't have: no sky"),
+            ),
+            Some(_) => {}
+        }
+    }
+    if !none.is_empty() {
+        add(
+            // (row 0 is the module's "none": maybe meant, so only looked at)
+            if row == 0 { "warn" } else { "error" },
+            format!(
+                "row {row} {label} of the module's skyboxes.2da has no {} model: the game draws no sky then, only the fog's colour. \
+                 Pick a sky in the Sky & fog panel (set_area atmosphere.skyRow)",
+                none.join(", ")
+            ),
+        );
+    }
 }
 
 // --- Making a pack -----------------------------------------------------------------------------------------------------------
@@ -1150,6 +1257,12 @@ mod tests {
 
     fn install_with(dir: &Path, zip: &Path, module: &Module<'_>) -> Result<Installed> {
         install_into(dir, &Source::File(zip.to_path_buf()), &Expect::default(), &quiet, module, &nobody)
+    }
+
+    #[test]
+    fn an_area_shows_the_sky_of_its_time() {
+        assert_eq!(columns_of("night"), ["NIGHT"]);
+        assert_eq!(columns_of("cycle").len(), 4);
     }
 
     #[test]

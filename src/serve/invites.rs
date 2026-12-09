@@ -86,7 +86,7 @@ fn reach(method: &Method, path: &str, query: &Query<'_>) -> Option<Reach> {
     let picture = |p: &str| percent_decode(p).split('/').next().unwrap_or_default().to_string();
     Some(match path {
         "/api/area" | "/api/underlay" => Reach::Area(query.text("name")),
-        "/api/originals" => Reach::Import(query.text("name")),
+        "/api/originals" | "/api/import-ground" => Reach::Import(query.text("name")),
         p if p.starts_with("/api/import/") => Reach::Import(picture(&p["/api/import/".len()..])),
         p if p.starts_with("/api/import-file/") => Reach::Import(picture(&p["/api/import-file/".len()..])),
         p if OWN_ROUTES.contains(&p) || OWN_PREFIXES.iter().any(|x| p.starts_with(x)) => Reach::Own,

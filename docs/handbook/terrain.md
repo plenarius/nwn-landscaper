@@ -60,6 +60,10 @@ what the game shows beyond the area's edge, so the hills, the valley or the shor
   panel changes, **Up** and **Down** put it over or under the others, and each has its own place, size, turn, see-through and
   Show. **Layer** puts it in one of Draw's [layers](draw.md#layers), hidden or locked with that layer's curves. An area saved
   with one underlay opens with it, and saves it as before while it has only that one.
+- **A look to match** marks a picture as one to build towards rather than trace: a photo of the place the area should feel
+  like. It isn't laid on the ground. **What to take from it** says what matters in it ("hedged lanes, round doors in the
+  hills"). An AI building the area is shown every picture, the maps with where they lie and the looks with their notes, and
+  sets its own views beside the looks when it reviews its work.
 
 ## Water
 
