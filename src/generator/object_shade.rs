@@ -131,7 +131,8 @@ pub(super) fn trees(strength: f32) -> Option<(objects::TreeShades, Vec<(String, 
         let mut own: Vec<String> = scene.objects[i].groups.iter().map(|g| g.0.to_ascii_lowercase()).collect();
         own.sort();
         own.dedup();
-        own.retain(|t| shadeable(game, t));
+        // (Its MTR is named after the texture: a name the publish refuses, such as one with `-`, stays unshaded.)
+        own.retain(|t| shadeable(game, t) && crate::publish::publishable_stem(t));
         if own.is_empty() {
             continue;
         }

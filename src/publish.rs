@@ -318,6 +318,20 @@ pub fn findings(name: &str) -> Result<Vec<crate::validate::Finding>> {
         game_dialog: &|n| has(n, ResType::DLG),
     };
     let mut out = crate::validate::check(&are.root, &git.root, &ctx);
+    // A tile file the review service would refuse stops the publish at the upload: say so here.
+    if let Ok(pack) = tiles(name, &e.user_dir) {
+        for (file, _) in pack.files.iter().filter(|(f, _)| !publishable_file(f)) {
+            out.push(crate::validate::Finding {
+                level: "error",
+                what: file.clone(),
+                msg: format!(
+                    "the tile file {file} can't be published: a tile file's name is 1 to 16 lower-case letters, digits and _, \
+                     and its type one of {}",
+                    TILE_TYPES.join(", ")
+                ),
+            });
+        }
+    }
     // The builder's own scripts this area (or what it uses) names must compile: a broken script would reach the live server.
     if let Some(g) = game {
         let docs: Vec<Value> =
@@ -372,6 +386,12 @@ fn pack_area(name: &str) -> Result<Packed> {
     let e = exported(name)?;
     let (module_files, blueprints) = area_files(&e)?;
     let (target, user_dir) = (e.target.clone(), &e.user_dir);
+    let tiles = tiles(name, user_dir)?;
+    Ok(Packed { name: name.to_string(), target, rework: e.rework, module_files, tiles, blueprints, sky: has_sky(&e) })
+}
+
+/// `name`'s tile files a publish sends: its hak's, less the textures an import copied.
+fn tiles(name: &str, user_dir: &Path) -> Result<Arc<Pack>> {
     let copied = import_textures(name);
     let other = {
         use std::hash::{Hash, Hasher};
@@ -381,8 +401,20 @@ fn pack_area(name: &str) -> Result<Packed> {
         sorted.hash(&mut h);
         h.finish()
     };
-    let tiles = packed(&user_dir.join("hak").join(format!("{name}.hak")), other, |files| own_files(files, &copied))?;
-    Ok(Packed { name: name.to_string(), target, rework: e.rework, module_files, tiles, blueprints, sky: has_sky(&e) })
+    packed(&user_dir.join("hak").join(format!("{name}.hak")), other, |files| own_files(files, &copied))
+}
+
+/// The tile file types the review service takes (ops-api services/publish.py `FILE`).
+const TILE_TYPES: [&str; 12] = ["mdl", "wok", "pwk", "dwk", "set", "tga", "dds", "plt", "txi", "shd", "mtr", "2da"];
+
+/// Whether the review service takes `stem` as a tile file's name: 1 to 16 lower-case letters, digits and `_`.
+pub(crate) fn publishable_stem(stem: &str) -> bool {
+    (1..=16).contains(&stem.len()) && stem.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// Whether the review service takes `file` (`stem.ext`) as a tile file.
+fn publishable_file(file: &str) -> bool {
+    file.rsplit_once('.').is_some_and(|(stem, ext)| publishable_stem(stem) && TILE_TYPES.contains(&ext))
 }
 
 /// `name`'s last export as a trusted service fetches it: its area files and new blueprints as JSON, without packing the tiles.
@@ -844,6 +876,15 @@ mod tests {
             json!({ "name": "mine", "area": "elmwood", "new": false, "kind": "towns" })
         );
         let _ = std::fs::remove_dir_all(&areas);
+    }
+
+    #[test]
+    fn a_tile_file_is_named_as_the_review_service_takes_it() {
+        assert!(publishable_file("spg_docks_s0.mtr") && publishable_file("ls_tr_fs.shd") && publishable_file("abcdefghijklmnop.dds"));
+        // A hak texture's name with `-` (a tree MTR is named after its texture), too long, upper case, or a type it won't take.
+        for f in ["rexvpotted-plant.mtr", "abcdefghijklmnopq.dds", "Tree01.mtr", "area.are", "noext"] {
+            assert!(!publishable_file(f), "{f}");
+        }
     }
 
     #[test]
