@@ -6,6 +6,13 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.14.1
+
+- **A tree placeable whose texture's name has a `-` no longer stops the publish.** Trees as placeables shade each tree through
+  an MTR named after its texture, and the review service refuses a tile file named with anything but letters, digits and `_`
+  (`rexvpotted-plant.mtr`). Such a texture now stays unshaded, and the check before publishing names any tile file the
+  service would refuse, before the upload.
+
 ## 0.14.0
 
 - **A waterfall beside a higher bank no longer climbs it.** A curtain stands off the highest rock across its width, so where
