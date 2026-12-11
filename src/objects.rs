@@ -227,7 +227,8 @@ fn build_with(
             // (The game places the appearance's walkmesh as it is: a visual transform's scale changes only the model drawn,
             // `CNWSPlaceable::AddToArea`.)
             let (s, c) = o.bearing.sin_cos();
-            placeable_walls.push(flat.footprint.iter().map(|t| t.map(|q| [o.x + c * q[0] - s * q[1], o.y + s * q[0] + c * q[1], o.z])).collect());
+            placeable_walls
+                .push(flat.footprint.iter().map(|t| t.map(|q| [o.x + c * q[0] - s * q[1], o.y + s * q[0] + c * q[1], o.z])).collect());
         }
         // A walkable top: only baked objects (a placeable's own walkmesh blocks), never the halo's.
         let top = o.top.filter(|_| o.baked && !p.halo);
