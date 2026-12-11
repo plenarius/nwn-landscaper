@@ -70,7 +70,8 @@ fn every_kind_matches_its_model() {
         assert!(pack_dir().join(t["file"].as_str().unwrap()).is_file(), "{t}: no file");
         assert!(t["name"].as_str().unwrap().len() <= 16, "{t}: a resref has at most 16 characters");
     }
-    let kinds = pack["kinds"].as_array().unwrap();
+    // (A flock is birds, not particles: no model or placeable; `ambience`'s own tests check it.)
+    let kinds: Vec<&Value> = pack["kinds"].as_array().unwrap().iter().filter(|k| k["flock"].is_null()).collect();
     assert_eq!(kinds.len(), 11, "the design's eleven kinds");
     for kind in kinds {
         let id = kind["id"].as_str().unwrap();
@@ -174,7 +175,7 @@ fn the_sample_placeables_2da_has_a_row_per_kind() {
         assert_eq!(row.len(), columns.len() + 1, "{row:?}: one value a column");
     }
     let pack = pack();
-    let kinds = pack["kinds"].as_array().unwrap();
+    let kinds: Vec<&Value> = pack["kinds"].as_array().unwrap().iter().filter(|k| k["flock"].is_null()).collect();
     assert_eq!(rows.len(), kinds.len());
     for kind in kinds {
         let model = kind["model"].as_str().unwrap();

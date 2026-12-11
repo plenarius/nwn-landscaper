@@ -125,6 +125,8 @@ pub struct Kind {
     pub live: [f32; 2],
     /// Baked as mist sheets, not particles.
     pub sheets: Option<SheetLook>,
+    /// Baked as a flock of birds keyed in the tile's `animloop01`, not particles ([`crate::flock`]).
+    pub flock: Option<crate::flock::FlockLook>,
     model: Model,
     /// The day and night values, by node of `model`.
     looks: Vec<(usize, Vec<Keyed>)>,
@@ -133,11 +135,15 @@ pub struct Kind {
 impl Kind {
     /// The textures its nodes draw with (lower case).
     fn textures(&self) -> impl Iterator<Item = String> + '_ {
-        self.model.nodes.iter().filter_map(|n| match &n.kind {
-            NodeKind::Emitter(e) => e.texture.as_deref().map(str::to_ascii_lowercase),
-            NodeKind::Mesh(m) => m.textures[0].as_deref().map(str::to_ascii_lowercase),
-            _ => None,
-        })
+        self.model
+            .nodes
+            .iter()
+            .filter_map(|n| match &n.kind {
+                NodeKind::Emitter(e) => e.texture.as_deref().map(str::to_ascii_lowercase),
+                NodeKind::Mesh(m) => m.textures[0].as_deref().map(str::to_ascii_lowercase),
+                _ => None,
+            })
+            .chain(self.flock.as_ref().map(|f| f.texture.clone()))
     }
 }
 
@@ -246,6 +252,11 @@ fn kind(file: &dyn Fn(&str) -> Result<Vec<u8>>, k: &serde_json::Value) -> Result
     } else {
         Some(sheet_look(&k["sheets"]).map_err(|e| anyhow::anyhow!(what(&format!("sheets: {e:#}"))))?)
     };
+    if !k["flock"].is_null() {
+        let flock = flock_look(&k["flock"]).map_err(|e| anyhow::anyhow!(what(&format!("flock: {e:#}"))))?;
+        ensure!(loops && shows == Shows::Always, "{}", what("a flock loops and shows always: its loop is its flight"));
+        return Ok(Kind { id, loops, live: [0.0, 0.0], sheets: None, flock: Some(flock), model: Model::default(), looks: Vec::new() });
+    }
     let name = k["model"].as_str().with_context(|| what("no model"))?;
     let data = file(&format!("models/{name}.mdl")).with_context(|| what("its model"))?;
     let model = Model::read(&data).map_err(|e| anyhow::anyhow!("{}: {e}", what("its model")))?;
@@ -315,7 +326,35 @@ fn kind(file: &dyn Fn(&str) -> Result<Vec<u8>>, k: &serde_json::Value) -> Result
     ensure!(budget <= PLACEMENT_LIVE_MAX, "{}", what(&format!("its budget {budget} is over {PLACEMENT_LIVE_MAX} a placement")));
     let most = live[0].max(live[1]);
     ensure!(most <= budget + 1e-3, "{}", what(&format!("it keeps {most} particles alive, over its budget of {budget}")));
-    Ok(Kind { id, loops, live, sheets, model, looks })
+    Ok(Kind { id, loops, live, sheets, flock: None, model, looks })
+}
+
+/// A kind's `flock`: `birds` (1 to 400), `seconds` (its loop, 12 to 120), `span` (a bird's wingspan, 0.1 to 2 m), `radius` (how far
+/// the flock wanders, 0 to 60 m), `height`, `floor` and `ceiling` over the ground (m, rising) and `texture` (the birds').
+fn flock_look(f: &serde_json::Value) -> Result<crate::flock::FlockLook> {
+    let num = |key: &str| f[key].as_f64().map(|v| v as f32).with_context(|| format!("no {key}"));
+    let look = crate::flock::FlockLook {
+        birds: f["birds"].as_u64().context("no birds")? as usize,
+        seconds: num("seconds")?,
+        span: num("span")?,
+        radius: num("radius")?,
+        height: num("height")?,
+        floor: num("floor")?,
+        ceiling: num("ceiling")?,
+        texture: f["texture"].as_str().context("no texture")?.to_ascii_lowercase(),
+    };
+    ensure!((1..=400).contains(&look.birds), "birds {} is not 1 to 400", look.birds);
+    ensure!((12.0..=120.0).contains(&look.seconds), "seconds {} is not 12 to 120", look.seconds);
+    ensure!((0.1..=2.0).contains(&look.span), "span {} m is not 0.1 to 2", look.span);
+    ensure!((0.0..=60.0).contains(&look.radius), "radius {} m is not 0 to 60", look.radius);
+    ensure!(
+        0.0 <= look.floor && look.floor < look.height && look.height < look.ceiling,
+        "floor {}, height {} and ceiling {} must rise from 0",
+        look.floor,
+        look.height,
+        look.ceiling
+    );
+    Ok(look)
 }
 
 /// The most sheets a kind stacks, and how high the top one may be (m).
@@ -376,6 +415,10 @@ pub struct Baked {
     pub at: [f32; 3],
     pub scale: f32,
     pub bearing: f32,
+    /// The placement's seed: a flock's flight.
+    pub seed: u64,
+    /// A flock kind's flight, worked out once for the tile's nodes and keys ([`fly_flocks`]).
+    pub flight: Option<std::sync::Arc<crate::flock::Flight>>,
 }
 
 /// A placement (or several alike) the export skipped, and why.
@@ -414,6 +457,18 @@ impl Plan {
     /// How many sheets each sheet kind it bakes stacks (their materials, [`crate::mist::files`]).
     pub fn stacks(&self, pack: &Pack) -> BTreeSet<usize> {
         self.sheets.iter().filter_map(|s| pack.kinds[s.kind].sheets.as_ref()).map(|l| l.layers.len()).collect()
+    }
+
+    /// Works out each flock placement's flight (its tile at `base` height in the area, `ground` the ground's height at an area
+    /// point), once: the tile's nodes and its keys both read it.
+    pub fn fly_flocks(&mut self, pack: &Pack, base: impl Fn(usize, usize) -> f32, ground: &dyn Fn(f32, f32) -> f32) {
+        for (&(tx, ty), baked) in &mut self.tiles {
+            for b in baked.iter_mut() {
+                let Some(look) = &pack.kinds[b.kind].flock else { continue };
+                let origin = [(tx as f32 + 0.5) * TILE + b.at[0], (ty as f32 + 0.5) * TILE + b.at[1], base(tx, ty) + b.at[2]];
+                b.flight = Some(std::sync::Arc::new(crate::flock::fly(look, origin, b.scale, b.seed, ground)));
+            }
+        }
     }
 
     /// The live particle count, for the export's report (the editor shows it).
@@ -482,7 +537,7 @@ pub fn plan(list: &[Placement], pack: std::result::Result<&Pack, &str>, tiles: (
         plan.live = [plan.live[0] + live[0], plan.live[1] + live[1]];
         let (tx, ty) = ((p.x / TILE) as usize, (p.y / TILE) as usize);
         let at = [p.x - (tx as f32 + 0.5) * TILE, p.y - (ty as f32 + 0.5) * TILE, p.z - base(tx, ty)];
-        plan.tiles.entry((tx, ty)).or_default().push(Baked { kind: k, at, scale: p.scale, bearing: p.bearing });
+        plan.tiles.entry((tx, ty)).or_default().push(Baked { kind: k, at, scale: p.scale, bearing: p.bearing, seed: p.seed, flight: None });
     }
     plan
 }
@@ -562,6 +617,11 @@ pub fn tile_nodes(tile: &str, baked: &[Baked], sheets: &[crate::mist::Sheet], pa
     let geometry = text.split_once(&format!("beginmodelgeom {tile}\n")).map_or("", |(_, g)| g);
     let geometry = geometry.split_once(&format!("endmodelgeom {tile}\n")).map_or(geometry, |(g, _)| g);
     let mut out = geometry.split_once("endnode\n").map_or_else(String::new, |(_, rest)| rest.to_string());
+    for (p, b) in baked.iter().enumerate() {
+        if let (Some(look), Some(flight)) = (&pack.kinds[b.kind].flock, &b.flight) {
+            flock_nodes(&mut out, tile, p, b, look, flight);
+        }
+    }
     for s in sheets {
         let kind = &pack.kinds[s.kind];
         if let Some(look) = &kind.sheets {
@@ -572,6 +632,44 @@ pub fn tile_nodes(tile: &str, baked: &[Baked], sheets: &[crate::mist::Sheet], pa
         crate::mist::gate_text(&mut out, tile, &dummy_name(tile), sheets);
     }
     out
+}
+
+/// The name of bird `bird` of placement `p`'s flock in tile `tile`.
+fn bird_name(tile: &str, p: usize, bird: usize) -> String {
+    node_name(tile, p, bird, &format!("b{bird}"))
+}
+
+/// Placement `p`'s flock as ASCII nodes under the tile's dummy: a mesh a bird, where it is as the loop begins, scaled to nothing
+/// until `animloop01` plays (as a looping kind's birth rate is 0 until then).
+fn flock_nodes(out: &mut String, tile: &str, p: usize, b: &Baked, look: &crate::flock::FlockLook, flight: &crate::flock::Flight) {
+    let (verts, faces) = crate::flock::bird(look.span * b.scale);
+    let dummy = dummy_name(tile);
+    for (i, (at, turn)) in flight.positions[0].iter().zip(&flight.turns[0]).enumerate() {
+        let _ = writeln!(
+            out,
+            "node trimesh {}\n  parent {dummy}\n  position {} {} {}\n  orientation {} {} {} {}\n  ambient 1 1 1\n  diffuse 1 1 1\n  \
+             specular 0 0 0\n  shininess 1\n  render 1\n  shadow 0\n  beaming 0\n  rotatetexture 0\n  tilefade 0\n  bitmap {}\n  \
+             scale 0\n  verts {}",
+            bird_name(tile, p, i),
+            num(b.at[0] + at[0]),
+            num(b.at[1] + at[1]),
+            num(b.at[2] + at[2]),
+            num(turn[0]),
+            num(turn[1]),
+            num(turn[2]),
+            num(turn[3]),
+            look.texture,
+            verts.len()
+        );
+        for v in verts {
+            let _ = writeln!(out, "    {} {} {}", num(v[0]), num(v[1]), num(v[2]));
+        }
+        let _ = writeln!(out, "  tverts 1\n    0.5 0.5 0\n  faces {}", faces.len());
+        for [x, y, z] in faces {
+            let _ = writeln!(out, "    {x} {y} {z} 1 0 0 0 0");
+        }
+        out.push_str("endnode\n");
+    }
 }
 
 fn set_controller(n: &mut Node, name: &str, values: &[f32]) {
@@ -592,8 +690,15 @@ const ANIMATIONS: [(&str, f32, f32); 6] = [
     ("tiledefault", 0.0, 0.0),
 ];
 
-/// Keys by animation, then by node: (controller, values).
-type Keys = BTreeMap<&'static str, HashMap<String, Vec<(String, Vec<f32>)>>>;
+/// A controller's keys: one value held over the whole animation, or values at times.
+#[derive(Clone, Debug, PartialEq)]
+enum Track {
+    Held(Vec<f32>),
+    Timed(Vec<(f32, Vec<f32>)>),
+}
+
+/// Keys by animation, then by node: (controller, keys).
+type Keys = BTreeMap<&'static str, HashMap<String, Vec<(String, Track)>>>;
 
 /// The keys of tile `tile`'s baked placements: what differs by day and night in `day`, `night2day` (the day look), `night` and
 /// `day2night` (the night look); a looping kind's birth rate on in `animloop01` and off in `tiledefault` (a sheet's scale).
@@ -604,7 +709,7 @@ fn keys(tile: &str, baked: &[Baked], sheets: &[crate::mist::Sheet], pack: &Pack)
         let Some(look) = &kind.sheets else { continue };
         let node = crate::mist::node_name(tile, s);
         let mut put = |anim: &'static str, c: &str, v: &[f32]| {
-            keys.entry(anim).or_default().entry(node.clone()).or_default().push((c.to_string(), v.to_vec()));
+            keys.entry(anim).or_default().entry(node.clone()).or_default().push((c.to_string(), Track::Held(v.to_vec())));
         };
         for (c, day, night) in crate::mist::looks(look) {
             if day != night {
@@ -625,7 +730,7 @@ fn keys(tile: &str, baked: &[Baked], sheets: &[crate::mist::Sheet], pack: &Pack)
             let node = node_name(tile, p, *k, &kind.model.nodes[*k].name);
             for keyed in looks {
                 let mut put = |anim: &'static str, v: &[f32]| {
-                    keys.entry(anim).or_default().entry(node.clone()).or_default().push((keyed.name.clone(), v.to_vec()));
+                    keys.entry(anim).or_default().entry(node.clone()).or_default().push((keyed.name.clone(), Track::Held(v.to_vec())));
                 };
                 if kind.loops && keyed.is("birthrate") {
                     put("animloop01", &keyed.day);
@@ -637,6 +742,25 @@ fn keys(tile: &str, baked: &[Baked], sheets: &[crate::mist::Sheet], pack: &Pack)
                     put("day2night", &keyed.night);
                 }
             }
+        }
+    }
+    // A flock: each bird's flight in `animloop01`, shown while it plays and hidden in `tiledefault`.
+    for (p, b) in baked.iter().enumerate() {
+        let Some(flight) = &b.flight else { continue };
+        for bird in 0..flight.positions[0].len() {
+            let node = bird_name(tile, p, bird);
+            let positions = flight
+                .times
+                .iter()
+                .zip(&flight.positions)
+                .map(|(&t, at)| (t, vec![b.at[0] + at[bird][0], b.at[1] + at[bird][1], b.at[2] + at[bird][2]]))
+                .collect();
+            let turns = flight.times.iter().zip(&flight.turns).map(|(&t, turn)| (t, turn[bird].to_vec())).collect();
+            let looped = keys.entry("animloop01").or_default().entry(node.clone()).or_default();
+            looped.push(("position".into(), Track::Timed(positions)));
+            looped.push(("orientation".into(), Track::Timed(turns)));
+            looped.push(("scale".into(), Track::Held(vec![1.0])));
+            keys.entry("tiledefault").or_default().entry(node).or_default().push(("scale".into(), Track::Held(vec![0.0])));
         }
     }
     keys
@@ -671,17 +795,27 @@ pub fn tile_animations(tile: &str, model: &str, baked: &[Baked], sheets: &[crate
         nodes.truncate(last + 1);
     }
     let mut s = String::new();
+    // `animloop01` lasts a flock's loop when the tile has one (its other keys hold over it).
+    let flight_s = baked.iter().filter_map(|b| b.flight.as_ref().and_then(|f| f.times.last().copied())).fold(0.0f32, f32::max);
     for (anim, length, transtime) in ANIMATIONS {
         let Some(by_node) = keys.get(anim) else { continue };
+        let length = if anim == "animloop01" { length.max(flight_s) } else { length };
         let _ = writeln!(s, "newanim {anim} {tile}\n  length {}\n  transtime {}\n  animroot {tile}", num(length), num(transtime));
         for (kind, name, parent) in &nodes {
             let _ = writeln!(s, "  node {kind} {name}\n    parent {parent}");
-            for (c, v) in by_node.get(name).into_iter().flatten() {
-                let row = v.iter().map(|x| num(*x)).collect::<Vec<_>>().join(" ");
-                let times: &[f32] = if length > 0.0 { &[0.0, length] } else { &[0.0] };
-                let _ = writeln!(s, "    {c}key {}", times.len());
-                for t in times {
-                    let _ = writeln!(s, "      {} {row}", num(*t));
+            for (c, track) in by_node.get(name).into_iter().flatten() {
+                let row = |v: &[f32]| v.iter().map(|x| num(*x)).collect::<Vec<_>>().join(" ");
+                let held;
+                let rows: &[(f32, Vec<f32>)] = match track {
+                    Track::Held(v) => {
+                        held = if length > 0.0 { vec![(0.0, v.clone()), (length, v.clone())] } else { vec![(0.0, v.clone())] };
+                        &held
+                    }
+                    Track::Timed(rows) => rows,
+                };
+                let _ = writeln!(s, "    {c}key {}", rows.len());
+                for (t, v) in rows {
+                    let _ = writeln!(s, "      {} {}", num(*t), row(v));
                 }
                 s.push_str("    endlist\n");
             }
@@ -883,7 +1017,7 @@ mod tests {
     }
 
     fn baked(pack: &Pack, kind: &str, at: [f32; 3]) -> Baked {
-        Baked { kind: pack.kind(kind).unwrap(), at, scale: 1.0, bearing: 0.0 }
+        Baked { kind: pack.kind(kind).unwrap(), at, scale: 1.0, bearing: 0.0, seed: 0, flight: None }
     }
 
     /// The compiled tile, read back.
@@ -896,6 +1030,40 @@ mod tests {
         let a = m.animation(anim)?;
         let n = a.nodes.iter().find(|n| n.name.eq_ignore_ascii_case(node))?;
         n.controllers.iter().find(|c| c.name == ctl).map(|c| c.row(0).to_vec())
+    }
+
+    #[test]
+    fn a_flock_bakes_as_birds_keyed_over_its_loop_and_hidden_until_it_plays() {
+        let mut pack = Pack::built_in().unwrap();
+        let k = pack.kind("murmuration").expect("the built-in pack's flock");
+        let look = pack.kinds[k].flock.as_mut().unwrap();
+        (look.birds, look.seconds) = (12, 12.0);
+        let list = [at("murmuration", 15.0, 15.0, 2.0), at("fireflies", 14.0, 14.0, 2.0)];
+        let mut plan = plan(&list, Ok(&pack), (3, 3), |_, _| 0.0);
+        plan.fly_flocks(&pack, |_, _| 0.0, &|_, _| 2.0);
+        let baked = &plan.tiles[&(1, 1)];
+        assert_eq!(plan.live[0], 0.0, "birds aren't particles");
+        let m = compiled(&tile_text("amb_0101", baked, &pack));
+        let dummy = m.node("amb_0101a").unwrap();
+        for b in 0..12 {
+            let bird = m.node(&format!("amb_0101a0_b{b}")).unwrap_or_else(|| panic!("bird {b}"));
+            assert_eq!(m.nodes[bird].parent, Some(dummy));
+            assert_eq!(m.nodes[bird].scale, 0.0, "hidden until animloop01 plays");
+        }
+        let looped = m.animation("animloop01").unwrap();
+        assert!((looped.length - 12.0).abs() < 1e-4, "the loop's length: {}", looped.length);
+        let bird = looped.nodes.iter().find(|n| n.name == "amb_0101a0_b3").unwrap();
+        let position = bird.controllers.iter().find(|c| c.name == "position").unwrap();
+        assert_eq!(position.times.len(), 61);
+        // From over the placement's point (the tile's middle, 2 m up), flying at its height over the ground there.
+        assert!(position.row(0)[2] > 2.0 + 14.0 - 6.0, "{:?}", position.row(0));
+        assert!(bird.controllers.iter().any(|c| c.name == "orientation" && c.times.len() == 61));
+        assert_eq!(key(&m, "animloop01", "amb_0101a0_b3", "scale"), Some(vec![1.0]));
+        assert_eq!(key(&m, "tiledefault", "amb_0101a0_b3", "scale"), Some(vec![0.0]));
+        // The fireflies keep their keys, held over the longer loop.
+        assert!(key(&m, "night", "amb_0101a1_flies", "birthrate").is_some());
+        let textures: Vec<String> = pack.textures_for(&plan.kinds()).into_iter().map(|(n, _)| n).collect();
+        assert!(textures.contains(&"lspt_bird".to_string()), "{textures:?}");
     }
 
     #[test]

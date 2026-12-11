@@ -1,7 +1,8 @@
 # The particle pack
 
 Eleven particle kinds for the Ambience tool ([DESIGN-ambience.md, "The particle pack"](../../docs/DESIGN-ambience.md#the-particle-pack)):
-mist, spray, fireflies, motes, leaves, snow, sand, embers, light shafts and ground fog. This is the first cut: written as ASCII
+mist, spray, fireflies, motes, leaves, snow, sand, embers, light shafts and ground fog; and a flock of birds, the murmuration
+(below). This is the first cut: written as ASCII
 models, tuned against stills from the game client, and left for an artist to tune by eye in NeverBlender.
 
 Each kind is used two ways:
@@ -83,6 +84,28 @@ scene before the sheets draw. Its model stays the placeable version. The engine'
   thickest wisp (0 to 1). They are keyed in the tile's `day` and `night` animations, as the particles' looks are. Keep the night
   colour dark: it is drawn as it is, not lit.
 
+## Flocks
+
+**The murmuration is a flock of birds, baked as keyed meshes, not particles.** A kind with `flock` in `pack.json` has no model:
+the export flies the flock once (`src/flock.rs`) and hangs each bird, a small dark two-sided wing shape, under the `<tile>a`
+dummy of the placement's tile, with its position and turn keyed over the tile's `animloop01`. The tile's `default` animation
+keeps the birds at scale 0, so a player who switches tile animations off sees none.
+
+```json
+"flock": { "birds": 240, "seconds": 40, "span": 0.6, "radius": 12, "height": 22, "floor": 14, "ceiling": 30, "texture": "lspt_bird" }
+```
+
+- `birds` (1 to 400) and `span`: how many, and each bird's wingspan in metres.
+- `seconds` (12 to 120): the loop. The flight is flown longer and its last 6 s blend into its first, so it loops without a jump.
+- `radius` and `height`: the flock wheels around a slow figure of that radius, that high over the ground under it; `floor` and
+  `ceiling` keep every bird between those heights above the ground. A placement's scale scales the figure and heights.
+- Each bird follows its 7 nearest flockmates (aligning, keeping 2 m apart) and is pulled back towards the whole flock; a hawk
+  dives through it three times a loop, which splits and re-forms it. The placement's seed picks the flight.
+
+**Where:** the game's camera can't look above level, so a player sees only about 22 degrees of sky. The flock reads at 50 to 80 m
+away and 14 to 30 m up: nearer, it climbs out of frame; farther than about 100 m, dusk fog hides it. Place one over open ground
+across a valley or lake from where players stand. In the trial a flock of 240 birds cost about 1.7% more late frames.
+
 ## Day and night
 
 Particles don't take the area's light: the trial's white mist was as bright at midnight as at noon. So each emitter has a day
@@ -150,12 +173,13 @@ the other look's model, or switches the kind off out of its hours.
 
 ## Placeholder textures
 
-The pack's own four textures are **placeholders for an artist**, written by `textures/placeholders.py`:
+The pack's own five textures are **placeholders for an artist**, written by `textures/placeholders.py`:
 
 - `lspt_firefly`: a soft glow, four frames of brightness, so a firefly flickers as its frames run.
 - `lspt_motes`: four frames of three or four soft specks, so one particle reads as several motes.
 - `lspt_sandstrk`: a few faint, grainy fibres running up the picture (motion blur stretches a particle along its v), thin at the
   middle as at the edges.
+- `lspt_bird`: the flock's birds, flat near-black.
 - `lspt_shaft`: the light shafts' quads, bright at the foot and fading upwards and to the edges, drawn additively
   (`lspt_shaft.txi`).
 

@@ -139,14 +139,21 @@ const ENTRANCE_DARK: &str = shared::BLACK;
 /// A cave's rock is void (black) from this far below its roof up.
 const VOID_BELOW: f32 = 0.3;
 
-/// The loaded area's ambience sorted into its tiles, from the installed particle pack (see `ambience`).
-fn ambience_plan() -> crate::ambience::Plan {
+/// The loaded area's ambience sorted into its tiles, from the installed particle pack (see `ambience`); with `fly`, its flocks'
+/// flights worked out too (the tiles' nodes need them; the report doesn't).
+fn ambience_plan(fly: bool) -> crate::ambience::Plan {
     let mut list = heightmap::current().map_or_default(|h| h.ambience.clone());
     // Spray at the foot of each fall (falls.rs), as the Ambience tool's waterfall kind.
     for ([x, y, z], bearing, scale) in falls::spray_points() {
         list.push(crate::ambience::Placement { kind: "waterfall".into(), x, y, z, scale, bearing, seed: 0 });
     }
-    crate::ambience::plan(&list, crate::ambience::installed(), (tiles_x(), tiles_y()), |tx, ty| tile_level(tx, ty) as f32 * transition())
+    let base = |tx: usize, ty: usize| tile_level(tx, ty) as f32 * transition();
+    let pack = crate::ambience::installed();
+    let mut plan = crate::ambience::plan(&list, pack, (tiles_x(), tiles_y()), base);
+    if let (true, Ok(pack)) = (fly, pack) {
+        plan.fly_flocks(pack, base, &|x, y| heightmap::sample(x, y).unwrap_or(0.0));
+    }
+    plan
 }
 
 fn tile_name(tx: usize, ty: usize) -> String {

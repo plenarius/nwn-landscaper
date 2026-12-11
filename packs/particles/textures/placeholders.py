@@ -92,10 +92,16 @@ def shaft(x, y):
     return (a, 0.96 * a, 0.85 * a, a)
 
 
+# Bird (the flocks): flat and dark, a starling's near-black. At dusk against the sky a flock reads as dark specks.
+def bird(x, y):
+    return (0.13, 0.12, 0.12, 1.0)
+
+
 if __name__ == "__main__":
     write_tga("lspt_firefly", 64, 64, frames(64, firefly))
     write_tga("lspt_motes", 64, 64, frames(64, motes))
     write_tga("lspt_sandstrk", 64, 64, sand)
     write_tga("lspt_shaft", 32, 128, shaft)
+    write_tga("lspt_bird", 8, 8, bird)
     with open(os.path.join(HERE, "lspt_shaft.txi"), "w") as f:
         f.write("blending additive\n")

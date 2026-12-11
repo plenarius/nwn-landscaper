@@ -3,7 +3,7 @@
   "id": "landscaper-particles",
   "version": "0.1.0",
   "name": "Landscaper particles",
-  "description": "Eleven particle kinds for the Ambience tool, each also a placeable.",
+  "description": "Eleven particle kinds for the Ambience tool, each also a placeable, and a flock.",
   "prefix": "lsp",
   "textures": [
     {
@@ -29,6 +29,12 @@
       "file": "textures/lspt_shaft.tga",
       "placeholder": true,
       "use": "the light shafts' quads"
+    },
+    {
+      "name": "lspt_bird",
+      "file": "textures/lspt_bird.tga",
+      "placeholder": true,
+      "use": "the flocks' birds, flat and dark"
     }
   ],
   "stock_textures": [
@@ -437,6 +443,15 @@
           }
         }
       }
+    },
+    {
+      "id": "murmuration",
+      "name": "Murmuration",
+      "where": "over open ground, seen from 50 to 80 m away; best at dusk",
+      "shows": "always",
+      "loops": true,
+      "budget": 0,
+      "flock": { "birds": 240, "seconds": 40, "span": 0.6, "radius": 12, "height": 22, "floor": 14, "ceiling": 30, "texture": "lspt_bird" }
     }
   ]
 }

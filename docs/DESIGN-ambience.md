@@ -318,6 +318,13 @@ Areas keep their placements: they look different on their next export.
 body lying in the mist, and a crane from 40 m down to it, by day and by moonlight. Particles above, mist sheets
 below](ambience-6-mist-sheets.png)
 
+**Flocks (after step 7):** a murmuration, birds wheeling at dusk, is a kind of its own. Particles can't flock, so the export
+flies 240 birds once (boids: each follows its 7 nearest, with a pull to the whole flock, a hawk diving through, and the ground as
+a floor), and bakes each as a small mesh under the tile's dummy with position and orientation keys over `animloop01`. The trial
+on a lake valley found the window it reads in: the game's camera can't look above level, so only about 22 degrees of sky show,
+and the flock must be 50 to 80 m off and 14 to 30 m up; past about 100 m, dusk fog hides it. It cost about 1.7% more late
+frames (44 near-repeat frames in 1,297 against 22 in 1,303 without it). [The pack's README, "Flocks"](../packs/particles/README.md#flocks).
+
 **Already stock:** mist (`tnp_gmist`, `placeables.2da` row 791), fog (`dag_fog_*`, rows 15080 to 15082; `silm_fog_*`, 15600 to
 15609), light shafts (`tnp_gsol*`, rows 762 to 764 and 825 to 828) and a dust plume (row 148). The pack doesn't repeat them; the
 filming presets use them.
