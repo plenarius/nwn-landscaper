@@ -313,6 +313,10 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
     let (aw, ah) = (tiles_x() as f32 * TILE, tiles_y() as f32 * TILE);
     let area = sim_area();
     lap("setup");
+    if let Some(clicks) = std::env::var_os("LS_SIM_CLICKS") {
+        crate::research::sim_clicks(&area, std::path::Path::new(&clicks))?;
+        return Ok(serde_json::json!({}));
+    }
     let plan = area_plan();
     lap("plan");
     // Truth: the walkmesh's own connectivity (what a creature could walk).

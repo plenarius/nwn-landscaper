@@ -180,10 +180,6 @@ pub enum Command {
         #[arg(required = true)]
         files: Vec<String>,
     },
-    /// Simulates players' clicks on an area file: CLICKS is a JSON list of [from x, from y, to x, to y]; one JSON line each, with
-    /// what the search cost (for comparing with the game's walks).
-    #[command(hide = true)]
-    SimClicks { area: PathBuf, clicks: PathBuf },
     #[command(hide = true)]
     SimPredict { n: Option<usize>, seeds: Option<u64> },
 }

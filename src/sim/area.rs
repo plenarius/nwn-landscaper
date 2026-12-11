@@ -19,7 +19,7 @@ use super::inter::RouteStep;
 use super::*;
 
 /// What testing a line against one placeable's bounds costs the server (µs), for the time model: see [`Planner::area_weight`].
-pub const OBJECT_US: f64 = 0.004;
+pub const OBJECT_US: f64 = 0.006;
 
 /// One walk request's state: what was asked and what the planning found.
 #[derive(Clone, Debug, Default)]

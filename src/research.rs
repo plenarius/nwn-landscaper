@@ -171,18 +171,16 @@ pub(crate) fn sim_one(v: [f32; 4]) -> Result<()> {
     Ok(())
 }
 
-/// Players' clicks on the area file `area`, each from where it is asked (no creature placed first): one JSON line per click, with
-/// the outcome, where it stops and what its search cost in the time model.
-pub(crate) fn sim_clicks(area: &std::path::Path, clicks: &std::path::Path) -> Result<()> {
-    crate::heightmap::load(area)?;
-    crate::paint::set_area_folder(area.parent().map(std::path::Path::to_path_buf));
+/// `LS_SIM_CLICKS`: players' clicks on the checked area, each from where it is asked (no creature placed first), for comparing with
+/// the game's walks. `clicks` is a JSON list of [from x, from y, to x, to y]; one JSON line per click on standard output, with the
+/// outcome, where it stops and what its search cost in the time model.
+pub(crate) fn sim_clicks(a: &sim::Area, clicks: &std::path::Path) -> Result<()> {
     let list: Vec<[f32; 4]> = serde_json::from_str(&std::fs::read_to_string(clicks)?)?;
-    let a = sim_area();
     let pairs: Vec<_> = list.iter().map(|c| ((c[0], c[1]), (c[2], c[3]))).collect();
     let results = crate::generator::in_parallel(&pairs, |(from, to)| {
-        let p = sim::area::Planner::new(&a, &sim::Query::player(from, to), false);
+        let p = sim::area::Planner::new(a, &sim::Query::player(from, to), false);
         let weight = p.area_weight();
-        let r = sim::area::simulate(&a, &sim::Query { spawn: false, ..sim::Query::player(from, to) }, false);
+        let r = sim::area::simulate(a, &sim::Query { spawn: false, ..sim::Query::player(from, to) }, false);
         (r, weight, p.line_us)
     });
     for ((c, (r, weight, line_us)), i) in list.iter().zip(results).zip(0..) {
