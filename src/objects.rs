@@ -134,9 +134,9 @@ pub struct Scene {
     tops: std::collections::HashMap<(i32, i32), Vec<([[f32; 3]; 3], u32)>>,
     /// Walkable tops' footprints by 2 m cell: they block only where no top covers them.
     under: std::collections::HashMap<(i32, i32), Vec<[[f32; 2]; 3]>>,
-    /// The footprints of the objects written as placeables, one list per object, at their height (area metres): the game tests a straight walk
-    /// against a placeable's own walkmesh, whether or not it is solid in the editor, and the tiles' walkmesh has only what the
-    /// ground's samples caught of it.
+    /// The footprints of the objects written as placeables, one list per object, at their height (area metres): the game tests a
+    /// straight walk against a placeable's own walkmesh, whether or not it is solid in the editor, and the tiles' walkmesh has only
+    /// what the ground's samples caught of it.
     pub placeable_walls: Vec<Vec<[[f32; 3]; 3]>>,
     serial: u64,
 }
