@@ -181,17 +181,18 @@ pub(crate) fn sim_clicks(a: &sim::Area, clicks: &std::path::Path) -> Result<()> 
         let p = sim::area::Planner::new(a, &sim::Query::player(from, to), false);
         let weight = p.area_weight();
         let r = sim::area::simulate(a, &sim::Query { spawn: false, ..sim::Query::player(from, to) }, false);
-        (r, weight, p.line_us)
+        (r, weight, p.line_us, p.creature_us)
     });
-    for ((c, (r, weight, line_us)), i) in list.iter().zip(results).zip(0..) {
+    for ((c, (r, weight, line_us, creature_us)), i) in list.iter().zip(results).zip(0..) {
         let arrived = ((r.end.0 - c[2]).powi(2) + (r.end.1 - c[3]).powi(2)).sqrt() < 1.5;
-        let ms = (r.stats.intra_lines as f64 + r.stats.area_lines as f64 * weight) * line_us / 1000.0;
+        let ms = (r.stats.intra_lines as f64 + r.stats.area_lines as f64 * weight) * line_us / 1000.0
+            + r.stats.creature_scans as f64 * creature_us / 1000.0;
         println!(
             "{}",
             serde_json::json!({
                 "i": i, "from": [c[0], c[1]], "to": [c[2], c[3]], "end": [r.end.0, r.end.1], "arrived": arrived,
                 "outcome": describe(&r), "lines": r.stats.intra_lines, "area_lines": r.stats.area_lines, "ms": ms,
-                "calls": r.stats.calls, "grid_steps": r.stats.grid_steps, "placeables": a.placeables.len(),
+                "calls": r.stats.calls, "grid_steps": r.stats.grid_steps, "placeables": a.placeables.len(), "creature_scans": r.stats.creature_scans,
             })
         );
     }

@@ -109,7 +109,9 @@ A switch is on when it is set to anything (`LS_TIMING=1`); one that takes a valu
 | `LS_SIM_GRID_US` | The simulator's cost of a grid line test, in microseconds (default 0.7) | the same |
 | `LS_SIM_OBJECTS` | 0: the simulator's in-tile search ignores placeables and their time, as before 0.15 | the same |
 | `LS_SIM_CLICKS` | `check`, a JSON list of [from x, from y, to x, to y]: simulate those players' clicks instead, one JSON line each | the same |
-| `LS_SIM_OBJECT_US` | The simulator's cost of testing a line against one placeable, in microseconds (default 0.006) | the same |
+| `LS_SIM_OBJECT_US` | The simulator's cost of testing a line against one placeable, in microseconds (default 0.004) | the same |
+| `LS_SIM_CREATURE_US` | The simulator's cost of one object a line's creature test looks up, in microseconds (default 0.012) | the same |
+| `LS_SIM_PLAN_WALKMESH` | The route check simulates each tile's walkmesh as the plan made it, not as the export writes it (simplified), as before 0.15 | the same |
 | `LS_VARIANTS` | `sim-predict`: only these terrain variants, comma separated (cliff3.0 ... cliff6.0, flat, rugged) | the same |
 | `LS_VERBOSE` | `sim-predict`: print every route | the same |
 | `LS_PAIRS` | `oracle`, `x0,y0,x1,y1;...`: these routes instead of random ones | the same |

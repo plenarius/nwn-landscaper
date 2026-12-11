@@ -152,6 +152,9 @@ pub struct Area {
     pub tables: &'static HashMap<(u8, u8), PathNode>,
     /// The placeables' walkmeshes (world), which the server tests a straight line against apart from the tiles.
     pub placeables: Vec<Placeable>,
+    /// The area's objects' x, sorted: `CNWSArea::NoCreaturesOnLine` walks this list from a line's west end, and with no creature past
+    /// its east end to stop it, to the end of the list.
+    pub object_xs: Vec<f32>,
 }
 
 /// One placeable's walkmesh (world) and its bounds: the server keeps one per object and tests a line's band against each object's
@@ -195,7 +198,7 @@ impl Area {
                 mesh: Mesh::load(t.letter as u8, t.pn_orient, &t.verts, &t.faces),
             })
             .collect();
-        Area { width, height, tiles, tables, placeables: Vec::new() }
+        Area { width, height, tiles, tables, placeables: Vec::new(), object_xs: Vec::new() }
     }
 
     /// The tile at column `x`, row `y`; None outside the area.

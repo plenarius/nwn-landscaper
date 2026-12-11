@@ -102,6 +102,11 @@ struct Search<'m> {
     placeables: &'m [Placeable],
     /// Line tests the request can still afford: a line that tests placeables counts `area_weight` more.
     area_weight: f64,
+    /// The area's objects' x, sorted, for the creature test after the placeables' ([`crate::sim::Area::object_xs`]).
+    object_xs: &'m [f32],
+    /// Objects the creature tests scanned, and what one costs in line tests.
+    creature_scans: std::cell::Cell<u64>,
+    creature_weight: f64,
     /// The heights the last tile test walked (tile-local, widened by the creature's height), for the placeables' test after it.
     z_band: std::cell::Cell<(f32, f32)>,
     /// Abandon the search past this many line tests (the call cap).
@@ -139,12 +144,22 @@ impl Search<'_> {
         let (ox, oy) = self.o;
         let a = rot_c2r(self.tile_o, x1, y1);
         let b = rot_c2r(self.tile_o, x2, y2);
-        mesh::placeables_clear(self.placeables, ox + a.0, oy + a.1, ox + b.0, oy + b.1, zl + self.tile_z, zh + self.tile_z, self.rad, 0)
+        let (x1, x2) = (ox + a.0, ox + b.0);
+        if !mesh::placeables_clear(self.placeables, x1, oy + a.1, x2, oy + b.1, zl + self.tile_z, zh + self.tile_z, self.rad, 0) {
+            return false;
+        }
+        // `NoCreaturesOnLine` next: it looks up every object from 5 m west of the line on, and only another creature past the line's
+        // east end stops it, so with none it scans to the end of the list. (No creatures offline: it passes.)
+        let from = x1.min(x2) - self.rad - 5.0;
+        let n = self.object_xs.len() - self.object_xs.partition_point(|&x| x < from);
+        self.creature_scans.set(self.creature_scans.get() + n as u64);
+        true
     }
 
     /// The time the line tests so far stand for, in line tests: one that also tested the placeables counts `area_weight` more.
     fn line_time(&self) -> u64 {
-        self.lines.get() + (self.area_lines.get() as f64 * self.area_weight) as u64
+        self.lines.get()
+            + (self.area_lines.get() as f64 * self.area_weight + self.creature_scans.get() as f64 * self.creature_weight) as u64
     }
 
     /// One depth-first step of the in-tile search, uninterrupted (no time
@@ -523,6 +538,9 @@ impl<'a> Planner<'a> {
             tile_z: t.z,
             placeables: if self.search_objects { &self.area.placeables } else { &[] },
             area_weight: self.area_weight(),
+            object_xs: if self.search_objects { &self.area.object_xs } else { &[] },
+            creature_scans: std::cell::Cell::new(0),
+            creature_weight: self.creature_us / self.line_us,
             z_band: std::cell::Cell::new((0.0, 0.0)),
             line_limit: self.line_cap.saturating_sub(self.line_time()),
             work_limit: self.intra_cap.saturating_sub(self.stats.intra_used),
@@ -565,12 +583,14 @@ impl<'a> Planner<'a> {
             self.stats.intra_used += s.used;
             self.stats.intra_lines += s.lines.get();
             self.stats.area_lines += s.area_lines.get();
+            self.stats.creature_scans += s.creature_scans.get();
             self.last_used = s.used;
             return ACTION_IN_PROGRESS;
         }
         self.stats.intra_used += s.used;
         self.stats.intra_lines += s.lines.get();
         self.stats.area_lines += s.area_lines.get();
+        self.stats.creature_scans += s.creature_scans.get();
         self.last_used = s.used;
         if r == ACTION_COMPLETE {
             for p in &s.path[..=s.last] {

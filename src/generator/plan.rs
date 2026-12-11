@@ -292,7 +292,14 @@ pub(super) fn sim_area_of(walks: &[Walk], nodes: &[(char, u8)]) -> sim::Area {
         .collect();
     let mut area = sim::Area::new(tiles_x() as i32, tiles_y() as i32, tiles, transition());
     area.placeables = placeable_walls().into_iter().map(sim::Placeable::new).collect();
+    area.object_xs = placeable_xs();
+    area.object_xs.sort_by(f32::total_cmp);
     area
+}
+
+/// Where the placeables stand, east ([`crate::objects::Scene::placeable_xs`]).
+fn placeable_xs() -> Vec<f32> {
+    crate::objects::scene().map_or_else(Vec::new, |s| s.placeable_xs.clone())
 }
 
 /// The placeables' walkmesh footprints the simulator tests straight lines against ([`crate::objects::Scene::placeable_walls`]).
@@ -306,7 +313,7 @@ pub(super) fn plan_digest(walks: &[Walk], nodes: &[(char, u8)]) -> [u8; 20] {
     let mut h = sha1::Sha1::new();
     h.update((tiles_x() as u64).to_le_bytes());
     h.update((tiles_y() as u64).to_le_bytes());
-    for v in placeable_walls().iter().flatten().flatten().flatten() {
+    for v in placeable_walls().iter().flatten().flatten().flatten().chain(&placeable_xs()) {
         h.update(v.to_le_bytes());
     }
     for (i, (w, (letter, orient))) in walks.iter().zip(nodes).enumerate() {
