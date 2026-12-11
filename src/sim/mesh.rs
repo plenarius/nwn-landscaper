@@ -328,37 +328,77 @@ impl Mesh {
 
 /// [`Mesh::clear_of_blockers`] over the triangles `tris`, in the line's coordinates.
 pub fn band_clear(tris: impl Iterator<Item = [V3; 3]>, x1: f32, y1: f32, x2: f32, y2: f32, zl: f32, zh: f32, w: f32, flag: i32) -> bool {
-    let mut w = w;
-    if flag == 0 && 0.1 < w && w <= 0.65 {
-        w = 0.1;
+    match Band::new(x1, y1, x2, y2, zl, zh, w, flag) {
+        None => true,
+        Some(b) => !tris.into_iter().any(|t| b.hits(&t)),
     }
-    if (x1 == x2 && y1 == y2) || zl > zh {
-        return true;
+}
+
+/// [`band_clear`] over placeables, as the server does it: an object's triangles are tested only when its bounds meet the band's.
+pub fn placeables_clear(objs: &[super::Placeable], x1: f32, y1: f32, x2: f32, y2: f32, zl: f32, zh: f32, w: f32, flag: i32) -> bool {
+    let Some(b) = Band::new(x1, y1, x2, y2, zl, zh, w, flag) else { return true };
+    !objs.iter().any(|o| {
+        o.lo[0] <= b.max_x
+            && o.hi[0] >= b.min_x
+            && o.lo[1] <= b.max_y
+            && o.hi[1] >= b.min_y
+            && o.lo[2] <= b.zh
+            && o.hi[2] >= b.zl
+            && o.tris.iter().any(|t| b.hits(t))
+    })
+}
+
+/// The rectangle a band of half-width `w` sweeps along a line, and the heights it walks.
+#[derive(Clone, Copy)]
+struct Band {
+    xs: [f32; 4],
+    ys: [f32; 4],
+    min_x: f32,
+    max_x: f32,
+    min_y: f32,
+    max_y: f32,
+    zl: f32,
+    zh: f32,
+}
+
+impl Band {
+    /// None when nothing can block it (no length, or an empty height range).
+    fn new(x1: f32, y1: f32, x2: f32, y2: f32, zl: f32, zh: f32, w: f32, flag: i32) -> Option<Band> {
+        let mut w = w;
+        if flag == 0 && 0.1 < w && w <= 0.65 {
+            w = 0.1;
+        }
+        if (x1 == x2 && y1 == y2) || zl > zh {
+            return None;
+        }
+        let dx = x2 - x1;
+        let dy = y2 - y1;
+        let l = (dy * dy + dx * dx).sqrt();
+        let uy = (dy / l) * w;
+        let ux = w * (dx / l);
+        let xs = [x1 - uy, (x2 - uy) + ux, (x2 + uy) + ux, uy + x1];
+        let ys = [y1 + ux, (y2 + ux) + uy, (y2 - ux) + uy, y1 - ux];
+        let (max_x, max_y, min_x, min_y);
+        if x2 < x1 {
+            let m = y1 <= y2;
+            min_x = if m { xs[1] } else { xs[2] };
+            min_y = if m { ys[0] } else { ys[1] };
+            max_x = if m { xs[3] } else { xs[0] };
+            max_y = if m { ys[2] } else { ys[3] };
+        } else {
+            let b = if y1 <= y2 { 1 } else { 0 };
+            max_y = ys[b];
+            max_x = xs[b + 1];
+            min_x = xs[(b + 3) & 3];
+            min_y = ys[b + 2];
+        }
+        Some(Band { xs, ys, min_x, max_x, min_y, max_y, zl, zh })
     }
-    let dx = x2 - x1;
-    let dy = y2 - y1;
-    let l = (dy * dy + dx * dx).sqrt();
-    let uy = (dy / l) * w;
-    let ux = w * (dx / l);
-    let xs = [x1 - uy, (x2 - uy) + ux, (x2 + uy) + ux, uy + x1];
-    let ys = [y1 + ux, (y2 + ux) + uy, (y2 - ux) + uy, y1 - ux];
-    let (max_x, max_y, min_x, min_y);
-    if x2 < x1 {
-        let m = y1 <= y2;
-        min_x = if m { xs[1] } else { xs[2] };
-        min_y = if m { ys[0] } else { ys[1] };
-        max_x = if m { xs[3] } else { xs[0] };
-        max_y = if m { ys[2] } else { ys[3] };
-    } else {
-        let b = if y1 <= y2 { 1 } else { 0 };
-        max_y = ys[b];
-        max_x = xs[b + 1];
-        min_x = xs[(b + 3) & 3];
-        min_y = ys[b + 2];
-    }
-    // There is deliberately no test for a triangle lying wholly inside
-    // the rectangle: as on the server, such a triangle does not block.
-    for tv in tris {
+
+    /// Whether triangle `tv` blocks the band. There is deliberately no test for a triangle lying wholly inside the rectangle: as on
+    /// the server, such a triangle does not block.
+    fn hits(&self, tv: &[V3; 3]) -> bool {
+        let Band { xs, ys, min_x, max_x, min_y, max_y, zl, zh } = *self;
         let any = |f: &dyn Fn(&V3) -> bool| tv.iter().any(f);
         if !(any(&|v| v[0] <= max_x)
             && any(&|v| v[1] <= max_y)
@@ -367,7 +407,7 @@ pub fn band_clear(tris: impl Iterator<Item = [V3; 3]>, x1: f32, y1: f32, x2: f32
             && any(&|v| v[2] <= zh)
             && any(&|v| v[2] >= zl))
         {
-            continue;
+            return false;
         }
         let mut ef = [true; 3];
         for r in 0..4 {
@@ -390,21 +430,17 @@ pub fn band_clear(tris: impl Iterator<Item = [V3; 3]>, x1: f32, y1: f32, x2: f32
                 for r in 0..4 {
                     let r1 = (r + 1) & 3;
                     if intersect_line_segments_3d([xs[r], ys[r], 0.0], [xs[r1], ys[r1], 0.0], tv[e], tv[(e + 1) % 3]).is_some() {
-                        return false;
+                        return true;
                     }
                 }
             }
         }
         let (t0, t1, t2) = (tv[0], tv[1], tv[2]);
         let (cx, cy) = (xs[0], ys[0]);
-        if (cx - t0[0]) * (t0[1] - t1[1]) + (t1[0] - t0[0]) * (cy - t0[1]) >= 0.0
+        (cx - t0[0]) * (t0[1] - t1[1]) + (t1[0] - t0[0]) * (cy - t0[1]) >= 0.0
             && (t1[1] - t2[1]) * (cx - t1[0]) + (t2[0] - t1[0]) * (cy - t1[1]) >= 0.0
             && (t2[1] - t0[1]) * (cx - t2[0]) + (cy - t2[1]) * (t0[0] - t2[0]) >= 0.0
-        {
-            return false;
-        }
     }
-    true
 }
 
 /// Which triangle is across each edge: matched by welded vertex index; an edge on the tile's border is TILE_END, an unmatched one

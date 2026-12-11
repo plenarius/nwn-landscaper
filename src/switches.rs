@@ -146,6 +146,13 @@ pub const SWITCHES: &[(&str, &str, Effect)] = {
         ("LS_SIM_SUB", "the simulator smooths the sub-tile path first", R),
         ("LS_SIM_LINE_US", "the simulator's cost of a line test, in microseconds (default 0.7)", R),
         ("LS_SIM_GRID_US", "the simulator's cost of a grid line test, in microseconds (default 0.7)", R),
+        ("LS_SIM_OBJECTS", "0: the simulator's in-tile search ignores placeables and their time, as before 0.15", R),
+        (
+            "LS_SIM_CLICKS",
+            "`check`, a JSON list of [from x, from y, to x, to y]: simulate those players' clicks instead, one JSON line each",
+            R,
+        ),
+        ("LS_SIM_OBJECT_US", "the simulator's cost of testing a line against one placeable, in microseconds (default 0.006)", R),
         ("LS_VARIANTS", "`sim-predict`: only these terrain variants, comma separated (cliff3.0 ... cliff6.0, flat, rugged)", R),
         ("LS_VERBOSE", "`sim-predict`: print every route", R),
         ("LS_PAIRS", "`oracle`, `x0,y0,x1,y1;...`: these routes instead of random ones", R),

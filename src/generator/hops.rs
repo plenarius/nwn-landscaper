@@ -10,9 +10,26 @@ use super::TILE;
 use crate::{oracle, seams, sim};
 
 /// How far along the walk each click is tried (m), farthest first.
-const TRIES: [f32; 7] = [240.0, 200.0, 160.0, 120.0, 80.0, 40.0, 20.0];
+const TRIES: [f32; 9] = [240.0, 200.0, 160.0, 120.0, 80.0, 40.0, 20.0, 10.0, 5.0];
 /// Past this many clicks the route counts as having no way through.
 const MAX_HOPS: usize = 24;
+/// A click counts as done this close to its point (m), so a player clicks the next one from there, still walking.
+const DONE: f32 = 1.5;
+
+/// The point `d` m back from the end of the walk along `path` (its start when it is shorter).
+fn back(path: &[(f32, f32)], d: f32) -> (f32, f32) {
+    let mut left = d;
+    for w in path.windows(2).rev() {
+        let (a, b) = (w[0], w[1]);
+        let l = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
+        if l >= left {
+            let t = left / l;
+            return (b.0 + (a.0 - b.0) * t, b.1 + (a.1 - b.1) * t);
+        }
+        left -= l;
+    }
+    path.first().copied().unwrap_or_default()
+}
 
 /// The samples of the shortest walk over `ground` from sample `from` to sample `to` (four neighbours, `from` first), None when
 /// `ground` doesn't join them.
@@ -77,14 +94,16 @@ pub(super) fn hops(
     };
     let arrives = |a: (f32, f32), b: (f32, f32)| {
         let r = sim::area::simulate(area, &sim::Query::player(a, b), false);
-        (((r.end.0 - b.0).powi(2) + (r.end.1 - b.1).powi(2)).sqrt() < 1.5).then_some(r.end)
+        (((r.end.0 - b.0).powi(2) + (r.end.1 - b.1).powi(2)).sqrt() < 1.5).then(|| vec![back(&r.waypoints, DONE), r.end])
     };
     clicks(path.len(), ground.step, from, to, point, aim, arrives)
 }
 
 /// The clicks along a walk of `samples` samples `step` m apart, from `from` (its first) to `to` (its last): `point` is a
-/// sample's place, `aim` whether a click can aim at it, `arrives` where one click from a place to another ends, if it gets
-/// there. The next click starts where the last one ended, not at the point clicked: a walk counts as there within 1.5 m.
+/// sample's place, `aim` whether a click can aim at it, `arrives` where the next click may start after one from a place to
+/// another, if it gets there: anywhere from [`DONE`] m short of the point clicked (a walk counts as there, and the player clicks
+/// on, still walking) to where the walk ends. Among many placeables a search's cost swings with its start, so a click is kept
+/// only if it gets there from each of those places.
 fn clicks(
     samples: usize,
     step: f32,
@@ -92,10 +111,10 @@ fn clicks(
     to: (f32, f32),
     point: impl Fn(usize) -> (f32, f32),
     aim: impl Fn(usize) -> bool,
-    arrives: impl Fn((f32, f32), (f32, f32)) -> Option<(f32, f32)>,
+    arrives: impl Fn((f32, f32), (f32, f32)) -> Option<Vec<(f32, f32)>>,
 ) -> Option<Vec<(f32, f32)>> {
     let last = samples - 1;
-    let (mut at, mut here, mut clicked) = (0usize, from, Vec::new());
+    let (mut at, mut here, mut clicked) = (0usize, vec![from], Vec::new());
     while at < last {
         if clicked.len() == MAX_HOPS {
             return None;
@@ -116,9 +135,17 @@ fn clicks(
                 tries.push(k);
             }
         }
-        let (k, p, end) =
-            tries.into_iter().map(|k| (k, if k == last { to } else { point(k) })).find_map(|(k, p)| arrives(here, p).map(|e| (k, p, e)))?;
-        (at, here) = (k, end);
+        let from_all = |p: (f32, f32)| {
+            let mut next = None;
+            for &h in &here {
+                let n = arrives(h, p)?;
+                next.get_or_insert(n);
+            }
+            next
+        };
+        let (k, p, next) =
+            tries.into_iter().map(|k| (k, if k == last { to } else { point(k) })).find_map(|(k, p)| from_all(p).map(|n| (k, p, n)))?;
+        (at, here) = (k, next);
         clicked.push(p);
     }
     Some(clicked)
@@ -126,7 +153,7 @@ fn clicks(
 
 #[cfg(test)]
 mod tests {
-    use super::{clicks, walk};
+    use super::{back, clicks, walk};
     use crate::oracle::Reach;
 
     /// A U: two 10 m halls joined at their east end by a 4 m passage, a wall between them.
@@ -161,7 +188,7 @@ mod tests {
     #[test]
     fn the_clicks_are_listed_in_order_with_the_goal_last() {
         let point = |k: usize| (k as f32, 0.0);
-        let arrives = |a: (f32, f32), b: (f32, f32)| ((b.0 - a.0).abs() <= 50.0).then_some(b);
+        let arrives = |a: (f32, f32), b: (f32, f32)| ((b.0 - a.0).abs() <= 50.0).then(|| vec![b]);
         let got = clicks(101, 1.0, (0.0, 0.0), (100.0, 0.0), point, |_| true, arrives).unwrap();
         assert_eq!(got, vec![(40.0, 0.0), (80.0, 0.0), (100.0, 0.0)]);
         // A point a click can't aim at moves the click back to the nearest one before it.
@@ -171,16 +198,27 @@ mod tests {
         assert_eq!(clicks(101, 1.0, (0.0, 0.0), (100.0, 0.0), point, |_| true, |_, _| None), None);
     }
 
-    /// A click that ends short of its point (within 1.5 m) starts the next one from there.
+    /// The next click must get there from anywhere a player clicking on stands: 1.5 m short of the last point, or on it.
     #[test]
-    fn the_next_click_starts_where_the_last_one_ended() {
+    fn the_next_click_gets_there_from_short_of_the_last_point_and_from_it() {
         let point = |k: usize| (k as f32, 0.0);
         let starts = std::cell::RefCell::new(Vec::new());
         let arrives = |a: (f32, f32), b: (f32, f32)| {
             starts.borrow_mut().push(a);
-            ((b.0 - a.0).abs() <= 50.0).then_some((b.0 - 1.0, 0.0))
+            ((b.0 - a.0).abs() <= 50.0).then(|| vec![(b.0 - 1.5, 0.0), b])
         };
         clicks(101, 1.0, (0.0, 0.0), (100.0, 0.0), point, |_| true, arrives).unwrap();
-        assert!(starts.borrow().contains(&(39.0, 0.0)));
+        // From both places the next click may start: 1.5 m short of the last point and the point itself.
+        assert!(starts.borrow().contains(&(38.5, 0.0)) && starts.borrow().contains(&(40.0, 0.0)));
+    }
+
+    #[test]
+    fn the_next_click_starts_short_of_the_last_point_along_its_walk() {
+        // 1.5 m back along the last leg, round a corner, or the start of a walk shorter than that.
+        assert_eq!(back(&[(0.0, 0.0), (10.0, 0.0)], 1.5), (8.5, 0.0));
+        let p = back(&[(0.0, 0.0), (5.0, 0.0), (5.0, 1.0)], 1.5);
+        assert!((p.0 - 4.5).abs() < 1e-6 && p.1.abs() < 1e-6, "{p:?}");
+        assert_eq!(back(&[(0.0, 0.0), (1.0, 0.0)], 1.5), (0.0, 0.0));
+        assert_eq!(back(&[], 1.5), (0.0, 0.0));
     }
 }
