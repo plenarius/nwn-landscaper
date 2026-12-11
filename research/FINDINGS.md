@@ -88,6 +88,10 @@ where a new creature is placed.
   route check keeps a click only if it gets there from 1.5 m short of the last point and from the point itself.
 - Still open in the forest: clicks the simulator finds cheap (2-12 ms) that the game gives up on at once, one of them a straight
   line the simulator finds clear. Something on those lines blocks in the game and not in the simulator.
+- The walkmesh the game searches is the tile's `.wok`, simplified where the ground is plain (larger faces), not the plan's finer
+  one (2026-12): traced in the server, a click from (101.0, 87.0) in a forest finds its start on the edge of a large face and every
+  line from there fails (no path), while from 101.01 it walks straight; three clicks the plan's mesh solved in 1.7 ms ran out of
+  time on the simplified one, as in the game. The route check simulates the simplified walkmesh.
 - Within 20 m, a failed route search falls back to a greedy 0.1 m grid walk toward the goal with at
   most ~3.6 m of detour, which on our cliff stops at the cliff foot (the "stopped at x = 22.3" ends).
 

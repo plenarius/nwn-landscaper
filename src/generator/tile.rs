@@ -650,6 +650,11 @@ fn water_cells(hm: &heightmap::Heightmap, tx: usize, ty: usize, base: f32) -> Op
 /// The walkmesh `w` of tile (tx, ty) with the surfaces the game gets: deep water where blocked ground is under water, the area's
 /// deep-water surface where it walks deep water (crate::export_settings::Settings::deep_water_surface), wading water where walkable ground is, else the painted texture's (grass unpainted).
 pub(super) fn surfaced(w: &Walk, tx: usize, ty: usize, painter: Option<&Painter>) -> Walk {
+    surfaced_with(w, tx, ty, |x, y| painter.map_or(MAT_GRASS, |p| p.textures[p.nearest(x, y) as usize].surface))
+}
+
+/// [`surfaced`], `ground` the surface of painted ground at an area point.
+pub(super) fn surfaced_with(w: &Walk, tx: usize, ty: usize, ground: impl Fn(f32, f32) -> u32) -> Walk {
     let (ox, oy) = (tx as f32 * TILE + TILE / 2.0, ty as f32 * TILE + TILE / 2.0);
     let hm = heightmap::current();
     let walk_deep = heightmap::walks_deep_water();
@@ -674,7 +679,7 @@ pub(super) fn surfaced(w: &Walk, tx: usize, ty: usize, painter: Option<&Painter>
                 walked_row
             }
             (false, true) => MAT_WATER,
-            (false, false) => painter.map_or(MAT_GRASS, |p| p.textures[p.nearest(x, y) as usize].surface),
+            (false, false) => ground(x, y),
         };
     }
     out

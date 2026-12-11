@@ -332,6 +332,21 @@ pub fn missing_message(missing: &[&str]) -> String {
     )
 }
 
+/// The surfacemat.2da row each of the library textures `ids` walks as, from the catalog alone (no images): what a tile's walkmesh
+/// faces take, for the route check. An imported area's ground walks as grass, as [`load_library`] has it.
+pub fn library_surfaces(ids: &[String]) -> Result<Vec<u32>> {
+    let dir = texture_dir();
+    let catalog: serde_json::Value = serde_json::from_str(&crate::atomic::read_to_string(&dir.join("catalog.json"))?)?;
+    let entries = catalog["textures"].as_array().context("catalog.json: textures")?;
+    Ok(ids
+        .iter()
+        .map(|id| {
+            let base = turn_of(id).0;
+            entries.iter().find(|t| t["id"] == base).and_then(|e| e["surface"].as_u64()).unwrap_or(3) as u32
+        })
+        .collect())
+}
+
 /// Loads the library textures `ids` (their 512 px render copies).
 pub fn load_library(ids: &[String]) -> Result<HashMap<String, Texture>> {
     let dir = texture_dir();

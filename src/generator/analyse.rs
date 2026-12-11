@@ -6,15 +6,56 @@
 use anyhow::Result;
 
 use super::{
-    CROSSING_LIMIT, TILE, WALKABLE_NZ, area_plan, generate, hak_name, in_parallel, plan_digest, sim_area_of, simulate_clicks,
+    CROSSING_LIMIT, MAT_NONWALK, TILE, WALKABLE_NZ, area_plan, generate, hak_name, in_parallel, plan_digest, sim_area_of, simulate_clicks,
     tile_crossings_for, tile_mesh, tiles_x, tiles_y, walkmesh_raw,
 };
 use crate::{heightmap, objects, oracle, seams, sim};
 
-/// The generated area as the server's planner sees it.
+/// The generated area as the server's planner sees it: each tile's walkmesh as its files carry it ([`carried_walks`]).
 pub(crate) fn sim_area() -> sim::Area {
+    checked_area().0
+}
+
+/// [`sim_area`], and the digest its simulated routes are kept by.
+fn checked_area() -> (sim::Area, [u8; 20]) {
     let plan = area_plan();
-    sim_area_of(&plan.0, &plan.1)
+    let walks = carried_walks(&plan.0);
+    (sim_area_of(&walks, &plan.1), plan_digest(&walks, &plan.1))
+}
+
+/// Each tile's walkmesh as the export writes it (`generate`: the game's surfaces, deck wood, then simplified where it is plain), the
+/// walkable faces as the plan has them. The game searches these, and a simplified tile's larger faces change where its search goes,
+/// what it costs and where a line starting on one of their edges stops (`LS_SIM_PLAN_WALKMESH`: the plan's, as before 0.15).
+pub(super) fn carried_walks(walks: &[super::Walk]) -> Vec<super::Walk> {
+    if std::env::var_os("LS_SIM_PLAN_WALKMESH").is_some() || std::env::var_os("LS_FULL_WALKMESH").is_some() {
+        return walks.to_vec();
+    }
+    let no_surfaces = std::env::var_os("LS_NO_SURFACES").is_some();
+    let hm = heightmap::current();
+    let painted = hm.as_ref().filter(|h| h.painted()).and_then(|h| crate::paint::library_surfaces(&h.palette).ok().map(|s| (h, s)));
+    let ground = |x: f32, y: f32| painted.as_ref().map_or(super::MAT_GRASS, |(h, s)| s[h.material((x / h.spacing).round() as i64, (y / h.spacing).round() as i64) as usize]);
+    let tiles: Vec<usize> = (0..walks.len()).collect();
+    in_parallel(&tiles, |i| {
+        let (tx, ty) = (i % tiles_x(), i / tiles_x());
+        if crate::keep::kept(tx, ty).is_some() {
+            return walks[i].clone();
+        }
+        let mut w = if no_surfaces { walks[i].clone() } else { super::stack::wooden(super::tile::surfaced_with(&walks[i], tx, ty, ground), tx, ty) };
+        // Simplifying keeps each surface's faces apart; walkable or not goes along in the key, so a face keeps the plan's say.
+        let mut keys: Vec<(u32, bool)> = Vec::new();
+        for (f, (_, m)) in w.faces.iter_mut().enumerate() {
+            let k = (*m, walks[i].faces[f].1 != MAT_NONWALK);
+            *m = keys.iter().position(|&q| q == k).unwrap_or_else(|| {
+                keys.push(k);
+                keys.len() - 1
+            }) as u32;
+        }
+        let mut s = w.simplified();
+        for (_, m) in &mut s.faces {
+            *m = if keys[*m as usize].1 { keys[*m as usize].0 } else { MAT_NONWALK };
+        }
+        s
+    })
 }
 
 /// A simulated route's outcome in a few words, for the route check's report and `sim-check`.
@@ -311,7 +352,7 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
         super::progress::step("routes")?;
     }
     let (aw, ah) = (tiles_x() as f32 * TILE, tiles_y() as f32 * TILE);
-    let area = sim_area();
+    let (area, digest) = checked_area();
     lap("setup");
     if let Some(clicks) = std::env::var_os("LS_SIM_CLICKS") {
         crate::research::sim_clicks(&area, std::path::Path::new(&clicks))?;
@@ -413,7 +454,7 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
         })
     } else {
         let ends: Vec<_> = pairs.iter().map(|p| (p.from, p.to)).collect();
-        simulate_clicks(&area, plan_digest(&plan.0, &plan.1), &ends)
+        simulate_clicks(&area, digest, &ends)
     };
     let mut failed = Vec::new();
     // Every route checked, with its ends and where the simulator stops it: an outside run (a robot walking them in the game) compares
@@ -463,7 +504,7 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
         }
     }
     lap("long routes");
-    let fixed = fixed_routes(&hm, &area, &plan, &wide, &conn, aw, ah);
+    let fixed = fixed_routes(&hm, &area, digest, &wide, &conn, aw, ah);
     lap("fixed places");
     // One warning per tile with crossings over the limit: its worst, how many, and what that one costs the server in full.
     let all: Vec<usize> = (0..tiles_x() * tiles_y()).collect();
@@ -592,7 +633,7 @@ pub(crate) const START: &str = "start";
 fn fixed_routes(
     hm: &heightmap::Heightmap,
     area: &sim::Area,
-    plan: &(Vec<super::Walk>, Vec<(char, u8)>),
+    digest: [u8; 20],
     wide: &oracle::Reach,
     conn: &seams::Connectivity,
     aw: f32,
@@ -632,7 +673,7 @@ fn fixed_routes(
             break;
         }
         let ends: Vec<_> = batch.iter().map(|&(a, b)| (at(a), at(b))).collect();
-        let routes = simulate_clicks(area, plan_digest(&plan.0, &plan.1), &ends);
+        let routes = simulate_clicks(area, digest, &ends);
         let missed: Vec<usize> =
             (0..batch.len()).filter(|&k| (routes[k].end.0 - ends[k].1.0).hypot(routes[k].end.1 - ends[k].1.1) >= 1.5).collect();
         let clicks =
