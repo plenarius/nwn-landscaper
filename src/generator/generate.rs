@@ -207,7 +207,7 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
     lap("textures loaded");
     let strength = shadow_strength();
     // The library textures, the entrance black and the tile shaders are in the shared hak.
-    let shared_dir = workspace::nwn_user_dir().context("no user dir")?.join("hak");
+    let shared_dir = workspace::nwn_folder("hak").context("no user dir")?;
     if let Some(p) = &painter {
         shared::want_turns(&p.hm.palette)?;
     }
@@ -582,7 +582,7 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
     }
     let set = set_file(&placed_nodes, &variants);
     owned.push((ResRef::from_str(&tileset_name())?, ResType::SET, crlf(&set)));
-    let hak_path = workspace::nwn_user_dir().context("no user dir")?.join("hak").join(format!("{}.hak", hak_name()));
+    let hak_path = workspace::nwn_folder("hak").context("no user dir")?.join(format!("{}.hak", hak_name()));
     let write_hak = |owned: &[(ResRef, ResType, Vec<u8>)]| -> Result<()> {
         let mut hak = ErfWriter::new(*b"HAK ");
         for (r, t, d) in owned {
@@ -763,7 +763,7 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
     // A Landscaper sky: its row of the skyboxes.2da in ls_skies.hak, made now (after the settings: the area's sky wins).
     let sky = match skies::area_sky() {
         Some(id) => {
-            let row = skies::prepare(&id, &workspace::nwn_user_dir().context("no user dir")?.join("hak"))?;
+            let row = skies::prepare(&id, &workspace::nwn_folder("hak").context("no user dir")?)?;
             are.root.set("SkyBox", Value::Byte(row));
             true
         }

@@ -613,7 +613,7 @@ impl Rollback {
     fn of(dir: &Path, name: &str) -> Rollback {
         let mut paths: Vec<std::path::PathBuf> =
             ["json", "f32", "materials", "blend"].iter().map(|e| dir.join(format!("{name}.{e}"))).collect();
-        paths.extend(crate::workspace::nwn_user_dir().map(|u| u.join("hak").join(format!("{name}.hak"))));
+        paths.extend(crate::workspace::nwn_folder("hak").map(|d| d.join(format!("{name}.hak"))));
         Rollback::holding(paths)
     }
 

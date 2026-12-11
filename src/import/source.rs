@@ -346,8 +346,8 @@ pub fn sources() -> Result<Vec<serde_json::Value>> {
             let in_repo: std::collections::HashSet<String> = out.iter().filter_map(|s| s["area"].as_str().map(str::to_string)).collect();
             // (Your own machine only: this list is shared by every request, and on a
             // team server whose modules folder it was would depend on who asked first.)
-            if let Some(user) = (!crate::workspace::team()).then(crate::workspace::nwn_user_dir).flatten() {
-                let mut mods: Vec<_> = std::fs::read_dir(user.join("modules"))
+            if let Some(modules) = (!crate::workspace::team()).then(|| crate::workspace::nwn_folder("modules")).flatten() {
+                let mut mods: Vec<_> = std::fs::read_dir(modules)
                     .into_iter()
                     .flatten()
                     .flatten()

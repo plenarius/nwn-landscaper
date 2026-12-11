@@ -214,6 +214,21 @@ pub fn nwn_user_dir() -> Option<PathBuf> {
     crate::models::game_folders().1
 }
 
+/// A folder of the NWN user folder exports use (`hak`, `modules`). The game's own user folder's is where the game finds it: the
+/// folder its `nwn.ini` names under `[Alias]` (`HAK=D:\NWN\hak`, a builder keeping haks out of OneDrive), else the one in it. A
+/// scratch or team user folder is the Landscaper's own: no aliases.
+pub fn nwn_folder(sub: &str) -> Option<PathBuf> {
+    if scratch().is_some() || team() {
+        return nwn_user_dir().map(|d| d.join(sub));
+    }
+    game_user_folder(crate::models::game_folders().1?, sub)
+}
+
+/// The folder `sub` of the game's user folder `user` where the game finds it ([`nwn_folder`]).
+pub fn game_user_folder(user: PathBuf, sub: &str) -> Option<PathBuf> {
+    mg_resman::GameInstall::new(PathBuf::new(), Some(user), "en").user_folder(sub)
+}
+
 /// A user name safe to use as a folder name: lower case letters, digits and `. _ -`, at most 64, not starting with a dot. Upper case
 /// is folded to lower (`Alice` is `alice`, see the module comment); anything else is refused.
 pub fn clean_user(name: &str) -> Option<String> {
@@ -352,6 +367,18 @@ pub fn list_users() -> Vec<(String, usize, u64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_games_folders_are_where_nwn_ini_moves_them() {
+        let user = std::env::temp_dir().join(format!("landscaper-nwn-ini-{}", std::process::id()));
+        std::fs::create_dir_all(&user).unwrap();
+        assert_eq!(game_user_folder(user.clone(), "hak"), Some(user.join("hak")));
+        let elsewhere = user.join("elsewhere").join("hak");
+        std::fs::write(user.join("nwn.ini"), format!("[Alias]\nHAK={}\n[Display Options]\n", elsewhere.display())).unwrap();
+        assert_eq!(game_user_folder(user.clone(), "hak"), Some(elsewhere));
+        assert_eq!(game_user_folder(user.clone(), "modules"), Some(user.join("modules")));
+        std::fs::remove_dir_all(&user).unwrap();
+    }
 
     #[test]
     fn a_builder_is_shown_paths_in_their_workspace_never_the_servers() {

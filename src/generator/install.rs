@@ -29,13 +29,12 @@ pub(crate) struct Before {
 
 /// Installs the module built from `json` (in `out`, the export's build folder) and adds what was done to `report`.
 pub(crate) fn install(json: &Path, before: &Before, report: &mut serde_json::Value, out: &Path) -> Result<()> {
-    let Some(user) = crate::workspace::nwn_user_dir() else {
+    let Some(modules) = crate::workspace::nwn_folder("modules") else {
         return Ok(());
     };
     let header: serde_json::Value = serde_json::from_str(&crate::atomic::read_to_string(json)?)?;
     let name = header["name"].as_str().context("the area has no name")?.to_string();
     let module = header["module"].as_str().unwrap_or(&name).to_string();
-    let modules = user.join("modules");
     std::fs::create_dir_all(&modules)?;
     let dest = modules.join(format!("{module}.mod"));
     let fresh = out.join(format!("{name}.mod"));

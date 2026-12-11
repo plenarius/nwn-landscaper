@@ -340,7 +340,7 @@ fn scale_for(view: View, size: [f32; 2]) -> f32 {
 /// pictures). The shared hak's stamp as it was, when the export will build its own: `Some(None)` for none.
 fn lend_shared(palette: &[String], scratch_hak: &Path, scratch_exports: &Path) -> Result<Option<Option<Vec<u8>>>> {
     let hak = format!("{}.hak", crate::shared::HAK);
-    let real = crate::workspace::nwn_user_dir().map(|u| u.join("hak"));
+    let real = crate::workspace::nwn_folder("hak");
     // (A turn no area had makes the real hak out of date: lending it would leave its stamp saying current without the copy.)
     crate::shared::want_turns(palette)?;
     let stamp_was = match real {
@@ -360,7 +360,7 @@ fn lend_shared(palette: &[String], scratch_hak: &Path, scratch_exports: &Path) -
 
 /// Lends the scratch user folder the module's haks it hasn't (the editor's own, from the user's `hak/`).
 fn lend_haks(haks: &[String], scratch_hak: &Path) {
-    let Some(real) = crate::workspace::nwn_user_dir().map(|u| u.join("hak")) else { return };
+    let Some(real) = crate::workspace::nwn_folder("hak") else { return };
     for h in haks {
         let file = format!("{h}.hak");
         if !scratch_hak.join(&file).exists() {

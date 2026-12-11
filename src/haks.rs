@@ -59,10 +59,14 @@ fn value_of(haks: &[String]) -> Result<String> {
     }
 }
 
-/// The haks of `list` not found where the game looks: the user folder's `hak/`, then the install's `data/hk/`.
+/// The haks of `list` not found where the game looks: the user folder's `hak/` (or `nwn.ini`'s), then the install's `data/hk/`.
 pub fn missing(list: &[String]) -> Vec<String> {
     let (root, user) = crate::models::game_folders();
-    let dirs: Vec<PathBuf> = user.map(|u| u.join("hak")).into_iter().chain(root.map(|r| r.join("data").join("hk"))).collect();
+    let dirs: Vec<PathBuf> = user
+        .and_then(|u| crate::workspace::game_user_folder(u, "hak"))
+        .into_iter()
+        .chain(root.map(|r| r.join("data").join("hk")))
+        .collect();
     missing_in(&dirs, list)
 }
 
@@ -74,9 +78,9 @@ fn missing_in(dirs: &[PathBuf], list: &[String]) -> Vec<String> {
 /// The modules whose hak lists the editor offers: `.mod` files in the user folder's `modules/` (`from: "modules"`) and the
 /// builder's uploads (`from: "upload"`), by name.
 pub fn modules() -> Vec<Value> {
-    let user = crate::models::game_folders().1;
+    let modules = crate::models::game_folders().1.and_then(|u| crate::workspace::game_user_folder(u, "modules"));
     let mut out: Vec<Value> =
-        user.map_or_default(|u| mods_in(&u.join("modules"))).into_iter().map(|f| json!({ "file": f, "from": "modules" })).collect();
+        modules.map_or_default(|m| mods_in(&m)).into_iter().map(|f| json!({ "file": f, "from": "modules" })).collect();
     out.extend(mods_in(&crate::upload::dir()).into_iter().map(|f| json!({ "file": f, "from": "upload" })));
     out
 }
@@ -98,7 +102,10 @@ fn mods_in(dir: &Path) -> Vec<String> {
 /// The hak list (`Mod_HakList`, first highest) of module `file` from `from` ([`modules`]), and those of it not found.
 pub fn of_module(file: &str, from: &str) -> Result<Value> {
     let dir = match from {
-        "modules" => crate::models::game_folders().1.context("no user folder: set NWN_HOME, or give it with --user")?.join("modules"),
+        "modules" => crate::models::game_folders()
+            .1
+            .and_then(|u| crate::workspace::game_user_folder(u, "modules"))
+            .context("no user folder: set NWN_HOME, or give it with --user")?,
         "upload" => crate::upload::dir(),
         _ => anyhow::bail!("from: modules or upload"),
     };

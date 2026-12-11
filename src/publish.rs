@@ -242,7 +242,7 @@ struct Exported {
     res: mg_core::ResRef,
     target: String,
     rework: bool,
-    user_dir: std::path::PathBuf,
+    hak_dir: std::path::PathBuf,
 }
 
 fn exported(name: &str) -> Result<Exported> {
@@ -251,8 +251,7 @@ fn exported(name: &str) -> Result<Exported> {
         &crate::atomic::read(&exports.join(format!("{name}.json"))).with_context(|| format!("{name} hasn't been exported yet"))?,
     )?;
     let module = header["module"].as_str().unwrap_or(name).to_string();
-    let user_dir = crate::workspace::nwn_user_dir().context("no module folder")?;
-    let installed = user_dir.join("modules").join(format!("{module}.mod"));
+    let installed = crate::workspace::nwn_folder("modules").context("no module folder")?.join(format!("{module}.mod"));
     anyhow::ensure!(installed.is_file(), "export {name} to NWN first: publishing sends what the last export built");
 
     // The area on this tileset, from the module the export installed.
@@ -269,7 +268,13 @@ fn exported(name: &str) -> Result<Exported> {
     // An area built from an existing one replaces it; any other is new.
     let rework = crate::import::recorded(name)?;
     let target = rework.clone().unwrap_or_else(|| name.to_string());
-    Ok(Exported { module: m, res, target, rework: rework.is_some(), user_dir })
+    Ok(Exported {
+        module: m,
+        res,
+        target,
+        rework: rework.is_some(),
+        hak_dir: crate::workspace::nwn_folder("hak").context("no hak folder")?,
+    })
 }
 
 /// What a reviewer would find wrong with `name`'s last export (see `validate`).
@@ -319,7 +324,7 @@ pub fn findings(name: &str) -> Result<Vec<crate::validate::Finding>> {
     };
     let mut out = crate::validate::check(&are.root, &git.root, &ctx);
     // A tile file the review service would refuse stops the publish at the upload: say so here.
-    if let Ok(pack) = tiles(name, &e.user_dir) {
+    if let Ok(pack) = tiles(name, &e.hak_dir) {
         for (file, _) in pack.files.iter().filter(|(f, _)| !publishable_file(f)) {
             out.push(crate::validate::Finding {
                 level: "error",
@@ -385,13 +390,13 @@ fn area_files(e: &Exported) -> Result<AreaFiles> {
 fn pack_area(name: &str) -> Result<Packed> {
     let e = exported(name)?;
     let (module_files, blueprints) = area_files(&e)?;
-    let (target, user_dir) = (e.target.clone(), &e.user_dir);
-    let tiles = tiles(name, user_dir)?;
+    let target = e.target.clone();
+    let tiles = tiles(name, &e.hak_dir)?;
     Ok(Packed { name: name.to_string(), target, rework: e.rework, module_files, tiles, blueprints, sky: has_sky(&e) })
 }
 
 /// `name`'s tile files a publish sends: its hak's, less the textures an import copied.
-fn tiles(name: &str, user_dir: &Path) -> Result<Arc<Pack>> {
+fn tiles(name: &str, hak_dir: &Path) -> Result<Arc<Pack>> {
     let copied = import_textures(name);
     let other = {
         use std::hash::{Hash, Hasher};
@@ -401,7 +406,7 @@ fn tiles(name: &str, user_dir: &Path) -> Result<Arc<Pack>> {
         sorted.hash(&mut h);
         h.finish()
     };
-    packed(&user_dir.join("hak").join(format!("{name}.hak")), other, |files| own_files(files, &copied))
+    packed(&hak_dir.join(format!("{name}.hak")), other, |files| own_files(files, &copied))
 }
 
 /// The tile file types the review service takes (ops-api services/publish.py `FILE`).
@@ -471,14 +476,13 @@ fn own_files(files: Vec<(String, Vec<u8>)>, copied: &std::collections::HashSet<S
 
 /// The shared texture library the exports carry (the review service sends it on only if the module's haks lack it).
 fn library() -> Option<Arc<Pack>> {
-    let user_dir = crate::workspace::nwn_user_dir()?;
-    packed(&user_dir.join("hak").join(format!("{}.hak", crate::shared::HAK)), 0, |f| f).ok()
+    packed(&crate::workspace::nwn_folder("hak")?.join(format!("{}.hak", crate::shared::HAK)), 0, |f| f).ok()
 }
 
 /// [`skies`] for the areas `with_sky` (by name) that have a Landscaper sky.
 fn skies_named(with_sky: &[String]) -> Result<Option<Arc<Pack>>> {
     let Some(first) = with_sky.first() else { return Ok(None) };
-    let path = crate::workspace::nwn_user_dir().context("no module folder")?.join("hak").join(format!("{}.hak", crate::skies::HAK));
+    let path = crate::workspace::nwn_folder("hak").context("no module folder")?.join(format!("{}.hak", crate::skies::HAK));
     anyhow::ensure!(path.is_file(), "{first} has a Landscaper sky, and its hak {}.hak is missing: export it again", crate::skies::HAK);
     packed(&path, 0, |f| f).map(Some)
 }

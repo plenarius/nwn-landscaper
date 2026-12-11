@@ -77,7 +77,7 @@ pub fn of(header: &[u8], hak_sha: &str) -> String {
 
 /// `name`'s hak in this workspace (`nwn/hak/<name>.hak`).
 pub fn hak_path(name: &str) -> Option<PathBuf> {
-    crate::workspace::nwn_user_dir().map(|d| d.join("hak").join(format!("{name}.hak")))
+    crate::workspace::nwn_folder("hak").map(|d| d.join(format!("{name}.hak")))
 }
 
 /// The id of `name`'s last export in this workspace.

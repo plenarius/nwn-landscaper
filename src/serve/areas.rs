@@ -787,7 +787,7 @@ fn links_of_original(git: &mg_gff::Struct, edits: &serde_json::Value) -> Vec<(St
 /// The landscaper entrance doors (tags `<area>_ent<n>`) in the installed module `module`: [{ tag, area }].
 fn module_doors(module: &str) -> serde_json::Value {
     let mut out = Vec::new();
-    let path = crate::workspace::nwn_user_dir().map(|u| u.join("modules").join(format!("{module}.mod")));
+    let path = crate::workspace::nwn_folder("modules").map(|d| d.join(format!("{module}.mod")));
     if let Some(m) = path
         .filter(|_| !module.is_empty() && module.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
         .and_then(|p| mg_module::Module::open(&p).ok())
