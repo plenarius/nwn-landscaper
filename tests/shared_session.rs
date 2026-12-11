@@ -304,14 +304,23 @@ fn a_snapshot_is_saved_through_the_areas_own_save_and_lets_the_log_go() {
     assert_eq!(st, 409, "{body}");
     assert!(body.contains("\"live\":true"), "{body}");
     assert_eq!(s.send("DELETE", "/api/area?name=cave&base=none", b"").0, 409);
-    // Bob reports 3 with another fingerprint; Ann reports 3 and is asked for the snapshot.
-    let (_, r) = s.post(&format!("/api/session/report?area=cave&pid={pb}"), &json!({ "seq": 3, "fingerprint": "bbb" }));
-    assert_eq!(r["upload"], true, "the first at the head is asked: {r}");
-    let (_, r) = s.post(&format!("/api/session/report?area=cave&pid={pa}"), &json!({ "seq": 3, "fingerprint": "aaa" }));
-    assert_eq!(r["upload"], false, "{r}");
-    let before = std::fs::read(s.areas().join("cave.json")).unwrap();
+    // The area at 3, and its fingerprint as the editor works it out (js/share.js, run in Node 24).
     let snap = br#"{"name":"cave","tiles":3,"heights":"AAAA","n":3}"#;
-    let (st, _, body) = s.send("PUT", &format!("/api/session/snapshot?area=cave&pid={pa}&seq=3&fingerprint=aaa"), snap);
+    let fp = "fd51ff1e840f0f11";
+    // Two are in: Bob's report alone isn't enough; Ann's, the same, is, and she is asked for the snapshot.
+    let (_, r) = s.post(&format!("/api/session/report?area=cave&pid={pb}"), &json!({ "seq": 3, "fingerprint": fp }));
+    assert_eq!(r["upload"], false, "one report of two: {r}");
+    let (_, r) = s.post(&format!("/api/session/report?area=cave&pid={pa}"), &json!({ "seq": 3, "fingerprint": fp }));
+    assert_eq!(r["upload"], true, "two agree: {r}");
+    let before = std::fs::read(s.areas().join("cave.json")).unwrap();
+    // A snapshot that doesn't hold what its fingerprint says is refused, and its sender told to load the area again.
+    let other = br#"{"name":"cave","tiles":3,"heights":"AAAA","n":4}"#;
+    let (st, _, body) = s.send("PUT", &format!("/api/session/snapshot?area=cave&pid={pa}&seq=3&fingerprint={fp}"), other);
+    assert_eq!(st, 409, "{body}");
+    assert!(body.contains("\"resync\":true"), "{body}");
+    assert!(ea.next_named("resync", SEC).is_some());
+    assert_eq!(std::fs::read(s.areas().join("cave.json")).unwrap(), before, "nothing saved");
+    let (st, _, body) = s.send("PUT", &format!("/api/session/snapshot?area=cave&pid={pa}&seq=3&fingerprint={fp}"), snap);
     assert_eq!(st, 200, "{body}");
     let v: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(v["saved"], 3);
@@ -321,10 +330,9 @@ fn a_snapshot_is_saved_through_the_areas_own_save_and_lets_the_log_go() {
     let log = std::fs::read_to_string(s.areas().join("cave.session.jsonl")).unwrap();
     assert_eq!(log.lines().count(), 1, "{log}");
     assert!(log.contains("\"saved_seq\":3"), "{log}");
-    // Everyone hears of the save; Bob, whose report at 3 differed, is told to resync.
-    let saved = ea.next_named("saved", SEC).unwrap();
-    assert_eq!((saved["seq"].as_u64(), saved["fingerprint"].as_str()), (Some(3), Some("aaa")));
-    assert!(eb.next_named("resync", SEC).is_some());
+    // Everyone hears of the save; a report at 3 that differs from it is told to resync.
+    let saved = eb.next_named("saved", SEC).unwrap();
+    assert_eq!((saved["seq"].as_u64(), saved["fingerprint"].as_str()), (Some(3), Some(fp)));
     let (_, r) = s.post(&format!("/api/session/report?area=cave&pid={pb}"), &json!({ "seq": 3, "fingerprint": "bbb" }));
     assert_eq!(r["resync"], true, "{r}");
     // The snapshot to resync from: the area as saved, at 3.
@@ -332,7 +340,7 @@ fn a_snapshot_is_saved_through_the_areas_own_save_and_lets_the_log_go() {
     assert_eq!((st, body.as_bytes()), (200, &snap[..]));
     assert!(head.contains("x-landscaper-seq: 3") && head.contains(&format!("x-landscaper-version: {}", v["version"].as_str().unwrap())));
     // A second snapshot for 3 is stale.
-    let (st, _, body) = s.send("PUT", &format!("/api/session/snapshot?area=cave&pid={pb}&seq=3&fingerprint=bbb"), snap);
+    let (st, _, body) = s.send("PUT", &format!("/api/session/snapshot?area=cave&pid={pb}&seq=3&fingerprint={fp}"), snap);
     assert_eq!(st, 409, "{body}");
     assert!(body.contains("stale"), "{body}");
 }
