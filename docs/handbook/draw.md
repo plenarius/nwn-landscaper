@@ -399,6 +399,8 @@ heights they left.
   them, as you draw, change or delete the curve; Ctrl+Z puts them back. An object above the ground (on a bridge, hung on a
   wall) keeps its height above it, and a forest edge's trees stay its own.
 - **Stream** cuts a bed: see [Streams](terrain.md#streams).
+- In a cave or an interior, streams and lakes are cut only into dug floor: the rock stays, so the water stops at the walls. A
+  coast runs on into the band round an area, which a cave doesn't have, so caves have no coasts.
 - **Waterfall** draws a fall's lip: see [Waterfalls](#waterfalls).
 - The AI tools have `draw_road` (with `fade`, `level`, `ford` and sections) and `remove_road`, `draw_stream` (with sections),
   `draw_lake`, `draw_coast` and `remove_stream` (for all three), `draw_cliff` and `remove_cliff`, `draw_forest_edge` and
