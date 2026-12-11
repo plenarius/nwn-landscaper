@@ -19,7 +19,10 @@ use super::inter::RouteStep;
 use super::*;
 
 /// What testing a line against one placeable's bounds costs the server (µs), for the time model: see [`Planner::area_weight`].
-pub const OBJECT_US: f64 = 0.006;
+pub const OBJECT_US: f64 = 0.004;
+
+/// What looking up one object in a line's creature test costs the server (µs): see [`crate::sim::Area::object_xs`].
+pub const CREATURE_US: f64 = 0.012;
 
 /// One walk request's state: what was asked and what the planning found.
 #[derive(Clone, Debug, Default)]
@@ -77,6 +80,8 @@ pub struct Stats {
     pub intra_lines: u64,
     /// Of those, the ones that went on to test the placeables.
     pub area_lines: u64,
+    /// Objects the creature tests after the placeables' looked up.
+    pub creature_scans: u64,
     /// Planning calls the tile route took (time model).
     pub calls: i32,
 }
@@ -129,6 +134,8 @@ pub struct Planner<'a> {
     pub search_objects: bool,
     /// Time model: what testing one line against one placeable's bounds costs the server, in microseconds.
     pub object_us: f64,
+    /// Time model: what one object the creature test on a line looks up costs the server, in microseconds.
+    pub creature_us: f64,
 }
 
 /// A path request.
@@ -242,6 +249,7 @@ impl<'a> Planner<'a> {
             intra_cap: q.intra_cap,
             search_objects: std::env::var("LS_SIM_OBJECTS").map_or(true, |v| v != "0"),
             object_us: std::env::var("LS_SIM_OBJECT_US").ok().and_then(|v| v.parse().ok()).unwrap_or(OBJECT_US),
+            creature_us: std::env::var("LS_SIM_CREATURE_US").ok().and_then(|v| v.parse().ok()).unwrap_or(CREATURE_US),
         }
     }
 
@@ -253,7 +261,9 @@ impl<'a> Planner<'a> {
 
     /// The in-tile searches' time so far, in tile line tests.
     pub fn line_time(&self) -> u64 {
-        self.stats.intra_lines + (self.stats.area_lines as f64 * self.area_weight()) as u64
+        self.stats.intra_lines
+            + (self.stats.area_lines as f64 * self.area_weight() + self.stats.creature_scans as f64 * self.creature_us / self.line_us)
+                as u64
     }
 
     /// Adds a step to the trace, when there is one.
@@ -760,5 +770,21 @@ pub(crate) mod tests {
         let r = simulate(&area, &q, false);
         assert_eq!((&r.outcome, r.end), (&open.outcome, open.end));
         assert!(r.stats.area_lines > 0 && r.stats.calls > open.stats.calls, "{:?} {:?}", r.stats, open.stats);
+    }
+
+    #[test]
+    fn the_creature_test_scans_the_objects_east_of_a_line() {
+        let mut area = u_tile();
+        area.placeables = vec![crate::sim::Placeable::new(Vec::new())];
+        let q = Query::player((3.0, 7.0), (7.0, 7.0));
+        // Objects west of the lines (x < their west end - 5 m) are never looked up; every one east of it is.
+        area.object_xs = vec![-10.0; 1000];
+        let west = simulate(&area, &q, false);
+        assert_eq!(west.stats.creature_scans, 0);
+        area.object_xs = vec![50.0; 1000];
+        let east = simulate(&area, &q, false);
+        assert_eq!(east.stats.creature_scans, 1000 * east.stats.area_lines);
+        assert_eq!((&east.outcome, east.end), (&west.outcome, west.end));
+        assert!(east.stats.calls >= west.stats.calls);
     }
 }

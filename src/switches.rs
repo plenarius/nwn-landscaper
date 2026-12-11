@@ -152,7 +152,8 @@ pub const SWITCHES: &[(&str, &str, Effect)] = {
             "`check`, a JSON list of [from x, from y, to x, to y]: simulate those players' clicks instead, one JSON line each",
             R,
         ),
-        ("LS_SIM_OBJECT_US", "the simulator's cost of testing a line against one placeable, in microseconds (default 0.006)", R),
+        ("LS_SIM_OBJECT_US", "the simulator's cost of testing a line against one placeable, in microseconds (default 0.004)", R),
+        ("LS_SIM_CREATURE_US", "the simulator's cost of one object a line's creature test looks up, in microseconds (default 0.012)", R),
         (
             "LS_SIM_PLAN_WALKMESH",
             "the route check simulates each tile's walkmesh as the plan made it, not as the export writes it (simplified), as before 0.15",

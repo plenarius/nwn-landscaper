@@ -138,6 +138,8 @@ pub struct Scene {
     /// straight walk against a placeable's own walkmesh, whether or not it is solid in the editor, and the tiles' walkmesh has only
     /// what the ground's samples caught of it.
     pub placeable_walls: Vec<Vec<[[f32; 3]; 3]>>,
+    /// Where those objects stand, east (x, area metres): the game's creature test on a line scans the area's objects by x.
+    pub placeable_xs: Vec<f32>,
     serial: u64,
 }
 
@@ -202,6 +204,7 @@ fn build_with(
     let mut under: std::collections::HashMap<(i32, i32), Vec<[[f32; 2]; 3]>> = Default::default();
     let mut tops: std::collections::HashMap<(i32, i32), Vec<([[f32; 3]; 3], u32)>> = Default::default();
     let mut placeable_walls = Vec::new();
+    let mut placeable_xs = Vec::new();
     // (Each model's digest once: a forest places a few models thousands of times. The model is held, so its address isn't
     // another's later.)
     let mut digests: std::collections::HashMap<*const Flat, ([u8; 20], Arc<Flat>)> = Default::default();
@@ -227,6 +230,7 @@ fn build_with(
             // (The game places the appearance's walkmesh as it is: a visual transform's scale changes only the model drawn,
             // `CNWSPlaceable::AddToArea`.)
             let (s, c) = o.bearing.sin_cos();
+            placeable_xs.push(o.x);
             placeable_walls
                 .push(flat.footprint.iter().map(|t| t.map(|q| [o.x + c * q[0] - s * q[1], o.y + s * q[0] + c * q[1], o.z])).collect());
         }
@@ -258,7 +262,18 @@ fn build_with(
         objects.push(p);
     }
     let occluders = crate::occluders::Occluders::build(&objects);
-    Scene { objects, cells, occluders, lowest: 0.0, missing: missing.into_iter().collect(), tops, under, placeable_walls, serial }
+    Scene {
+        objects,
+        cells,
+        occluders,
+        lowest: 0.0,
+        missing: missing.into_iter().collect(),
+        tops,
+        under,
+        placeable_walls,
+        placeable_xs,
+        serial,
+    }
 }
 
 /// The bake fades what stands higher than this (m) over a model's base (generator/tile.rs `FADE_HEIGHT`): a tree's crown.

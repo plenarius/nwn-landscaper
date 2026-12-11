@@ -81,17 +81,24 @@ where a new creature is placed.
   within 15 m) expansions cost ~19 line tests each; coarse ones almost none.
 - Placeables (2026-12): an in-tile line test that clears the tile goes on to `TestLineForWalkableOnArea`, which tests the
   band against every placeable's bounds (`CNWArea::NoNonWalkPolysDetailed`, one pass over all of them). The simulator does the
-  same and charges ~0.006 us per placeable for each such test. That is fitted to 535 player clicks walked in the game in a
+  same and charged ~0.006 us per placeable for each such test (0.004 since the creature test below). That is fitted to 535 player clicks walked in the game in a
   forest of 615 tree placeables: 531 agree, against 514 with 0.7 us flat, so a line test there costs ~4.4 us, not 0.7. A
   placeable's walkmesh is its appearance's, unscaled (`CNWSPlaceable::AddToArea` passes only position and facing). With a few
   dozen placeables (the cave, the pass) nothing changes. Among many placeables a search's cost swings with its start, so the
   route check keeps a click only if it gets there from 1.5 m short of the last point and from the point itself.
-- Still open in the forest: clicks the simulator finds cheap (2-12 ms) that the game gives up on at once, one of them a straight
-  line the simulator finds clear. Something on those lines blocks in the game and not in the simulator.
 - The walkmesh the game searches is the tile's `.wok`, simplified where the ground is plain (larger faces), not the plan's finer
   one (2026-12): traced in the server, a click from (101.0, 87.0) in a forest finds its start on the edge of a large face and every
   line from there fails (no path), while from 101.01 it walks straight; three clicks the plan's mesh solved in 1.7 ms ran out of
   time on the simplified one, as in the game. The route check simulates the simplified walkmesh.
+- Creatures (2026-12): a line that clears the placeables goes on to `CNWSArea::NoCreaturesOnLine`, which walks the area's objects
+  sorted by x from 5 m west of the line, looking each up as a creature; only a creature past the line's east end stops it, so with
+  no other creature it scans to the end of the list. A line in the west of a forest of 615 placeables looks up nearly all of them,
+  one in the east a few. Profiled in the game (perf, 40 forest clicks): half the search's time is this test, ~12 ns an object
+  looked up, on every click west or east; the placeables' test ~1.4 us a line, the tile's ~1.3 us (most of it the scan of the
+  tile's non-walkable faces). The simulator charges 0.012 us an object scanned; with the tile test kept at 0.7 us (the cave's and
+  the pass's fit) the placeables' cost refits to 0.004 us each. Over 1938 forest clicks walked in the game that the simulator
+  completes, 1895 now agree on whether the game gets there in time, against 1861 before; the west's misses (the game giving up at
+  18-30 ms of the old model) were this test.
 - Within 20 m, a failed route search falls back to a greedy 0.1 m grid walk toward the goal with at
   most ~3.6 m of detour, which on our cliff stops at the cliff foot (the "stopped at x = 22.3" ends).
 
