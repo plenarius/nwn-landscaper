@@ -139,17 +139,7 @@ impl Search<'_> {
         let (ox, oy) = self.o;
         let a = rot_c2r(self.tile_o, x1, y1);
         let b = rot_c2r(self.tile_o, x2, y2);
-        mesh::placeables_clear(
-            self.placeables,
-            ox + a.0,
-            oy + a.1,
-            ox + b.0,
-            oy + b.1,
-            zl + self.tile_z,
-            zh + self.tile_z,
-            self.rad,
-            0,
-        )
+        mesh::placeables_clear(self.placeables, ox + a.0, oy + a.1, ox + b.0, oy + b.1, zl + self.tile_z, zh + self.tile_z, self.rad, 0)
     }
 
     /// The time the line tests so far stand for, in line tests: one that also tested the placeables counts `area_weight` more.
@@ -380,7 +370,17 @@ pub fn line_walkable_in_tile(m: &Mesh, o: (f32, f32), rad: f32, hgt: f32, x1: f3
 }
 
 /// [`line_walkable_in_tile`], and the heights the line walked (tile-local, 0.1 below and the creature's height plus 0.1 above).
-fn line_walkable_in_tile_z(m: &Mesh, o: (f32, f32), rad: f32, hgt: f32, x1: f32, y1: f32, x2: f32, y2: f32, check_end: bool) -> (bool, (f32, f32)) {
+fn line_walkable_in_tile_z(
+    m: &Mesh,
+    o: (f32, f32),
+    rad: f32,
+    hgt: f32,
+    x1: f32,
+    y1: f32,
+    x2: f32,
+    y2: f32,
+    check_end: bool,
+) -> (bool, (f32, f32)) {
     let (ox, oy) = o;
     let (mut zl, mut zh) = (0.0f32, 0.0f32);
     let (ok, c1, c2) = m.walk_line(ox, oy, (x1 + ox, y1 + oy), (x2 + ox, y2 + oy), &mut zl, &mut zh);

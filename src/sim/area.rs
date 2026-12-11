@@ -739,4 +739,26 @@ pub(crate) mod tests {
         area.placeables = one(square(5.0));
         assert_eq!(line(&area), 1);
     }
+
+    #[test]
+    fn the_in_tile_search_goes_round_placeables_and_pays_for_each_one() {
+        let mut area = u_tile();
+        let q = Query::player((3.0, 7.0), (7.0, 7.0));
+        let open = simulate(&area, &q, false);
+        assert_eq!(open.outcome, super::Outcome::Complete, "{:?}", open.stats);
+        // A placeable across the U's only way round (above the wall, y 8..10): the walk can't get there.
+        let (a, b, c, d) = ([4.0, 8.0, 0.0], [6.0, 8.0, 0.0], [6.0, 10.0, 0.0], [4.0, 10.0, 0.0]);
+        area.placeables = vec![crate::sim::Placeable::new(vec![[a, b, c], [a, c, d]])];
+        assert_ne!(simulate(&area, &q, false).outcome, super::Outcome::Complete);
+        // Far away they block nothing, but each line the search tests against them costs time: 2000 of them take more calls.
+        let far = |n: usize| {
+            (0..n).map(|k| crate::sim::Placeable::new(vec![[[20.0 + k as f32, 20.0, 0.0], [21.0, 20.0, 0.0], [21.0, 21.0, 0.0]]]))
+        };
+        area.placeables = far(2000).collect();
+        let p = Planner::new(&area, &q, false);
+        assert!((p.area_weight() - 2000.0 * super::OBJECT_US / p.line_us).abs() < 1e-9);
+        let r = simulate(&area, &q, false);
+        assert_eq!((&r.outcome, r.end), (&open.outcome, open.end));
+        assert!(r.stats.area_lines > 0 && r.stats.calls > open.stats.calls, "{:?} {:?}", r.stats, open.stats);
+    }
 }
