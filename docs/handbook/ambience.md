@@ -26,6 +26,13 @@ The status line says how many of each kind Fill placed; Undo takes them back. **
 Click a kind to choose it for the brush, then drag to add it. Shift-drag clears it. **Density** sets how close the brush puts
 them. **Wind blows towards** turns the kinds that blow (snow, sand) and leans the light shafts.
 
+## A murmuration
+
+**Murmuration** is a flock of birds wheeling over open ground. Fill never places it: brush one in, and one is enough. The
+game's camera can't look above level, so place it 50 to 80 m from where players stand, across a valley or a lake; nearer, it
+flies out of the picture, and much farther, fog hides it. It reads best at dusk. Each placement's flock flies its own way; it
+costs no particles, and a player who switches tile animations off doesn't see it.
+
 ## Particles alive
 
 The panel counts the particles the placements keep alive by day and at night. Past 1,500 it says the area may be heavy on slower

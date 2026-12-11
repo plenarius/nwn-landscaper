@@ -31,6 +31,7 @@ mod dialog;
 mod editor_area;
 mod export_id;
 mod export_settings;
+mod flock;
 mod generator;
 mod gitea;
 mod groups;

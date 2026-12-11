@@ -244,7 +244,7 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
     }
     let stacked = |tx: usize, ty: usize| layers.as_ref().and_then(|l| l.tiles.iter().position(|&i| i == ty * tiles_x() + tx));
     // The particle placements, by tile.
-    let ambience = super::ambience_plan();
+    let ambience = super::ambience_plan(true);
     let pack = crate::ambience::installed().ok();
     if ambience.placements > 0 {
         println!("{}", ambience.summary());

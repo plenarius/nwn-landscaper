@@ -559,7 +559,7 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
     }
     lap("closed passages");
     // The particle placements: what was skipped, and the live particle count the editor shows.
-    let ambience = super::ambience_plan();
+    let ambience = super::ambience_plan(false);
     warnings.extend(ambience.warnings());
     let faces_max = plan.0.iter().map(|w| w.faces.len()).max().unwrap_or(0);
     let report = serde_json::json!({
