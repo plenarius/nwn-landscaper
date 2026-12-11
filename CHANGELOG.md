@@ -6,6 +6,34 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.15.0
+
+- **Path check: routes on the walkmesh the game gets.** The check simulated each tile's walkmesh as the plan made it, but the
+  export simplifies it where the ground is plain, and the game searches the simplified one: its larger faces change where a
+  search goes and how long it takes, and a click that starts on one of their edges can find no path at all. The check now
+  walks the simplified walkmesh, so it no longer promises forest routes the game gives up on.
+- **Path check: forest clicks priced as the game spends its time.** After the placeables, the game tests each line for creatures
+  by scanning every object east of it, so among many placeables a search in the west of an area runs out of time much sooner
+  than one in the east. The check now pays for that scan, measured in the game, and no longer plans forest clicks the game gives
+  up on.
+- **Check paths: routes through many placeables.** The game's route search tests every placeable on each line it tries, so
+  among hundreds of trees it runs out of time on searches the route check thought it finished, and the player walks a
+  straight line into the trees instead. The check now does the same tests and counts their time, with each placeable's
+  walkmesh at its true size (a visual scale doesn't change it in the game). In a forest of 615 trees every one-click verdict
+  now matches the game. A route too long for one click is offered shorter clicks, down to 5 m where trees make longer ones
+  too slow, and a click is kept only if it gets there from anywhere a player clicking on stands. Areas with few placeables
+  check as before.
+- **Exports follow `nwn.ini`'s folders.** A builder whose `nwn.ini` moves the hak or modules folder elsewhere (`[Alias]`
+  `HAK=D:\NWN\hak`, often to keep them out of OneDrive) got exports in the user folder's own `hak` and `modules`, where the game
+  doesn't look. Exports, publishing, the hak and module lists and the in-game look now use the folders `nwn.ini` names, and the
+  start shows them.
+- **Shared editing: a save needs two editors' word, and the log survives a power cut.** With two or more editors in a live
+  session, the engine asks for a snapshot only once two report the same area, and works the fingerprint out from the snapshot
+  itself before saving it: an editor whose area differs, by a bug or on purpose, can't save it over the others'. Editors that
+  all differ load the area again once; if they still differ, one is enough until the next save, as before. Each command is
+  flushed to the disk before it is acknowledged, so a power cut loses none that was taken.
+  [Saving](docs/DESIGN-shared-editing.md#saving).
+
 ## 0.14.1
 
 - **A tree placeable whose texture's name has a `-` no longer stops the publish.** Trees as placeables shade each tree through
