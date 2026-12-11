@@ -79,6 +79,11 @@ where a new creature is placed.
 - Time model: ~0.7 us per line test (fitted to the server's timings). A request whose route search needs more
   than ~145k line tests runs out of calls and takes the partial straight line. Fine-mode (start
   within 15 m) expansions cost ~19 line tests each; coarse ones almost none.
+- Placeables (2026-12): an in-tile line test that clears the tile goes on to `TestLineForWalkableOnArea`, which tests the
+  band against every placeable's bounds (`CNWArea::NoNonWalkPolysDetailed`, one pass over all of them). The simulator does the
+  same and charges ~0.006 us per placeable for each such test: fitted to 535 player clicks walked in the game in a forest of
+  615 tree placeables (531 agree; with 0.7 us flat, 514), where a line test costs ~4.4 us instead of 0.7. With a few dozen
+  placeables (the cave, the pass) nothing changes.
 - Within 20 m, a failed route search falls back to a greedy 0.1 m grid walk toward the goal with at
   most ~3.6 m of detour, which on our cliff stops at the cliff foot (the "stopped at x = 22.3" ends).
 
@@ -124,7 +129,7 @@ What the generator should do (not implemented here):
 
 - The grid fallback's end point depends on its time slices; one corpus pair ends 3 m off (arrival agrees).
 - The time model's constants are fitted to three timed requests; only heavy searches depend on them.
-- Not modelled: placeables, doors, other non-ghost creatures (the line tests against non-walk polygons and
+- Not modelled: doors, other non-ghost creatures (the line tests against non-walk polygons and
   creatures), PCs (no coarse mode, other call caps), rotated tiles (the generator uses orientation 0),
   and a smoothing choice that varies from run to run (waypoint shape only).
 
