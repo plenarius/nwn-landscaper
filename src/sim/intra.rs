@@ -93,6 +93,17 @@ struct Search<'m> {
     debug: bool,
     /// In-tile line tests made (a proxy for real time).
     lines: std::cell::Cell<u64>,
+    /// Of those, the ones that went on to test the placeables (each costs time per placeable in the area).
+    area_lines: std::cell::Cell<u64>,
+    /// The tile's orientation and height, to place a line on the area for the placeables' test.
+    tile_o: u8,
+    tile_z: f32,
+    /// The area's placeables, when the search tests them (empty otherwise).
+    placeables: &'m [Placeable],
+    /// Line tests the request can still afford: a line that tests placeables counts `area_weight` more.
+    area_weight: f64,
+    /// The heights the last tile test walked (tile-local, widened by the creature's height), for the placeables' test after it.
+    z_band: std::cell::Cell<(f32, f32)>,
     /// Abandon the search past this many line tests (the call cap).
     line_limit: u64,
     /// Abandon the search past this many work units ([`crate::sim::Query::intra_cap`]).
@@ -112,18 +123,44 @@ impl Search<'_> {
     /// `line_walkable_in_tile`, counted; tile-local canonical.
     fn test_line_on_tile(&self, x1: f32, y1: f32, x2: f32, y2: f32, check_end: bool) -> bool {
         self.lines.set(self.lines.get() + 1);
-        line_walkable_in_tile(self.mesh, self.o, self.rad, self.hgt, x1, y1, x2, y2, check_end)
+        let (ok, band) = line_walkable_in_tile_z(self.mesh, self.o, self.rad, self.hgt, x1, y1, x2, y2, check_end);
+        self.z_band.set(band);
+        ok
     }
 
-    /// The test for placeables, doors and creatures on a line. None exist offline, so it always passes.
-    fn test_line_on_area(&self) -> bool {
-        true
+    /// The test for placeables, doors and creatures on a line (`TestLineForWalkableOnArea`): the band of the creature's personal space
+    /// along it, over the heights the tile test walked, against every placeable's walkmesh. (No creatures or doors offline.)
+    fn test_line_on_area(&self, x1: f32, y1: f32, x2: f32, y2: f32) -> bool {
+        self.area_lines.set(self.area_lines.get() + 1);
+        if self.placeables.is_empty() {
+            return true;
+        }
+        let (zl, zh) = self.z_band.get();
+        let (ox, oy) = self.o;
+        let a = rot_c2r(self.tile_o, x1, y1);
+        let b = rot_c2r(self.tile_o, x2, y2);
+        mesh::placeables_clear(
+            self.placeables,
+            ox + a.0,
+            oy + a.1,
+            ox + b.0,
+            oy + b.1,
+            zl + self.tile_z,
+            zh + self.tile_z,
+            self.rad,
+            0,
+        )
+    }
+
+    /// The time the line tests so far stand for, in line tests: one that also tested the placeables counts `area_weight` more.
+    fn line_time(&self) -> u64 {
+        self.lines.get() + (self.area_lines.get() as f64 * self.area_weight) as u64
     }
 
     /// One depth-first step of the in-tile search, uninterrupted (no time
     /// slicing; the line-test limit stands for running out of time).
     fn dfs(&mut self, depth: usize, g: f32, tri: i32, x: f32, y: f32) -> i32 {
-        if self.lines.get() > self.line_limit {
+        if self.line_time() > self.line_limit {
             // Out of time: the request's call cap ends it.
             return ACTION_IN_PROGRESS;
         }
@@ -199,7 +236,7 @@ impl Search<'_> {
                 // (A) direct line to the goal point.
                 let mut ok = self.test_line_on_tile(x, y, self.gx, self.gy, false);
                 if ok && !self.coarse {
-                    ok = self.test_line_on_area();
+                    ok = self.test_line_on_area(x, y, self.gx, self.gy);
                 }
                 if ok {
                     return vec![MeshStep { px: self.gx, py: self.gy, nx: self.gx, ny: self.gy, cost: 0.0, tri: 0 }];
@@ -218,7 +255,7 @@ impl Search<'_> {
                         }
                         let mut ok = self.test_line_on_tile(x, y, cx, cy, true);
                         if ok && !self.coarse {
-                            ok = self.test_line_on_area();
+                            ok = self.test_line_on_area(x, y, cx, cy);
                         }
                         if ok {
                             return vec![MeshStep { px: cx, py: cy, nx: cx, ny: cy, cost: 0.0, tri: 0 }];
@@ -275,7 +312,7 @@ impl Search<'_> {
                     let clear = line_walkable_in_tile(m, self.o, self.rad, self.hgt, x, y, mx, my, true);
                     eprintln!("   L{l} t{t} e{e} adj {a} v {va:?} {vb:?} mid ({mx:.3},{my:.3}) line {clear}");
                 }
-                if !self.coarse && !(self.test_line_on_tile(x, y, mx, my, true) && self.test_line_on_area()) {
+                if !self.coarse && !(self.test_line_on_tile(x, y, mx, my, true) && self.test_line_on_area(x, y, mx, my)) {
                     continue;
                 }
                 let (succ, fkey);
@@ -300,7 +337,7 @@ impl Search<'_> {
                         cy = self.gy;
                         tri = if l == 2 { gt } else { m.find_triangle(l as i32 + 1, 1 - l as i32, self.gx, self.gy, gt) };
                     }
-                    if !self.coarse && !(self.test_line_on_tile(mx, my, cx, cy, true) && self.test_line_on_area()) {
+                    if !self.coarse && !(self.test_line_on_tile(mx, my, cx, cy, true) && self.test_line_on_area(mx, my, cx, cy)) {
                         continue;
                     }
                     let cost = magnitude(x - mx, y - my) + magnitude(cx - mx, cy - my);
@@ -339,11 +376,16 @@ fn magnitude(x: f32, y: f32) -> f32 {
 /// Whether a creature can walk the line within this tile: on the walkmesh, optionally reaching (x2, y2) itself inside the tile
 /// (`check_end`), and clear of blocker triangles. Tile-local canonical in.
 pub fn line_walkable_in_tile(m: &Mesh, o: (f32, f32), rad: f32, hgt: f32, x1: f32, y1: f32, x2: f32, y2: f32, check_end: bool) -> bool {
+    line_walkable_in_tile_z(m, o, rad, hgt, x1, y1, x2, y2, check_end).0
+}
+
+/// [`line_walkable_in_tile`], and the heights the line walked (tile-local, 0.1 below and the creature's height plus 0.1 above).
+fn line_walkable_in_tile_z(m: &Mesh, o: (f32, f32), rad: f32, hgt: f32, x1: f32, y1: f32, x2: f32, y2: f32, check_end: bool) -> (bool, (f32, f32)) {
     let (ox, oy) = o;
     let (mut zl, mut zh) = (0.0f32, 0.0f32);
     let (ok, c1, c2) = m.walk_line(ox, oy, (x1 + ox, y1 + oy), (x2 + ox, y2 + oy), &mut zl, &mut zh);
     if !ok {
-        return false;
+        return (false, (zl, zh));
     }
     zl -= 0.1;
     zh += 0.1 + hgt;
@@ -351,10 +393,10 @@ pub fn line_walkable_in_tile(m: &Mesh, o: (f32, f32), rad: f32, hgt: f32, x1: f3
         let (dx, dy) = (c2.0 - (x2 + ox), c2.1 - (y2 + oy));
         #[expect(clippy::neg_cmp_op_on_partial_ord, reason = "a NaN must take this branch too, as on the server")]
         if !(dx * dx + dy * dy + 0.0 <= 1e-10) {
-            return false;
+            return (false, (zl, zh));
         }
     }
-    m.clear_of_blockers(c1.0 - ox, c1.1 - oy, c2.0 - ox, c2.1 - oy, zl, zh, rad, 0)
+    (m.clear_of_blockers(c1.0 - ox, c1.1 - oy, c2.0 - ox, c2.1 - oy, zl, zh, rad, 0), (zl, zh))
 }
 
 /// The exit box's spacing for an edge with `n` exits, this being exit `k`
@@ -476,7 +518,13 @@ impl<'a> Planner<'a> {
             range: self.pf.range,
             debug: std::env::var_os("LS_SIM_DEBUG").is_some(),
             lines: std::cell::Cell::new(0),
-            line_limit: self.line_cap.saturating_sub(self.stats.intra_lines),
+            area_lines: std::cell::Cell::new(0),
+            tile_o: t.o,
+            tile_z: t.z,
+            placeables: if self.search_objects { &self.area.placeables } else { &[] },
+            area_weight: self.area_weight(),
+            z_band: std::cell::Cell::new((0.0, 0.0)),
+            line_limit: self.line_cap.saturating_sub(self.line_time()),
             work_limit: self.intra_cap.saturating_sub(self.stats.intra_used),
         };
         self.stats.intra_calls += 1;
@@ -516,11 +564,13 @@ impl<'a> Planner<'a> {
         if r == ACTION_IN_PROGRESS {
             self.stats.intra_used += s.used;
             self.stats.intra_lines += s.lines.get();
+            self.stats.area_lines += s.area_lines.get();
             self.last_used = s.used;
             return ACTION_IN_PROGRESS;
         }
         self.stats.intra_used += s.used;
         self.stats.intra_lines += s.lines.get();
+        self.stats.area_lines += s.area_lines.get();
         self.last_used = s.used;
         if r == ACTION_COMPLETE {
             for p in &s.path[..=s.last] {

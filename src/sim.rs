@@ -150,8 +150,34 @@ pub struct Area {
     pub tiles: Vec<Tile>,
     /// The path node tables, by letter and orientation.
     pub tables: &'static HashMap<(u8, u8), PathNode>,
-    /// The placeables' walkmesh triangles (world), which the server tests a straight line against apart from the tiles.
-    pub placeables: Vec<[mesh::V3; 3]>,
+    /// The placeables' walkmeshes (world), which the server tests a straight line against apart from the tiles.
+    pub placeables: Vec<Placeable>,
+}
+
+/// One placeable's walkmesh (world) and its bounds: the server keeps one per object and tests a line's band against each object's
+/// bounds before its triangles (`CNWArea::NoNonWalkPolysDetailed`), so its time grows with the number of objects.
+#[derive(Clone, Debug)]
+pub struct Placeable {
+    /// The lowest corner of its bounds.
+    pub lo: mesh::V3,
+    /// The highest corner.
+    pub hi: mesh::V3,
+    /// Its triangles.
+    pub tris: Vec<[mesh::V3; 3]>,
+}
+
+impl Placeable {
+    /// A placeable of these triangles, with their bounds.
+    pub fn new(tris: Vec<[mesh::V3; 3]>) -> Placeable {
+        let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+        for v in tris.iter().flatten() {
+            for k in 0..3 {
+                lo[k] = lo[k].min(v[k]);
+                hi[k] = hi[k].max(v[k]);
+            }
+        }
+        Placeable { lo, hi, tris }
+    }
 }
 
 impl Area {

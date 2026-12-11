@@ -171,6 +171,35 @@ pub(crate) fn sim_one(v: [f32; 4]) -> Result<()> {
     Ok(())
 }
 
+/// Players' clicks on the area file `area`, each from where it is asked (no creature placed first): one JSON line per click, with
+/// the outcome, where it stops and what its search cost in the time model.
+pub(crate) fn sim_clicks(area: &std::path::Path, clicks: &std::path::Path) -> Result<()> {
+    crate::heightmap::load(area)?;
+    crate::paint::set_area_folder(area.parent().map(std::path::Path::to_path_buf));
+    let list: Vec<[f32; 4]> = serde_json::from_str(&std::fs::read_to_string(clicks)?)?;
+    let a = sim_area();
+    let pairs: Vec<_> = list.iter().map(|c| ((c[0], c[1]), (c[2], c[3]))).collect();
+    let results = crate::generator::in_parallel(&pairs, |(from, to)| {
+        let p = sim::area::Planner::new(&a, &sim::Query::player(from, to), false);
+        let weight = p.area_weight();
+        let r = sim::area::simulate(&a, &sim::Query { spawn: false, ..sim::Query::player(from, to) }, false);
+        (r, weight, p.line_us)
+    });
+    for ((c, (r, weight, line_us)), i) in list.iter().zip(results).zip(0..) {
+        let arrived = ((r.end.0 - c[2]).powi(2) + (r.end.1 - c[3]).powi(2)).sqrt() < 1.5;
+        let ms = (r.stats.intra_lines as f64 + r.stats.area_lines as f64 * weight) * line_us / 1000.0;
+        println!(
+            "{}",
+            serde_json::json!({
+                "i": i, "from": [c[0], c[1]], "to": [c[2], c[3]], "end": [r.end.0, r.end.1], "arrived": arrived,
+                "outcome": describe(&r), "lines": r.stats.intra_lines, "area_lines": r.stats.area_lines, "ms": ms,
+                "calls": r.stats.calls, "grid_steps": r.stats.grid_steps, "placeables": a.placeables.len(),
+            })
+        );
+    }
+    Ok(())
+}
+
 /// Runs the simulator on every pair of an oracle results file and compares with what the server did. The area is regenerated from the
 /// current code; a file name containing `cliff<h>` or `flat` selects that variant (each file on its own: nothing carries over between
 /// files).

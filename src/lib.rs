@@ -397,6 +397,7 @@ fn run(cli: cli::Cli) -> Result<()> {
                 research::sim_check(p)?;
             }
         }
+        C::SimClicks { area, clicks } => research::sim_clicks(&area, &clicks)?,
         C::SimPredict { n, seeds } => {
             research::sim_predict(n.unwrap_or(40), 1..=seeds.unwrap_or(5), std::env::var_os("LS_VERBOSE").is_some())?;
         }

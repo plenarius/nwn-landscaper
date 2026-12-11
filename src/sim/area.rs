@@ -18,6 +18,9 @@ use super::grid::GridEnd;
 use super::inter::RouteStep;
 use super::*;
 
+/// What testing a line against one placeable's bounds costs the server (µs), for the time model: see [`Planner::area_weight`].
+pub const OBJECT_US: f64 = 0.004;
+
 /// One walk request's state: what was asked and what the planning found.
 #[derive(Clone, Debug, Default)]
 pub struct PathState {
@@ -72,6 +75,8 @@ pub struct Stats {
     pub grid_lines: usize,
     /// Line tests made by the in-tile searches.
     pub intra_lines: u64,
+    /// Of those, the ones that went on to test the placeables.
+    pub area_lines: u64,
     /// Planning calls the tile route took (time model).
     pub calls: i32,
 }
@@ -120,6 +125,10 @@ pub struct Planner<'a> {
     pub line_cap: u64,
     /// The request's in-tile work allowance ([`Query::intra_cap`]).
     pub intra_cap: i64,
+    /// The in-tile search tests the placeables on its lines, as the server's does (`LS_SIM_OBJECTS=0`: it doesn't, as before).
+    pub search_objects: bool,
+    /// Time model: what testing one line against one placeable's bounds costs the server, in microseconds.
+    pub object_us: f64,
 }
 
 /// A path request.
@@ -231,7 +240,20 @@ impl<'a> Planner<'a> {
             calls_cap: if q.npc { 100 } else { 5 },
             line_cap: u64::MAX,
             intra_cap: q.intra_cap,
+            search_objects: std::env::var("LS_SIM_OBJECTS").map_or(true, |v| v != "0"),
+            object_us: std::env::var("LS_SIM_OBJECT_US").ok().and_then(|v| v.parse().ok()).unwrap_or(OBJECT_US),
         }
+    }
+
+    /// What a line test that also tests the placeables costs on top of the tile test, in tile tests: the server checks the band
+    /// against every placeable's bounds (`CNWArea::NoNonWalkPolysDetailed`). Nothing with the in-tile search's placeables off.
+    pub fn area_weight(&self) -> f64 {
+        if self.search_objects { self.area.placeables.len() as f64 * self.object_us / self.line_us } else { 0.0 }
+    }
+
+    /// The in-tile searches' time so far, in tile line tests.
+    pub fn line_time(&self) -> u64 {
+        self.stats.intra_lines + (self.stats.area_lines as f64 * self.area_weight()) as u64
     }
 
     /// Adds a step to the trace, when there is one.
@@ -298,7 +320,7 @@ impl<'a> Planner<'a> {
             return -1;
         }
         // Then the placeables (and doors and creatures, none offline), over the heights the whole line walked.
-        if !mesh::band_clear(area.placeables.iter().copied(), x1, y1, x2, y2, acc_min, acc_max, rad, 0) {
+        if !mesh::placeables_clear(&area.placeables, x1, y1, x2, y2, acc_min, acc_max, rad, 0) {
             return -2;
         }
         1
@@ -388,16 +410,21 @@ impl<'a> Planner<'a> {
             let calls_for = |lines: u64, me: &Self| (((lines as f64 * me.line_us) / me.call_us).ceil() as i32).max(1);
             self.line_cap = ((f64::from(self.calls_cap + 1) * self.call_us) / self.line_us) as u64;
             let r = self.plan_tile_route();
-            let calls = calls_for(self.stats.intra_lines, self);
+            let calls = calls_for(self.line_time(), self);
             self.stats.calls = calls;
-            self.log(format!("tile route: {} line tests, about {calls} planning calls", self.stats.intra_lines));
+            self.log(format!(
+                "tile route: {} line tests ({} also of the placeables), about {calls} planning calls",
+                self.stats.intra_lines, self.stats.area_lines
+            ));
             if r == ACTION_COMPLETE {
                 outcome = Outcome::Complete;
             } else if r == ACTION_FAILED && self.calls_cap > calls && (d.0 - s.0) * (d.0 - s.0) + (d.1 - s.1) * (d.1 - s.1) + 0.0 < 400.0 {
                 // The grid search starts from the next call.
                 self.log("tile route failed within 20 m: grid search".into());
                 let windows = (self.calls_cap + 1 - (calls + 1)).max(0) as usize;
-                let per_window = (self.call_us / self.grid_line_us) as usize;
+                // (The grid search's line test is the whole straight-line test, placeables and all.)
+                let grid_us = self.grid_line_us + self.area_weight() * self.line_us;
+                let per_window = (self.call_us / grid_us) as usize;
                 match self.grid_fallback(windows, per_window) {
                     GridEnd::Path => outcome = Outcome::Grid,
                     GridEnd::NoPath => outcome = self.partial_fallback(s, d, "grid search failed"),
@@ -702,13 +729,14 @@ pub(crate) mod tests {
             let (a, b, c, d) = ([1.68, 4.68, z], [2.32, 4.68, z], [2.32, 5.32, z], [1.68, 5.32, z]);
             vec![[a, b, c], [a, c, d]]
         };
-        area.placeables = square(0.0);
+        let one = |tris| vec![crate::sim::Placeable::new(tris)];
+        area.placeables = one(square(0.0));
         assert_eq!(line(&area), -2);
         // Beside the line: clear.
-        area.placeables = square(0.0).into_iter().map(|t| t.map(|v| [v[0] + 1.0, v[1], v[2]])).collect();
+        area.placeables = one(square(0.0).into_iter().map(|t| t.map(|v| [v[0] + 1.0, v[1], v[2]])).collect());
         assert_eq!(line(&area), 1);
         // 5 m up, above the heights the line walks: clear.
-        area.placeables = square(5.0);
+        area.placeables = one(square(5.0));
         assert_eq!(line(&area), 1);
     }
 }

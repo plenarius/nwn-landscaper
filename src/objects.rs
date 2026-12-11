@@ -134,10 +134,10 @@ pub struct Scene {
     tops: std::collections::HashMap<(i32, i32), Vec<([[f32; 3]; 3], u32)>>,
     /// Walkable tops' footprints by 2 m cell: they block only where no top covers them.
     under: std::collections::HashMap<(i32, i32), Vec<[[f32; 2]; 3]>>,
-    /// The footprints of the objects written as placeables, at their height (area metres): the game tests a straight walk
+    /// The footprints of the objects written as placeables, one list per object, at their height (area metres): the game tests a straight walk
     /// against a placeable's own walkmesh, whether or not it is solid in the editor, and the tiles' walkmesh has only what the
     /// ground's samples caught of it.
-    pub placeable_walls: Vec<[[f32; 3]; 3]>,
+    pub placeable_walls: Vec<Vec<[[f32; 3]; 3]>>,
     serial: u64,
 }
 
@@ -224,7 +224,7 @@ fn build_with(
         // (A placeable can't stand past the edge, and needs a placeables.2da row and a tag.)
         p.placeable |= trees && o.baked && !p.halo && o.top.is_none() && o.appearance.is_some() && o.id.is_some() && is_tree(&p);
         if p.placeable && !p.halo {
-            placeable_walls.extend(p.footprint.iter().map(|t| t.map(|q| [q[0], q[1], o.z])));
+            placeable_walls.push(p.footprint.iter().map(|t| t.map(|q| [q[0], q[1], o.z])).collect());
         }
         // A walkable top: only baked objects (a placeable's own walkmesh blocks), never the halo's.
         let top = o.top.filter(|_| o.baked && !p.halo);
