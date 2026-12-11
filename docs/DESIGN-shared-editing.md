@@ -31,8 +31,10 @@ Words used here:
 - **Saving:** each editor's autosave is off while shared. Editors report a fingerprint of the area now and then; the engine
   asks one of them for a snapshot, writes it through the area's own save (its lock, its `.bak`, its version), and drops the
   log before it. An editor whose fingerprint differs from the saved one loads the snapshot and the log after it again.
-- **Nothing is lost to a restart:** each command is appended to `areas/<name>.session.jsonl` before the engine says it took
-  it.
+- **Nothing is lost to a restart or a power cut:** each command is appended to `areas/<name>.session.jsonl`, and flushed to the
+  disk, before the engine says it took it.
+- **Two agree before a save:** with two or more editors in the session, the engine asks for a snapshot only once two of them
+  report the same fingerprint, and checks the snapshot holds that area before saving it.
 
 ## Not copied
 
@@ -224,7 +226,20 @@ undo stayed as someone else left it.
 An editor that has nothing pending, no drag under way and no undo on its way reports `{ seq, fingerprint }` a second after its
 area last changed. The fingerprint is two 32-bit FNV-1a hashes of the area's JSON with every object's keys sorted, leaving out
 each editor's own last export (`js/share.js`, `fingerprint`). The first report at the head of the log, when the log holds
-unsaved commands, is answered `upload: true`, and that editor sends the snapshot. The engine:
+unsaved commands, is answered `upload: true` once enough editors agree, and that editor sends the snapshot:
+
+- **Alone** in the session, an editor's own report is enough.
+- **With others,** two must report the same fingerprint at the head. When everyone in the session has reported there and no
+  two agree, they are all told to resync: each loads the last save and applies the log after it again, which a difference
+  that grew from a bug in an editor's own state puts right. If they still differ, one editor's report is enough again until
+  the next save, so the session still saves (as it did before this rule), and the others are told to resync by the save.
+- **The engine checks the snapshot:** it works the fingerprint out from the snapshot itself, as the editor does (`fingerprint`
+  in `src/serve/session.rs`: the same sorted JSON, `JSON.stringify`'s strings, the numbers as written and the same hashes,
+  over UTF-16 code units, with array-index keys first as a JavaScript object keeps them). A snapshot whose content isn't the
+  fingerprint it was sent with is refused, and its sender told to resync; one whose fingerprint too few reported at its
+  place is refused (`unconfirmed`). One editor that differs, by a bug or on purpose, can't write its area over the others'.
+
+Then the engine:
 
 - refuses a snapshot for a place before the last save or past the head (409, `stale`);
 - writes it through the area's own save: the per-area lock, the copy before kept as `.bak`, and the version check against the
@@ -274,7 +289,9 @@ someone else in means a second way to say who is asking, scoped to one session. 
   take their places back (a command from an editor not back yet is answered 409, `rejoin`). A log whose header names another
   save than the area on disk (the area was saved some other way since) can't be applied to it, and is set aside as
   `<name>.session.jsonl.stale-<time>`.
-- **A line cut short** by a crash is the last line of the log, and was never acknowledged: it is dropped.
+- **A line cut short** by a crash is the last line of the log, and was never acknowledged: it is dropped. Each line is
+  flushed to the disk (`sync_data`) before its command is acknowledged, so a power cut or the system crashing loses only a
+  command its editor wasn't yet told was taken, which it sends again.
 - **An editor differs** from the save (a bug, or a command that failed differently): told to resync, it loads the snapshot and
   the log after it. Its own commands not yet confirmed are applied again and sent again.
 - **The engine refuses a command** (its shape, its size): the editor takes it back alone and says so.

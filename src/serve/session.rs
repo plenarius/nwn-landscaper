@@ -21,8 +21,13 @@
 //! - `POST /api/session/look?area=&pid=&view=` (the area as a save holds it), `GET /api/session/look?area=&job=`: the area drawn
 //!   in game by nwn-bake ([`super::look`]).
 //!
-//! The log's commands since the last save are also in `areas/<name>.session.jsonl`, appended before each is acknowledged, so a
-//! restart loses none. The chat is the session's alone, in memory: never part of the log, the area or its undo.
+//! The log's commands since the last save are also in `areas/<name>.session.jsonl`, appended and flushed to the disk before
+//! each is acknowledged, so neither a restart nor a power cut loses one.
+//!
+//! A save needs two editors' word when two or more are in the session: the engine asks for a snapshot only once two have
+//! reported the same fingerprint at the head, and takes one only when the fingerprint it works out from the snapshot itself is
+//! one at least that many reported there ([`fingerprint`]). One editor that differs, by a bug or by design, can't save its area
+//! over the others'. The chat is the session's alone, in memory: never part of the log, the area or its undo.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::Write;
@@ -192,6 +197,10 @@ struct State {
     note_no: u64,
     /// The snapshot asked for: of whom, at which command, since when.
     upload: Option<(String, u64, Instant)>,
+    /// Since the last save, editors reported different fingerprints at one command and were all told to load the area again
+    /// once: from then until the next save one editor's word is enough, as before, so a session whose editors keep differing
+    /// still saves.
+    disputed: bool,
     reports: BTreeMap<u64, Vec<(String, String)>>,
     last_save: Option<Instant>,
     /// Why the session ended under its editors (the area saved past it), who then reload.
@@ -218,6 +227,7 @@ impl State {
             notes: VecDeque::new(),
             note_no: 0,
             upload: None,
+            disputed: false,
             reports: BTreeMap::new(),
             last_save: None,
             ended: None,
@@ -419,8 +429,21 @@ impl State {
         Ok(self.log.iter().skip((after + 1 - first) as usize).cloned().collect())
     }
 
+    /// How many editors must report a fingerprint at a command before the area is saved there: two once two are in the
+    /// session, unless they differed since the last save ([`State::disputed`]).
+    fn needed(&self) -> usize {
+        if self.disputed { 1 } else { self.participants.len().clamp(1, 2) }
+    }
+
+    /// How many participants reported `fingerprint` at command `seq`, `pid` counted whether it reported or not.
+    fn votes(&self, seq: u64, fingerprint: &str, pid: &str) -> usize {
+        let others = self.reports.get(&seq).into_iter().flatten().filter(|(p, f)| p != pid && f == fingerprint).count();
+        others + 1
+    }
+
     /// A participant's report of the area's fingerprint at command `seq`: whether to upload a snapshot, and whether it must
-    /// load the area again (its fingerprint differs from the save's at that command).
+    /// load the area again (its fingerprint differs from the save's at that command, or everyone in the session reported there
+    /// and too few agree to save).
     fn report(&mut self, pid: &str, seq: u64, fingerprint: &str) -> (bool, bool) {
         if seq == self.saved_seq && self.fingerprint.as_deref().is_some_and(|f| f != fingerprint) {
             return (false, true);
@@ -433,21 +456,46 @@ impl State {
                 self.reports.pop_first();
             }
         }
+        let agreed = self.votes(seq, fingerprint, pid) >= self.needed();
+        if seq == self.head && self.head > self.saved_seq && !agreed && self.everyone_differs(seq) {
+            // Everyone here said where they are and no two agree: they all load the area again and apply the log afresh.
+            self.disputed = true;
+            self.reports.remove(&seq);
+            let all: Vec<String> = self.participants.iter().map(|p| p.pid.clone()).collect();
+            for p in all.into_iter().filter(|p| p != pid) {
+                self.note(Note::Resync { pid: p });
+            }
+            return (false, true);
+        }
         let asked = self.upload.as_ref().is_some_and(|u| u.2.elapsed() < UPLOAD_WAIT);
         let rested = self.last_save.is_none_or(|t| t.elapsed() >= SAVE_GAP);
-        let upload = seq == self.head && self.head > self.saved_seq && !asked && rested;
+        let upload = seq == self.head && self.head > self.saved_seq && !asked && rested && agreed;
         if upload {
             self.upload = Some((pid.to_string(), seq, Instant::now()));
         }
         (upload, false)
     }
 
-    /// Checks a snapshot `pid` sends for command `seq` before it is written.
-    fn snapshot_ok(&self, seq: u64) -> Result<(), Refused> {
+    /// Whether every participant reported at command `seq` and fewer than [`State::needed`] of them agree on any fingerprint.
+    fn everyone_differs(&self, seq: u64) -> bool {
+        let Some(at) = self.reports.get(&seq) else { return false };
+        let all_in = self.participants.len() >= 2 && self.participants.iter().all(|p| at.iter().any(|(q, _)| *q == p.pid));
+        all_in && at.iter().all(|(p, f)| self.votes(seq, f, p) < self.needed())
+    }
+
+    /// Checks a snapshot `pid` sends for command `seq` before it is written: `fingerprint` is the one worked out from the
+    /// snapshot itself, which as many participants as [`State::needed`] must have reported there (the sender counts).
+    fn snapshot_ok(&self, pid: &str, seq: u64, fingerprint: &str) -> Result<(), Refused> {
         if seq <= self.saved_seq || seq > self.head {
             return Err(Refused(
                 409,
                 serde_json::json!({ "error": "the session was saved at a later change meanwhile", "stale": true, "saved": self.saved_seq }),
+            ));
+        }
+        if self.votes(seq, fingerprint, pid) < self.needed() {
+            return Err(Refused(
+                409,
+                serde_json::json!({ "error": "the others in the session haven't reported this area at that change: not saved", "unconfirmed": true }),
             ));
         }
         Ok(())
@@ -461,6 +509,7 @@ impl State {
         self.fingerprint = Some(fingerprint.to_string());
         self.last_save = Some(Instant::now());
         self.upload = None;
+        self.disputed = false;
         self.unsaved_bytes = self.log.iter().filter(|e| e.seq > seq).map(Entry::size).sum();
         let keep_from = seq.saturating_sub(RESUME_KEEP as u64);
         while self.log.front().is_some_and(|e| e.seq <= keep_from) {
@@ -502,6 +551,8 @@ impl Session {
     fn persist(&self, e: &Entry) -> Result<()> {
         let mut f = std::fs::OpenOptions::new().append(true).create(true).open(self.log_path())?;
         f.write_all(format!("{}\n", e.json()).as_bytes())?;
+        // On the disk before the command is acknowledged: a power cut must not lose a change its editor was told was taken.
+        f.sync_data()?;
         Ok(())
     }
 
@@ -866,6 +917,123 @@ fn report(name: &str, pid: &str, user: &str, body: &[u8]) -> Result<serde_json::
     Ok(serde_json::json!({ "upload": upload, "resync": resync, "saved": st.saved_seq }))
 }
 
+/// An area's fingerprint from its JSON, as the editor works it out (landscaper-web's `js/share.js`, `fingerprint`): two 32-bit
+/// FNV-1a hashes, as 16 hex digits, of the area's JSON written again with every object's keys sorted (`js/revert.js`,
+/// `canonical`), without the top level's `export` and `lastExport`. The editor hashes UTF-16 code units, sorts keys by them and
+/// writes strings as `JSON.stringify` does; numbers are kept as the snapshot wrote them, which the editor's `JSON.stringify` did.
+fn fingerprint(body: &[u8]) -> Result<String> {
+    let text = std::str::from_utf8(body).context("not UTF-8")?;
+    let mut out = String::with_capacity(text.len());
+    canonical(serde_json::from_str::<&RawValue>(text)?, &mut out, true)?;
+    let (mut a, mut b) = (0x811c_9dc5_u32, 0x050c_5d1f_u32);
+    for c in out.encode_utf16() {
+        let c = u32::from(c);
+        a = (a ^ c).wrapping_mul(0x0100_0193);
+        b = (b ^ c).wrapping_mul(0x0100_0193) ^ (b >> 15);
+    }
+    Ok(format!("{a:08x}{b:08x}"))
+}
+
+/// Writes `v` to `out` as `canonical` in `js/revert.js` would: keys sorted by UTF-16 code units, no spaces.
+fn canonical(v: &RawValue, out: &mut String, top: bool) -> Result<()> {
+    let raw = v.get();
+    match raw.as_bytes().first() {
+        Some(b'{') => {
+            let map: Vec<(String, &RawValue)> = serde_json::from_str::<Pairs<'_>>(raw)?.0;
+            let mut keys: Vec<((Option<u32>, Vec<u16>), &str, &RawValue)> = Vec::with_capacity(map.len());
+            for (k, val) in &map {
+                if top && (k == "export" || k == "lastExport") {
+                    continue;
+                }
+                // (JSON.parse keeps the last of keys written twice, and the editor's area has each once.)
+                keys.retain(|(_, q, _)| q != k);
+                keys.push(((array_index(k), k.encode_utf16().collect()), k, val));
+            }
+            // A JavaScript object lists its array-index keys first, smallest first, then the others in the order they were
+            // added: `canonical` adds them sorted.
+            keys.sort_by(|x, y| match (x.0.0, y.0.0) {
+                (Some(a), Some(b)) => a.cmp(&b),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => x.0.1.cmp(&y.0.1),
+            });
+            out.push('{');
+            for (n, (_, k, val)) in keys.iter().enumerate() {
+                if n > 0 {
+                    out.push(',');
+                }
+                js_string(k, out);
+                out.push(':');
+                canonical(val, out, false)?;
+            }
+            out.push('}');
+        }
+        Some(b'[') => {
+            out.push('[');
+            for (n, val) in serde_json::from_str::<Vec<&RawValue>>(raw)?.into_iter().enumerate() {
+                if n > 0 {
+                    out.push(',');
+                }
+                canonical(val, out, false)?;
+            }
+            out.push(']');
+        }
+        Some(b'"') => js_string(&serde_json::from_str::<String>(raw)?, out),
+        _ => out.push_str(raw),
+    }
+    Ok(())
+}
+
+/// `k` as an array index, as JavaScript reads a key: "0", or digits not starting with 0, below 2^32 - 1.
+fn array_index(k: &str) -> Option<u32> {
+    if k.is_empty() || !k.bytes().all(|b| b.is_ascii_digit()) || (k.len() > 1 && k.starts_with('0')) {
+        return None;
+    }
+    k.parse::<u32>().ok().filter(|&n| n < u32::MAX)
+}
+
+/// An object's members in the order written (serde_json's maps would sort or drop them).
+struct Pairs<'a>(Vec<(String, &'a RawValue)>);
+
+impl<'de: 'a, 'a> serde::Deserialize<'de> for Pairs<'a> {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        struct V<'a>(std::marker::PhantomData<&'a ()>);
+        impl<'de: 'a, 'a> serde::de::Visitor<'de> for V<'a> {
+            type Value = Pairs<'a>;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("an object")
+            }
+            fn visit_map<M: serde::de::MapAccess<'de>>(self, mut m: M) -> std::result::Result<Pairs<'a>, M::Error> {
+                let mut v = Vec::new();
+                while let Some((k, val)) = m.next_entry::<String, &'de RawValue>()? {
+                    v.push((k, val));
+                }
+                Ok(Pairs(v))
+            }
+        }
+        d.deserialize_map(V(std::marker::PhantomData))
+    }
+}
+
+/// `s` quoted as JavaScript's `JSON.stringify` quotes a string.
+fn js_string(s: &str, out: &mut String) {
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
 fn fingerprint_ok(f: &str) -> bool {
     !f.is_empty() && f.len() <= 64 && f.bytes().all(|b| b.is_ascii_alphanumeric())
 }
@@ -895,9 +1063,19 @@ fn snapshot_put(name: &str, pid: &str, user: &str, seq: u64, fingerprint: &str, 
     }
     let s =
         find(name, false)?.ok_or_else(|| Refused(409, serde_json::json!({ "error": "no live session on this area", "rejoin": true })))?;
+    // What the snapshot holds, not what its sender says it holds.
+    let worked_out = self::fingerprint(body).map_err(|e| refused(400, &format!("the snapshot isn't an area's JSON: {e:#}")))?;
     let mut st = s.lock();
     st.member(pid, user)?;
-    st.snapshot_ok(seq)?;
+    if worked_out != fingerprint {
+        st.note(Note::Resync { pid: pid.to_string() });
+        s.wake.notify_all();
+        return Err(Refused(
+            409,
+            serde_json::json!({ "error": "the snapshot doesn't hold the area its fingerprint says: not saved", "resync": true }),
+        ));
+    }
+    st.snapshot_ok(pid, seq, &worked_out)?;
     // Through the area's own save: its lock, its `.bak`, and its check that the copy on disk is still the session's.
     let base = st.version.clone();
     let version = match super::areas::save_area(name, body, false, false, Some(&base)) {
@@ -1234,6 +1412,46 @@ mod tests {
     }
 
     #[test]
+    fn one_editor_saves_alone_and_two_that_differ_both_load_again_then_one_is_enough() {
+        let mut alone = State::new("s".into(), "v".into());
+        alone.enter("pa", "Ann", "local", Kind::Human, 0).unwrap();
+        add(&mut alone, "pa", "a0").unwrap();
+        assert_eq!(alone.report("pa", 1, "aaa"), (true, false), "alone, Ann's word is enough");
+
+        let mut st = session();
+        add(&mut st, "pa", "a0").unwrap();
+        assert_eq!(st.report("pa", 1, "aaa"), (false, false));
+        // Everyone reported and no two agree: both load the area again (Bob by his answer, Ann by a notice).
+        assert_eq!(st.report("pb", 1, "bbb"), (false, true));
+        assert!(st.notes.iter().any(|(_, n)| matches!(n, Note::Resync { pid } if pid == "pa")));
+        // If they still differ, one's word is enough until the next save, so the session still saves.
+        assert_eq!(st.report("pa", 1, "aaa"), (true, false));
+        st.saved(1, "v1".into(), "aaa");
+        add(&mut st, "pb", "b0").unwrap();
+        assert_eq!(st.report("pb", 2, "ccc"), (false, false), "two needed again after the save");
+    }
+
+    #[test]
+    fn the_fingerprint_is_the_editors() {
+        // The editor's own fingerprint of this area (js/share.js `fingerprint`, run in Node 24): sorted keys by UTF-16 code
+        // units, JSON.stringify's strings, numbers as written, the top level's export and lastExport left out.
+        let area = r#"{"name":"town","nx":3,"export":{"hak":"x"},"lastExport":5,"heights":{"0":0.10000000149011612,"1":0,"2":1.0000000116860974e-7,"3":2.499999944549077e+21},"Zeta":1,"éa":"naïve \"q\" \\ \n\t\u0001 €𝄞","Ω":[true,null,{"9":1,"10":0,"b":2,"a":[1.5,"x"]}],"aa":0.30000000000000004,"odd":{"1":5,"4294967294":3,"01":1,"4294967295":2,"b":4},"big":{"0":0,"1":0.3333333432674408,"2":0.6666666865348816,"3":1,"4":1.3333333730697632,"5":1.6666666269302368,"6":2,"7":2.3333332538604736,"8":2.6666667461395264,"9":3,"10":3.3333332538604736,"11":3.6666667461395264}}"#;
+        assert_eq!(fingerprint(area.as_bytes()).unwrap(), "7521f12259558475");
+        // Spaces and key order don't matter; a changed number does, as does a nested export.
+        let spaced = area.replace("\"nx\":3", "\"nx\" : 3").replace(r#""name":"town","#, "") + "";
+        let moved = spaced.replacen('{', r#"{"name":"town","#, 1);
+        assert_eq!(fingerprint(moved.as_bytes()).unwrap(), "7521f12259558475");
+        assert_ne!(fingerprint(area.replace("1.5", "1.50").as_bytes()).unwrap(), "7521f12259558475");
+        assert_ne!(fingerprint(area.replace(r#""b":2"#, r#""b":2,"export":1"#).as_bytes()).unwrap(), "7521f12259558475");
+        assert!(fingerprint(b"{\"a\":").is_err());
+        // Array-index keys come first, smallest first; "01" and 2^32 - 1 are not indices.
+        assert_eq!(
+            (array_index("10"), array_index("01"), array_index("4294967295"), array_index("4294967294")),
+            (Some(10), None, None, Some(4_294_967_294))
+        );
+    }
+
+    #[test]
     fn participants_are_bounded_and_belong_to_who_joined() {
         let mut st = State::new("s".into(), "v".into());
         for k in 0..PARTICIPANTS_MAX {
@@ -1252,18 +1470,23 @@ mod tests {
         for k in 0..5 {
             add(&mut st, "pa", &format!("a{k}")).unwrap();
         }
-        // Both report at 4; Ann at the head is asked for the snapshot, once.
+        // Two in the session: one report is not enough. Carl joins and agrees with Ann, who is then asked, once.
+        st.enter("pc", "Carl", "local", Kind::Human, 0).unwrap();
         assert_eq!(st.report("pb", 4, "bbb"), (false, false));
-        assert_eq!(st.report("pa", 5, "aaa"), (true, false));
-        assert_eq!(st.report("pb", 5, "bbb"), (false, false), "Ann's upload is awaited");
-        assert!(st.snapshot_ok(5).is_ok());
-        assert!(matches!(st.snapshot_ok(6), Err(Refused(409, _))), "past the head");
+        assert_eq!(st.report("pa", 5, "aaa"), (false, false), "Ann alone");
+        assert!(matches!(st.snapshot_ok("pa", 5, "aaa"), Err(Refused(409, ref b)) if b["unconfirmed"] == true));
+        assert_eq!(st.report("pb", 5, "bbb"), (false, false), "Bob differs");
+        assert_eq!(st.report("pc", 5, "aaa"), (true, false), "Carl agrees with Ann");
+        assert_eq!(st.report("pa", 5, "aaa"), (false, false), "Carl's upload is awaited");
+        assert!(st.snapshot_ok("pc", 5, "aaa").is_ok());
+        assert!(matches!(st.snapshot_ok("pb", 5, "bbb"), Err(Refused(409, _))), "nobody agrees with Bob");
+        assert!(matches!(st.snapshot_ok("pc", 6, "aaa"), Err(Refused(409, _))), "past the head");
         let tail = st.saved(5, "v1".into(), "aaa");
         assert!(tail.is_empty());
         assert_eq!((st.saved_seq, st.unsaved(), st.unsaved_bytes), (5, 0, 0));
         assert!(st.notes.iter().any(|(_, n)| matches!(n, Note::Resync { pid } if pid == "pb")), "Bob's 5 differed");
         assert!(st.notes.iter().any(|(_, n)| matches!(n, Note::Saved { seq: 5, .. })));
-        assert!(matches!(st.snapshot_ok(5), Err(Refused(409, ref b)) if b["stale"] == true), "a second one for 5 is stale");
+        assert!(matches!(st.snapshot_ok("pa", 5, "aaa"), Err(Refused(409, ref b)) if b["stale"] == true), "a second one for 5 is stale");
         // A report at the save that differs is told to resync; one that matches is not.
         assert_eq!(st.report("pb", 5, "bbb"), (false, true));
         assert_eq!(st.report("pa", 5, "aaa"), (false, false));
