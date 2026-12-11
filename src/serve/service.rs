@@ -17,7 +17,7 @@ use super::export::guarded_export;
 use super::query::{Query, area_name_ok};
 use super::{Reply, json_response, refuse, response_header};
 use crate::export_id;
-use crate::workspace::{clean_user, exports_dir, nwn_user_dir, same_secret, workspaces_dir};
+use crate::workspace::{clean_user, exports_dir, nwn_folder, same_secret, workspaces_dir};
 
 /// The routes' common start.
 const PREFIX: &str = "/api/service/";
@@ -61,12 +61,12 @@ pub(super) fn route(req: &tiny_http::Request) -> Option<Reply> {
         "hak" => checked(&name).and_then(|()| stream(&format!("{name} has no hak"), export_id::hak_path(&name), header("If-None-Match"))),
         "library" => stream(
             "the texture library has no hak",
-            nwn_user_dir().map(|d| d.join("hak").join(format!("{}.hak", crate::shared::HAK))),
+            nwn_folder("hak").map(|d| d.join(format!("{}.hak", crate::shared::HAK))),
             header("If-None-Match"),
         ),
         "skies" => stream(
             &format!("no area here has a Landscaper sky: there is no {}.hak", crate::skies::HAK),
-            nwn_user_dir().map(|d| d.join("hak").join(format!("{}.hak", crate::skies::HAK))),
+            nwn_folder("hak").map(|d| d.join(format!("{}.hak", crate::skies::HAK))),
             header("If-None-Match"),
         ),
         _ => Err(refuse(404, "no such service route").into()),
@@ -96,10 +96,10 @@ fn list() -> Reply {
         .filter_map(|e| e.file_name().to_str().and_then(|f| f.strip_suffix(".json")).filter(|n| area_name_ok(n)).map(str::to_string))
         .collect();
     names.sort();
-    let library = nwn_user_dir().map(|d| d.join("hak").join(format!("{}.hak", crate::shared::HAK)));
+    let library = nwn_folder("hak").map(|d| d.join(format!("{}.hak", crate::shared::HAK)));
     let library =
         library.and_then(|p| export_id::sha256_file(&p).ok()).map(|(sha, bytes)| serde_json::json!({ "bytes": bytes, "sha256": sha }));
-    let skies = nwn_user_dir().map(|d| d.join("hak").join(format!("{}.hak", crate::skies::HAK)));
+    let skies = nwn_folder("hak").map(|d| d.join(format!("{}.hak", crate::skies::HAK)));
     let skies =
         skies.and_then(|p| export_id::sha256_file(&p).ok()).map(|(sha, bytes)| serde_json::json!({ "bytes": bytes, "sha256": sha }));
     let out: Vec<serde_json::Value> = names.iter().filter_map(|n| entry(n, library.as_ref(), skies.as_ref())).collect();

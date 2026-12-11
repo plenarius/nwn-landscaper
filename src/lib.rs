@@ -505,7 +505,14 @@ fn say_folders() {
         );
         println!("{}", not_found_help("Wherever yours is", "NWN_ROOT", example));
     }
-    println!("user folder: {} (--user, NWN_HOME)", shown(user, "none found"));
+    println!("user folder: {} (--user, NWN_HOME)", shown(user.clone(), "none found"));
+    // (Folders its nwn.ini moves elsewhere: where exports now go.)
+    for sub in ["hak", "modules"] {
+        let at = user.clone().and_then(|u| workspace::game_user_folder(u.clone(), sub).filter(|f| *f != u.join(sub)));
+        if let Some(at) = at {
+            println!("  {sub}: {} (nwn.ini)", at.display());
+        }
+    }
     if no_user {
         let example = match std::env::consts::OS {
             "windows" => r"C:\Users\you\Documents\Neverwinter Nights",
