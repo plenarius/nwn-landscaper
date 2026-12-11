@@ -10,7 +10,7 @@ use super::TILE;
 use crate::{oracle, seams, sim};
 
 /// How far along the walk each click is tried (m), farthest first.
-const TRIES: [f32; 7] = [240.0, 200.0, 160.0, 120.0, 80.0, 40.0, 20.0];
+const TRIES: [f32; 9] = [240.0, 200.0, 160.0, 120.0, 80.0, 40.0, 20.0, 10.0, 5.0];
 /// Past this many clicks the route counts as having no way through.
 const MAX_HOPS: usize = 24;
 
