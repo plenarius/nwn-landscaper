@@ -33,14 +33,22 @@ pub(super) fn carried_walks(walks: &[super::Walk]) -> Vec<super::Walk> {
     let no_surfaces = std::env::var_os("LS_NO_SURFACES").is_some();
     let hm = heightmap::current();
     let painted = hm.as_ref().filter(|h| h.painted()).and_then(|h| crate::paint::library_surfaces(&h.palette).ok().map(|s| (h, s)));
-    let ground = |x: f32, y: f32| painted.as_ref().map_or(super::MAT_GRASS, |(h, s)| s[h.material((x / h.spacing).round() as i64, (y / h.spacing).round() as i64) as usize]);
+    let ground = |x: f32, y: f32| {
+        painted
+            .as_ref()
+            .map_or(super::MAT_GRASS, |(h, s)| s[h.material((x / h.spacing).round() as i64, (y / h.spacing).round() as i64) as usize])
+    };
     let tiles: Vec<usize> = (0..walks.len()).collect();
     in_parallel(&tiles, |i| {
         let (tx, ty) = (i % tiles_x(), i / tiles_x());
         if crate::keep::kept(tx, ty).is_some() {
             return walks[i].clone();
         }
-        let mut w = if no_surfaces { walks[i].clone() } else { super::stack::wooden(super::tile::surfaced_with(&walks[i], tx, ty, ground), tx, ty) };
+        let mut w = if no_surfaces {
+            walks[i].clone()
+        } else {
+            super::stack::wooden(super::tile::surfaced_with(&walks[i], tx, ty, ground), tx, ty)
+        };
         // Simplifying keeps each surface's faces apart; walkable or not goes along in the key, so a face keeps the plan's say.
         let mut keys: Vec<(u32, bool)> = Vec::new();
         for (f, (_, m)) in w.faces.iter_mut().enumerate() {
@@ -518,7 +526,7 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
     let full = in_parallel(&worst, |(from, to)| sim::area::simulate(&area, &sim::Query::new(from, to), false));
     for ((t, (from, to, count)), r) in per_tile.into_iter().zip(full) {
         let w = &plan.0[t];
-        let walkable = w.faces.iter().filter(|(_, m)| *m != super::MAT_NONWALK).count();
+        let walkable = w.faces.iter().filter(|(_, m)| *m != MAT_NONWALK).count();
         let (tx, ty) = ((t % tiles_x()) as f32 * TILE, (t / tiles_x()) as f32 * TILE);
         let room = |p: (f32, f32)| sim::spawn::standing_spot(&area, p, 0.0, (tx, ty, tx + TILE, ty + TILE)).is_some();
         let cost = CrossingCost {

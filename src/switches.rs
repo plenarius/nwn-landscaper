@@ -153,6 +153,11 @@ pub const SWITCHES: &[(&str, &str, Effect)] = {
             R,
         ),
         ("LS_SIM_OBJECT_US", "the simulator's cost of testing a line against one placeable, in microseconds (default 0.006)", R),
+        (
+            "LS_SIM_PLAN_WALKMESH",
+            "the route check simulates each tile's walkmesh as the plan made it, not as the export writes it (simplified), as before 0.15",
+            R,
+        ),
         ("LS_VARIANTS", "`sim-predict`: only these terrain variants, comma separated (cliff3.0 ... cliff6.0, flat, rugged)", R),
         ("LS_VERBOSE", "`sim-predict`: print every route", R),
         ("LS_PAIRS", "`oracle`, `x0,y0,x1,y1;...`: these routes instead of random ones", R),
