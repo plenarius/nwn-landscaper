@@ -81,8 +81,9 @@ where a new creature is placed.
   within 15 m) expansions cost ~19 line tests each; coarse ones almost none.
 - Placeables (2026-12): an in-tile line test that clears the tile goes on to `TestLineForWalkableOnArea`, which tests the
   band against every placeable's bounds (`CNWArea::NoNonWalkPolysDetailed`, one pass over all of them). The simulator does the
-  same and charged ~0.006 us per placeable for each such test (0.004 since the creature test below). That is fitted to 535 player clicks walked in the game in a
-  forest of 615 tree placeables: 531 agree, against 514 with 0.7 us flat, so a line test there costs ~4.4 us, not 0.7. A
+  same and charged ~0.006 us per placeable for each such test (0.004 since the creature test below). That is fitted to 535
+  player clicks walked in the game in a forest of 615 tree placeables: 531 agree, against 514 with 0.7 us flat, so a line test
+  there costs ~4.4 us, not 0.7. A
   placeable's walkmesh is its appearance's, unscaled (`CNWSPlaceable::AddToArea` passes only position and facing). With a few
   dozen placeables (the cave, the pass) nothing changes. Among many placeables a search's cost swings with its start, so the
   route check keeps a click only if it gets there from 1.5 m short of the last point and from the point itself.
