@@ -36,16 +36,19 @@ one sheet and a track when it is spread out. Check the road and water ones above
 ## What comes in
 
 - **Heights:** what a camera straight above sees of the model, its highest surface at each point. An overhang becomes its top;
-  a tunnel disappears. The model's sides and base are left out, and a hole takes the height of the ground beside it.
+  a tunnel disappears. The model's sides and base are left out, and a hole takes the height of the ground beside it. Where
+  the square reaches past the model (an island's corners), the ground is flat at the model's lowest height, rising into its
+  edge over 15 m, and painted with its lowest earth group.
 - **Trees and roofs are taken off the ground:** anything over a metre above the ground round it, in a tree's or a roof's
-  colour, leaves the ground under it.
+  colour, leaves the ground under it. So do wider buildings: grey or brown-grey blocks up to about 40 m across, standing over
+  3.5 m and flat inside their walls. A pitched roof wider than 8 m, or a building in other colours, stays in the ground.
 - **Paint:** each group's texture, with the soft paint's own edges between them.
 - **References:** the model from above, laid over the area as a map, and two looks at it from low down, to match by eye. See
   them in the **Underlay** panel.
 - **Roads, lakes, rivers:** drawn by the editor's Draw tools. Water in the Landscaper is level, so a river running downhill is
   a stream bed with level pools stepping down it.
-- **Trees:** patches handed to [Scatter](scatter.md), for you to pick the plants.
-- **Buildings:** listed with their place and size, and shown as pins on the map. Nothing is placed: choose the placeables
+- **Trees:** patches planted as closed forest edges, with the trees you pick in the dialog.
+- **Buildings:** waypoints with a map note giving each one's size and height. Nothing is placed: choose the placeables
   yourself.
 - **The band past the edge:** grown from the ground near the edge, as **Refill the band** grows it, so the model's cut-off
   sides don't run out past the edge as long stripes.
@@ -74,5 +77,5 @@ role and texture. The name is the area's: lower case letters, digits and `_`, at
 - The model's base must be its lowest part: the import finds the footprint from the lowest 2% of its height, and cuts 1% off
   each side for a diorama's rim.
 - The area is square. A model longer one way fills the square along its longer side; the strips left at the other sides
-  take the height of the model's edge.
+  are flat ground, as an island's corners are.
 - Tried on Meshy's dioramas. Other tools may bake their colours or scale differently: check the groups' roles.
