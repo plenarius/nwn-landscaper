@@ -6,6 +6,17 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.16.0
+
+- **Murmuration, a flock of birds, in Ambience.** A new kind in the particle pack: the export flies 240 birds as a flock that
+  wheels, splits round a diving hawk and re-forms, baked into the tile as a 40 s loop with no jump. Brush one in 50 to 80 m
+  from where players stand; the game's camera can't look high enough to see a flock overhead.
+- **More birds in Ambience: geese in a V, crows and a soaring hawk.** The geese and crows cross the sky once a loop along the
+  panel's wind bearing, from out of sight to out of sight; the hawk circles, banked into its turn. Like the murmuration, place
+  them 50 to 80 m from where players stand.
+- **Streams and lakes in caves.** The editor now cuts them into a cave's or an interior's dug floor, leaving the rock walls as
+  they are; the handbook says so. Coasts still need the land round an outdoor area.
+
 ## 0.15.0
 
 - **Path check: routes on the walkmesh the game gets.** The check simulated each tile's walkmesh as the plan made it, but the
