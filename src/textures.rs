@@ -33,18 +33,14 @@ pub mod packs;
 const STARTER: &str = include_str!("starter_textures.json");
 
 /// The starter textures' normal maps (`relief` in the starter list), made once from the stock pictures by
-/// `scripts/starter-normals.py` (one repeat each, green up) and shipped. Grey and muddy gravel are one stock picture. The web
-/// demo has no game to make a starter set from, so it carries none.
+/// `scripts/starter-normals.py` (one repeat each, green up) and shipped. The web demo has no game to make a starter set from, so
+/// it carries none.
 #[cfg(not(target_family = "wasm"))]
-const STARTER_NORMALS: [(&str, &[u8]); 10] = [
+const STARTER_NORMALS: [(&str, &[u8]); 6] = [
     ("gravelPebbles", include_bytes!("starter_normals/gravelPebbles_n.png")),
-    ("gravelGrey", include_bytes!("starter_normals/gravelGrey_n.png")),
-    ("gravelMuddy", include_bytes!("starter_normals/gravelGrey_n.png")),
     ("floorCobble", include_bytes!("starter_normals/floorCobble_n.png")),
     ("floorFlag", include_bytes!("starter_normals/floorFlag_n.png")),
     ("floorStone", include_bytes!("starter_normals/floorStone_n.png")),
-    ("floorSlabs", include_bytes!("starter_normals/floorSlabs_n.png")),
-    ("floorBrick", include_bytes!("starter_normals/floorBrick_n.png")),
     ("wallFieldstone", include_bytes!("starter_normals/wallFieldstone_n.png")),
     ("wallField", include_bytes!("starter_normals/wallField_n.png")),
 ];

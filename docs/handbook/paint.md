@@ -138,10 +138,9 @@ A texture can bring a normal map: a second picture that says which way each bit 
 cobbled street or the slabs of a floor catch the light on one side and fall into shade on the other. Texture packs may bring
 them (see [Texture packs](texture-packs.md)); for a picture of your own, put its normal map beside it as `<name>_n.png`.
 
-The starter set has them for its gravels and laid stone: Pebbles, Grey gravel, Muddy gravel, Cobblestones, Flagstones, Stone
-floor, Floor slabs, Brick floor, Fieldstone and Fieldstone wall. The game has none, so they were made once from the game's own
-pictures and ship with the Landscaper. A library made before this gets them the next time the Landscaper starts, unless you
-changed that texture; it is then yours and stays flat.
+The starter set has them for Pebbles, Cobblestones, Flagstones, Stone floor, Fieldstone and Fieldstone wall. The game has none, so
+they were made once from the game's own pictures and ship with the Landscaper. A library made before this gets them the next time
+the Landscaper starts, unless you changed that texture; it is then yours and stays flat.
 
 - In the game, ground painted with such a texture is lit with its relief, by the sun and the moon and by tile lights and
   torches. The relief doesn't make the ground darker or lighter overall, only bumpy.
