@@ -22,8 +22,12 @@ const STEEP_DEG: f32 = 40.0;
 const ROUNDS: usize = 60;
 /// Roads are grey: a gentle group less saturated than this (and neither dark nor pale). Meshy's olive outcrops are 0.19.
 const ROAD_SATURATION: f32 = 0.12;
-/// A white group larger than this share of the area, in a model with no blue water, is snow or pale rock rather than rapids.
+/// A white group larger than this share of the area is snow or pale rock rather than rapids.
 const WHITE_WATER_MOST: f32 = 0.05;
+/// A group whose middle slope is under this (degrees) lies level: green-blue there is water.
+const LEVEL_DEG: f32 = 6.0;
+/// How wide (samples, sigma of a Gaussian) the ground about a sample is, against which a channel lies low: 5 m.
+const CHANNEL_SIGMA: f32 = 8.0;
 /// Ground texture categories a group may be painted with (not floors and walls).
 const GROUND: [&str; 5] = ["Grass", "Earth", "Sand", "Rock", "Snow"];
 
@@ -284,31 +288,49 @@ pub(super) fn suggest_in(lab: [f32; 3], only: Option<&str>, library: &[LibraryCo
 /// Each group's role as its colour, slope and what stands on it suggest, for the builder to change.
 pub fn default_roles(scan: &Scan, groups: &Groups) -> GroupRoles {
     let n = groups.k;
+    let top = &scan.top;
+    // How far each sample lies below the ground about it (m; negative in a hollow or a channel), over about 10 m.
+    let around = super::surface::blur(&top.height, top.nx, CHANNEL_SIGMA);
     let mut things = vec![[0usize; 3]; n];
     let mut count = vec![0usize; n];
+    let mut slope: Vec<Vec<f32>> = vec![Vec::new(); n];
+    let mut below: Vec<Vec<f32>> = vec![Vec::new(); n];
     for (k, &g) in groups.of_sample.iter().enumerate() {
         let g = usize::from(g);
         count[g] += 1;
         things[g][usize::from(scan.thing[k].min(2))] += 1;
+        slope[g].push(scan.slope_deg.get(k).copied().unwrap_or(0.0));
+        below[g].push(top.height[k] - around[k]);
     }
-    let mut roles: Vec<Role> = groups
+    let median = |v: &mut Vec<f32>| {
+        v.sort_unstable_by(f32::total_cmp);
+        v.get(v.len() / 2).copied().unwrap_or(0.0)
+    };
+    let roles: Vec<Role> = groups
         .groups
         .iter()
         .map(|g| {
             let id = usize::from(g.id);
             let c = count[id].max(1) as f32;
+            let (level, in_channels) = (median(&mut slope[id]) < LEVEL_DEG, median(&mut below[id]) < 0.0);
             let [r, gr, b] = g.srgb.map(|v| f32::from(v) / 255.0);
             let (mx, mn) = (r.max(gr).max(b), r.min(gr).min(b));
             let s = if mx > 0.0 { (mx - mn) / mx } else { 0.0 };
+            let blue = b > r + 0.06 && b > gr + 0.02 && s > 0.12;
+            // (green-blue, a lake's or a slow river's, only where it lies level: a teal roof or rock is not water)
+            let teal = b > r + 0.06 && (b - gr).abs() <= 0.06 && s > 0.12 && level;
+            let white = mx > 0.62 && s < 0.14;
             if things[id][1] as f32 / c > 0.5 {
                 Role::Tree
             } else if things[id][2] as f32 / c > 0.5 {
                 Role::Roof
-            } else if b > r + 0.06 && b > gr + 0.02 && s > 0.12 {
+            } else if blue || teal {
                 Role::Water
-            } else if mx > 0.62 && s < 0.14 {
+            } else if white && g.share <= WHITE_WATER_MOST && in_channels {
+                // Rapids: a little white, down in the channels a river cuts. Wide white, or white on the heights, is snow or
+                // pale stone.
                 Role::WhiteWater
-            } else if g.steep {
+            } else if g.steep || white {
                 Role::Rock
             } else if gr > r && gr > b + 0.04 {
                 Role::Grass
@@ -323,14 +345,6 @@ pub fn default_roles(scan: &Scan, groups: &Groups) -> GroupRoles {
             }
         })
         .collect();
-    // White in a model with no water is rapids only when it is little, as a river's are; a wide white is snow or pale stone.
-    if !roles.contains(&Role::Water) {
-        for (r, g) in roles.iter_mut().zip(&groups.groups) {
-            if *r == Role::WhiteWater && g.share > WHITE_WATER_MOST {
-                *r = Role::Rock;
-            }
-        }
-    }
     GroupRoles(roles)
 }
 
@@ -392,6 +406,38 @@ mod tests {
         assert!(suggest_in(green, None, &lib).starts_with("grass"), "{}", suggest_in(green, None, &lib));
         let cat = |id: String| lib.iter().find(|t| t.id == id).unwrap().category.clone();
         assert_eq!(cat(suggest_in(green, Some("Rock"), &lib)), "Rock");
+    }
+
+    /// A scan `n` a side of grass with a channel down its middle (column 16, 2 m deep), and two groups: grass, and white at the
+    /// columns `white` picks.
+    fn channel(white: impl Fn(usize) -> bool) -> (Scan, Groups) {
+        let n = 33;
+        let height: Vec<f32> = (0..n * n).map(|k| if k % n == 16 { 8.0 } else { 10.0 }).collect();
+        let of_sample: Vec<u8> = (0..n * n).map(|k| u8::from(white(k % n))).collect();
+        let share = of_sample.iter().filter(|&&g| g == 1).count() as f32 / (n * n) as f32;
+        let group = |id: u8, srgb: [u8; 3], share: f32| Group { id, srgb, share, ..Group::default() };
+        let groups = Groups { k: 2, of_sample, groups: vec![group(0, [90, 140, 60], 1.0 - share), group(1, [200, 205, 210], share)] };
+        let top = TopSurface { nx: n, ny: n, raw: height.clone(), height, colour: vec![], hit: vec![true; n * n] };
+        let scan = Scan {
+            top,
+            thing: vec![0; n * n],
+            bump: vec![0.0; n * n],
+            slope_deg: vec![0.0; n * n],
+            triangles: 2,
+            metres_per_unit: 1.0,
+            footprint_m: 20.0,
+            relief_m: 2.0,
+            things_share: 0.0,
+        };
+        (scan, groups)
+    }
+
+    #[test]
+    fn a_little_white_down_a_channel_is_white_water_and_on_the_heights_rock() {
+        let (scan, groups) = channel(|i| i == 16);
+        assert_eq!(default_roles(&scan, &groups).0, [Role::Grass, Role::WhiteWater]);
+        let (scan, groups) = channel(|i| i == 30);
+        assert_eq!(default_roles(&scan, &groups).0, [Role::Grass, Role::Rock]);
     }
 
     #[test]
