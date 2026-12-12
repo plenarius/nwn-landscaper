@@ -132,6 +132,24 @@ blended into its neighbours, with a slow change of brightness over tens of metre
 A library made before this gets the new pictures the next time the Landscaper starts, unless you changed one; it is then
 yours and left alone. For a texture of your own, make its picture cover 4 m of ground.
 
+## Relief: normal maps
+
+A texture can bring a normal map: a second picture that says which way each bit of its surface faces, so the stones of a
+cobbled street or the slabs of a floor catch the light on one side and fall into shade on the other. Texture packs may bring
+them (see [Texture packs](texture-packs.md)); for a picture of your own, put its normal map beside it as `<name>_n.png`.
+
+- In the game, ground painted with such a texture is lit with its relief, by the sun and the moon and by tile lights and
+  torches. The relief doesn't make the ground darker or lighter overall, only bumpy.
+- A tile of one texture always takes it. Where textures meet, **Blended** ground (the export's default) takes the normal maps of
+  up to four textures a tile; a tile mixing five or six takes those of the two that cover most of it, seven of one, eight none,
+  as the game binds at most eleven pictures to a tile. The others draw flat on that tile. **Baked** ground draws its mixed tiles
+  flat.
+- The game draws relief only where it lights the ground pixel by pixel: at its lowest lighting setting, which lights by corner,
+  the ground draws flat, as before.
+- A turned or mirrored texture's relief turns with it.
+- **Show > Ground relief (normal maps):** lights stones and cobbles with their textures' normal maps, as the game does. Untick
+  on a slow machine; the view only.
+
 ## More textures
 
 **Get more textures** lists the texture packs on offer. See [Texture packs](texture-packs.md).

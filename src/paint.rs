@@ -31,8 +31,8 @@ pub fn vary_of(entry: &serde_json::Value) -> bool {
     entry["vary"].as_bool().unwrap_or_else(|| Edge::from_entry(entry) == Edge::Broken)
 }
 
-/// How a library texture repeats on the ground: the metres a repeat covers, and the hex cells to a repeat its features are
-/// varied by ([`triplanar::varied`]; 0 for a plain repeat).
+/// How a library texture repeats on the ground: the metres a repeat covers, the hex cells to a repeat its features are varied by
+/// ([`triplanar::varied`]; 0 for a plain repeat), and whether a normal map repeats with it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Repeat {
     /// Metres one repeat covers ([`metres_of`]).
@@ -40,16 +40,22 @@ pub struct Repeat {
     /// Hex cells to a repeat: [`triplanar::VARY_CELLS`] times the picture's own repeats inside it (the starter list's `repeats`),
     /// or 0 for a plain repeat.
     pub vary: f32,
+    /// Whether it has a normal map (the catalog's `normal`): its tiles' materials bind it ([`normal_resref`]).
+    pub normal: bool,
 }
 
 impl Repeat {
     /// A plain repeat every [`TEXTURE_METRES`]: a tileset's own texture, the stock rock.
-    pub const PLAIN: Repeat = Repeat { metres: TEXTURE_METRES, vary: 0.0 };
+    pub const PLAIN: Repeat = Repeat { metres: TEXTURE_METRES, vary: 0.0, normal: false };
 
-    /// A catalog entry's ([`metres_of`], [`vary_of`]).
+    /// A catalog entry's ([`metres_of`], [`vary_of`], its `normal`).
     pub fn of(entry: &serde_json::Value) -> Repeat {
         let repeats = entry["repeats"].as_u64().filter(|r| (1..=4).contains(r)).unwrap_or(1) as f32;
-        Repeat { metres: metres_of(entry), vary: if vary_of(entry) { triplanar::VARY_CELLS * repeats } else { 0.0 } }
+        Repeat {
+            metres: metres_of(entry),
+            vary: if vary_of(entry) { triplanar::VARY_CELLS * repeats } else { 0.0 },
+            normal: entry["normal"].as_str().is_some_and(|n| !n.is_empty()),
+        }
     }
 }
 
@@ -77,6 +83,44 @@ pub fn resref(id: &str) -> String {
     let mut s = if turn == 0 { format!("ls_{}", id.to_ascii_lowercase()) } else { format!("ls{turn}{}", base.to_ascii_lowercase()) };
     s.truncate(16);
     s
+}
+
+/// The resref of library texture `id`'s normal map in the shared hak: its [`resref`] with `ln` for `ls` (`ln_pebbles`, `ln1pebbles`
+/// for a turn), so it never meets a texture's name.
+pub fn normal_resref(id: &str) -> String {
+    format!("ln{}", &resref(id)[2..])
+}
+
+/// The normal map of library texture `id` (a palette id, turned or not), as its picture lies on the ground: rows bottom first, a
+/// unit normal a pixel as `n * 0.5 + 0.5` (green up the picture), turned as [`turned`] turns the colour, its vectors with it.
+/// None when the texture has none.
+pub fn load_normal(id: &str) -> Result<Option<Rgba>> {
+    let dir = texture_dir();
+    let catalog: serde_json::Value = serde_json::from_str(&crate::atomic::read_to_string(&dir.join("catalog.json"))?)?;
+    let (base, turn) = turn_of(id);
+    let entry = catalog["textures"].as_array().and_then(|t| t.iter().find(|t| t["id"] == base));
+    let Some(file) = entry.and_then(|e| e["normal"].as_str()).filter(|f| !f.is_empty()) else { return Ok(None) };
+    let img = read_png(&dir.join(file))?;
+    Ok(Some(if turn == 0 { img } else { turned_normal(&img, turn) }))
+}
+
+/// Normal picture `img` turned as [`turned`] turns a colour picture, each pixel's vector turned (and mirrored) with it, so the
+/// relief still faces the way the turned picture's shapes do.
+pub fn turned_normal(img: &Rgba, turn: u8) -> Rgba {
+    let mut out = turned(img, turn);
+    for p in out.data.as_chunks_mut::<4>().0 {
+        // (255 - v negates a vector component stored as v / 127.5 - 1.)
+        let (mut x, mut y) = (p[0], p[1]);
+        if turn & 4 != 0 {
+            x = 255 - x;
+        }
+        // A quarter turn clockwise seen from above takes north (0, 1) to east (1, 0).
+        for _ in 0..turn & 3 {
+            (x, y) = (y, 255 - x);
+        }
+        (p[0], p[1]) = (x, y);
+    }
+    out
 }
 
 /// What a palette id turned or mirrored ends with: `~` and its quarter turns clockwise (90, 180 or 270), then `m` when it is
@@ -142,6 +186,8 @@ pub struct Texture {
     pub metres: f32,
     /// Hex cells to a repeat its features are varied by ([`Repeat::vary`]; 0 for a plain repeat).
     pub vary: f32,
+    /// Whether it has a normal map ([`Repeat::normal`]).
+    pub normal: bool,
 }
 
 /// How a texture's edge meets another's in a baked tile ([`crate::generator`]'s soft paint): where two meet, the softer wins
@@ -299,7 +345,7 @@ impl Texture {
 
     /// How it repeats ([`Repeat`]).
     pub fn repeat(&self) -> Repeat {
-        Repeat { metres: self.metres, vary: self.vary }
+        Repeat { metres: self.metres, vary: self.vary, normal: self.normal }
     }
 
     /// Colour at area point (x, y) on level ground.
@@ -398,6 +444,7 @@ pub fn load_library(ids: &[String]) -> Result<HashMap<String, Texture>> {
                 tiles: None,
                 metres: metres_of(entry),
                 vary: Repeat::of(entry).vary,
+                normal: Repeat::of(entry).normal,
             },
         );
     }
@@ -478,6 +525,7 @@ fn load_import(name: &str) -> Result<Texture> {
         tiles: Some(std::sync::Arc::new(TilePictures { width, pictures, cliffs })),
         metres: TEXTURE_METRES,
         vary: 0.0,
+        normal: false,
     })
 }
 
@@ -631,7 +679,10 @@ mod tests {
         assert_eq!(r(serde_json::json!({"category": "Floors"})).vary, 0.0, "cobbles and planks keep their pattern");
         assert_eq!(r(serde_json::json!({"edge": "crisp"})).vary, 0.0);
         assert_eq!(r(serde_json::json!({"category": "Grass", "vary": false})).vary, 0.0);
-        assert_eq!(r(serde_json::json!({"category": "Floors", "vary": true, "metres": 8})), Repeat { metres: 8.0, vary: 1.5 });
+        assert_eq!(
+            r(serde_json::json!({"category": "Floors", "vary": true, "metres": 8})),
+            Repeat { metres: 8.0, vary: 1.5, normal: false }
+        );
     }
 
     #[test]
@@ -647,6 +698,7 @@ mod tests {
             tiles: None,
             metres: TEXTURE_METRES,
             vary: 0.0,
+            normal: false,
         };
         assert_eq!(t.smaller.len(), 9);
         let up = [0.0, 0.0, 1.0];
@@ -683,6 +735,28 @@ mod tests {
             ["", "~90", "~180", "~270", "~m", "~90m", "~180m", "~270m"].map(|t| resref(&format!("rootyForestP2{t}"))).into();
         assert_eq!(names.len(), 8, "{names:?}");
         assert!(names.iter().all(|n| n.len() == 16));
+    }
+
+    #[test]
+    fn a_turned_normal_map_leans_the_way_its_turned_picture_does() {
+        // One pixel leaning north (y up, x at the middle): turned a quarter clockwise it leans east, mirrored it still leans
+        // north, and one leaning east mirrored leans west.
+        let one = |x: u8, y: u8| {
+            let mut i = Rgba::new(1, 1);
+            i.data.copy_from_slice(&[x, y, 255, 255]);
+            i
+        };
+        let lean = |i: Rgba| (i.data[0], i.data[1]);
+        assert_eq!(lean(turned_normal(&one(128, 200), 1)), (200, 127), "north goes east");
+        assert_eq!(lean(turned_normal(&one(128, 200), 2)), (127, 55), "and south");
+        assert_eq!(lean(turned_normal(&one(128, 200), 3)), (55, 128), "and west");
+        assert_eq!(lean(turned_normal(&one(128, 200), 4)), (127, 200));
+        assert_eq!(lean(turned_normal(&one(200, 128), 4)), (55, 128));
+        assert_eq!(lean(turned_normal(&one(200, 128), 5)), (128, 200), "mirrored first, then turned: east, west, north");
+        assert!(
+            normal_resref("rootyForestP2~90").starts_with("ln")
+                && normal_resref("rootyForestP2~90")[2..] == resref("rootyForestP2~90")[2..]
+        );
     }
 
     #[test]

@@ -48,6 +48,7 @@ mod mist;
 mod models;
 mod newbp;
 mod newscript;
+mod normal_map;
 mod objects;
 mod occluders;
 mod oracle;

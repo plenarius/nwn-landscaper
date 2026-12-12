@@ -540,6 +540,15 @@ pub(super) fn blend_mtr_over(
     for (k, &m) in paints.iter().enumerate() {
         s += &format!("texture{} {}\n", crate::shared::BLEND_UNITS[k], paint::resref(&p.hm.palette[m as usize]));
     }
+    // The paints' normal maps, as many as the tile leaves units for (shared.rs, `relief_slots`); each slot says whose it holds.
+    let relief = crate::shared::relief_slots(paints.len(), |k| p.repeat(paints[k]).normal);
+    for &(j, k) in &relief {
+        s += &format!(
+            "texture{} {}\n",
+            crate::shared::relief_units(paints.len())[j],
+            paint::normal_resref(&p.hm.palette[paints[k] as usize])
+        );
+    }
     if let Some(t) = texture7 {
         s += &format!("texture7 {t}\n");
     }
@@ -562,6 +571,9 @@ pub(super) fn blend_mtr_over(
     }
     if let Some([w, h]) = fade {
         s += &format!("parameter float lsAreaW {w:.1}\nparameter float lsAreaH {h:.1}\n");
+    }
+    for (j, k) in relief {
+        s += &format!("parameter float lsR{j} {}.0\n", k + 1);
     }
     for (k, &m) in paints.iter().enumerate() {
         let r = p.repeat(m);
@@ -1038,7 +1050,8 @@ fn cast(
 /// The material of a tile's mesh: our shaders and its texture, with `texture7` (the tile's baked shadow map, or a chasm wall's fade)
 /// over it when given. `triplanar`: a library texture repeating so ([`paint::Repeat`]), drawn from three sides by the ground's
 /// slope ([`crate::triplanar`], shader `ls_tp_fs`, its `lsMetres` and `lsVary`); else at the mesh's own texture coordinates
-/// (`ls_lm_fs`, a picture over the tile's square).
+/// (`ls_lm_fs`, a picture over the tile's square). A library texture with a normal map ([`paint::Repeat::normal`]) binds it as
+/// `texture1` (its `ln_` name, [`paint::normal_resref`]).
 pub(super) fn tile_mtr(bitmap: &str, texture7: Option<&str>, triplanar: Option<paint::Repeat>) -> String {
     let (fs, what) = if triplanar.is_some() { ("ls_tp_fs", "drawn from three sides by the slope, ") } else { ("ls_lm_fs", "") };
     let mut s = format!(
@@ -1049,6 +1062,11 @@ pub(super) fn tile_mtr(bitmap: &str, texture7: Option<&str>, triplanar: Option<p
         s += &format!("texture7 {t}\n");
     }
     if let Some(r) = triplanar {
+        if r.normal
+            && let Some(rest) = bitmap.strip_prefix("ls")
+        {
+            s += &format!("texture1 ln{rest}\n");
+        }
         s += &format!("parameter float lsMetres {:.2}\nparameter float lsVary {:.2}\n", r.metres, r.vary);
     }
     s
@@ -1086,11 +1104,27 @@ mod tests {
 
     #[test]
     fn a_library_texture_s_material_draws_it_triplanar_and_a_picture_s_does_not() {
-        let tp = tile_mtr("ls_grass", Some("a_0102s"), Some(paint::Repeat { metres: 4.0, vary: 1.5 }));
+        let tp = tile_mtr("ls_grass", Some("a_0102s"), Some(paint::Repeat { metres: 4.0, vary: 1.5, normal: false }));
         assert!(tp.contains("customshaderfs ls_tp_fs\n") && tp.contains("texture0 ls_grass\n") && tp.contains("texture7 a_0102s\n"));
         assert!(tp.contains("parameter float lsMetres 4.00\nparameter float lsVary 1.50\n"), "the shader's repeat: {tp}");
         let lm = tile_mtr("a_0102t", None, None);
         assert!(lm.contains("customshaderfs ls_lm_fs\n") && !lm.contains("texture7") && !lm.contains("lsMetres"), "{lm}");
+    }
+
+    #[test]
+    fn a_library_texture_s_normal_map_is_bound_beside_it() {
+        let tp = tile_mtr("ls_grass", Some("a_0102s"), Some(paint::Repeat { metres: 4.0, vary: 0.0, normal: true }));
+        assert!(tp.contains("texture0 ls_grass\n") && tp.contains("texture1 ln_grass\n"), "{tp}");
+        let flat = tile_mtr("ls_grass", None, Some(paint::Repeat { metres: 4.0, vary: 0.0, normal: false }));
+        assert!(!flat.contains("texture1"), "{flat}");
+        // Blended: each paint with one in a relief slot, the slot saying whose it holds; grass has none here.
+        let p = painter(|hm, t| {
+            hm.export = Some(serde_json::json!({ "ground": "blended" }));
+            t[1].normal = true;
+        });
+        let mtr = blend_mtr(&p, 1, 0, &[1, 0], &[score_map_name(1, 0, 0)], None);
+        assert!(mtr.contains("texture4 ln_dirt\n") && mtr.contains("parameter float lsR0 1.0\n"), "{mtr}");
+        assert!(!mtr.contains("texture5") && !mtr.contains("lsR1"), "{mtr}");
     }
 
     /// A painter of a 2 x 1 tile area, 2.5 m between samples, its west tile grass and its east tile dirt, both textures 8 x 8
@@ -1118,6 +1152,7 @@ mod tests {
                 tiles: None,
                 metres: 4.0,
                 vary: 0.0,
+                normal: false,
             }
         };
         let mut textures = vec![texture([0.2, 0.6, 0.2]), texture([0.5, 0.4, 0.3])];
