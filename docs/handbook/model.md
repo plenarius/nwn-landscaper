@@ -29,7 +29,9 @@ group's colour (its lightness counts for little, since the model's shadows are i
 
 Each group's **role** says what its ground is: grass, earth, rock, road, water, white water, tree, roof or other. The roles
 decide what becomes a road, a lake, a river or a tree patch, so set them right before you choose OK. The import guesses them
-from the colours: check the road and water ones above all.
+from the colours, the slopes and where each group lies: blue or green-blue ground lying level or down a channel is water, a
+little white down a channel white water, grey ground that isn't steep a road, and a darker patch on the flat a pond when it is
+one sheet and a track when it is spread out. Check the road and water ones above all: a muddy pond and a dirt road look alike.
 
 ## What comes in
 

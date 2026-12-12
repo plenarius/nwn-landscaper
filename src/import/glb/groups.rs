@@ -26,6 +26,16 @@ const ROAD_SATURATION: f32 = 0.12;
 const WHITE_WATER_MOST: f32 = 0.05;
 /// A group whose middle slope is under this (degrees) lies level: green-blue there is water.
 const LEVEL_DEG: f32 = 6.0;
+/// A darker patch's median slope under which it lies flat (degrees), its largest share, how much darker than the open
+/// ground it is (Lab lightness), and its spread under which it is one sheet (see `spread`).
+const FLAT_DEG: f32 = 3.0;
+const PATCH_MOST: f32 = 0.15;
+const PATCH_DARKER: f32 = 6.0;
+const SHEET_SPREAD: f32 = 0.5;
+/// How far above the ground about it a blue group stands before it is no water (m).
+const ABOVE_M: f32 = 1.0;
+/// How far `spread` looks for another group (samples: 2.5 m).
+const SPREAD: usize = 4;
 /// A grey group's median slope over which it is cliff, not road (degrees).
 const ROAD_DEG: f32 = 25.0;
 /// How wide (samples, sigma of a Gaussian) the ground about a sample is, against which a channel lies low: 5 m.
@@ -320,14 +330,26 @@ pub fn default_roles(scan: &Scan, groups: &Groups) -> GroupRoles {
         v.sort_unstable_by(f32::total_cmp);
         v.get(v.len() / 2).copied().unwrap_or(0.0)
     };
+    let incline: Vec<f32> = slope.iter_mut().map(median).collect();
+    let below: Vec<f32> = below.iter_mut().map(median).collect();
+    let spread = spread(&groups.of_sample, top.nx, n);
+    // The lightness of the open ground: the largest level group with nothing on it.
+    let ground_l = groups
+        .groups
+        .iter()
+        .filter(|g| incline[usize::from(g.id)] < LEVEL_DEG && things[usize::from(g.id)][0] * 2 > count[usize::from(g.id)])
+        .max_by(|a, b| a.share.total_cmp(&b.share))
+        .map(|g| g.lab[0]);
     let roles: Vec<Role> = groups
         .groups
         .iter()
         .map(|g| {
             let id = usize::from(g.id);
             let c = count[id].max(1) as f32;
-            let incline = median(&mut slope[id]);
-            let (level, in_channels) = (incline < LEVEL_DEG, median(&mut below[id]) < 0.0);
+            let incline = incline[id];
+            let (level, in_channels) = (incline < LEVEL_DEG, below[id] < 0.0);
+            // A darker patch on the flat, smaller than the ground about it: as one sheet still water, spread out a track.
+            let patch = incline < FLAT_DEG && g.share <= PATCH_MOST && ground_l.is_some_and(|l| g.lab[0] < l - PATCH_DARKER);
             let [r, gr, b] = g.srgb.map(|v| f32::from(v) / 255.0);
             let (mx, mn) = (r.max(gr).max(b), r.min(gr).min(b));
             let s = if mx > 0.0 { (mx - mn) / mx } else { 0.0 };
@@ -339,6 +361,9 @@ pub fn default_roles(scan: &Scan, groups: &Groups) -> GroupRoles {
             if things[id][1] as f32 / c > 0.5 {
                 Role::Tree
             } else if things[id][2] as f32 / c > 0.5 {
+                Role::Roof
+            } else if (blue || teal) && below[id] > ABOVE_M {
+                // (blue standing well above the ground about it is a tent or a roof, not water)
                 Role::Roof
             } else if blue || teal {
                 Role::Water
@@ -353,6 +378,8 @@ pub fn default_roles(scan: &Scan, groups: &Groups) -> GroupRoles {
                 Role::Grass
             } else if s < ROAD_SATURATION && (0.28..0.62).contains(&mx) && incline < ROAD_DEG {
                 Role::Road
+            } else if r > gr && s > 0.18 && patch {
+                if spread[id] < SHEET_SPREAD { Role::Water } else { Role::Road }
             } else if r > gr && s > 0.18 {
                 Role::Earth
             } else if s < 0.2 {
@@ -363,6 +390,23 @@ pub fn default_roles(scan: &Scan, groups: &Groups) -> GroupRoles {
         })
         .collect();
     GroupRoles(roles)
+}
+
+/// For each group, the share of its samples with another group's sample within `SPREAD` samples across or down: low for one
+/// solid sheet, high for a strip or a scatter.
+fn spread(of_sample: &[u8], nx: usize, k: usize) -> Vec<f32> {
+    let ny = of_sample.len() / nx.max(1);
+    let mut edge = vec![0usize; k];
+    let mut count = vec![0usize; k];
+    for (at, &g) in of_sample.iter().enumerate() {
+        let (i, j) = (at % nx, at / nx);
+        count[usize::from(g)] += 1;
+        let across = (i.saturating_sub(SPREAD)..=(i + SPREAD).min(nx - 1)).any(|a| of_sample[j * nx + a] != g);
+        if across || (j.saturating_sub(SPREAD)..=(j + SPREAD).min(ny - 1)).any(|b| of_sample[b * nx + i] != g) {
+            edge[usize::from(g)] += 1;
+        }
+    }
+    edge.iter().zip(&count).map(|(&e, &c)| e as f32 / c.max(1) as f32).collect()
 }
 
 /// The area's paint: its palette (each texture once, in the order the groups first use them) and each sample's index in it,
@@ -431,6 +475,20 @@ mod tests {
         let lib = [at("winterRock", [150.0, 150.0, 152.0]), at("rockBrown", [120.0, 100.0, 80.0])];
         assert_eq!(suggest_in(lab([150.0, 148.0, 145.0]), None, &lib), "rockBrown");
         assert_eq!(suggest_in(lab([230.0, 230.0, 232.0]), None, &lib), "winterRock");
+    }
+
+    #[test]
+    fn spread_tells_a_sheet_from_a_strip() {
+        // 40 by 40: group 1 a 30 by 30 sheet, group 2 a strip 2 wide.
+        let of: Vec<u8> = (0..1600)
+            .map(|k| match (k % 40, k / 40) {
+                (2..32, 2..32) => 1,
+                (35..37, _) => 2,
+                _ => 0,
+            })
+            .collect();
+        let s = spread(&of, 40, 3);
+        assert!(s[1] < SHEET_SPREAD && s[2] > SHEET_SPREAD, "{s:?}");
     }
 
     /// A scan `n` a side of grass with a channel down its middle (column 16, 2 m deep), and two groups: grass, and white at the
