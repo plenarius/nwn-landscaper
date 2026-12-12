@@ -33,6 +33,7 @@ mod export_id;
 mod export_settings;
 mod flock;
 mod generator;
+mod geomorph;
 mod gitea;
 mod groups;
 mod haks;
