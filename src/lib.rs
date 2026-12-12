@@ -323,7 +323,13 @@ fn run(cli: cli::Cli) -> Result<()> {
     }
     match cli.command {
         C::Serve(s) => serve_command(s)?,
-        C::Import { source, name, dir } => import::run(&source, &name, dir.as_deref())?,
+        #[cfg(not(target_family = "wasm"))]
+        C::Import { from: Some(cli::ImportFrom::Glb { model, name, dir, tiles, exaggerate, smooth }), .. } => {
+            let opts = import::glb::Options { tiles, exaggerate, smooth: smooth.parse()? };
+            import::glb::run(&model, &name, dir.as_deref(), opts)?;
+        }
+        C::Import { source: Some(source), name: Some(name), dir, .. } => import::run(&source, &name, dir.as_deref())?,
+        C::Import { .. } => anyhow::bail!("import: give an area and a name, or `import glb MODEL NAME`"),
         C::CanvasExport { name, check, pieces } => {
             let report = serve::canvas_export(&name, &pieces, check)?;
             println!("{}", serde_json::to_string_pretty(&report)?);

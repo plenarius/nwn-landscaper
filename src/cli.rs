@@ -67,17 +67,47 @@ pub struct GameArgs {
     pub jobs: Option<u32>,
 }
 
+/// The kinds of import besides an existing area.
+#[derive(Subcommand, Debug)]
+pub enum ImportFrom {
+    /// An area from a diorama GLB (an AI-made 3D model of a square of land): its heights, paint by colour groups, and
+    /// pictures of it as references; NAME.features.json beside it lists its roads, water, trees and buildings
+    Glb {
+        /// The model (.glb)
+        model: PathBuf,
+        /// The area's name (letters, digits and _, at most 16)
+        name: String,
+        /// Where the area file goes [default: the exports folder in the data folder]
+        dir: Option<PathBuf>,
+        /// Tiles a side: the model's footprint is scaled to fit
+        #[arg(long, default_value_t = 16)]
+        tiles: usize,
+        /// Heights times this, over the footprint's own scale (1 keeps the model's proportions)
+        #[arg(long, default_value_t = 1.0)]
+        exaggerate: f32,
+        /// Smoothing of the ground once trees and roofs are off: off, light or medium
+        #[arg(long, default_value = "light")]
+        smooth: String,
+    },
+}
+
 /// The commands, as `landscaper --help` lists them.
 #[derive(Subcommand, Debug)]
 pub enum Command {
     /// Run the editor: open the address it prints in a browser
     Serve(Serve),
-    /// Import an existing area into the editor
+    /// Import an existing area into the editor (or, with `import glb`, make one from a 3D model)
+    #[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
     Import {
+        /// Another kind of import: `glb`
+        #[command(subcommand)]
+        from: Option<ImportFrom>,
         /// The area: an area file (.are, or nwn_gff's .are.json, its .git beside it) or <module.mod>:<area resref>
-        source: String,
+        #[arg(required = true)]
+        source: Option<String>,
         /// The name the editor shows it by
-        name: String,
+        #[arg(required = true)]
+        name: Option<String>,
         /// Where the import goes, and where `export <DIR>/<NAME>.json` finds it [default: the exports folder in the data folder]
         dir: Option<PathBuf>,
     },

@@ -24,6 +24,8 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                 "admin": me.admin,
                 "groups": me.groups,
                 "viewing": cx.viewing,
+                // (an area from a 3D model: serve/glb.rs)
+                "import_glb": cx.viewing.is_none() && super::glb::available(),
                 "versions": crate::gitea::enabled(),
                 "publish": crate::review::active(),
                 "package": crate::review::config().is_none(),

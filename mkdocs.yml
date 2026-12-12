@@ -112,6 +112,7 @@ nav:
       - Canvases: handbook/canvases.md
       - Geomorphs: handbook/geomorphs.md
       - Area files: handbook/area-files.md
+      - An area from a 3D model: handbook/model.md
       - Share live: handbook/share-live.md
       - An AI in the session: handbook/mcp.md
       - The whole path: BUILDER-WORKFLOW.md
@@ -138,5 +139,6 @@ nav:
       - Normal maps for the ground: DESIGN-normal-maps.md
       - Shared editing: DESIGN-shared-editing.md
       - Geomorphs: DESIGN-geomorphs.md
+      - An area from a 3D model: DESIGN-glb-import.md
       - Falling water: DESIGN-falling-water.md
       - The water pass: DESIGN-water-pass.md

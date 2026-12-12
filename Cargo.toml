@@ -113,6 +113,13 @@ sha2 = "0.10"
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 ureq = { version = "2", features = ["json"] }
 mg-area = { git = "https://github.com/jadzziaa/moonglow-toolset", rev = "ac17ade3292c9e9a81ac72efbd75411899cf4583" }
+# Reading a diorama GLB (`landscaper import glb`, docs/DESIGN-glb-import.md; not in the browser build, which
+# has no threads and takes no uploads): the file's JSON and binary chunk only, no loader of
+# outside files or pictures; its base colour picture is a PNG (png, above) or a JPEG.
+gltf = { version = "1.4", default-features = false, features = ["utils"] }
+jpeg-decoder = { version = "0.3", default-features = false }
+# The GLB import's depth buffer and filters, a band of rows a task.
+rayon = "1"
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 ureq = { version = "2", default-features = false, features = ["json"] }
