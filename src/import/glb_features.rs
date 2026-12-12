@@ -245,10 +245,9 @@ fn rivers(g: &Grid, top: &TopSurface, water: &[bool], white: &[bool]) -> Vec<Riv
     out
 }
 
-/// A river's points every `SPACING` along its centre line (high end first), with each point's direction.
+/// A river's points every `SPACING` along its centre line (high end first).
 struct Along {
     p: Vec<[f32; 2]>,
-    dir: Vec<[f32; 2]>,
 }
 
 fn resample(line: &[[f32; 2]], every: f32) -> Along {
@@ -265,102 +264,71 @@ fn resample(line: &[[f32; 2]], every: f32) -> Along {
         }
         left = at - len;
     }
-    // (a little smoothed: a skeleton's stairs would swing the sides' samples round)
-    let n = p.len();
-    let dir = (0..n)
-        .map(|i| {
-            let (a, b) = (p[i.saturating_sub(3)], p[(i + 3).min(n - 1)]);
-            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-            let l = dx.hypot(dy).max(1e-6);
-            [dx / l, dy / l]
-        })
-        .collect();
-    Along { p, dir }
+    Along { p }
 }
 
-/// Level steps down a river, lowest first, each fitted to its banks as the editor tests them (streams.js streamBodies, drawtool.js
-/// lowestGround): its water no higher than the ground along its line, just past its width on both sides, and in two rings round
-/// each end (half and all of half its width plus a metre), floored to the 10 cm. A step grows up the river from its low end while
-/// its ground falls no more than STEP_FALL and its water stands no further than STEP_SUNK under the ground at its low end; where
-/// no step of STEP_MIN fits (low banks), the river runs dry for a sample and tries again.
-/// Also returns each step's span of `along`'s points.
+/// Level steps down a river, lowest first, each fitted to its banks as the editor tests them (streams.js streamBodies and
+/// sills): a stream holds water over the samples within half its width of its line, so its level must stand no higher than
+/// the ground of any sample next to those, its banks and the lip it meets the step below at included. Here that is every
+/// sample from a little inside half the width to a sample's diagonal past it (the editor's curve runs smooth through the
+/// points, a few centimetres off the line), floored to the 10 cm. A step grows up the river from its low end while its ground
+/// falls no more than STEP_FALL and its water stands no further than STEP_SUNK under the ground at its low end; where no step
+/// of STEP_MIN fits (low banks), the river runs dry for a sample and tries again. Also returns each step's span of `along`.
 fn fit_steps(g: &Grid, top: &TopSurface, along: &Along, width: f32) -> (Vec<Step>, Vec<(usize, usize)>) {
     let n = along.p.len();
     if n < 2 {
         return (Vec::new(), Vec::new());
     }
-    let ground = |q: [f32; 2]| g.height_at(&top.height, q);
-    let gr: Vec<f32> = along.p.iter().map(|&q| ground(q)).collect();
+    let gr: Vec<f32> = along.p.iter().map(|&q| g.height_at(&top.height, q)).collect();
     // (water never climbs: the lowest ground from the high end down)
     let mut low = gr.clone();
     for i in 1..n {
         low[i] = low[i].min(low[i - 1]);
     }
     let half = width / 2.0;
-    let side: Vec<f32> = (0..n)
-        .map(|i| {
-            let ([x, y], [dx, dy]) = (along.p[i], along.dir[i]);
-            [half + 0.4, half + 0.9]
-                .iter()
-                .flat_map(|&o| [[x - dy * o, y + dx * o], [x + dy * o, y - dx * o]])
-                .map(ground)
-                .fold(f32::INFINITY, f32::min)
-        })
-        .collect();
-    let reach = half + 1.0;
-    let ring = |q: [f32; 2]| {
-        (0..16)
-            .flat_map(|k| {
-                let a = k as f32 * std::f32::consts::PI / 8.0;
-                [reach / 2.0, reach].map(|r| [q[0] + r * a.cos(), q[1] + r * a.sin()])
-            })
-            .filter(|p| g.inside(*p))
-            .map(ground)
+    let (inner, outer) = (half - 0.2, half + SPACING * std::f32::consts::SQRT_2);
+    // (each sample's distance to the step's line so far, out to `outer`)
+    let add = |near: &mut HashMap<usize, f32>, p: [f32; 2], q: [f32; 2]| near_segment(g, near, p, q, outer);
+    // (the ground as the steps drawn so far leave it: each cuts its bed under its water and its banks down to a metre over it a
+    // metre out (streams.js BANK_SLOPE); where a step meets the one below end to end, that one's water is the lip, at the ground
+    // it was, which the editor's sill raises it back to)
+    let mut cut = top.height.clone();
+    let mut wet_below: Vec<usize> = Vec::new();
+    let banks = |near: &HashMap<usize, f32>, cut: &[f32], lip: &[usize]| {
+        near.iter()
+            .filter(|(_, d)| **d > inner)
+            .map(|(&k, _)| if lip.contains(&k) { top.height[k] } else { cut[k] })
             .fold(f32::INFINITY, f32::min)
     };
-    let rings: Vec<f32> = along.p.iter().map(|&q| ring(q)).collect();
-    // (the lip a step holds its water behind where it meets the step below: the ground across the bed, from the step's end to
-    // two samples past it, which the editor raises to the water above but never over the ground it was (streams.js sills))
-    let lips: Vec<f32> = (0..n)
-        .map(|b| {
-            (b..(b + 3).min(n))
-                .flat_map(|i| {
-                    let ([x, y], [dx, dy]) = (along.p[i], along.dir[i]);
-                    [-1.0, -0.5, 0.0, 0.5, 1.0].map(|t| [x - dy * half * t, y + dx * half * t])
-                })
-                .map(ground)
-                .fold(f32::INFINITY, f32::min)
-        })
-        .collect();
     let near_edge = |q: [f32; 2]| !g.inside_by(q, half + EDGE_KEEP);
     let min_len = (STEP_MIN / SPACING).ceil() as usize;
     let mut steps = Vec::new();
     let mut spans = Vec::new();
+    // (a step that doesn't meet the one below end to end keeps clear of its banks, which the editor cuts down to that water)
+    let clear = ((width + 1.5) / SPACING).ceil() as usize;
+    let mut top_of_last: Option<usize> = None;
     let mut b = n - 1;
-    // (whether a step holds water below b: its water meets this one's at its mouth, which steps down into it, so the ground
-    // past b needn't hold this one's)
-    let mut held = false;
     while b > 0 {
-        if near_edge(along.p[b]) {
+        if near_edge(along.p[b]) || top_of_last.is_some_and(|t| t != b && t - b < clear) {
             b -= 1;
-            held = false;
             continue;
         }
+        let lip: &[usize] = if top_of_last == Some(b) { &wet_below } else { &[] };
         // (the step [a, b] and its level, grown up the river while it holds)
         let mut best = None;
-        let mut lowest = gr[b].min(side[b]).min(if held { lips[b] } else { rings[b] });
+        let mut near = HashMap::new();
+        add(&mut near, along.p[b], along.p[b]);
         let mut a = b;
         while a > 0 {
             a -= 1;
             if near_edge(along.p[a]) || low[a] - low[b] > STEP_FALL {
                 break;
             }
-            let with = lowest.min(gr[a]).min(side[a]);
-            let level = floor_dm(with.min(rings[a]));
+            add(&mut near, along.p[a], along.p[a + 1]);
+            let level = floor_dm(banks(&near, &cut, lip));
             if gr[b] - level > STEP_SUNK {
                 break;
             }
-            lowest = with;
             if b - a >= min_len {
                 best = Some((a, level));
             }
@@ -370,16 +338,46 @@ fn fit_steps(g: &Grid, top: &TopSurface, along: &Along, width: f32) -> (Vec<Step
                 let line: Vec<[f32; 2]> = (a..=b).map(|i| along.p[i]).collect();
                 steps.push(Step { outline: band_outline(&line, half), level, bed: simplified(&line, 0.3), depth: STEP_DEPTH });
                 spans.push((a, b));
+                top_of_last = Some(a);
+                let mut reach = HashMap::new();
+                for i in a..b {
+                    near_segment(g, &mut reach, along.p[i], along.p[i + 1], half + 4.0);
+                }
+                wet_below = reach.iter().filter(|(_, d)| **d < half).map(|(&k, _)| k).collect();
+                for (&k, &d) in &reach {
+                    cut[k] = cut[k].min(if d < half { level - STEP_DEPTH } else { level + (d - half) });
+                }
                 b = a;
-                held = true;
             }
-            None => {
-                b -= 1;
-                held = false;
-            }
+            None => b -= 1,
         }
     }
     (steps, spans)
+}
+
+/// Puts each sample within `reach` metres of the segment `p` to `q` in `near`, with its distance (the least, if it was there).
+fn near_segment(g: &Grid, near: &mut HashMap<usize, f32>, p: [f32; 2], q: [f32; 2], reach: f32) {
+    let lo = |v: f32| ((v - reach) / SPACING).floor().max(0.0) as usize;
+    let (i0, j0) = (lo(p[0].min(q[0])), lo(p[1].min(q[1])));
+    let i1 = (((p[0].max(q[0]) + reach) / SPACING).ceil() as usize).min(g.nx - 1);
+    let j1 = (((p[1].max(q[1]) + reach) / SPACING).ceil() as usize).min(g.ny - 1);
+    for j in j0..=j1 {
+        for i in i0..=i1 {
+            let d = segment_distance([i as f32 * SPACING, j as f32 * SPACING], p, q);
+            if d <= reach {
+                let e = near.entry(j * g.nx + i).or_insert(d);
+                *e = e.min(d);
+            }
+        }
+    }
+}
+
+/// How far `p` is from the segment `a` to `b` (m).
+fn segment_distance(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let l2 = dx * dx + dy * dy;
+    let t = if l2 > 0.0 { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
+    dist2(p, [a[0] + dx * t, a[1] + dy * t])
 }
 
 /// The stretches of a river's points `along` outside its steps' `spans`, ending `width` and a metre short of each, none under
@@ -544,9 +542,6 @@ impl Grid {
     }
     fn size(&self) -> [f32; 2] {
         [(self.nx - 1) as f32 * SPACING, (self.ny - 1) as f32 * SPACING]
-    }
-    fn inside(&self, p: [f32; 2]) -> bool {
-        self.inside_by(p, 0.0)
     }
     /// Whether `p` is at least `by` metres in from the area's edge.
     fn inside_by(&self, p: [f32; 2], by: f32) -> bool {
@@ -1105,7 +1100,7 @@ mod tests {
         // (the valley's south bank is cut away from x = 30 to 45 m: ground there falls south, lower than the water)
         let h = |x: f32, y: f32| {
             let v = 12.0 - x * 0.1 + 0.3 * (y - 20.0).abs();
-            if (30.0..45.0).contains(&x) && y < 20.0 { 12.0 - x * 0.1 - 0.3 * (20.0 - y) } else { v }
+            if (30.0..45.0).contains(&x) && y < 20.0 { 12.0 - x * 0.1 - 1.0 * (20.0 - y) } else { v }
         };
         let (top, groups) = surface(129, 65, h, |_, y| u8::from((y - 20.0).abs() <= 1.25));
         let g = Grid { nx: top.nx, ny: top.ny };
