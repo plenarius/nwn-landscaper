@@ -36,19 +36,29 @@ const INDEX_SWATCH: u32 = 64;
 /// One picture of a pack texture: its file name in the zip and the library, and the sha256 of its bytes.
 #[derive(Debug, Clone, Deserialize, serde::Serialize, PartialEq)]
 pub struct PackFile {
-    /// `<id>.png` or `<id>_128.png`.
+    /// `<id>.png`, `<id>_128.png` or `<id>_n.png`.
     pub path: String,
     /// Lower-case hex.
     pub sha256: String,
 }
 
-/// The two pictures a library texture has.
+/// The pictures a library texture has.
 #[derive(Debug, Clone, Deserialize, serde::Serialize, PartialEq)]
 pub struct PackFiles {
     /// The picture painted with (at most 512 px a side).
     pub render: PackFile,
     /// The palette's small one (at most 128 px a side).
     pub swatch: PackFile,
+    /// Its normal map, if it has one: the render's size, green up (docs/TEXTURE-PACKS.md).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normal: Option<PackFile>,
+}
+
+impl PackFiles {
+    /// Every picture, the normal map last when there is one.
+    fn all(&self) -> impl Iterator<Item = &PackFile> {
+        [&self.render, &self.swatch].into_iter().chain(&self.normal)
+    }
 }
 
 /// One texture of a pack, as its catalog entry will have it.
@@ -140,7 +150,10 @@ pub fn validate(m: &Manifest) -> Result<()> {
             "{}: edge is \"crisp\", \"broken\" or \"soft\"",
             t.id
         );
-        for (f, want) in [(&t.files.render, format!("{}.png", t.id)), (&t.files.swatch, format!("{}_128.png", t.id))] {
+        let normal = t.files.normal.as_ref().map(|n| (n, super::normal_file(&t.id)));
+        for (f, want) in
+            [(&t.files.render, format!("{}.png", t.id)), (&t.files.swatch, format!("{}_128.png", t.id))].into_iter().chain(normal)
+        {
             ensure!(f.path == want, "{}: its picture is {}; a pack names it {want}", t.id, f.path);
             ensure!(crate::packs::valid_sha256(&f.sha256), "{}: a bad sha256", f.path);
         }
@@ -164,8 +177,9 @@ fn unpack(zip: &Path, staging: &Path, progress: Progress<'_>) -> Result<Manifest
         validate(&m)?;
         let mut want = std::collections::HashMap::new();
         for t in &m.textures {
-            want.insert(t.files.render.path.clone(), t.files.render.sha256.clone());
-            want.insert(t.files.swatch.path.clone(), t.files.swatch.sha256.clone());
+            for f in t.files.all() {
+                want.insert(f.path.clone(), f.sha256.clone());
+            }
         }
         Ok((m, want))
     })?;
@@ -175,6 +189,11 @@ fn unpack(zip: &Path, staging: &Path, progress: Progress<'_>) -> Result<Manifest
             let (w, h) = png_size(&p)?;
             ensure!(w > 0 && h > 0 && w <= max && h <= max, "{}: {w} x {h} px; at most {max} a side", f.path);
             paint::read_png(&p).with_context(|| format!("{}: the picture doesn't read", f.path))?;
+        }
+        if let Some(n) = &t.files.normal {
+            let (size, of) = (png_size(&staging.join(&n.path))?, png_size(&staging.join(&t.files.render.path))?);
+            ensure!(size == of, "{}: {} x {} px; its colour picture is {} x {}", n.path, size.0, size.1, of.0, of.1);
+            paint::read_png(&staging.join(&n.path)).with_context(|| format!("{}: the picture doesn't read", n.path))?;
         }
     }
     Ok(manifest)
@@ -293,10 +312,10 @@ fn install_into(
 
     // Move the pictures in, the ones they replace set aside, so a failure puts everything back.
     let mut moves = Moves::new(staging.0.join("aside"))?;
-    let total = (m.textures.len() * 2) as u64;
+    let total = m.textures.iter().map(|t| t.files.all().count() as u64).sum();
     let result = (|| -> Result<()> {
         for t in &m.textures {
-            for f in [&t.files.render, &t.files.swatch] {
+            for f in t.files.all() {
                 moves.put(&pictures.join(&f.path), dir, &f.path)?;
                 progress("installing", moves.len() as u64, total);
             }
@@ -304,12 +323,16 @@ fn install_into(
         library.entries.retain(|e| e["pack"] != m.id.as_str());
         for t in &m.textures {
             let (w, h) = png_size(&dir.join(&t.files.render.path))?;
-            library.entries.push(json!({
+            let mut entry = json!({
                 "id": t.id, "name": t.name, "category": t.category, "source": m.name, "file": t.files.render.path,
                 "render": t.files.render.path, "swatch": t.files.swatch.path, "surface": t.surface,
                 "edge": t.edge.clone().unwrap_or_else(|| paint::edge_for(&t.category).name().into()), "size": [w, h],
                 "original": format!("pack:{}", m.id), "pack": m.id,
-            }));
+            });
+            if let Some(n) = &t.files.normal {
+                entry["normal"] = n.path.clone().into();
+            }
+            library.entries.push(entry);
         }
         library.packs.retain(|p| p["id"] != m.id.as_str());
         library.packs.push(record(&m, &source.label()));
@@ -320,8 +343,11 @@ fn install_into(
         return Err(e);
     }
     for id in &dropped {
-        let _ = std::fs::remove_file(dir.join(format!("{id}.png")));
-        let _ = std::fs::remove_file(dir.join(format!("{id}_128.png")));
+        remove_pictures(dir, id);
+    }
+    // (A texture that had a normal map in the version before and has none now: its old one would lie under the new picture.)
+    for t in m.textures.iter().filter(|t| t.files.normal.is_none()) {
+        let _ = std::fs::remove_file(dir.join(super::normal_file(&t.id)));
     }
     Ok(Installed { id: m.id.clone(), name: m.name.clone(), version: m.version, textures: m.textures.len(), replaced, unchanged: false })
 }
@@ -385,10 +411,16 @@ fn remove_from(dir: &Path, id: &str, force: bool, used: &dyn Fn(&[String]) -> Ve
     library.save()?;
     // (After the catalog: it never names a picture that is gone.)
     for t in &ids {
-        let _ = std::fs::remove_file(dir.join(format!("{t}.png")));
-        let _ = std::fs::remove_file(dir.join(format!("{t}_128.png")));
+        remove_pictures(dir, t);
     }
     Ok(Removed { name, textures: ids.len(), left_in: areas })
+}
+
+/// Deletes library texture `id`'s pictures in `dir`: its picture, swatch and normal map.
+fn remove_pictures(dir: &Path, id: &str) {
+    for f in [format!("{id}.png"), format!("{id}_128.png"), super::normal_file(id)] {
+        let _ = std::fs::remove_file(dir.join(f));
+    }
 }
 
 /// The installed packs, as the catalog records them.
@@ -494,6 +526,11 @@ struct ListedTexture {
     #[serde(default)]
     edge: Option<String>,
     picture: PathBuf,
+    /// Its normal map (PNG, TGA or DDS, relative to the list), and `normal_green`: "up" (OpenGL, the default) or "down".
+    #[serde(default)]
+    normal: Option<PathBuf>,
+    #[serde(default)]
+    normal_green: Option<String>,
 }
 
 /// What `make` wrote.
@@ -533,7 +570,21 @@ pub fn make(list: &Path, out: &Path, index: Option<&Path>) -> Result<Made> {
             files.push((name.clone(), data));
             Ok(PackFile { path: name, sha256 })
         };
-        let files = PackFiles { render: pf(format!("{}.png", t.id), &render)?, swatch: pf(format!("{}_128.png", t.id), &swatch)? };
+        let normal = match &t.normal {
+            Some(path) => {
+                let green_down = match t.normal_green.as_deref() {
+                    None | Some("up") => false,
+                    Some("down") => true,
+                    Some(other) => bail!("{}: normal_green is \"up\" (OpenGL) or \"down\" (DirectX), not \"{other}\"", t.id),
+                };
+                let n = super::read_normal(&base.join(path), &source)?;
+                let n = super::library_normal(n, green_down, (render.width, render.height))
+                    .with_context(|| format!("{}'s normal map", t.id))?;
+                Some(pf(super::normal_file(&t.id), &n)?)
+            }
+            None => None,
+        };
+        let files = PackFiles { render: pf(format!("{}.png", t.id), &render)?, swatch: pf(format!("{}_128.png", t.id), &swatch)?, normal };
         // (At most as many a category as the index shows: enough to pick from.)
         if swatches.iter().filter(|(c, _)| *c == t.category).count() < INDEX_SWATCHES {
             swatches.push((t.category.clone(), swatch));
@@ -682,6 +733,7 @@ mod tests {
             repeats: 1,
             foot: 0.0,
             metres: super::super::STANDARD_METRES,
+            normal: None,
         };
         lib.put(&spec, "test", "x", picture(8, 8, 0)).unwrap();
         lib.save().unwrap();

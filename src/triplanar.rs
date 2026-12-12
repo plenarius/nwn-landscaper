@@ -295,6 +295,57 @@ pub fn varied_glsl_lum(bias: f32) -> String {
     )
 }
 
+/// [`varied_glsl`]'s cells for a normal map, as `vec4 lsNmVaried(sampler2D c, sampler2D t, highp vec2 uv, float cells)`: normal
+/// map `t`'s texel from the same cells and offsets as colour `c`'s, weighed as the colour is (its share to [`VARY_SHARPNESS`]
+/// times [`VARY_LIGHT`] and the colour's luminance), so the relief lies under the stones the colour shows. Cells under
+/// [`VARY_SKIP`] aren't read.
+pub fn varied_glsl_normal() -> String {
+    let f = |v: f32| format!("{v:.8}");
+    let off = |k: usize| format!("sin(v.x * {} + v.y * {} + {})", f(OFFSET[k][0]), f(OFFSET[k][1]), f(OFFSET[k][2]));
+    format!(
+        "vec4 lsNmVaried(sampler2D c, sampler2D t, highp vec2 uv, float cells)
+{{
+    if (cells <= 0.0) return texture2D(t, uv);
+    highp vec2 su = uv * cells;
+    highp vec2 k = vec2(su.x - {sk0} * su.y, {sk1} * su.y);
+    highp vec2 b = floor(k);
+    highp vec2 f = k - b;
+    float fz = 1.0 - f.x - f.y;
+    float s = 1.0 - step(0.0, fz);
+    float s2 = 2.0 * s - 1.0;
+    vec3 w = vec3(-fz * s2, s - f.y * s2, s - f.x * s2);
+    w /= max(w.x, max(w.y, w.z));
+    highp vec2 v1 = b + vec2(s, s);
+    highp vec2 v2 = b + vec2(s, 1.0 - s);
+    highp vec2 v3 = b + vec2(1.0 - s, s);
+    vec3 cls = vec3(lsClass(v1), lsClass(v2), lsClass(v3));
+    float total = 0.0;
+    vec4 sum = vec4(0.0);
+    for (int i = 0; i < 3; i++)
+    {{
+        vec3 e = vec3(1.0) - step(vec3(0.5), abs(cls - vec3(float(i))));
+        float ws = pow(max(dot(w, e), 0.0), {sharp});
+        if (ws > {skip})
+        {{
+            highp vec2 v = v1 * e.x + v2 * e.y + v3 * e.z;
+            highp vec2 o = uv + vec2({o0}, {o1});
+            float g = ws * ({light} + dot(texture2D(c, o).rgb, vec3(0.3, 0.59, 0.11)));
+            sum += texture2D(t, o) * g;
+            total += g;
+        }}
+    }}
+    return sum / max(total, 1e-6);
+}}",
+        sk0 = f(SKEW[0]),
+        sk1 = f(SKEW[1]),
+        sharp = f(VARY_SHARPNESS),
+        o0 = off(0),
+        o1 = off(1),
+        skip = f(VARY_SKIP),
+        light = f(VARY_LIGHT),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

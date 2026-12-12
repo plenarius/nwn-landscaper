@@ -74,6 +74,31 @@ pub struct Spec {
     /// Metres of ground one repeat of its picture covers ([`paint::Texture::metres`]): [`paint::TEXTURE_METRES`], or more for a
     /// cliff's rock, whose fine layers at 4 m blurred into streaks like fur on a tall wall seen from the game's camera.
     pub metres: f64,
+    /// Where its normal map comes from, if it has one (a list's `normal`).
+    pub normal: Option<NormalSource>,
+}
+
+/// A texture's normal map as a list names it: a game or hak texture's resref, or a picture file (PNG, TGA or DDS), and whether its
+/// green points down the picture (DirectX's convention; the library keeps OpenGL's, green up).
+#[derive(Debug, Clone, PartialEq)]
+pub struct NormalSource {
+    /// The resref or the file.
+    pub source: String,
+    /// Green down (DirectX): turned to green up as it goes in.
+    pub green_down: bool,
+}
+
+impl NormalSource {
+    /// A list entry's `normal` and `normal_green` ("up", the default, or "down").
+    fn of(t: &Value, id: &str) -> Result<Option<NormalSource>> {
+        let Some(source) = t["normal"].as_str().map(str::trim).filter(|s| !s.is_empty()) else { return Ok(None) };
+        let green_down = match t["normal_green"].as_str() {
+            None | Some("up") => false,
+            Some("down") => true,
+            Some(other) => bail!("{id}: normal_green is \"up\" (OpenGL) or \"down\" (DirectX), not \"{other}\""),
+        };
+        Ok(Some(NormalSource { source: source.to_string(), green_down }))
+    }
 }
 
 /// The repeats a list may give a texture ([`Spec::repeats`]): the picture still fits the library's size in whole halvings.
@@ -101,10 +126,12 @@ fn parse_list(text: &str) -> Result<(Vec<String>, Vec<Spec>)> {
         anyhow::ensure!((0.0..=MAX_FOOT).contains(&foot), "{id}: foot is 0 to {MAX_FOOT}, not {}", t["foot"]);
         let metres = t["metres"].as_f64().unwrap_or(STANDARD_METRES);
         anyhow::ensure!(METRES.contains(&metres), "{id}: metres is 1 to 64, not {}", t["metres"]);
+        let normal = NormalSource::of(t, &id)?.map(|n| NormalSource { source: n.source.to_ascii_lowercase(), ..n });
         specs.push(Spec {
             repeats,
             foot,
             metres,
+            normal,
             name: field("name").unwrap_or_else(|| id.clone()),
             category: field("category").unwrap_or_else(|| "Custom".into()),
             surface: t["surface"].as_u64().unwrap_or(3) as u32,
@@ -167,6 +194,8 @@ impl Library {
         let (file, small) = (format!("{}.png", spec.id), format!("{}_128.png", spec.id));
         paint::write_png(&self.dir.join(&file), &render)?;
         paint::write_png(&self.dir.join(&small), &swatch)?;
+        // (A normal map of the picture it replaces no longer fits it: set_normal gives the new one its own.)
+        let _ = std::fs::remove_file(self.dir.join(normal_file(&spec.id)));
         let entry = json!({
             "id": spec.id, "name": spec.name, "category": spec.category, "source": source, "file": file, "render": file, "swatch": small,
             "surface": spec.surface, "edge": paint::edge_for(&spec.category).name(), "size": [render.width, render.height],
@@ -186,6 +215,22 @@ impl Library {
             Some(at) => self.entries[at] = entry,
             None => self.entries.push(entry),
         }
+        Ok(())
+    }
+
+    /// Gives the entry `id` (just [`Library::put`]) its normal map, `<id>_n.png` ([`library_normal`]).
+    fn set_normal(&mut self, id: &str, normal: Rgba, green_down: bool) -> Result<()> {
+        let at = self
+            .entries
+            .iter()
+            .position(|e| e["id"].as_str().is_some_and(|i| i.eq_ignore_ascii_case(id)))
+            .with_context(|| format!("{id}: not in the library"))?;
+        let size = &self.entries[at]["size"];
+        let (w, h) = (size[0].as_u64().unwrap_or(0) as u32, size[1].as_u64().unwrap_or(0) as u32);
+        let img = library_normal(normal, green_down, (w, h)).with_context(|| format!("{id}'s normal map"))?;
+        let file = normal_file(id);
+        paint::write_png(&self.dir.join(&file), &img)?;
+        self.entries[at]["normal"] = file.into();
         Ok(())
     }
 
@@ -255,6 +300,48 @@ impl Library {
     fn pack_of(&self, id: &str) -> Option<&str> {
         self.entries.iter().find(|e| e["id"].as_str().is_some_and(|i| i.eq_ignore_ascii_case(id))).and_then(|e| e["pack"].as_str())
     }
+}
+
+/// The library's file name of texture `id`'s normal map.
+pub fn normal_file(id: &str) -> String {
+    format!("{id}_n.png")
+}
+
+/// A normal picture as the library keeps it: green up (flipped from `green_down`), halved to its colour picture's `size` (each
+/// halving's vectors made unit length again) and each pixel a unit vector facing out (`n * 0.5 + 0.5`, opaque). Refused when it
+/// doesn't halve to that size: it wouldn't lie over the colour.
+fn library_normal(mut img: Rgba, green_down: bool, size: (u32, u32)) -> Result<Rgba> {
+    let (w0, h0) = (img.width, img.height);
+    while img.width > size.0 && img.height > size.1 {
+        img = unit_normals(paint::half(&img));
+    }
+    anyhow::ensure!(
+        (img.width, img.height) == size,
+        "{w0} x {h0} px doesn't halve to its colour picture's {} x {}: give it the colour's shape, at least as large",
+        size.0,
+        size.1
+    );
+    for p in img.data.as_chunks_mut::<4>().0 {
+        if green_down {
+            p[1] = 255 - p[1];
+        }
+        p[3] = 255;
+    }
+    Ok(unit_normals(img))
+}
+
+/// Each pixel of normal picture `img` made a unit vector facing out (z at least 0), as `n * 0.5 + 0.5`.
+fn unit_normals(mut img: Rgba) -> Rgba {
+    for p in img.data.as_chunks_mut::<4>().0 {
+        let v = [0, 1, 2].map(|k| f32::from(p[k]) / 127.5 - 1.0);
+        let v = [v[0], v[1], v[2].max(0.0)];
+        let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        let v = if len < 1e-4 { [0.0, 0.0, 1.0] } else { v.map(|c| c / len) };
+        for k in 0..3 {
+            p[k] = ((v[k] + 1.0) * 127.5).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+    img
 }
 
 /// A picture as the library keeps it: opaque, fitted to the render size, and its swatch.
@@ -413,6 +500,13 @@ fn add_specs(library: &mut Library, haks: &[String], specs: &[Spec], replace: bo
             Some(img) => {
                 library.put(s, "Neverwinter Nights", &format!("game:{}", s.resref), starter_picture(img, s.repeats, s.foot))?;
                 report.added += 1;
+                if let Some(n) = &s.normal {
+                    // (Repeated as the colour is; a foot's band isn't taken off a normal map: a list gives a cliff none.)
+                    match game_picture(&game, &n.source) {
+                        Some(img) => library.set_normal(&s.id, repeated(img, s.repeats), n.green_down)?,
+                        None => report.problems.push(format!("{}: the game has no normal map {}", s.id, n.source)),
+                    }
+                }
             }
             None => report.problems.push(format!("{} ({}): the game has no such texture", s.id, s.resref)),
         }
@@ -471,6 +565,11 @@ fn add_pictures(library: &mut Library, folder: &Path, specs: &[Spec]) -> Result<
                 // (A picture of the starter id is already the 4 m it covers, as the demo pack's are.)
                 library.put(&Spec { repeats: 1, foot: 0.0, metres: STANDARD_METRES, ..s.clone() }, "Your pictures", &file, img)?;
                 report.added += 1;
+                if let Some(n) = normal_beside(&path)
+                    && let Err(e) = read_normal(&n, &path).and_then(|img| library.set_normal(&s.id, img, false))
+                {
+                    report.problems.push(format!("{}: {e:#}", n.display()));
+                }
             }
             Err(e) => report.problems.push(format!("{e:#}")),
         }
@@ -581,6 +680,7 @@ pub fn add_picked(haks: &[String], resref: &str, surface: u32) -> Result<Picked>
         repeats: 1,
         foot: 0.0,
         metres: STANDARD_METRES,
+        normal: None,
     };
     let report = add_specs(&mut library, haks, &[spec], false)?;
     anyhow::ensure!(report.added == 1, "{}", report.problems.first().cloned().unwrap_or_else(|| format!("{resref} was not added")));
@@ -637,6 +737,27 @@ fn folder_name(stem: &str) -> String {
     cs.next().map_or_default(|f| f.to_uppercase().collect::<String>() + cs.as_str())
 }
 
+/// The normal map beside picture `path`, if there is one: `<stem>_n` with any picture extension, in the same folder.
+fn normal_beside(path: &Path) -> Option<PathBuf> {
+    let stem = path.file_stem()?.to_string_lossy();
+    ["png", "tga", "dds", "PNG", "TGA", "DDS"].iter().map(|e| path.with_file_name(format!("{stem}_n.{e}"))).find(|p| p.is_file())
+}
+
+/// Whether `path` is a TGA whose header says its rows run top first (the descriptor's bit 5). The game ignores the bit, and so
+/// does the library's colour ([`read_picture`]).
+fn tga_top_first(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("tga"))
+        && std::fs::read(path).ok().and_then(|d| d.get(17).copied()).is_some_and(|d| d & 0x20 != 0)
+}
+
+/// Normal map `path` of colour picture `colour`, read so it lies over the colour as the library reads it: a TGA whose rows run
+/// the other way from the colour's (one says top first, the other not) is turned over, as the tool that made the pair showed
+/// them. (A normal map drawn top first beside a colour drawn bottom first is common, and the game would show it upside down.)
+fn read_normal(path: &Path, colour: &Path) -> Result<Rgba> {
+    let img = read_picture(path)?;
+    Ok(if tga_top_first(path) != tga_top_first(colour) { img.top_down() } else { img })
+}
+
 fn read_picture(path: &Path) -> Result<Rgba> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     match ext.as_str() {
@@ -679,6 +800,11 @@ fn build_into(library_dir: &Path, folder: &Path, category: Option<&str>, surface
     for d in subs {
         scan(&d, d.file_name().map_or_default(|n| n.to_string_lossy().into_owned()))?;
     }
+    // (`<stem>_n` beside `<stem>` is that picture's normal map, not a texture of its own.)
+    found.retain(|(p, _)| {
+        let stem = p.file_stem().map_or_default(|s| s.to_string_lossy().into_owned());
+        stem.strip_suffix("_n").is_none_or(|of| !found_stem(p, of))
+    });
     anyhow::ensure!(!found.is_empty(), "no PNG, TGA or DDS pictures in {}", folder.display());
 
     let mut library = Library::open(library_dir)?;
@@ -697,18 +823,29 @@ fn build_into(library_dir: &Path, folder: &Path, category: Option<&str>, surface
             repeats: 1,
             foot: 0.0,
             metres: STANDARD_METRES,
+            normal: None,
             id,
         };
         match read_picture(&path) {
             Ok(img) => {
                 library.put(&spec, "Your pictures", &path.to_string_lossy(), img)?;
                 report.added += 1;
+                if let Some(n) = normal_beside(&path)
+                    && let Err(e) = read_normal(&n, &path).and_then(|img| library.set_normal(&spec.id, img, false))
+                {
+                    report.problems.push(format!("{}: {e:#}", n.display()));
+                }
             }
             Err(e) => report.problems.push(format!("{}: {e:#}", path.display())),
         }
     }
     library.save()?;
     Ok(report)
+}
+
+/// Whether picture `p`'s folder has a picture of stem `stem` (any extension `build` reads).
+fn found_stem(p: &Path, stem: &str) -> bool {
+    ["png", "tga", "dds", "PNG", "TGA", "DDS"].iter().any(|e| p.with_file_name(format!("{stem}.{e}")).is_file())
 }
 
 /// Whether `library` holds a [`RETIRED`] starter texture as it was made: its entry names the old game texture and is no pack's.
@@ -1043,6 +1180,7 @@ mod tests {
             repeats: 1,
             foot: 0.0,
             metres: STANDARD_METRES,
+            normal: None,
         };
         let mut lib = Library::open(&dir).unwrap();
         lib.put(&spec, "test", "x", picture(1024, 1024)).unwrap();
@@ -1113,6 +1251,7 @@ mod tests {
             repeats: 1,
             foot: 0.0,
             metres: STANDARD_METRES,
+            normal: None,
         };
         library.put(&spec("wallFieldstone"), "test", "a", picture(8, 8)).unwrap();
         // The same id again replaces it; another that starts with the same 13 letters can't go in beside it.
@@ -1410,6 +1549,7 @@ mod tests {
             repeats: 1,
             foot: 0.0,
             metres: STANDARD_METRES,
+            normal: None,
         };
         lib.put(&spec, "Neverwinter Nights", "game:ttr01_dirt03", old.clone()).unwrap();
         assert!(!has_retired(&lib));

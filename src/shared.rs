@@ -73,6 +73,18 @@ pub fn ensure(hak_dir: &Path) -> Result<bool> {
     for (id, dds) in turns.iter().zip(compressed) {
         owned.push((ResRef::from_str(&paint::resref(id))?, ResType::DDS, dds?));
     }
+    // The normal maps of those that have one (`ln_<id>`, DXT5nm: crate::normal_map::dds_normal), turned copies too.
+    let all: Vec<&String> = ids.iter().chain(&turns).collect();
+    let normals = crate::generator::in_parallel(&all, |id| -> Result<Option<Vec<u8>>> {
+        Ok(paint::load_normal(id)?.map(|n| crate::normal_map::dds_normal(&n)))
+    });
+    let mut with_normal = 0;
+    for (id, dds) in all.iter().zip(normals) {
+        if let Some(dds) = dds? {
+            owned.push((ResRef::from_str(&paint::normal_resref(id))?, ResType::DDS, dds));
+            with_normal += 1;
+        }
+    }
     owned.extend(made()?);
     for (r, t, d) in &owned {
         hak.add(*r, *t, d.as_slice())?;
@@ -80,7 +92,7 @@ pub fn ensure(hak_dir: &Path) -> Result<bool> {
     std::fs::create_dir_all(hak_dir)?;
     crate::atomic::write(&path, &hak.to_bytes()?)?;
     std::fs::write(stamp_path(), &stamp)?;
-    println!("shared hak: {} ({} library textures, {} turned)", path.display(), ids.len(), turns.len());
+    println!("shared hak: {} ({} library textures, {} turned, {with_normal} normal maps)", path.display(), ids.len(), turns.len());
     Ok(true)
 }
 
@@ -209,18 +221,18 @@ fn stamp() -> Result<String> {
     catalog.hash(&mut h);
     let parsed: serde_json::Value = serde_json::from_slice(&catalog)?;
     for t in parsed["textures"].as_array().into_iter().flatten() {
-        if let Some(file) = t["render"].as_str().or(t["file"].as_str())
-            && let Ok(m) = std::fs::metadata(dir.join(file))
-        {
-            m.len().hash(&mut h);
-            m.modified().ok().hash(&mut h);
+        for file in [t["render"].as_str().or(t["file"].as_str()), t["normal"].as_str()].into_iter().flatten() {
+            if let Ok(m) = std::fs::metadata(dir.join(file)) {
+                m.len().hash(&mut h);
+                m.modified().ok().hash(&mut h);
+            }
         }
     }
     made_hash(&made()?).hash(&mut h);
     turns_in_use().hash(&mut h);
     // (2: the chasm fade joined the black; 3: the triplanar shader; 4: the edge scenery's fade; 5: the blended ground's; 6: baked
-    // objects' lsNoBounce; 7: falling water)
-    7u32.hash(&mut h);
+    // objects' lsNoBounce; 7: falling water; 8: normal maps)
+    8u32.hash(&mut h);
     Ok(format!("{:016x}", h.finish()))
 }
 
@@ -482,6 +494,53 @@ fn patch_tree(ls_lm_fs: &str) -> Result<String> {
     )
 }
 
+/// Lit per fragment: where a normal map can change the light. Lit per vertex (the game's Minimal setting) it can't, and isn't read.
+const LIT_PER_FRAGMENT: &str = "#if LIGHTING == 1 && (FRAGMENT_LIGHTING == 1 || FRAGMENT_NORMAL == 1)";
+
+/// The GLSL the tile shaders read normal maps with (after [`crate::triplanar::varied_glsl`]): `lsNmVaried`, `lsNmDecode` (a
+/// DXT5nm texel, [`crate::normal_map::dds_normal`]: the tangent normal and 1 / its level's mean facing) and `lsTriNormal`: the ground's
+/// world normal `n` tilted by normal map `t` drawn from three sides as colour `c` is (`q` the world position in repeats, `w` the
+/// sides' weights; each side whiteout-blended, its x along the side's u and its y along its v), times 1 / the map's mean facing, so
+/// the relief doesn't darken the ground (docs/DESIGN-normal-maps.md, the verdict). Left unnormalised after that, as the light
+/// takes it.
+fn normal_glsl() -> String {
+    format!(
+        "{}
+vec4 lsNmDecode(vec4 t)
+{{
+    vec2 xy = vec2(t.a, t.g) * 2.0 - 1.0;
+    return vec4(xy, sqrt(max(0.0, 1.0 - dot(xy, xy))), 1.0 / (1.0 - t.b / {:.1}));
+}}
+vec3 lsTriNormal(sampler2D c, sampler2D t, highp vec3 q, vec3 w, vec3 n, float cells)
+{{
+    vec3 o = vec3(0.0);
+    float s = 0.0;
+    vec4 d;
+    if (w.x > 0.0)
+    {{
+        d = lsNmDecode(lsNmVaried(c, t, q.yz, cells));
+        o += vec3(d.z * n.x, d.x + n.y, d.y + n.z) * w.x;
+        s += d.w * w.x;
+    }}
+    if (w.y > 0.0)
+    {{
+        d = lsNmDecode(lsNmVaried(c, t, q.xz, cells));
+        o += vec3(d.x + n.x, d.z * n.y, d.y + n.z) * w.y;
+        s += d.w * w.y;
+    }}
+    if (w.z > 0.0)
+    {{
+        d = lsNmDecode(lsNmVaried(c, t, q.xy, cells));
+        o += vec3(d.x + n.x, d.y + n.y, d.z * n.z) * w.z;
+        s += d.w * w.z;
+    }}
+    return normalize(o) * s;
+}}",
+        crate::triplanar::varied_glsl_normal(),
+        crate::normal_map::NORMAL_FACING_SCALE
+    )
+}
+
 /// `ls_lm_fs` (made by [`patch_fslit`]) drawing its texture from three sides by the slope ([`crate::triplanar`]): after the stock
 /// shader has read its inputs, the texture's colour is sampled again at the world position (from the view position and the
 /// camera's inverse view matrix, as the game's own keyhole shader finds it) along x, along y and from above, weighted by the vertex
@@ -499,7 +558,16 @@ fn patch_triplanar(ls_lm_fs: &str) -> Result<String> {
         ls_lm_fs,
         "fslit",
         "varying vec2 vShadowUV;",
-        &["varying vec2 vShadowUV;", "varying vec2 vLsBlend;", "uniform float lsMetres;", "uniform float lsVary;", &varied],
+        &[
+            "varying vec2 vShadowUV;",
+            "varying vec2 vLsBlend;",
+            "uniform float lsMetres;",
+            "uniform float lsVary;",
+            "uniform sampler2D texUnit1;",
+            "uniform lowp int texture1Bound;",
+            &varied,
+            &normal_glsl(),
+        ],
     )?;
     let s = replace_line(
         &s,
@@ -525,6 +593,11 @@ fn patch_triplanar(ls_lm_fs: &str) -> Result<String> {
             "        + lsVaried(texUnit0, lsP.xy, lsVary) * lsW.z;",
             "    if (lsVary > 0.0) lsTex.rgb *= lsVaryShade(lsWorld);",
             "    FragmentColor.rgb = ApplyColorSpace(lsTex.rgb);",
+            LIT_PER_FRAGMENT,
+            "    // Its normal map (texture1, the library's `ln_<id>`), drawn as the colour is.",
+            "    if (texture1Bound != 0)",
+            "        vFragmentNormal = lsTriNormal(texUnit0, texUnit1, lsP, lsW, normalize(mat3(m_view_inv) * vFragmentNormal), lsVary) * mat3(m_view_inv);",
+            "#endif",
             "}",
         ],
     )?;
@@ -533,6 +606,24 @@ fn patch_triplanar(ls_lm_fs: &str) -> Result<String> {
 
 /// The texture units of a blended tile's paints, in order: 7 is the shadow map, 8 and 9 the score maps.
 pub const BLEND_UNITS: [usize; 8] = [0, 1, 2, 3, 4, 5, 6, 10];
+
+/// The texture units a blended tile's normal maps go in, its relief slots: the units a material may bind (0 to 10: nwn-mdl-spec
+/// engine/behaviour.md, E66; 11 to 15 are the game's own) that the shader of `n` paints (4 or 8) leaves free. Four for a tile of
+/// up to 4 paints, all its paints'. In the 8-paint shader only the last two paints' units, free when the tile has fewer: 10 up to 7
+/// paints, 6 up to 6 ([`relief_slots`] picks the paints).
+pub fn relief_units(n: usize) -> &'static [usize] {
+    if n > 4 { &[10, 6] } else { &[4, 5, 6, 9] }
+}
+
+/// Which of a blended tile's `paints` (most cover first) carry their normal map: (relief slot, paint) for those that have one
+/// (`has`). Up to 4 paints, paint k's is in slot k. Past 4, the paints most cover first, as many as the free slots
+/// ([`relief_units`]); a paint left out draws flat in that tile.
+pub fn relief_slots(paints: usize, has: impl Fn(usize) -> bool) -> Vec<(usize, usize)> {
+    if paints <= 4 {
+        return (0..paints).filter(|&k| has(k)).map(|k| (k, k)).collect();
+    }
+    (0..paints).filter(|&k| has(k)).take(8usize.saturating_sub(paints).min(2)).enumerate().collect()
+}
 
 /// Mip levels blurrier than its colour a paint's light and dark is read at, where they move a broken edge's scores: at full
 /// detail the edge picked single bright texels (grass tips) and scattered them as flecks over its partner, where the bake's
@@ -571,6 +662,14 @@ fn patch_blend(ls_lm_fs: &str, n: usize) -> Result<String> {
             decl.push(format!("uniform sampler2D texUnit{u};"));
         }
     }
+    let relief = relief_units(n);
+    for (j, &u) in relief.iter().enumerate() {
+        if !BLEND_UNITS[..n].contains(&u) && u != 8 && u != 9 {
+            decl.push(format!("uniform sampler2D texUnit{u};"));
+        }
+        // (The paint whose normal map the slot holds, plus 1: 0, as a material leaves it, is none.)
+        decl.push(format!("uniform float lsR{j};"));
+    }
     for k in 0..n {
         decl.push(format!("uniform float lsM{k};"));
         decl.push(format!("uniform float lsV{k};"));
@@ -578,6 +677,7 @@ fn patch_blend(ls_lm_fs: &str, n: usize) -> Result<String> {
     }
     decl.push(varied);
     decl.push(crate::triplanar::varied_glsl_lum(BLEND_LUM_BIAS));
+    decl.push(normal_glsl());
     decl.push(format!(
         "// A paint's colour from the sides its weights name, and when `lum` its luminance {BLEND_LUM_BIAS} mip levels blurrier from the
 // side it is drawn from most: what its light and dark weigh by. A side of weight 0 isn't read.
@@ -625,6 +725,11 @@ vec3 lsPaint(sampler2D t, highp vec3 p, vec3 w, float metres, float vary, bool l
             "    highp vec2 lsUV = (lsWorld.xy - vec2(lsTileX, lsTileY)) / {TILE_METRES:.1} * ((lsMapN - 1.0) / lsMapN) + 0.5 / lsMapN;"
         ),
         format!("    vec4 lsSa = texture2D(texUnit8, lsUV) * {:.4} + {:.4};", hi - lo, lo),
+        "    // The ground's normal, and the paints' normals weighed in as their colours are (each paint's tilted by its normal map".into(),
+        "    // when a relief slot holds it: relief_units).".into(),
+        "    vec3 lsNw = normalize(mat3(m_view_inv) * vFragmentNormal);".into(),
+        "    vec3 lsNo = vec3(0.0);".into(),
+        format!("    bool lsRelief = {};", (0..relief.len()).map(|j| format!("lsR{j} > 0.5")).collect::<Vec<_>>().join(" || ")),
     ];
     if n > 4 {
         body.push(format!("    vec4 lsSb = texture2D(texUnit9, lsUV) * {:.4} + {:.4};", hi - lo, lo));
@@ -661,10 +766,28 @@ vec3 lsPaint(sampler2D t, highp vec3 p, vec3 w, float metres, float vary, bool l
             format!("    if {}", read(&format!("lsS[{k}]"))),
             "    {".into(),
             format!("        vec3 c = lsPaint(texUnit{u}, lsWorld, lsW, lsM{k}, lsV{k}, lsWant, lsY);"),
+            "        vec3 nm = lsNw;".into(),
+            LIT_PER_FRAGMENT.into(),
+            "        if (lsRelief)".into(),
+            "        {".into(),
+        ]);
+        // (Up to 4 paints, paint k's normal map is in slot k: one read to choose from, not four.)
+        // (Past 4 paints a slot is the unit of a later paint, so it can't hold paint k's when paint k's own unit is that or later.)
+        for (j, &r) in relief.iter().enumerate().filter(|&(j, r)| if n > 4 { !BLEND_UNITS[..=k].contains(r) } else { j == k }) {
+            body.push(format!(
+                "            {}if (abs(lsR{j} - {}.0) < 0.5) nm = lsTriNormal(texUnit{u}, texUnit{r}, lsWorld / lsM{k}, lsW, lsNw, lsV{k});",
+                if j == 0 || n <= 4 { "" } else { "else " },
+                k + 1
+            ));
+        }
+        body.extend([
+            "        }".into(),
+            "#endif".into(),
             format!("        float t = lsS[{k}];"),
             "        if (lsSoft > 0.5)".into(),
             "        {".into(),
             "            lsOut += c * t;".into(),
+            "            lsNo += nm * t;".into(),
             "            lsTotal += t;".into(),
             "        }".into(),
             "        else".into(),
@@ -681,13 +804,23 @@ vec3 lsPaint(sampler2D t, highp vec3 p, vec3 w, float metres, float vary, bool l
             "            float r = exp((lsTop - top) / lsTau);".into(),
             "            float e = exp((t - top) / lsTau);".into(),
             "            lsOut = lsOut * r + c * e;".into(),
+            "            lsNo = lsNo * r + nm * e;".into(),
             "            lsTotal = lsTotal * r + e;".into(),
             "            lsTop = top;".into(),
             "        }".into(),
             "    }".into(),
         ]);
     }
-    body.extend(["    FragmentColor.rgb = ApplyColorSpace(lsOut / max(lsTotal, 1e-6));".to_string(), "}".to_string()]);
+    body.extend(
+        [
+            "    FragmentColor.rgb = ApplyColorSpace(lsOut / max(lsTotal, 1e-6));",
+            LIT_PER_FRAGMENT,
+            "    if (lsRelief) vFragmentNormal = (lsNo / max(lsTotal, 1e-6)) * mat3(m_view_inv);",
+            "#endif",
+            "}",
+        ]
+        .map(str::to_string),
+    );
     let body: Vec<&str> = body.iter().map(String::as_str).collect();
     let s = replace_line(&s, "fslit", "SetupStandardShaderInputs();", &body)?;
     Ok(s)

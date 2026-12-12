@@ -296,6 +296,7 @@ fn bring_into(dir: &Path, carried: &[Carried], area: &str) -> Result<(Arrived, H
             repeats: c.repeats,
             foot: c.foot,
             metres: c.metres,
+            normal: None,
         };
         library.put(&spec, &format!("Brought in with {area}"), &original, img)?;
         if let Some(e) = library.entries.iter_mut().find(|e| e["id"] == id.as_str()) {
