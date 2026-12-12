@@ -1,7 +1,9 @@
 # Design: an area from a diorama GLB
 
-Status: design, not built. Written 2026-12-12 for the maintainer's review before any code. The decisions below were taken the
-same day. The spike behind it is on the branch
+Status: being built. Written 2026-12-12 for the maintainer's review before any code; the decisions below were taken the same
+day. Steps 1, 2 and 4 and the engine's tests (step 6) are built on the branch `feat/glb-import`: reading the GLB, the top
+surface, colour groups, references, the area file with a grown band, `landscaper import glb`, and the route. The features
+(step 3) and the dialog (step 5) are being built beside them. The spike behind it is on the branch
 [`spike/glb-terrain`](https://github.com/plenarius/nwn-landscaper/tree/spike/glb-terrain) (`research/glb-terrain/`, Python and
 one Node script; not for merge).
 
