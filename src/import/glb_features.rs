@@ -228,6 +228,8 @@ fn rivers(g: &Grid, top: &TopSurface, water: &[bool], white: &[bool]) -> Vec<Riv
     let mut sk = thin(g, &mask);
     join_gaps(g, &mut sk, &top.height, GAP_MAX, 60.0);
     let mut out = Vec::new();
+    // (the ground as the rivers' steps leave it, drawn in this order: fit_steps)
+    let mut cut = top.height.clone();
     for mut path in branched_paths(g, &sk, (RIVER_MIN / SPACING) as usize) {
         let Some(width) = width_of(&path, &dist) else { continue };
         let width = round2(width.clamp(2.0, 30.0));
@@ -237,7 +239,7 @@ fn rivers(g: &Grid, top: &TopSurface, water: &[bool], white: &[bool]) -> Vec<Riv
         let line = g.metres(&path);
         let bed = simplified(&line, 0.8);
         let along = resample(&line, SPACING);
-        let (steps, spans) = fit_steps(g, top, &along, width);
+        let (steps, spans) = fit_steps(g, top, &along, width, &mut cut);
         let falls = falls_of(g, top, &along, white, &steps);
         let dry = dry_of(&along, &spans, width);
         out.push(River { bed, width, steps, dry, falls });
@@ -274,7 +276,8 @@ fn resample(line: &[[f32; 2]], every: f32) -> Along {
 /// points, a few centimetres off the line), floored to the 10 cm. A step grows up the river from its low end while its ground
 /// falls no more than STEP_FALL and its water stands no further than STEP_SUNK under the ground at its low end; where no step
 /// of STEP_MIN fits (low banks), the river runs dry for a sample and tries again. Also returns each step's span of `along`.
-fn fit_steps(g: &Grid, top: &TopSurface, along: &Along, width: f32) -> (Vec<Step>, Vec<(usize, usize)>) {
+/// The steps' cuts go into `cut` (the ground as the rivers drawn so far leave it).
+fn fit_steps(g: &Grid, top: &TopSurface, along: &Along, width: f32, cut: &mut [f32]) -> (Vec<Step>, Vec<(usize, usize)>) {
     let n = along.p.len();
     if n < 2 {
         return (Vec::new(), Vec::new());
@@ -289,10 +292,9 @@ fn fit_steps(g: &Grid, top: &TopSurface, along: &Along, width: f32) -> (Vec<Step
     let (inner, outer) = (half - 0.2, half + SPACING * std::f32::consts::SQRT_2);
     // (each sample's distance to the step's line so far, out to `outer`)
     let add = |near: &mut HashMap<usize, f32>, p: [f32; 2], q: [f32; 2]| near_segment(g, near, p, q, outer);
-    // (the ground as the steps drawn so far leave it: each cuts its bed under its water and its banks down to a metre over it a
-    // metre out (streams.js BANK_SLOPE); where a step meets the one below end to end, that one's water is the lip, at the ground
-    // it was, which the editor's sill raises it back to)
-    let mut cut = top.height.clone();
+    // (`cut`: the ground as the steps drawn so far leave it, this river's and those before it: each cuts its bed under its water
+    // and its banks down to a metre over it a metre out (streams.js BANK_SLOPE); where a step meets the one below end to end,
+    // that one's water is the lip, at the ground it was, which the editor's sill raises it back to)
     let mut wet_below: Vec<usize> = Vec::new();
     let banks = |near: &HashMap<usize, f32>, cut: &[f32], lip: &[usize]| {
         near.iter()
@@ -325,7 +327,7 @@ fn fit_steps(g: &Grid, top: &TopSurface, along: &Along, width: f32) -> (Vec<Step
                 break;
             }
             add(&mut near, along.p[a], along.p[a + 1]);
-            let level = floor_dm(banks(&near, &cut, lip));
+            let level = floor_dm(banks(&near, cut, lip));
             if gr[b] - level > STEP_SUNK {
                 break;
             }
