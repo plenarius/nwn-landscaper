@@ -29,6 +29,16 @@ const MARGIN: f32 = 0.01;
 const OPENING_M: f32 = 8.0;
 /// How far above the opened ground a thing stands (m) before it is taken off.
 const THING_M: f32 = 1.0;
+/// The wider opening that finds buildings too big for `OPENING_M` (m), and the largest building it takes (m²).
+const WIDE_M: f32 = 30.0;
+const WIDE_MOST: f32 = 1500.0;
+/// A wide building: at least this big (m²), standing this far up in the middle (m), the middle slope inside its walls under
+/// this (degrees) and its middle roughness under this (m), its colour this grey at most (saturation).
+const WIDE_LEAST: f32 = 30.0;
+const WIDE_UP: f32 = 3.5;
+const WIDE_PITCH_DEG: f32 = 20.0;
+const WIDE_ROUGH: f32 = 0.8;
+const WIDE_GREY: f32 = 0.34;
 /// How far past the model's edge its corners ease down to the flat (m).
 const EASE_M: f32 = 15.0;
 /// How far an olive thing stands up before it counts as a tree (m).
@@ -139,6 +149,18 @@ pub fn top_surface(model: &Model, opts: Options) -> Result<Scan> {
     // (a sample round each, so a crown's soft edge goes too)
     let grown = grow(&thing, n);
     thing = grown;
+    // Buildings wider than the opening: from the roofs found, every sample joined to them that stands over the ground of a
+    // wider opening, taken off down to that ground.
+    let wide_r = WIDE_M / 2.0 / SPACING;
+    let wide = blur(&dilate(&erode(&raw, n, wide_r), n, wide_r), n, 1.0);
+    let under_wide = wide_roofs(&thing, &raw, &wide, &hit, &colour_f, n);
+    for &k in &under_wide {
+        thing[k] = 2;
+    }
+    let mut ground = ground;
+    for &k in &under_wide {
+        ground[k] = wide[k];
+    }
     let mut height: Vec<f32> = raw.iter().zip(&ground).zip(&thing).map(|((&r, &g), &t)| if t > 0 { g.min(r) } else { r }).collect();
     let soft = blur(&height, n, 1.5);
     for k in 0..n * n {
@@ -195,6 +217,79 @@ fn thing_at(c: [f32; 3], bump: f32) -> u8 {
     // (only blue standing a metre off the ground is a roof: a river's rapids are blue too)
     let roof = bump > THING_M && (blue || !green && b > r + 0.01 && s < 0.3);
     if roof { 2 } else { 0 }
+}
+
+/// The samples of buildings wider than the opening: pieces of grey or brown-grey samples (no greener than red) standing over
+/// `wide` by a metre, kept when they are 30 to `WIDE_MOST` m², stand `WIDE_UP` in the middle, and are flat inside their walls
+/// (a boulder is round, a rock rough; a pitched roof is left to the roof colours).
+fn wide_roofs(thing: &[u8], raw: &[f32], wide: &[f32], hit: &[bool], colour: &[[f32; 3]], n: usize) -> Vec<usize> {
+    let roofish = |k: usize| {
+        let [r, g, b] = colour[k];
+        let (mx, mn) = (r.max(g).max(b), r.min(g).min(b));
+        mx > 0.0 && (mx - mn) / mx < WIDE_GREY && g <= r
+    };
+    let up = |k: usize| hit[k] && thing[k] != 1 && raw[k] - wide[k] > THING_M && roofish(k);
+    let (least, most) = ((WIDE_LEAST / (SPACING * SPACING)) as usize, (WIDE_MOST / (SPACING * SPACING)) as usize);
+    let steep = slopes(raw, n);
+    let smooth = blur(raw, n, 1.5);
+    let median = |mut v: Vec<f32>| {
+        v.sort_unstable_by(f32::total_cmp);
+        v[v.len() / 2]
+    };
+    let mut seen = vec![false; n * n];
+    let mut out = Vec::new();
+    for seed in 0..n * n {
+        if seen[seed] || !up(seed) {
+            continue;
+        }
+        let mut piece = vec![seed];
+        seen[seed] = true;
+        let mut at = 0;
+        while at < piece.len() {
+            let k = piece[at];
+            at += 1;
+            let (i, j) = (k % n, k / n);
+            for m in [(i > 0).then(|| k - 1), (i + 1 < n).then(|| k + 1), (j > 0).then(|| k - n), (j + 1 < n).then(|| k + n)]
+                .into_iter()
+                .flatten()
+            {
+                if !seen[m] && up(m) {
+                    seen[m] = true;
+                    piece.push(m);
+                }
+            }
+        }
+        if !(least..=most).contains(&piece.len()) {
+            continue;
+        }
+        let stands = median(piece.iter().map(|&k| raw[k] - wide[k]).collect());
+        // (over the piece's inside, two samples in from its edge: a house's walls are steep, its roof not)
+        let mut inside = vec![false; n * n];
+        for &k in &piece {
+            inside[k] = true;
+        }
+        let inner: Vec<f32> = piece
+            .iter()
+            .filter(|&&k| {
+                let (i, j) = ((k % n) as isize, (k / n) as isize);
+                (-2..=2isize).all(|d| {
+                    [(i + d, j), (i, j + d)]
+                        .iter()
+                        .all(|&(a, b)| a >= 0 && b >= 0 && (a as usize) < n && (b as usize) < n && inside[b as usize * n + a as usize])
+                })
+            })
+            .map(|&k| steep[k])
+            .collect();
+        if inner.len() < 8 {
+            continue;
+        }
+        let pitch = median(inner);
+        let rough = median(piece.iter().map(|&k| (raw[k] - smooth[k]).abs()).collect());
+        if stands > WIDE_UP && pitch < WIDE_PITCH_DEG && rough < WIDE_ROUGH {
+            out.extend(piece);
+        }
+    }
+    out
 }
 
 /// Each sample's distance from the nearest marked one (samples; 0 on a mark), by a two-pass chamfer.
@@ -510,6 +605,21 @@ pub(super) fn slopes(h: &[f32], n: usize) -> Vec<f32> {
 mod tests {
     use super::*;
     use crate::import::glb::read::{Material, Model};
+
+    #[test]
+    fn a_flat_topped_grey_house_comes_off_and_a_round_boulder_stays() {
+        let n = 81;
+        let grey = [120.0, 115.0, 110.0];
+        let at = |k: usize| ((k % n) as f32 - 40.0, (k / n) as f32 - 40.0);
+        // a 20 by 20 sample (12.5 m) flat roof 5 m up; then a dome 20 samples across, 5 m high
+        let house: Vec<f32> = (0..n * n).map(|k| if at(k).0.abs() <= 10.0 && at(k).1.abs() <= 10.0 { 5.0 } else { 0.0 }).collect();
+        let dome: Vec<f32> = (0..n * n).map(|k| (5.0 * (1.0 - (at(k).0.powi(2) + at(k).1.powi(2)) / 100.0)).max(0.0)).collect();
+        let (flat, thing, hit, colour) = (vec![0.0; n * n], vec![0u8; n * n], vec![true; n * n], vec![grey; n * n]);
+        assert_eq!(wide_roofs(&thing, &house, &flat, &hit, &colour, n).len(), 21 * 21);
+        assert!(wide_roofs(&thing, &dome, &flat, &hit, &colour, n).is_empty());
+        let green = vec![[90.0, 120.0, 60.0]; n * n];
+        assert!(wide_roofs(&thing, &house, &flat, &hit, &green, n).is_empty());
+    }
 
     /// A model of two triangles making a square `side` across at height `z`, with a sloping roof of `peak` over its middle.
     fn square(side: f32, z: f32) -> Model {
