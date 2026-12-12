@@ -9,16 +9,19 @@ model itself as pictures to build by.
 
 1. Choose **File**, **New area from a 3D model** and pick the `.glb` file.
 2. Set its size and look:
-   - **Tiles:** the area's side, 1 to 32 tiles (16 by default, 160 m across). The model is scaled to fit.
-   - **Exaggerate:** heights times this, 0.25 to 4. At 1 the area keeps the model's own proportions: a model's 40 m hills at
+   - **Tiles across:** the area's side, 3 to 32 tiles (16 by default, 160 m across), as for a new area. The model is scaled
+     to fit.
+   - **Heights ×:** heights times this, 0.25 to 4. At 1 the area keeps the model's own proportions: a model's 40 m hills at
      16 tiles are 80 m at 32.
    - **Smoothing:** off, light (the default) or medium. Meshy's ground has lumps under a metre, which make slopes too steep
      to walk; light smoothing takes most of them off.
-3. The dialog shows the model from above, its heights in grey, and its **colour groups**: the 6 to 8 colours its ground falls
-   into, each with the share of the area it covers. Each group has a texture picked for it and a role (below): change either.
-4. Tick the features to draw: roads, water, trees and buildings.
-5. Give the area a name and choose **OK**. The area opens. The editor then draws the roads, lakes and streams with its own
-   [Draw](draw.md) tools, so each is a real road or lake you can select, move, undo and redraw.
+3. Choose **Read the model**. The dialog shows the model from above, its heights in grey, and its **colour groups**: up to
+   10, the colours its ground falls into plus the ground under its trees and under its roofs, each with the share of the area
+   it covers. Each group has a **role** (below) and a **texture** from the library: change either.
+4. Tick the features to draw: **Roads**, **Lakes and rivers**, **Tree patches**, **Building pins**.
+5. Give the area a name and choose **Create**. The area opens. The editor then draws the roads, lakes and streams with its
+   own [Draw](draw.md) tools, so each is a real road or lake you can select, move, undo and redraw; the status line says how
+   many of each were drawn, and why any were not.
 
 ## Colour groups and roles
 
@@ -28,7 +31,7 @@ group's colour (its lightness counts for little, since the model's shadows are i
 40° gets a rock texture.
 
 Each group's **role** says what its ground is: grass, earth, rock, road, water, white water, tree, roof or other. The roles
-decide what becomes a road, a lake, a river or a tree patch, so set them right before you choose OK. The import guesses them
+decide what becomes a road, a lake, a river or a tree patch, so set them right before you choose **Create**. The import guesses them
 from the colours, the slopes and where each group lies: blue or green-blue ground lying level or down a channel is water, a
 little white down a channel white water, grey ground that isn't steep a road, and a darker patch on the flat a pond when it is
 one sheet and a track when it is spread out. Check the road and water ones above all: a muddy pond and a dirt road look alike.

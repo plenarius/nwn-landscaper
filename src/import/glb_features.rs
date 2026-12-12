@@ -114,6 +114,10 @@ const LAKE_FLAT: f32 = 0.3;
 const LAKE_MIN: f32 = 30.0;
 /// The rim left out when measuring how level a lake lies (samples).
 const LAKE_RIM: usize = 3;
+/// A river bed with most of its length this near the model's or the area's edge is dropped (m).
+const EDGE_BED: f32 = 4.0;
+/// How far under its lowest rim a lake is drawn (m).
+const LAKE_MARGIN: f32 = 0.05;
 /// A river step: its ground falls at most this much along it (m), its water stands at most this far under the ground at its
 /// low end (m; more and the banks are too low to hold it), and it is at least this long (m).
 const STEP_FALL: f32 = 0.8;
@@ -225,17 +229,36 @@ fn lakes(g: &Grid, top: &TopSurface, water: &[bool]) -> (Vec<Lake>, Vec<bool>) {
         // (no higher than the ground in a ring round it: the editor refuses water that spills over a low shore)
         let ring = dilate(g, &inside, 2);
         let shore = (0..g.len()).filter(|&k| ring[k] && !inside[k]).map(|k| top.height[k]).fold(f32::INFINITY, f32::min);
-        let level = floor_dm(sorted[sorted.len() / 2].min(shore));
         let outline = outline_of(g, &inside, 0.6);
         if outline.len() < 3 {
             continue;
         }
+        // (a little under its rim: the editor's samples fall a hair off ours)
+        let level = floor_dm(sorted[sorted.len() / 2].min(shore).min(rim_of(g, &top.height, &outline) - LAKE_MARGIN));
         for &k in &ks {
             covered[k] = true;
         }
         out.push(Lake { outline, level, surface: round2(mid), below: round2((mid - level).max(0.0)) });
     }
     (out, covered)
+}
+
+/// The lowest ground right outside `outline` as the editor tests a lake (lake.js): a sample inside it is wet, and a neighbour
+/// outside under the water's level lets it out.
+fn rim_of(g: &Grid, h: &[f32], outline: &[[f32; 2]]) -> f32 {
+    let inside = |k: usize| {
+        let (i, j) = g.xy(k);
+        let (x, y) = (i as f32 * SPACING, j as f32 * SPACING);
+        let mut odd = false;
+        for (a, b) in outline.iter().zip(outline.iter().cycle().skip(1)) {
+            if (a[1] > y) != (b[1] > y) && x < a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) {
+                odd = !odd;
+            }
+        }
+        odd
+    };
+    let wet: Vec<bool> = (0..g.len()).map(inside).collect();
+    (0..g.len()).filter(|&k| wet[k]).flat_map(|k| g.around(k)).filter(|&q| !wet[q]).map(|q| h[q]).fold(f32::INFINITY, f32::min)
 }
 
 /// The middle of `v` (sorted in place; 0 when empty).
@@ -255,7 +278,18 @@ fn rivers(g: &Grid, top: &TopSurface, water: &[bool], white: &[bool]) -> Vec<Riv
     let mut out = Vec::new();
     // (the ground as the rivers' steps leave it, drawn in this order: fit_steps)
     let mut cut = top.height.clone();
+    // (a bed traced along the model's edge or the area's is the model's side, not a river)
+    let band = (EDGE_BED / SPACING) as usize;
+    let off: Vec<bool> = top.hit.iter().map(|&h| !h).collect();
+    let near_off = dilate(g, &off, band);
+    let edgy = |k: usize| {
+        let (i, j) = g.xy(k);
+        near_off[k] || i < band || j < band || i + band >= g.nx || j + band >= g.ny
+    };
     for mut path in branched_paths(g, &sk, (RIVER_MIN / SPACING) as usize) {
+        if path.iter().filter(|&&k| edgy(k)).count() * 2 > path.len() {
+            continue;
+        }
         let Some(width) = width_of(&path, &dist) else { continue };
         let width = round2(width.clamp(2.0, 30.0));
         if top.height[path[0]] < top.height[path[path.len() - 1]] {
@@ -1153,6 +1187,22 @@ mod tests {
         assert!((l.level - 5.0).abs() < 0.11, "{}", l.level);
         assert!(l.outline.len() >= 6 && l.outline.len() <= POINTS_MAX);
         assert!(l.outline.iter().all(|p| ((p[0] - 20.0).hypot(p[1] - 20.0) - 6.0).abs() < 1.5), "round its shore: {:?}", l.outline);
+    }
+
+    #[test]
+    fn a_pond_with_a_low_notch_in_its_rim_gets_the_rim_s_level() {
+        // (a pond 6 m across at 5 m, its shore rising, but a notch at 4.6 m cut through it to the east)
+        let ground = |x: f32, y: f32| {
+            let r = (x - 20.0).hypot(y - 20.0);
+            if (6.0..9.0).contains(&r) && x > 20.0 && (y - 20.0).abs() < 1.5 { 4.6 } else { 5.0 + (r - 6.0).max(0.0) * 0.2 }
+        };
+        let (top, groups) = surface(65, 65, ground, |x, y| u8::from((x - 20.0).hypot(y - 20.0) < 6.0));
+        let f = features(&top, &groups, &roles(&[(0, Role::Grass), (1, Role::Water)]));
+        assert_eq!(f.lakes.len(), 1, "{:?}", f.lakes);
+        let l = &f.lakes[0];
+        assert!(l.level <= 4.6, "{}", l.level);
+        assert!(rim_of(&Grid { nx: 65, ny: 65 }, &top.height, &l.outline) >= l.level, "it spills");
+        assert!(l.below > 0.3, "{}", l.below);
     }
 
     #[test]
