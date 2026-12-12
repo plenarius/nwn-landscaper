@@ -12,12 +12,16 @@
 //!   Real Skies' 24-bit TGAs are 77 MB and more.
 //! - Icy, which Real Skies covers by day only, gets Winter_Clear's dawn, dusk and night.
 //! - Each model is named after its file: Real Skies names most of them `Sky_001` inside, whatever their file is called.
+//! - Each model ignores the area's fog, as the stock skies do: Real Skies' don't, so under fog they are a flat sheet of its colour.
 //! - The models replace the stock ones by name, so `skyboxes.2da` stays as it is.
 
 #[path = "real_skies_common.rs"]
 mod common;
 #[path = "../src/dds.rs"]
 mod dds;
+#[path = "../src/skies/fog.rs"]
+#[allow(dead_code, reason = "the scripts write ASCII models only")]
+mod fog;
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -97,7 +101,7 @@ fn build(erf: &Erf<'_>, jobs: usize) -> Result<Vec<u8>> {
     let mut textures: Vec<String> = Vec::new();
     for name in MODELS {
         let text = String::from_utf8_lossy(&resource(name, ResType::MDL)?).into_owned();
-        let model = rename_model(&text, name)?;
+        let model = fog::ignore_fog(&rename_model(&text, name)?);
         for bitmap in bitmaps(&model) {
             if !textures.contains(&bitmap) {
                 textures.push(bitmap);
@@ -107,7 +111,7 @@ fn build(erf: &Erf<'_>, jobs: usize) -> Result<Vec<u8>> {
     }
     for (name, from) in ICY_FILL {
         let text = String::from_utf8_lossy(&resource(from, ResType::MDL)?).into_owned();
-        out.push((ResRef::from_str(name)?, ResType::MDL, rename_model(&text, name)?.into_bytes()));
+        out.push((ResRef::from_str(name)?, ResType::MDL, fog::ignore_fog(&rename_model(&text, name)?).into_bytes()));
     }
 
     // The textures are the slow part: a few at once.

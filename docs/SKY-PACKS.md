@@ -26,8 +26,9 @@ An area keeps its sky's id in its light and fog, `"atmosphere": { ..., "sky": "d
   installed sky has it. The catalog records each sky's row. A new version of a pack keeps the rows of the skies it keeps, since
   areas exported before name them.
 - **At export** the area's `SkyBox` is its sky's row, and `ls_skies.hak` holds every installed sky's files and a
-  `skyboxes.2da`: the module's table with the skies' rows added (label `LS_<id>`, cycling with the time of day). The module
-  lists `ls_skies` after the area's hak and `ls_textures`, above the module's own haks.
+  `skyboxes.2da`: the module's table with the skies' rows added (label `LS_<id>`, cycling with the time of day). A model
+  without `ignorefog 1` gets it in the hak, as `skies pack` gives it, so a pack made before that still shows through fog. The
+  module lists `ls_skies` after the area's hak and `ls_textures`, above the module's own haks.
 - **The module's own list must agree.** If the module's hak list (the editor's haks) has `ls_skies`, and a hak above it has its
   own `skyboxes.2da`, the game would read that table, without the skies: the export refuses and names that hak. If the module
   doesn't list `ls_skies` at all, the export says so.
@@ -125,9 +126,10 @@ don't read:
 landscaper skies pack skies.json --out dist --index dist/index.json
 ```
 
-The list has the fields of `pack.json`, with `files` the paths of the pack's files, relative to the list. A `.mdl` or `.dds` goes
-in as it is; a `.tga` or `.png` picture becomes a DDS (DXT1, with mipmaps) of the same name, halved until it is at most 8,192 px
-a side. The pack is checked as an install checks it, with the game when the Landscaper finds it. The same list makes the same
-bytes.
+The list has the fields of `pack.json`, with `files` the paths of the pack's files, relative to the list. A `.dds` goes in as it
+is; a `.mdl` too, but with `ignorefog 1` after its `classification` when it hasn't the line (a compiled model gets the flag): the
+game draws a fogged sky as a flat sheet of the fog colour, and every stock sky ignores fog. A `.tga` or `.png` picture becomes a
+DDS (DXT1, with mipmaps) of the same name, halved until it is at most 8,192 px a side. The pack is checked as an install checks
+it, with the game when the Landscaper finds it. The same list makes the same bytes.
 
 [Preset skies](PRESET-SKIES.md), the first pack, is made this way from a script's list.

@@ -14,6 +14,9 @@
 mod common;
 #[path = "../src/dds.rs"]
 mod dds;
+#[path = "../src/skies/fog.rs"]
+#[allow(dead_code, reason = "the scripts write ASCII models only")]
+mod fog;
 
 use std::f32::consts::{FRAC_PI_2, TAU};
 use std::fmt::Write as _;
@@ -116,7 +119,7 @@ fn build(erf: &Erf<'_>, out: &Path, jobs: usize) -> Result<Vec<String>> {
     for (model, name, flat) in PICTURES {
         let text = String::from_utf8_lossy(&resource(erf, model, mg_core::ResType::MDL)?).into_owned();
         let [texture] = bitmaps(&text).try_into().map_err(|_| anyhow::anyhow!("{model}.mdl draws with more than one texture"))?;
-        write(format!("{name}.mdl"), retexture(&rename_model(&text, name)?, name).as_bytes())?;
+        write(format!("{name}.mdl"), fog::ignore_fog(&retexture(&rename_model(&text, name)?, name)).as_bytes())?;
         pictures.push((texture, name, flat));
     }
     for g in &GRADIENTS {
@@ -171,7 +174,7 @@ fn pack_list(files: &[String]) -> serde_json::Value {
         .collect();
     json!({
         "id": "preset-skies",
-        "version": "1.0.2",
+        "version": "1.0.3",
         "name": "Preset skies",
         "description": "A sky for each Sky & fog preset that shows one. Golden haze, Dusk, Overcast, Starry night and Dawn haze \
             re-use the pictures of Savant1974's Real Skies; Thick mist and Swamp are painted from their presets' colours.",
@@ -297,7 +300,7 @@ fn dome(name: &str) -> String {
     let mut m = String::new();
     let _ = write!(
         m,
-        "# Preset skies: a generated sky (scripts/preset-skies.rs)\nnewmodel {name}\nsetsupermodel {name} NULL\nclassification EFFECT\n\
+        "# Preset skies: a generated sky (scripts/preset-skies.rs)\nnewmodel {name}\nsetsupermodel {name} NULL\nclassification EFFECT\nignorefog 1\n\
          setanimationscale 1.0\nbeginmodelgeom {name}\nnode dummy {name}\n  parent null\nendnode\nnode trimesh dome\n  parent {name}\n  \
          position 0 0 0\n  orientation 0 0 0 0\n  ambient 1 1 1\n  diffuse 1 1 1\n  specular 0 0 0\n  shininess 1\n  \
          selfillumcolor 0 0 0\n  bitmap {name}\n  render 1\n  shadow 0\n  beaming 0\n  inheritcolor 0\n  transparencyhint 0\n"
@@ -390,6 +393,7 @@ mod tests {
             }
         }
         assert!(m.starts_with("# Preset skies") && m.contains("\nnewmodel psk_mist_day\n") && m.contains("  bitmap psk_mist_day\n"));
+        assert!(m.contains("\nclassification EFFECT\nignorefog 1\n"), "a fogged sky is a flat sheet of the fog colour");
     }
 
     #[test]
