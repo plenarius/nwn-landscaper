@@ -245,7 +245,13 @@ What building it changed:
 - **Pruning dead ends** links each dead end to one more neighbour rather than emptying its slot, so a set needs no solid
   geomorph.
 - **The starter set is made in code** (`src/geomorph/starter.rs`) and written into a workspace the first time it has no
-  `geomorphs/` folder, rather than drawn with the editor's tools.
+  `geomorphs/` folder, rather than drawn with the editor's tools. Its first shapes ran passages to a chamber at the middle,
+  which is a tile corner: a straight's passage crossed it, and `landscaper check` lost routes on 8 of 12 generated 3 by 3
+  layouts (149 to 351 of 400). Every passage now runs along lines through tile centres; all 12 layouts work, 400 of 400.
+- **Ten starters, not five:** with one geomorph a shape, a slot with four neighbours fixed often had one fit, so rolling it
+  again changed nothing. A second of each shape gives most slots a choice.
+- **Rerolling** keeps the plan with a second seed for the fill alone (`fill_seed`), and locked slots decide the plan's links
+  beside them, so a new seed with some slots locked keeps them.
 
 ## What this design could not check
 

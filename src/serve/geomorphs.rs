@@ -280,7 +280,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let sets = list(&root).unwrap();
         assert_eq!(sets["sets"][0]["name"], "caves");
-        assert_eq!(sets["sets"][0]["count"], 5);
+        assert_eq!(sets["sets"][0]["count"], 10);
         let set = get_set(&root, "caves").unwrap();
         assert!(set["geomorphs"][0]["preview"].as_str().unwrap().starts_with("data:image/png;base64,"));
         // A geomorph read back and saved under another id into another set reads the same sockets.

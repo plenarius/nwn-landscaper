@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The starter set `caves` (docs/DESIGN-geomorphs.md, "Second step"): five cave geomorphs, 4 by 4 tiles, made in code so a
-//! builder can generate before authoring anything. A dead end, a bend, a straight, a T and a crossing: a chamber in the
-//! middle and a passage 6.5 m wide to each open side.
+//! The starter set `caves` (docs/DESIGN-geomorphs.md, "Second step"): ten cave geomorphs, 4 by 4 tiles, made in code so a
+//! builder can generate before authoring anything. Two each of a dead end, a bend, a straight, a T and a crossing, with
+//! passages 6.5 m wide that run only along the lines through tile centres, and rooms at tile centres.
 //!
 //! Every open side has its passage at the second tile edge counted clockwise (north: tile 1 from the west; east: tile 2 from
 //! the south; south: tile 2 from the west; west: tile 1 from the south). Any turn keeps that, so each shape fits every way
@@ -28,31 +28,51 @@ const ROOF: f32 = 6.0;
 const HALF: f64 = 3.25;
 /// How far the wall climbs to the rock.
 const WALL: f64 = 1.75;
-/// How far a passage runs straight in from the edge before it turns to the chamber.
-const STRAIGHT: f64 = 7.0;
 /// Paint: the palette's rock, floor and the floor's edge.
 const PALETTE: [&str; 3] = ["rockCave", "gravelGrey", "dirtDark"];
-/// The tile light the chamber tiles get (lightcolor.2da: a torch's orange).
+/// The tile light the lit tiles get (lightcolor.2da: a torch's orange).
 const LIGHT: u32 = 28;
 
-/// The five: id, name, open sides, the chamber's radius.
-const SHAPES: [(&str, &str, &[Dir], f64); 5] = [
-    ("deadend", "Dead end", &[Dir::S], 7.0),
-    ("bend", "Bend", &[Dir::S, Dir::E], 5.5),
-    ("straight", "Straight", &[Dir::N, Dir::S], 4.5),
-    ("tee", "T", &[Dir::W, Dir::E, Dir::S], 6.5),
-    ("cross", "Crossing", &[Dir::N, Dir::E, Dir::S, Dir::W], 8.0),
+/// One geomorph: id, name, open sides, the ring's sides it uses ([`RING`]: 0 north, 1 east, 2 south, 3 west) and its rooms
+/// (centre, radius in metres), each at a tile's centre.
+type Shape = (&'static str, &'static str, &'static [Dir], &'static [usize], &'static [((f64, f64), f64)]);
+
+/// The ten, two of each: every passage runs along a line through tile centres and turns only at a tile's centre, so it crosses
+/// tile edges at their middles and never passes a tile corner (docs/handbook/caves.md, "Dig passages").
+const SHAPES: [Shape; 10] = [
+    ("deadend", "Dead end", &[Dir::S], &[], &[((25.0, 15.0), 5.5)]),
+    ("deadend2", "Dead end, long", &[Dir::S], &[1], &[((25.0, 25.0), 5.5)]),
+    ("bend", "Bend", &[Dir::S, Dir::E], &[1], &[((25.0, 25.0), 5.0)]),
+    ("bend2", "Bend, the long way", &[Dir::S, Dir::E], &[2, 3, 0], &[((15.0, 15.0), 5.0)]),
+    ("straight", "Straight", &[Dir::N, Dir::S], &[0, 1], &[]),
+    ("straight2", "Straight with a room", &[Dir::N, Dir::S], &[3, 2], &[((15.0, 15.0), 5.5)]),
+    ("tee", "T", &[Dir::W, Dir::E, Dir::S], &[1, 2], &[((25.0, 15.0), 5.5)]),
+    ("tee2", "T round a pillar", &[Dir::W, Dir::E, Dir::S], &[0, 1, 2, 3], &[]),
+    ("cross", "Crossing", &[Dir::N, Dir::E, Dir::S, Dir::W], &[0, 1, 2], &[((25.0, 25.0), 5.5)]),
+    ("cross2", "Crossing round a pillar", &[Dir::N, Dir::E, Dir::S, Dir::W], &[0, 1, 2, 3], &[]),
 ];
 
-/// Where open side `d`'s passage meets the edge (metres from the south-west corner of a square `side` long).
-fn mouth(d: Dir, side: f64) -> ((f64, f64), (f64, f64)) {
-    let t = side / SIZE as f64;
-    // (the point on the edge, the way in)
+/// The inner ring through the four middle tiles' centres: each open side's passage runs straight in to one of them
+/// ([`inner`]), and the ring's sides, each from one side's centre to the next clockwise, join them.
+const RING: [(Dir, Dir); 4] = [(Dir::N, Dir::E), (Dir::E, Dir::S), (Dir::S, Dir::W), (Dir::W, Dir::N)];
+
+/// Where open side `d`'s passage meets the edge: the middle of its second tile edge counted clockwise.
+fn mouth(d: Dir) -> (f64, f64) {
     match d {
-        Dir::N => ((1.5 * t, side), (0.0, -1.0)),
-        Dir::E => ((side, 2.5 * t), (-1.0, 0.0)),
-        Dir::S => ((2.5 * t, 0.0), (0.0, 1.0)),
-        Dir::W => ((0.0, 1.5 * t), (1.0, 0.0)),
+        Dir::N => (15.0, 40.0),
+        Dir::E => (40.0, 25.0),
+        Dir::S => (25.0, 0.0),
+        Dir::W => (0.0, 15.0),
+    }
+}
+
+/// Where side `d`'s passage, run straight in from its mouth, meets the ring: a middle tile's centre.
+fn inner(d: Dir) -> (f64, f64) {
+    match d {
+        Dir::N => (15.0, 25.0),
+        Dir::E => (25.0, 25.0),
+        Dir::S => (25.0, 15.0),
+        Dir::W => (15.0, 15.0),
     }
 }
 
@@ -72,29 +92,20 @@ fn rough(x: f64, y: f64, side: f64) -> f64 {
 }
 
 /// One shape's ground and tile lights.
-fn shape(open: &[Dir], chamber: f64) -> (Block, Vec<[u32; 2]>) {
+fn shape(open: &[Dir], ring: &[usize], rooms: &[((f64, f64), f64)]) -> (Block, Vec<[u32; 2]>) {
     let n = SIZE * TILE_SAMPLES + 1;
     let side = (n - 1) as f64 * SPACING;
-    let centre = (side / 2.0, side / 2.0);
-    let paths: Vec<[(f64, f64); 3]> = open
-        .iter()
-        .map(|&d| {
-            let (edge, (ix, iy)) = mouth(d, side);
-            let bend = (edge.0 + ix * STRAIGHT, edge.1 + iy * STRAIGHT);
-            [edge, bend, centre]
-        })
-        .collect();
+    let mut segments: Vec<((f64, f64), (f64, f64))> = open.iter().map(|&d| (mouth(d), inner(d))).collect();
+    segments.extend(ring.iter().map(|&r| (inner(RING[r].0), inner(RING[r].1))));
     let mut heights = vec![ROOF; n * n];
     let mut paint = vec![0u8; n * n];
     let mut blend = vec![0u8; n * n * 2];
+    let mut lit = [false; SIZE * SIZE];
     for j in 0..n {
         for i in 0..n {
             let p = (i as f64 * SPACING, j as f64 * SPACING);
-            let along = paths
-                .iter()
-                .map(|q| segment_distance(p, q[0], q[1]).min(segment_distance(p, q[1], q[2])) - HALF)
-                .fold(f64::INFINITY, f64::min);
-            let room = ((p.0 - centre.0).powi(2) + (p.1 - centre.1).powi(2)).sqrt() - chamber;
+            let along = segments.iter().map(|q| segment_distance(p, q.0, q.1) - HALF).fold(f64::INFINITY, f64::min);
+            let room = rooms.iter().map(|(c, r)| ((p.0 - c.0).powi(2) + (p.1 - c.1).powi(2)).sqrt() - r).fold(f64::INFINITY, f64::min);
             let d = along.min(room);
             let k = j * n + i;
             if d < WALL {
@@ -107,20 +118,15 @@ fn shape(open: &[Dir], chamber: f64) -> (Block, Vec<[u32; 2]>) {
                     blend[k * 2 + 1] = ((1.0 + d / 1.5) * 120.0) as u8;
                 }
             }
+            // A tile is lit when its centre is floor.
+            if d < 0.0 && i % TILE_SAMPLES == TILE_SAMPLES / 2 && j % TILE_SAMPLES == TILE_SAMPLES / 2 {
+                lit[(j / TILE_SAMPLES) * SIZE + i / TILE_SAMPLES] = true;
+            }
         }
     }
     let ground =
         Block::new(n, n, heights, paint, None).and_then(|b| b.with_blend(Some(&blend))).unwrap_or_else(|_| Block::flat(n, n, ROOF));
-    let mut lights = vec![[0, 0]; SIZE * SIZE];
-    for ty in 0..SIZE {
-        for tx in 0..SIZE {
-            let c = ((tx as f64 + 0.5) * 10.0, (ty as f64 + 0.5) * 10.0);
-            let near = ((c.0 - centre.0).powi(2) + (c.1 - centre.1).powi(2)).sqrt() < chamber + 6.0;
-            if near {
-                lights[ty * SIZE + tx] = [LIGHT, 0];
-            }
-        }
-    }
+    let lights = lit.iter().map(|&l| if l { [LIGHT, 0] } else { [0, 0] }).collect();
     (ground, lights)
 }
 
@@ -128,8 +134,8 @@ fn shape(open: &[Dir], chamber: f64) -> (Block, Vec<[u32; 2]>) {
 pub fn make() -> (Set, Vec<(String, Block)>) {
     let mut geomorphs = Vec::new();
     let mut grounds = Vec::new();
-    for (id, name, open, chamber) in SHAPES {
-        let (ground, lights) = shape(open, chamber);
+    for (id, name, open, ring, rooms) in SHAPES {
+        let (ground, lights) = shape(open, ring, rooms);
         let (sockets, base) = read_sockets(&ground, SIZE, Some(ROOF), None);
         let mut rest = Map::new();
         rest.insert("palette".into(), json!(PALETTE));
@@ -170,7 +176,7 @@ mod tests {
     fn each_open_side_reads_one_passage_at_its_second_edge_clockwise() {
         let (set, _) = make();
         let p = Some(Socket { level: 0, width: Width::Passage });
-        for ((id, _, open, _), g) in SHAPES.iter().zip(&set.geomorphs) {
+        for ((id, _, open, _, _), g) in SHAPES.iter().zip(&set.geomorphs) {
             assert_eq!(g.base, 0.0, "{id}");
             for d in Dir::ALL {
                 let want = if open.contains(&d) {

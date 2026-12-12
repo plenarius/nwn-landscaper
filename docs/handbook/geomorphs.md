@@ -20,19 +20,21 @@ own workspace, count towards its space like your areas, and the activity log rec
 
 ## The starter set
 
-The first time a workspace has no `geomorphs/` folder, the Landscaper gives it the starter set **caves**: five cave geomorphs, 4
-by 4 tiles (40 m), each a chamber in the middle with passages 6.5 m wide to its open sides:
+The first time a workspace has no `geomorphs/` folder, the Landscaper gives it the starter set **caves**: ten cave geomorphs, 4
+by 4 tiles (40 m), two of each shape so a slot rolled again usually has another that fits:
 
-- **Dead end:** one passage.
-- **Bend:** two, on neighbouring sides.
-- **Straight:** two, on opposite sides.
-- **T:** three.
-- **Crossing:** four.
+- **Dead end** and **Dead end, long:** one passage, ending in a room.
+- **Bend** and **Bend, the long way:** two, on neighbouring sides.
+- **Straight** and **Straight with a room:** two, on opposite sides.
+- **T** and **T round a pillar:** three.
+- **Crossing** and **Crossing round a pillar:** four.
 
-Each passage meets its side at the second tile edge counted clockwise, so every turn of a geomorph keeps that place. A
-mirrored geomorph has its passages at the third tile edge clockwise instead, which is where its unmirrored neighbour's arrive:
-a generated layout of the starter set alternates mirrored and unmirrored slots like a chess board's colours. You don't have to
-do anything for this; the generator finds it.
+Their passages are 6.5 m wide and run only along the lines through tile centres, turning at a tile's centre, so they cross
+tile edges at their middles and never pass a tile corner, where the game's tile pathfinding can't go
+([Dig passages](caves.md#dig-passages)). Each passage meets its side at the second tile edge counted clockwise, so every turn of
+a geomorph keeps that place. A mirrored geomorph has its passages at the third tile edge clockwise instead, which is where its
+unmirrored neighbour's arrive: a generated layout of the starter set alternates mirrored and unmirrored slots like a chess
+board's colours. You don't have to do anything for this; the generator finds it.
 
 ## Sockets
 
@@ -64,6 +66,10 @@ works in two steps:
 2. **The fill** gives each slot a geomorph, turned by 0, 90, 180 or 270 degrees and perhaps mirrored (unless the geomorph is
    marked *no mirror*), whose sides open exactly where the plan links them and whose sockets fit its neighbours'. It takes the
    slot with the fewest choices first, picks among them by each geomorph's **weight**, and backs up when it runs out.
+
+**Locked** slots keep their geomorph, turn and mirror through a new seed, and decide the links beside them. To roll one slot
+again, lock every other slot and give a **fill seed**: the plan comes from the layout's seed as before, and only the fill
+changes.
 
 The **entrance** and the **exit** are slots on the layout's edge, each opening off it (they lead out of the area); every other
 outer side is closed. Left unset, the entrance is somewhere on the edge and the exit is the edge slot farthest from it along
@@ -99,4 +105,5 @@ Where two slots meet, the shared row of samples is set to the mean of the two si
 it, so a small difference in height becomes a gentle slope rather than a step. Rock stays rock: the blend never lowers a wall
 into a passage or raises a passage into a wall. The export then builds tiles from the joined ground as it does for any area, so
 a generated area costs the same hak size and export time as a hand-made one of the same size: the 12 by 12 tile layout from
-the starter set above exported in 9 s on 48 cores, a 12.5 MB hak.
+the starter set above exported in 9 s on 48 cores, a 12.5 MB hak. Twelve 3 by 3 layouts of the starter set (seeds 1 to 12,
+a few loops) all check with every route working and no warnings.

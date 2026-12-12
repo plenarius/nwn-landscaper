@@ -675,6 +675,7 @@ mod tests {
     #[test]
     fn rerolling_one_slot_keeps_the_plan_and_every_other_slot() {
         let (set, _) = starter::make();
+        let mut choice = 0;
         for seed in 0..10 {
             let mut s = settings(3, 3, seed);
             s.loops = Loops::Few;
@@ -698,9 +699,11 @@ mod tests {
                     seen.insert((again.slots[free].id.clone(), again.slots[free].turn, again.slots[free].mirror));
                 }
                 assert_eq!(generate("caves", &set, &r).unwrap(), generate("caves", &set, &r).unwrap(), "deterministic");
-                let _ = seen;
+                choice += usize::from(seen.len() > 1);
             }
         }
+        // The starter set's second variants give a reroll another fit in most slots.
+        assert!(choice >= 20, "{choice} of 30 rerolls found another fit");
     }
 
     #[test]
@@ -807,7 +810,7 @@ mod tests {
     #[test]
     fn a_set_without_a_needed_shape_names_the_link() {
         let (mut set, _) = starter::make();
-        set.geomorphs.retain(|g| g.id != "tee" && g.id != "cross");
+        set.geomorphs.retain(|g| !g.id.starts_with("tee") && !g.id.starts_with("cross"));
         let mut failed = None;
         for seed in 0..50 {
             let mut s = settings(4, 4, seed);
