@@ -90,11 +90,14 @@ const POINTS_MAX: usize = 64;
 /// A thing stands on the ground when it is this much over it (m): Meshy's ground has its own bumps under a metre.
 const STANDS: f32 = 1.0;
 /// A road is no steeper than this (degrees), and its colour this even (the luminance's deviation round it, 0 to 1).
-const ROAD_SLOPE: f32 = 24.0;
+const ROAD_SLOPE: f32 = 32.0;
 const ROAD_EVEN: f32 = 0.06;
 /// Road widths (m): narrower than the least is too narrow to walk in the game (Meshy's roads are 1 to 3 m at 16 tiles), and a
 /// "road" wider than the most is a yard or a blob of smooth rock.
 const ROAD_WIDTH: (f32, f32) = (2.5, 10.0);
+/// Samples an opening of the road mask erodes each way to find yards: 7 by 7 samples, a square 4.4 m a side, wider than
+/// Meshy's roads at 16 tiles.
+const YARD: usize = 3;
 /// The shortest road and river kept (m), and the longest gap a road or river is joined across (m): shadows and junctions.
 const ROAD_MIN: f32 = 8.0;
 const RIVER_MIN: f32 = 12.0;
@@ -149,6 +152,12 @@ fn roads(g: &Grid, top: &TopSurface, road: &[bool]) -> Vec<Road> {
     mask = remove_small(g, &mask, (12.0 / (SPACING * SPACING)) as usize);
     let dist = edt(g, &mask);
     let mut sk = thin(g, &mask);
+    // (a yard, a square or a fort's stone floor is road-coloured but no road: what an opening the size of a wide road keeps,
+    // with a sample round it, is left out; the roads stop at its edge)
+    let yard = dilate(g, &open(g, &mask, YARD), 1);
+    for (s, y) in sk.iter_mut().zip(&yard) {
+        *s &= !y;
+    }
     join_gaps(g, &mut sk, &top.height, GAP_MAX, ROAD_SLOPE);
     let mut out = Vec::new();
     for path in branched_paths(g, &sk, (ROAD_MIN / SPACING) as usize) {
@@ -214,7 +223,7 @@ fn lakes(g: &Grid, top: &TopSurface, water: &[bool]) -> (Vec<Lake>, Vec<bool>) {
 
 fn rivers(g: &Grid, top: &TopSurface, water: &[bool], white: &[bool]) -> Vec<River> {
     let mut mask = close(g, water, 2);
-    mask = remove_small(g, &mask, (15.0 / (SPACING * SPACING)) as usize);
+    mask = remove_small(g, &mask, (6.0 / (SPACING * SPACING)) as usize);
     let dist = edt(g, &mask);
     let mut sk = thin(g, &mask);
     join_gaps(g, &mut sk, &top.height, GAP_MAX, 60.0);
@@ -1163,31 +1172,25 @@ mod tests {
         assert!((7.0..=9.5).contains(&b.size[0]) && (3.0..=5.5).contains(&b.size[1]) && (b.height - 3.0).abs() < 0.01, "{b:?}");
     }
 
-    /// The Horseshoe (or any model) through the spike's stand-in for CORE's top surface (research/glb-terrain export_top.py):
-    /// `GLB_TOP=DIR GLB_FEATURES_OUT=FILE cargo test glb_features::tests::from_files -- --ignored`.
+    /// A model's features as the import finds them, its groups' roles changed by `GLB_ROLES` (`7=white_water,3=tree`), as the
+    /// dialog lets the builder: `GLB_MODEL=FILE.glb GLB_FEATURES_OUT=FILE cargo test --release glb_features::tests::model -- --ignored`.
     #[test]
-    #[ignore = "needs a model's top surface on disk"]
-    fn from_files() {
-        let dir = std::path::PathBuf::from(std::env::var("GLB_TOP").expect("GLB_TOP"));
-        let meta: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join("top.json")).unwrap()).unwrap();
-        let (nx, ny) = (meta["nx"].as_u64().unwrap() as usize, meta["ny"].as_u64().unwrap() as usize);
-        let f32s = |n: &str| {
-            std::fs::read(dir.join(n)).unwrap().chunks(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect::<Vec<_>>()
-        };
-        let bytes = |n: &str| std::fs::read(dir.join(n)).unwrap();
-        let top = TopSurface {
-            nx,
-            ny,
-            height: f32s("height.f32"),
-            raw: f32s("raw.f32"),
-            colour: bytes("colour.u8").chunks(3).map(|c| [c[0], c[1], c[2]]).collect(),
-            hit: bytes("hit.u8").iter().map(|&b| b != 0).collect(),
-        };
-        let groups = Groups { k: meta["k"].as_u64().unwrap() as usize, of_sample: bytes("groups.u8"), groups: Vec::new() };
-        let roles =
-            GroupRoles(meta["groups"].as_array().unwrap().iter().map(|g| serde_json::from_value(g["role"].clone()).unwrap()).collect());
+    #[ignore = "needs a model"]
+    fn model() {
+        let bytes = std::fs::read(std::env::var("GLB_MODEL").expect("GLB_MODEL")).unwrap();
+        let tiles = std::env::var("GLB_TILES").map_or(16, |t| t.parse().unwrap());
+        let mut im =
+            super::super::glb::import_bytes(&bytes, super::super::glb::Options { tiles, exaggerate: 1.0, smooth: Default::default() })
+                .unwrap();
+        for pair in std::env::var("GLB_ROLES").unwrap_or_default().split(',').filter(|p| !p.is_empty()) {
+            let (id, role) = pair.split_once('=').unwrap();
+            im.roles.0[id.parse::<usize>().unwrap()] = Role::of_name(role).unwrap();
+        }
+        for g in &im.groups.groups {
+            eprintln!("group {} {:?} {:.3} steep {} {}", g.id, g.srgb, g.share, g.steep, im.roles.of(g.id).name());
+        }
         let t = std::time::Instant::now();
-        let f = features(&top, &groups, &roles);
+        let f = features(&im.scan.top, &im.groups, &im.roles);
         let steps: usize = f.rivers.iter().map(|r| r.steps.len()).sum();
         eprintln!(
             "{} ms: {} roads, {} lakes, {} rivers ({} steps, {} falls), {} tree patches, {} buildings",
@@ -1201,7 +1204,18 @@ mod tests {
             f.buildings.len()
         );
         if let Ok(out) = std::env::var("GLB_FEATURES_OUT") {
-            std::fs::write(out, serde_json::to_string_pretty(&f).unwrap()).unwrap();
+            std::fs::write(&out, serde_json::to_string_pretty(&f).unwrap()).unwrap();
+            // (each sample's group, south row first, for a picture of the groups)
+            std::fs::write(format!("{out}.groups.u8"), &im.groups.of_sample).unwrap();
+            if std::env::var("GLB_DEBUG").is_ok() {
+                let g = Grid { nx: im.scan.top.nx, ny: im.scan.top.ny };
+                let top = &im.scan.top;
+                let f32s = |v: &[f32]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+                std::fs::write(format!("{out}.slope.f32"), f32s(&slope_deg(&g, &top.height))).unwrap();
+                std::fs::write(format!("{out}.even.f32"), f32s(&lum_deviation(&g, &top.colour))).unwrap();
+                let bump: Vec<f32> = top.raw.iter().zip(&top.height).map(|(r, h)| r - h).collect();
+                std::fs::write(format!("{out}.bump.f32"), f32s(&bump)).unwrap();
+            }
         }
     }
 }
