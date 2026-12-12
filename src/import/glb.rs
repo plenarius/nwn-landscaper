@@ -22,10 +22,10 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-pub use self::area::{area_json, band_json};
+pub use self::area::area_json;
 pub use self::groups::{default_roles, groups, library_colours, paint};
 pub use self::pictures::{height_png, look_png, top_png};
-pub use self::read::{Model, read};
+pub use self::read::read;
 pub use self::surface::{Scan, top_surface};
 
 /// Samples a tile's side, as every area grid.
@@ -224,7 +224,7 @@ pub fn import_bytes(bytes: &[u8], opts: Options) -> Result<Imported> {
         let scan = top_surface(&model, opts)?;
         drop(model);
         let library = library_colours();
-        let groups = groups(&scan.top, &library);
+        let groups = groups(&scan.top, &scan.slope_deg, &library);
         let roles = default_roles(&scan, &groups);
         Ok(Imported { scan, groups, roles })
     })
@@ -233,9 +233,10 @@ pub fn import_bytes(bytes: &[u8], opts: Options) -> Result<Imported> {
 /// `landscaper import glb`: the area file `<name>.json`, its features `<name>.features.json` and its reference pictures, written
 /// to `dir` (the exports folder when not given).
 pub fn run(model: &Path, name: &str, dir: Option<&Path>, opts: Options) -> Result<()> {
+    // (as the editor's names: they prefix every resref of the export)
     anyhow::ensure!(
-        !name.is_empty() && name.len() <= 16 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'),
-        "area name {name:?}: letters, digits and _, at most 16"
+        !name.is_empty() && name.len() <= 9 && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'),
+        "area name {name:?}: lower case letters, digits and _, at most 9"
     );
     let size = std::fs::metadata(model).with_context(|| format!("{}", model.display()))?.len();
     anyhow::ensure!(size as usize <= MAX_BYTES, "{}: {size} bytes, more than the {MAX_BYTES} a model may be", model.display());
@@ -255,14 +256,16 @@ pub fn run(model: &Path, name: &str, dir: Option<&Path>, opts: Options) -> Resul
     }
     let s = &imp.scan;
     eprintln!(
-        "{name}: {} triangles, {} by {} tiles, {:.1} m of relief, {:.1}% of the ground under trees or roofs, {:.2}% holes, {} colour \
-         groups ({}), {:.1} s",
+        "{name}: {} triangles, {} by {} tiles ({:.2} m a model unit), smoothing {}, {:.1} m of relief, {:.1}% of the ground under \
+         trees or roofs, {:.2}% of it off the model, {} colour groups ({}), {:.1} s",
         s.triangles,
         opts.tiles,
         opts.tiles,
+        s.metres_per_unit,
+        opts.smooth.name(),
         s.relief_m,
         100.0 * s.things_share,
-        100.0 * s.holes_share,
+        100.0 * s.top.hit.iter().filter(|&&h| !h).count() as f32 / s.top.hit.len().max(1) as f32,
         imp.groups.k,
         imp.groups
             .groups

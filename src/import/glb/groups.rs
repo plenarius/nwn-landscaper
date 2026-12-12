@@ -54,9 +54,9 @@ fn from_library() -> Option<Vec<LibraryColour>> {
         else {
             continue;
         };
-        let px = img.data.chunks_exact(4);
+        let px = img.data.as_chunks::<4>().0;
         let n = px.len().max(1) as f32;
-        let sum = px.fold([0.0f32; 3], |s, p| [s[0] + f32::from(p[0]), s[1] + f32::from(p[1]), s[2] + f32::from(p[2])]);
+        let sum = px.iter().fold([0.0f32; 3], |s, p| [s[0] + f32::from(p[0]), s[1] + f32::from(p[1]), s[2] + f32::from(p[2])]);
         out.push(LibraryColour { id: id.to_string(), category: category.to_string(), lab: lab(sum.map(|v| v / n)) });
     }
     Some(out)
@@ -197,7 +197,7 @@ pub fn kmeans(points: &[[f32; 3]], k: usize) -> (Vec<[f32; 3]>, Vec<u8>) {
 }
 
 /// The colour groups of `top`, the largest first, each with a texture suggested from `library`.
-pub fn groups(top: &TopSurface, library: &[LibraryColour]) -> Groups {
+pub fn groups(top: &TopSurface, slope: &[f32], library: &[LibraryColour]) -> Groups {
     let points: Vec<[f32; 3]> = top.colour.par_iter().map(|c| lab(c.map(f32::from))).collect();
     let (centres, of) = kmeans(&points, K);
     let k = centres.len();
@@ -213,7 +213,6 @@ pub fn groups(top: &TopSurface, library: &[LibraryColour]) -> Groups {
         id_of[g] = id as u8;
     }
     let of_sample: Vec<u8> = of.iter().map(|&g| id_of[usize::from(g)]).collect();
-    let slope = super::surface::slopes(&top.height, top.nx);
     let total = of_sample.len().max(1) as f32;
     let groups = order
         .iter()
@@ -342,7 +341,7 @@ mod tests {
         let mut c: Vec<i32> = centres.iter().map(|c| c[0].round() as i32).collect();
         c.sort_unstable();
         assert_eq!(c, [10, 50, 90]);
-        assert_eq!(of[0], of[2]);
+        assert_eq!(of[0], of[3]);
         assert_ne!(of[0], of[1]);
         // The same points give the same groups.
         assert_eq!(kmeans(&points, 3).1, of);

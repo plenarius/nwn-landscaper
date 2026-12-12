@@ -225,7 +225,7 @@ impl std::error::Error for Moved {}
 
 /// The 409 that answers a refusal of area `name` as [`Taken`] (`{ error, exists }`) or [`Moved`] (with `moved`, `saved` and
 /// `version` too), which the editor tells apart; `None` for any other error.
-fn conflict(name: &str, e: &anyhow::Error) -> Option<Answer> {
+pub(super) fn conflict(name: &str, e: &anyhow::Error) -> Option<Answer> {
     let error = crate::workspace::scrub(&format!("{e:#}"));
     if let Some(m) = e.downcast_ref::<Moved>() {
         return Some(json_response(

@@ -15,6 +15,7 @@ mod canvases;
 mod dialogs;
 mod export;
 mod files;
+mod glb;
 mod haks;
 mod import;
 mod invites;
@@ -296,6 +297,8 @@ fn takes_turn(method: &Method, path: &str) -> bool {
                 | "/api/canvas-check"
                 | "/api/canvas-export"
                 | "/api/import"
+                | "/api/import/glb"
+                | "/api/import/glb/confirm"
                 | "/api/reimport"
                 | "/api/area-file"
                 | "/api/textures/starter"
@@ -708,7 +711,7 @@ struct Ask<'a> {
 
 /// The API's areas, asked in turn: each answers the requests that are its own and returns `None` for the rest. No two
 /// match the same request; anything left is a file of the editor (GET) or refused with 405.
-const ROUTES: [fn(&mut Ask<'_>) -> Option<Answer>; 17] = [
+const ROUTES: [fn(&mut Ask<'_>) -> Option<Answer>; 18] = [
     team::route,
     invites::route,
     session::route,
@@ -721,6 +724,7 @@ const ROUTES: [fn(&mut Ask<'_>) -> Option<Answer>; 17] = [
     canvases::route,
     underlay::route,
     export::route,
+    glb::route,
     import::route,
     blueprints::route,
     scripts::route,

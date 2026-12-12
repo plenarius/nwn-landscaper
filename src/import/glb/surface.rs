@@ -37,6 +37,7 @@ pub struct Scan {
     /// What stands on each sample: 0 nothing, 1 a tree, 2 a roof (taken off the ground).
     pub thing: Vec<u8>,
     /// How far each sample's top surface stands above the opened ground (m).
+    #[allow(dead_code, reason = "for the features step (glb_features), which may read it")]
     pub bump: Vec<f32>,
     /// Each sample's ground slope (degrees).
     pub slope_deg: Vec<f32>,
@@ -48,8 +49,6 @@ pub struct Scan {
     pub footprint_m: f32,
     /// The ground's highest less its lowest (m).
     pub relief_m: f32,
-    /// The share of depth buffer samples no triangle covered.
-    pub holes_share: f32,
     /// The share of samples under a tree or a roof.
     pub things_share: f32,
 }
@@ -157,7 +156,6 @@ pub fn top_surface(model: &Model, opts: Options) -> Result<Scan> {
         metres_per_unit: mpu,
         footprint_m: side_m,
         relief_m: relief,
-        holes_share: holes as f32 / hits.len() as f32,
         things_share: things as f32 / (n * n) as f32,
     })
 }
@@ -220,8 +218,8 @@ fn raster(model: &Model, g: Grid) -> Vec<Hit> {
         if r0 > r1 {
             continue;
         }
-        for b in r0 / band_rows..=r1 / band_rows {
-            per_band[b].push(t as u32);
+        for band in &mut per_band[r0 / band_rows..=r1 / band_rows] {
+            band.push(t as u32);
         }
     }
     let mut out = vec![NONE; res * res];
@@ -483,7 +481,7 @@ mod tests {
             uvs: vec![[0.0; 2]; 4],
             triangles: vec![[0, 1, 2], [0, 2, 3]],
             material_of: vec![0, 0],
-            materials: vec![Material { factor: [0.2, 0.5, 0.1], picture: None, uv_set: 0 }],
+            materials: vec![Material { factor: [0.2, 0.5, 0.1], picture: None }],
             pictures: vec![],
         }
     }

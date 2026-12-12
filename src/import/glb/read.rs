@@ -49,8 +49,6 @@ pub struct Material {
     pub factor: [f32; 3],
     /// The picture, an index in [`Model::pictures`].
     pub picture: Option<usize>,
-    /// Which UV set the picture is drawn with (only set 0 is kept: others read as 0).
-    pub uv_set: u32,
 }
 
 /// The triangles of a GLB's scene, in metres of the model (x east, y north, z up).
@@ -116,7 +114,7 @@ pub fn read(bytes: &[u8]) -> Result<Model> {
                 picture = Some(pictures.len() - 1);
             }
         }
-        materials.push(Material { factor: [f[0], f[1], f[2]], picture, uv_set });
+        materials.push(Material { factor: [f[0], f[1], f[2]], picture });
         let k = u16::try_from(materials.len() - 1).context("more than 65,535 materials")?;
         material_of_gltf.insert(key, (k, uv_set));
         Ok((k, uv_set))
@@ -163,7 +161,7 @@ pub fn read(bytes: &[u8]) -> Result<Model> {
             match reader.read_indices() {
                 Some(ix) => {
                     let ix: Vec<u32> = ix.into_u32().collect();
-                    for t in ix.chunks_exact(3) {
+                    for t in ix.as_chunks::<3>().0 {
                         ensure!(t.iter().all(|&v| (v as usize) < count), "mesh {}: an index past its vertices", mesh.index());
                         model.triangles.push([base + t[0], base + t[1], base + t[2]]);
                     }
@@ -213,9 +211,11 @@ fn decode(bytes: &[u8], mime: &str) -> Result<Picture> {
     let rgb = match info.pixel_format {
         jpeg_decoder::PixelFormat::RGB24 => px,
         jpeg_decoder::PixelFormat::L8 => px.iter().flat_map(|&l| [l, l, l]).collect(),
-        jpeg_decoder::PixelFormat::L16 => px.chunks_exact(2).flat_map(|l| [l[0], l[0], l[0]]).collect(),
+        jpeg_decoder::PixelFormat::L16 => px.as_chunks::<2>().0.iter().flat_map(|l| [l[0], l[0], l[0]]).collect(),
         jpeg_decoder::PixelFormat::CMYK32 => px
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .flat_map(|p| {
                 let k = 255 - u16::from(p[3]);
                 [p[0], p[1], p[2]].map(|c| ((255 - u16::from(c)) * k / 255) as u8)
