@@ -1670,7 +1670,7 @@ fn the_particle_route_serves_the_built_in_pack_unless_another_is_named() {
     let (status, body) = s.editor("GET", "/api/particles", &[], b"");
     assert_eq!(status, 200, "{body}");
     let pack: serde_json::Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(pack["kinds"].as_array().map(Vec::len), Some(12), "{body}");
+    assert_eq!(pack["kinds"].as_array().map(Vec::len), Some(15), "{body}");
     drop(s);
     let other = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/ambience-pack");
     let s = Server::start("particles-named", &[("LANDSCAPER_PARTICLES", other.to_str().unwrap())], false);

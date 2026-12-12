@@ -86,7 +86,8 @@ scene before the sheets draw. Its model stays the placeable version. The engine'
 
 ## Flocks
 
-**The murmuration is a flock of birds, baked as keyed meshes, not particles.** A kind with `flock` in `pack.json` has no model:
+**Birds are baked as keyed meshes, not particles.** Four kinds: `murmuration`, `skein` (geese in a V), `crows` and `hawk`. A
+kind with `flock` in `pack.json` has no model:
 the export flies the flock once (`src/flock.rs`) and hangs each bird, a small dark two-sided wing shape, under the `<tile>a`
 dummy of the placement's tile, with its position and turn keyed over the tile's `animloop01`. The tile's `default` animation
 keeps the birds at scale 0, so a player who switches tile animations off sees none.
@@ -95,12 +96,22 @@ keeps the birds at scale 0, so a player who switches tile animations off sees no
 "flock": { "birds": 240, "seconds": 40, "span": 0.6, "radius": 12, "height": 22, "floor": 14, "ceiling": 30, "texture": "lspt_bird" }
 ```
 
+- `style`: `murmuration` (the default, below), `vee` or `loose` (crossing) or `soaring`.
 - `birds` (1 to 400) and `span`: how many, and each bird's wingspan in metres.
 - `seconds` (12 to 120): the loop. The flight is flown longer and its last 6 s blend into its first, so it loops without a jump.
 - `radius` and `height`: the flock wheels around a slow figure of that radius, that high over the ground under it; `floor` and
   `ceiling` keep every bird between those heights above the ground. A placement's scale scales the figure and heights.
 - Each bird follows its 7 nearest flockmates (aligning, keeping 2 m apart) and is pulled back towards the whole flock; a hawk
   dives through it three times a loop, which splits and re-forms it. The placement's seed picks the flight.
+- **A crossing** (`vee`, `loose`) flies once a loop from `reach` metres (40 to 300, default 150) behind the placement to `reach`
+  past it, at `speed` (4 to 25 m/s, default 12), along the placement's bearing: the editor's **Wind blows towards**. It shows
+  only while it crosses; out of sight it is scaled to nothing and jumps back to its start, so the jump never shows. A V's birds
+  trail its leader in two arms; a loose band's are scattered over `radius` metres and weave on their own. It rides `height`
+  over the ground, eased over rises and kept between `floor` and `ceiling`. The crossing must fit the loop with 2 s to spare.
+- **Soaring** birds each circle `radius` metres (at least 5) round a centre that drifts round the placement, a whole number of
+  turns a loop at about `speed`, banked into the turn as a gliding bird is, rising and sinking a few metres.
+- One tile plays one `animloop01`, so flocks sharing a tile all fly the longest loop among them.
+- The birds don't flap: each is one rigid shape. At 50 m and more, the flight reads; the wingbeat wouldn't.
 
 **Where:** the game's camera can't look above level, so a player sees only about 22 degrees of sky. The flock reads at 50 to 80 m
 away and 14 to 30 m up: nearer, it climbs out of frame; farther than about 100 m, dusk fog hides it. Place one over open ground
@@ -179,7 +190,7 @@ The pack's own five textures are **placeholders for an artist**, written by `tex
 - `lspt_motes`: four frames of three or four soft specks, so one particle reads as several motes.
 - `lspt_sandstrk`: a few faint, grainy fibres running up the picture (motion blur stretches a particle along its v), thin at the
   middle as at the edges.
-- `lspt_bird`: the flock's birds, flat near-black.
+- `lspt_bird`: every kind of bird, flat near-black.
 - `lspt_shaft`: the light shafts' quads, bright at the foot and fading upwards and to the edges, drawn additively
   (`lspt_shaft.txi`).
 
