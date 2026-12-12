@@ -47,7 +47,8 @@ SPDX-FileCopyrightText = "2026 plenarius"
 SPDX-License-Identifier = "CC0-1.0"
 
 # The starter set's normal maps: directions worked out once by scripts/starter-normals.py from the shapes of stones and joints
-# in stock ground pictures, tuned by eye and shipped (STYLE.md, "Never in these repositories", its one exception for pictures).
+# in stock ground pictures, tuned by eye and shipped: an exception to STYLE.md's "Never in these repositories", which nwn-bake's
+# master copy adds (plenarius/nwn-bake#60) and this copy takes with the next nwn-bake release.
 # They hold none of the pictures' colours; the pictures are read from the builder's own game.
 [[annotations]]
 path = "src/starter_normals/**"
