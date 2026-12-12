@@ -6,6 +6,23 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.17.0
+
+- **Stones, cobbles and floors with relief in the game.** A library texture can have a normal map (`<id>_n.png`, the
+  catalog's `normal`), from a texture pack (`files.normal`), a list's `normal` (`normal_green: "down"` for DirectX's) or a
+  `<name>_n` picture beside one for `textures build`. It goes into `ls_textures.hak` as a DXT5nm `ln_<id>`, and the ground's
+  shaders light it: tiles of one texture, and blended ground where textures meet (all of up to four paints a tile, the two
+  covering most of five or six, one of seven), at the game's per-pixel lighting, without darkening the ground. Baked mixed
+  tiles stay flat. See [Relief: normal maps](docs/handbook/paint.md#relief-normal-maps) and
+  [Texture packs](docs/TEXTURE-PACKS.md).
+- **Starter pebbles, cobbles, flagstones, stone floor and fieldstone walls have relief.** Their normal maps were made once from
+  the game's pictures (`scripts/starter-normals.py`) and ship with the Landscaper; the starter list's `relief` sets each one's
+  strength. A library made before this gets them on the next start, unless the builder changed that texture.
+  `ls_textures.hak` grows by 2.1 MB. See [Relief: normal maps](docs/handbook/paint.md#relief-normal-maps).
+- **Landscaper skies say `ignorefog 1`,** as every stock sky does. Preset skies 1.0.3 has the line in its models (the same
+  skies, rows and pictures), `skies pack` adds it to a pack's models, and an export adds it to the skies of a pack installed
+  before. A module that added the line to its own copies of Preset skies now gets the same files from the Landscaper.
+
 ## 0.16.0
 
 - **Murmuration, a flock of birds, in Ambience.** A new kind in the particle pack: the export flies 240 birds as a flock that
