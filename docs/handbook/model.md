@@ -67,7 +67,7 @@ role and texture. The name is the area's: lower case letters, digits and `_`, at
 
 ## Limits
 
-- One `.glb` file, up to 256 MB and 20 million triangles, with its pictures inside it (PNG or JPEG). A glTF that points at other
+- One `.glb` file, up to 512 MB and 20 million triangles, with its pictures inside it (PNG or JPEG). A glTF that points at other
   files is refused.
 - The model's base must be its lowest part: the import finds the footprint from the lowest 2% of its height, and cuts 1% off
   each side for a diorama's rim.

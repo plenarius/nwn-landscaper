@@ -29,6 +29,8 @@ const MARGIN: f32 = 0.01;
 const OPENING_M: f32 = 8.0;
 /// How far above the opened ground a thing stands (m) before it is taken off.
 const THING_M: f32 = 1.0;
+/// How far an olive thing stands up before it counts as a tree (m).
+const OLIVE_M: f32 = 2.0;
 
 /// What [`top_surface`] made of a model, with the numbers the import reports.
 pub struct Scan {
@@ -171,12 +173,14 @@ fn thing_at(c: [f32; 3], bump: f32) -> u8 {
     let grey = s < 0.16;
     let green = g > r && g > b + 0.08;
     let blue = b > r + 0.06 && b > g + 0.02 && s > 0.12;
-    let tree = bump > THING_M && !grey && lum < 0.42 && s < 0.56 && g > r + 0.02;
+    // (olive crowns, as in a savanna, count where they stand taller: a grassy knoll is as olive)
+    let leafy = g > r + 0.02 || g >= r - 0.02 && bump > OLIVE_M;
+    let tree = bump > THING_M && !grey && !blue && lum < 0.42 && s < 0.7 && leafy;
     if tree {
         return 1;
     }
-    // (a river's white water lies in the blue, low: only blue standing up off the ground is a roof)
-    let roof = blue && bump > 0.3 || !green && bump > THING_M && b > r + 0.01 && s < 0.3;
+    // (only blue standing a metre off the ground is a roof: a river's rapids are blue too)
+    let roof = bump > THING_M && (blue || !green && b > r + 0.01 && s < 0.3);
     if roof { 2 } else { 0 }
 }
 

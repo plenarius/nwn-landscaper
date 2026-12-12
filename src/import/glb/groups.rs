@@ -26,6 +26,8 @@ const ROAD_SATURATION: f32 = 0.12;
 const WHITE_WATER_MOST: f32 = 0.05;
 /// A group whose middle slope is under this (degrees) lies level: green-blue there is water.
 const LEVEL_DEG: f32 = 6.0;
+/// A grey group's median slope over which it is cliff, not road (degrees).
+const ROAD_DEG: f32 = 25.0;
 /// How wide (samples, sigma of a Gaussian) the ground about a sample is, against which a channel lies low: 5 m.
 const CHANNEL_SIGMA: f32 = 8.0;
 /// Ground texture categories a group may be painted with (not floors and walls).
@@ -280,9 +282,21 @@ pub fn groups(top: &TopSurface, slope: &[f32], thing: &[u8], library: &[LibraryC
 pub(super) fn suggest_in(lab: [f32; 3], only: Option<&str>, library: &[LibraryColour]) -> String {
     let d = |t: &LibraryColour| (LIGHTNESS * (t.lab[0] - lab[0])).powi(2) + (t.lab[1] - lab[1]).powi(2) + (t.lab[2] - lab[2]).powi(2);
     let pick = |only: Option<&str>| {
-        library.iter().filter(|t| only.is_none_or(|c| t.category == c)).min_by(|a, b| d(a).total_cmp(&d(b))).map(|t| t.id.clone())
+        library
+            .iter()
+            .filter(|t| only.is_none_or(|c| t.category == c) && (lab[0] >= SNOWY_L || !snowy(t)))
+            .min_by(|a, b| d(a).total_cmp(&d(b)))
+            .map(|t| t.id.clone())
     };
     only.and_then(|c| pick(Some(c))).or_else(|| pick(None)).unwrap_or_else(|| crate::textures::EDITOR_DEFAULTS[0].to_string())
+}
+
+/// Lab lightness under which a group is no snow: a pale grey sand or stone is not offered a winter texture.
+const SNOWY_L: f32 = 70.0;
+
+fn snowy(t: &LibraryColour) -> bool {
+    let id = t.id.to_ascii_lowercase();
+    t.category == "Snow" || ["winter", "frost", "snow", "ice"].iter().any(|w| id.contains(w))
 }
 
 /// Each group's role as its colour, slope and what stands on it suggest, for the builder to change.
@@ -312,13 +326,15 @@ pub fn default_roles(scan: &Scan, groups: &Groups) -> GroupRoles {
         .map(|g| {
             let id = usize::from(g.id);
             let c = count[id].max(1) as f32;
-            let (level, in_channels) = (median(&mut slope[id]) < LEVEL_DEG, median(&mut below[id]) < 0.0);
+            let incline = median(&mut slope[id]);
+            let (level, in_channels) = (incline < LEVEL_DEG, median(&mut below[id]) < 0.0);
             let [r, gr, b] = g.srgb.map(|v| f32::from(v) / 255.0);
             let (mx, mn) = (r.max(gr).max(b), r.min(gr).min(b));
             let s = if mx > 0.0 { (mx - mn) / mx } else { 0.0 };
             let blue = b > r + 0.06 && b > gr + 0.02 && s > 0.12;
-            // (green-blue, a lake's or a slow river's, only where it lies level: a teal roof or rock is not water)
-            let teal = b > r + 0.06 && (b - gr).abs() <= 0.06 && s > 0.12 && level;
+            // (green-blue, a lake's or a river's, only where it lies level or down a channel, falls and all: a teal roof or
+            // rock is not water)
+            let teal = b > r + 0.06 && (b - gr).abs() <= 0.06 && s > 0.12 && (level || in_channels);
             let white = mx > 0.62 && s < 0.14;
             if things[id][1] as f32 / c > 0.5 {
                 Role::Tree
@@ -332,9 +348,10 @@ pub fn default_roles(scan: &Scan, groups: &Groups) -> GroupRoles {
                 Role::WhiteWater
             } else if g.steep || white {
                 Role::Rock
-            } else if gr > r && gr > b + 0.04 {
+            } else if gr >= r - 0.02 && gr > b + 0.08 {
+                // (yellow-green counts: alpine meadows and dry grass are as red as they are green)
                 Role::Grass
-            } else if s < ROAD_SATURATION && (0.28..0.62).contains(&mx) {
+            } else if s < ROAD_SATURATION && (0.28..0.62).contains(&mx) && incline < ROAD_DEG {
                 Role::Road
             } else if r > gr && s > 0.18 {
                 Role::Earth
@@ -406,6 +423,14 @@ mod tests {
         assert!(suggest_in(green, None, &lib).starts_with("grass"), "{}", suggest_in(green, None, &lib));
         let cat = |id: String| lib.iter().find(|t| t.id == id).unwrap().category.clone();
         assert_eq!(cat(suggest_in(green, Some("Rock"), &lib)), "Rock");
+    }
+
+    #[test]
+    fn only_snow_light_groups_are_offered_winter_textures() {
+        let at = |id: &str, srgb: [f32; 3]| LibraryColour { id: id.into(), category: "Rock".into(), lab: lab(srgb) };
+        let lib = [at("winterRock", [150.0, 150.0, 152.0]), at("rockBrown", [120.0, 100.0, 80.0])];
+        assert_eq!(suggest_in(lab([150.0, 148.0, 145.0]), None, &lib), "rockBrown");
+        assert_eq!(suggest_in(lab([230.0, 230.0, 232.0]), None, &lib), "winterRock");
     }
 
     /// A scan `n` a side of grass with a channel down its middle (column 16, 2 m deep), and two groups: grass, and white at the

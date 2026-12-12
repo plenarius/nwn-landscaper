@@ -34,8 +34,8 @@ pub const PER_TILE: usize = 16;
 pub const SPACING: f32 = 0.625;
 /// The most tiles a side an import makes: the editor's largest area.
 pub const MAX_TILES: usize = 32;
-/// The most bytes a GLB may be: Meshy's 2 M triangle dioramas are 66 MB.
-pub const MAX_BYTES: usize = 256 * 1024 * 1024;
+/// The most bytes a GLB may be: Meshy's dioramas are 66 to 276 MB (the larger ones carry 4096 px pictures).
+pub const MAX_BYTES: usize = 512 * 1024 * 1024;
 
 /// What the top of the model looks like from straight above, on the area's grid. Rows from the south, `nx` samples a row,
 /// 0.625 m apart; sample `j * nx + i` is `i * 0.625` m east and `j * 0.625` m north of the area's south-west corner.
