@@ -48,7 +48,9 @@ landscaper textures list
 "resref": "my_road_01" }] }`: `id` is at most 13 letters and digits, `resref` a texture of the game or of those haks in your user
 folder's `hak/`, `surface` the footsteps row of `surfacemat.2da` (1 dirt, 3 grass, 4 stone, 5 wood, 19 snow, 20 sand). In the
 Docker setup, run these inside the container (`docker compose exec landscaper landscaper textures list`). The whole library
-is built into `ls_textures.hak` with your exports, so use art you may put in a hak.
+is built into `ls_textures.hak` with your exports, so use art you may put in a hak. A texture's normal map (relief, see
+[Relief: normal maps](handbook/paint.md#relief-normal-maps)) is a picture beside it named `<name>_n` for `build` (green up,
+OpenGL's convention), or `"normal": "<resref>"` in an `add` list, with `"normal_green": "down"` for a DirectX one.
 
 Texture packs add ready-made textures: **Get more textures…** in the Paint panel, or `landscaper textures get <pack>`
 ([TEXTURE-PACKS.md](TEXTURE-PACKS.md)). On a team server only admins install or remove them.

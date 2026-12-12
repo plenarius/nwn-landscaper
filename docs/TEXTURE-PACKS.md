@@ -55,7 +55,8 @@ refused, with what clashes:
 ## The pack's zip
 
 One zip per pack, holding `pack.json` and, for each texture, the two pictures the library keeps: `<id>.png` (at most 512 px a
-side, opaque) and `<id>_128.png` (the palette's swatch, at most 128 px). All at the zip's top level.
+side, opaque) and `<id>_128.png` (the palette's swatch, at most 128 px), and, for a texture with relief, `<id>_n.png`, its
+normal map. All at the zip's top level.
 
 ```json
 {
@@ -77,7 +78,8 @@ side, opaque) and `<id>_128.png` (the palette's swatch, at most 128 px). All at 
       "surface": 1,
       "files": {
         "render": { "path": "egMossRoad.png", "sha256": "…64 hex digits…" },
-        "swatch": { "path": "egMossRoad_128.png", "sha256": "…" }
+        "swatch": { "path": "egMossRoad_128.png", "sha256": "…" },
+        "normal": { "path": "egMossRoad_n.png", "sha256": "…" }
       }
     }
   ]
@@ -95,6 +97,12 @@ side, opaque) and `<id>_128.png` (the palette's swatch, at most 128 px). All at 
   `soft` (a gradient as wide as the brush's soft rim: a wash). Left out, a category naming a floor, wall, cobbles, flagstones,
   paving, planks, wood, bricks, tiles, slabs, carpet, rugs or metal is `crisp` and any other `broken`. Where two textures meet,
   the softer wins (`soft`, then `broken`).
+
+- **`files.normal`** (optional): the texture's normal map, `<id>_n.png`, the same size as `render`. OpenGL's convention:
+  red the surface's lean to the east (right in the picture), green to the north (up in the picture), blue up out of it, each
+  128 level. It goes into the texture hak as a DXT5nm DDS (`ln_<id>`, x in alpha, y in green) that the ground's shaders read;
+  without one the texture draws flat. See [Relief: normal maps](handbook/paint.md#relief-normal-maps) for which tiles take
+  it.
 
 The catalog keeps a record of each installed pack (`"packs"` in `catalog.json`: its fields, the ids it installed, when, and
 from where), and each of its textures says `"pack": "<id>"`.
@@ -152,7 +160,10 @@ landscaper textures pack ground.json --out dist --index dist/index.json
 }
 ```
 
-`picture` is a PNG, TGA or DDS file, relative to the list; `edge` is as in `pack.json`; `surface` may be left out (the category's
+`picture` is a PNG, TGA or DDS file, relative to the list; `normal` (optional) its normal map, a file of the same shape, laid
+over the picture as the tool that made them showed them (a TGA whose rows run the other way from the picture's is turned
+over); `normal_green` is `up` (OpenGL, the default) or `down` (DirectX: green turned to point up as it goes in); `edge` is as
+in `pack.json`; `surface` may be left out (the category's
 name suggests one, as for `textures build`). The list is checked as an install checks `pack.json`, so a pack that builds also
 installs. The zip is `<out>/<id>-<version>.zip`, and the same list makes the same bytes. With `--index`, the pack's entry is
 added to that file (made if missing) or replaces the entry of the same id, its `url` the zip's file name beside the index.
@@ -173,6 +184,9 @@ The editor's calls (with the `X-Landscaper: 1` header, like every API call):
   result }`, `step` being `downloading` (bytes), `checking` and `installing` (files), then `done` or `failed`.
 - **`POST /api/textures/packs/remove?id=<id>`** (admins): `{ removed, name, textures }`, or 409 with `{ error, areas }` while
   areas paint with its textures (`user: area` on a team server).
+
+The library serves a normal map as it serves a picture: a texture's catalog entry has `"normal": "<id>_n.png"` when it has
+one, at `textures/<id>_n.png` beside `textures/<id>.png`, the same size, green up.
 
 - **`GET /api/textures/starter`**: `{ textures, add }`, the starter set (`[{ id, name, category, resref }]`) and whether this user
   may add from it (an admin, with the game's files). The editor uses it for an area painted with textures the library lacks.

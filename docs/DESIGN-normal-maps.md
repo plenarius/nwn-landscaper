@@ -3,6 +3,23 @@
 Status: design, not built. Written 2026-11-27 for the maintainer's review before any code. The spike behind it is on the branch
 [`spike/normal-maps`](https://github.com/plenarius/nwn-landscaper/tree/spike/normal-maps) (not for merge).
 
+**Built (2026-12-12), with one change:** mixed tiles don't get a normal picture of their own. Blended ground (the export's
+default since this was written) draws each paint from its library texture in the shader, so it reads each paint's library
+normal map the same way, and no area's hak grows. What was built:
+
+- Library normal maps: the catalog's `normal` (`<id>_n.png`, the picture's size, OpenGL's green up), from a pack's
+  `files.normal`, a list's `normal` (`normal_green: "down"` turns DirectX's) or a `<name>_n` picture for `textures build`. The
+  shared hak carries each as a DXT5nm `ln_<id>` (x in alpha, y in green, and each mip level's mean facing in blue).
+- `ls_tp_fs` reads `texture1`, triplanar and whiteout-blended, and scales the result by 1 / the level's mean facing, so the
+  relief keeps the ground's brightness (the verdict's 2 to 4.5 per cent darkening is gone). Lit per vertex (the lowest
+  lighting setting) the shaders read none, as before.
+- The blended shaders read normal maps from the texture units their paints leave free. A material binds units 0 to 10 (11 to
+  15 are the game's own: nwn-mdl-spec `engine/behaviour.md`, E66); the blend shaders take up to 8 paints, the shade and two
+  score maps. Up to 4 paints, all 4 normal maps fit (units 4, 5, 6, 9). Of 5 to 8, units 10 and 6 are free only while the tile
+  has fewer than 8 and 7 paints: the normal maps of the two paints covering most (5 or 6 paints), one (7), none (8). Each slot's
+  material parameter `lsR<j>` names its paint. Paints left out draw flat on that tile.
+- Baked ground (`"ground": "baked"`) draws its mixed tiles flat: the per-tile normal pictures below were not built.
+
 Pull request [#96](https://github.com/plenarius/nwn-landscaper/pull/96) gave the ground relief from each texture's brightness,
 worked out in the shader. Its ceiling was low: it hardly showed under the midday sun, it read as an emboss filter when made
 stronger, and pale stains bulged like stones. It was closed in favour of real normal maps for the textures that need them. This

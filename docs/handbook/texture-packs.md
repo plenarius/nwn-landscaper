@@ -9,6 +9,9 @@ export's texture hak, `ls_textures.hak`.
 2. The list shows each pack with its licence, its credits and a few swatches.
 3. Click **Install**. The pack downloads, and its textures join their categories in the Paint panel.
 
+A pack's textures may come with normal maps, which give stones and floors their relief in the game and in the view (see
+[Relief: normal maps](paint.md#relief-normal-maps)).
+
 **Remove** takes a pack out again, unless an area still paints with one of its textures.
 
 !!! note "On a team server"

@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The texture library the editor paints with: the `textures` folder in the data folder, holding a `catalog.json` and, for each
-//! texture, its picture (`<id>.png`, at most 512 px) and a small one (`<id>_128.png`) for the palette.
+//! texture, its picture (`<id>.png`, at most 512 px), a small one (`<id>_128.png`) for the palette and, when it has relief, its
+//! normal map (`<id>_n.png`, the picture's size, green up).
 //!
 //! Where the pictures come from is not the engine's business, so there are three ways to fill the folder, all writing the same files:
 //!
@@ -218,7 +219,7 @@ impl Library {
         Ok(())
     }
 
-    /// Gives the entry `id` (just [`Library::put`]) its normal map, `<id>_n.png` ([`library_normal`]).
+    /// Gives the entry `id` (put by [`Library::put`] before it) its normal map, `<id>_n.png` ([`library_normal`]).
     fn set_normal(&mut self, id: &str, normal: Rgba, green_down: bool) -> Result<()> {
         let at = self
             .entries
