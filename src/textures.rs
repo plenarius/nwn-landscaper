@@ -32,6 +32,21 @@ pub mod packs;
 
 const STARTER: &str = include_str!("starter_textures.json");
 
+/// The starter textures' normal maps (`relief` in the starter list), made once from the stock pictures by
+/// `scripts/starter-normals.py` (one repeat each, green up) and shipped. The web demo has no game to make a starter set from, so
+/// it carries none.
+#[cfg(not(target_family = "wasm"))]
+const STARTER_NORMALS: [(&str, &[u8]); 6] = [
+    ("gravelPebbles", include_bytes!("starter_normals/gravelPebbles_n.png")),
+    ("floorCobble", include_bytes!("starter_normals/floorCobble_n.png")),
+    ("floorFlag", include_bytes!("starter_normals/floorFlag_n.png")),
+    ("floorStone", include_bytes!("starter_normals/floorStone_n.png")),
+    ("wallFieldstone", include_bytes!("starter_normals/wallFieldstone_n.png")),
+    ("wallField", include_bytes!("starter_normals/wallField_n.png")),
+];
+#[cfg(target_family = "wasm")]
+const STARTER_NORMALS: [(&str, &[u8]); 0] = [];
+
 /// Starter textures whose game texture changed, as (id, the resref it was made from before). A library still holding the old
 /// one, untouched, gets the new one ([`refresh_starter`]); one the builder replaced or changed is left alone.
 /// `dirt` was `tcm02_dirt02`, a near-black stone that made Dig's and Room's floors black.
@@ -375,6 +390,38 @@ fn starter_picture(img: Rgba, repeats: u32, foot: f64) -> Rgba {
     repeated(without_foot(img, foot), repeats)
 }
 
+/// The shipped normal map of starter texture `spec` ([`STARTER_NORMALS`]) at its `relief`, repeated as its colour is: none for a
+/// texture without one, or for an id the starter list gives another game texture (a list's own `dirt` is not the starter's).
+fn starter_normal(spec: &Spec) -> Option<Result<Rgba>> {
+    let relief = starter_relief(&spec.id, &spec.resref)?;
+    let (_, png) = STARTER_NORMALS.iter().find(|(id, _)| *id == spec.id)?;
+    Some(paint::decode_png(*png, &normal_file(&spec.id)).map(|img| repeated(with_relief(img, relief), spec.repeats)))
+}
+
+/// The starter list's `relief` of texture `id` made from game texture `resref`, if it has one.
+fn starter_relief(id: &str, resref: &str) -> Option<f32> {
+    let list: Value = serde_json::from_str(STARTER).ok()?;
+    let t = list["textures"]
+        .as_array()?
+        .iter()
+        .find(|t| t["id"] == id && t["resref"].as_str().is_some_and(|r| r.eq_ignore_ascii_case(resref)))?;
+    Some(t["relief"].as_f64()? as f32)
+}
+
+/// Normal picture `img` with its slopes `strength` times as steep (a height `strength` times as high).
+fn with_relief(mut img: Rgba, strength: f32) -> Rgba {
+    for p in img.data.as_chunks_mut::<4>().0 {
+        let v = [0, 1, 2].map(|k| f32::from(p[k]) / 127.5 - 1.0);
+        let v = [v[0] * strength, v[1] * strength, v[2].max(1e-3)];
+        let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        for k in 0..3 {
+            p[k] = ((v[k] / len + 1.0) * 127.5).round().clamp(0.0, 255.0) as u8;
+        }
+        p[3] = 255;
+    }
+    img
+}
+
 /// `img` (rows from the bottom) with the band along its bottom `foot` of its height replaced by rock from higher up, and its
 /// brightness evened out from bottom to top, so it repeats up a tall face as one rock. A stock cliff's picture ends in moss,
 /// grass or sand where the cliff meets the ground: repeated every 4 m up a face, each repeat drew a stripe.
@@ -507,6 +554,8 @@ fn add_specs(library: &mut Library, haks: &[String], specs: &[Spec], replace: bo
                         Some(img) => library.set_normal(&s.id, repeated(img, s.repeats), n.green_down)?,
                         None => report.problems.push(format!("{}: the game has no normal map {}", s.id, n.source)),
                     }
+                } else if let Some(img) = starter_normal(s) {
+                    library.set_normal(&s.id, img?, false)?;
                 }
             }
             None => report.problems.push(format!("{} ({}): the game has no such texture", s.id, s.resref)),
@@ -868,7 +917,8 @@ fn has_rescaled(library: &Library) -> bool {
 
 /// Replaces each [`RETIRED`] starter texture `library` still holds, untouched (its entry names the old game texture and its
 /// picture is the one that texture makes), with the starter set's texture for that id, and each starter texture made at another
-/// scale, with another foot or drawn at another size (untouched, likewise) as the starter set makes it now. `picture` reads a game texture by resref.
+/// scale, with another foot or drawn at another size (untouched, likewise) as the starter set makes it now, and gives each starter
+/// texture made before it had a normal map (untouched, likewise) its normal map. `picture` reads a game texture by resref.
 /// Returns the ids replaced; running it again replaces nothing.
 fn refresh_retired(library: &mut Library, picture: impl Fn(&str) -> Option<Rgba>) -> Result<Vec<String>> {
     let (_, specs) = parse_list(STARTER)?;
@@ -908,21 +958,66 @@ fn refresh_retired(library: &mut Library, picture: impl Fn(&str) -> Option<Rgba>
         library.put(spec, "Neverwinter Nights", &format!("game:{}", spec.resref), starter_picture(source, spec.repeats, spec.foot))?;
         replaced.push(id.to_string());
     }
+    // Starter textures made before the starter set had their normal maps ([`lacks_relief`]), untouched: given theirs. One the
+    // builder changed is marked, and stays flat.
+    for spec in &specs {
+        if !wants_relief(library, spec) {
+            continue;
+        }
+        let id = spec.id.as_str();
+        let Some(file) = library.render_of(id) else { continue };
+        let (Some(source), Ok(now)) = (picture(&spec.resref), paint::read_png(&library.dir.join(file))) else { continue };
+        let made = library_pictures(starter_picture(source, spec.repeats, spec.foot)).0;
+        if (made.width, made.height, &made.data) != (now.width, now.height, &now.data) {
+            if let Some(e) = library.entries.iter_mut().find(|e| e["id"].as_str().is_some_and(|i| i.eq_ignore_ascii_case(id))) {
+                e[NO_RELIEF] = true.into();
+            }
+            continue;
+        }
+        let Some(normal) = starter_normal(spec) else { continue };
+        library.set_normal(id, normal?, false)?;
+        if !replaced.iter().any(|r| r == id) {
+            replaced.push(id.to_string());
+        }
+    }
     Ok(replaced)
 }
 
-/// [`refresh_retired`] on the library, reading the game only when it holds a retired or rescaled texture. Its catalog is saved when one
+/// Whether `library` holds a starter texture made from the game without the normal map the starter set gives it now (a library
+/// made before the starter set had any), not yet found changed by the builder ([`NO_RELIEF`]).
+fn lacks_relief(library: &Library) -> bool {
+    parse_list(STARTER).map_or_default(|(_, specs)| specs.iter().any(|s| wants_relief(library, s)))
+}
+
+/// Whether starter texture `spec` in `library` is the starter set's, with no normal map and not marked [`NO_RELIEF`], and the
+/// starter set has one for it.
+fn wants_relief(library: &Library, spec: &Spec) -> bool {
+    let Some(e) = library.entries.iter().find(|e| e["id"].as_str().is_some_and(|i| i.eq_ignore_ascii_case(&spec.id))) else { return false };
+    e["pack"].is_null()
+        && e["normal"].is_null()
+        && e[NO_RELIEF].is_null()
+        && e["original"].as_str() == Some(&format!("game:{}", spec.resref))
+        && starter_relief(&spec.id, &spec.resref).is_some()
+        && STARTER_NORMALS.iter().any(|(id, _)| *id == spec.id)
+}
+
+/// The catalog field that marks a starter texture the builder changed before it got its normal map: it is theirs, so
+/// [`refresh_retired`] leaves it flat and doesn't look at it again.
+const NO_RELIEF: &str = "noRelief";
+
+/// [`refresh_retired`] on the library, reading the game only when it holds a retired or rescaled texture, or one without its normal map. Its catalog is saved when one
 /// was replaced, so the shared hak and the next export of an area painted with it take the new picture.
 pub fn refresh_starter() -> Result<Vec<String>> {
     let _one = lock();
     let mut library = Library::open(&paint::texture_dir())?;
-    if !has_retired(&library) && !has_rescaled(&library) {
+    if !has_retired(&library) && !has_rescaled(&library) && !lacks_relief(&library) {
         return Ok(Vec::new());
     }
     let game = crate::models::open_game(nwn_bake::game::Haks::List(Vec::new()), nwn_bake::game::Tlk::None)
         .context("opening the game (set NWN_ROOT)")?;
+    let before = library.entries.clone();
     let replaced = refresh_retired(&mut library, |resref| game_picture(&game, resref))?;
-    if !replaced.is_empty() {
+    if library.entries != before {
         library.save()?;
     }
     Ok(replaced)
@@ -1647,6 +1742,91 @@ mod tests {
         assert!(refresh_retired(&mut lib, &read).unwrap().is_empty());
         assert_eq!(lib.original_of("dirt"), Some("game:ttr01_dirt03"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn every_starter_relief_has_its_shipped_normal_map_and_each_fits_one_repeat() {
+        let list: Value = serde_json::from_str(STARTER).unwrap();
+        let (_, specs) = parse_list(STARTER).unwrap();
+        let with_relief: Vec<&str> =
+            list["textures"].as_array().unwrap().iter().filter(|t| t["relief"].is_number()).map(|t| t["id"].as_str().unwrap()).collect();
+        assert_eq!(with_relief.len(), STARTER_NORMALS.len());
+        for (id, png) in STARTER_NORMALS {
+            assert!(with_relief.contains(&id), "{id} ships a normal map but has no relief in the starter list");
+            let spec = specs.iter().find(|s| s.id == id).unwrap();
+            let relief = starter_relief(id, &spec.resref).unwrap();
+            assert!((0.25..=4.0).contains(&relief), "{id}: relief {relief}");
+            // One repeat of the stock picture as the library draws it: the library's 512 px over the repeats.
+            let img = paint::decode_png(png, id).unwrap();
+            assert_eq!((img.width * spec.repeats, img.height * spec.repeats), (RENDER, RENDER), "{id}");
+            let made = starter_normal(spec).unwrap().unwrap();
+            assert_eq!((made.width, made.height), (RENDER, RENDER), "{id}");
+        }
+        // A list's own texture under a starter id, from another game texture, isn't given the starter's.
+        let other = Spec { resref: "ttr01_dirt03".into(), ..specs.iter().find(|s| s.id == "gravelPebbles").unwrap().clone() };
+        assert!(starter_normal(&other).is_none());
+    }
+
+    #[test]
+    fn relief_scales_the_slopes() {
+        let mut img = Rgba::new(2, 1);
+        img.data.copy_from_slice(&[128, 128, 255, 255, 218, 128, 218, 255]);
+        let xz = |img: &Rgba, k: usize| {
+            let v = [0, 2].map(|c| f32::from(img.data[k * 4 + c]) / 127.5 - 1.0);
+            v[0] / v[1]
+        };
+        let flat = with_relief(img.clone(), 0.0);
+        assert!(xz(&flat, 1).abs() < 0.02, "no relief is flat");
+        let (one, two) = (with_relief(img.clone(), 1.0), with_relief(img, 2.0));
+        assert!(xz(&one, 0).abs() < 0.02, "flat stays flat");
+        assert!((xz(&two, 1) / xz(&one, 1) - 2.0).abs() < 0.05, "{} {}", xz(&one, 1), xz(&two, 1));
+    }
+
+    #[test]
+    fn a_library_made_before_relief_gets_the_starter_normal_maps_once_unless_the_builder_changed_the_texture() {
+        let (_, specs) = parse_list(STARTER).unwrap();
+        let cobble = specs.iter().find(|s| s.id == "floorCobble").unwrap();
+        let game = picture(256, 256);
+        let g = game.clone();
+        let read = move |resref: &str| (resref == "tcm02_cobble01").then(|| g.clone());
+        for edited in [false, true] {
+            let dir = scratch(if edited { "relief-edited" } else { "relief" });
+            let mut lib = Library::open(&dir).unwrap();
+            // As the starter set made it before it had normal maps.
+            lib.put(cobble, "Neverwinter Nights", "game:tcm02_cobble01", starter_picture(game.clone(), cobble.repeats, cobble.foot))
+                .unwrap();
+            lib.save().unwrap();
+            if edited {
+                paint::write_png(&dir.join("floorCobble.png"), &picture(256, 256)).unwrap();
+            }
+            let mut lib = Library::open(&dir).unwrap();
+            assert!(lacks_relief(&lib));
+            let replaced = refresh_retired(&mut lib, &read).unwrap();
+            lib.save().unwrap();
+            let lib = Library::open(&dir).unwrap();
+            let entry = lib.entries.iter().find(|e| e["id"] == "floorCobble").unwrap().clone();
+            if edited {
+                assert!(replaced.is_empty() && entry["normal"].is_null(), "the builder's picture is theirs, and stays flat");
+                assert_eq!(entry[NO_RELIEF], true);
+                assert!(!dir.join("floorCobble_n.png").exists());
+            } else {
+                assert_eq!(replaced, vec!["floorCobble".to_string()]);
+                assert_eq!(entry["normal"], "floorCobble_n.png");
+                // The same as a library made now gets.
+                let fresh = scratch("relief-fresh");
+                let mut now = Library::open(&fresh).unwrap();
+                now.put(cobble, "Neverwinter Nights", "game:tcm02_cobble01", starter_picture(game.clone(), cobble.repeats, cobble.foot))
+                    .unwrap();
+                now.set_normal("floorCobble", starter_normal(cobble).unwrap().unwrap(), false).unwrap();
+                assert_eq!(std::fs::read(dir.join("floorCobble_n.png")).unwrap(), std::fs::read(fresh.join("floorCobble_n.png")).unwrap());
+                let _ = std::fs::remove_dir_all(&fresh);
+            }
+            // Either way, nothing to do the next time.
+            assert!(!lacks_relief(&lib));
+            let mut again = Library::open(&dir).unwrap();
+            assert!(refresh_retired(&mut again, &read).unwrap().is_empty());
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     #[test]

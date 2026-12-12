@@ -1,7 +1,7 @@
 # Design: normal maps for the ground
 
-Status: design, not built. Written 2026-11-27 for the maintainer's review before any code. The spike behind it is on the branch
-[`spike/normal-maps`](https://github.com/plenarius/nwn-landscaper/tree/spike/normal-maps) (not for merge).
+Status: built (steps 1 and 3; see below). Written 2026-11-27 for the maintainer's review before any code. The spike behind it is
+on the branch [`spike/normal-maps`](https://github.com/plenarius/nwn-landscaper/tree/spike/normal-maps) (not for merge).
 
 **Built (2026-12-12), with one change:** mixed tiles don't get a normal picture of their own. Blended ground (the export's
 default since this was written) draws each paint from its library texture in the shader, so it reads each paint's library
@@ -19,6 +19,22 @@ normal map the same way, and no area's hak grows. What was built:
   has fewer than 8 and 7 paints: the normal maps of the two paints covering most (5 or 6 paints), one (7), none (8). Each slot's
   material parameter `lsR<j>` names its paint. Paints left out draw flat on that tile.
 - Baked ground (`"ground": "baked"`) draws its mixed tiles flat: the per-tile normal pictures below were not built.
+
+**The starter set's (step 3, built 2026-12-12), with three changes.** Made once by `scripts/starter-normals.py` from the stock
+pictures (method 1 for Pebbles, method 2, the joints, for the rest; pale mortar counts as a joint on Stone floor and both
+fieldstone walls) and shipped in `src/starter_normals/`, one repeat each; the starter list's `relief` scales each one's slopes.
+A library made before gets them on its next start unless the builder changed that texture (the catalog then marks it
+`noRelief` and leaves it flat). What changed from the plan:
+
+- **Six textures, not ten.** Tuned on client stills (Performance, per-pixel lighting, 12:00, 18:00 and torchlight), at relief 1
+  and 2: Cobblestones, Flagstones, Stone floor and both fieldstone walls at 2, Pebbles at 1 (a gain by torchlight, little by
+  day: the stock picture already paints its shadows). Brick floor, Floor slabs and Grey and Muddy gravel showed nothing a
+  player would notice even at 2 and are left out; Floor slabs' cracks are a web, not joints, and the two gravels are one stock
+  picture of fine grain.
+- **512 px in the hak, not one repeat at 256.** The shaders sample a normal map at its colour's repeat; a smaller one would need
+  its own scale in the shaders and the editor. 0.35 MB each, 2.1 MB for the six.
+- **STYLE.md** keeps nwn-bake's pinned copy here: the exception is added in nwn-bake first
+  ([plenarius/nwn-bake#60](https://github.com/plenarius/nwn-bake/pull/60)) and comes with its next release.
 
 Pull request [#96](https://github.com/plenarius/nwn-landscaper/pull/96) gave the ground relief from each texture's brightness,
 worked out in the shader. Its ceiling was low: it hardly showed under the midday sun, it read as an emboss filter when made

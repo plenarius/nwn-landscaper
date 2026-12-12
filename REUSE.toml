@@ -46,6 +46,16 @@ precedence = "override"
 SPDX-FileCopyrightText = "2026 plenarius"
 SPDX-License-Identifier = "CC0-1.0"
 
+# The starter set's normal maps: directions worked out once by scripts/starter-normals.py from the shapes of stones and joints
+# in stock ground pictures, tuned by eye and shipped: an exception to STYLE.md's "Never in these repositories", which nwn-bake's
+# master copy adds (plenarius/nwn-bake#60) and this copy takes with the next nwn-bake release.
+# They hold none of the pictures' colours; the pictures are read from the builder's own game.
+[[annotations]]
+path = "src/starter_normals/**"
+precedence = "override"
+SPDX-FileCopyrightText = "Copyright (C) 2026 plenarius"
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
 # tiny_http_dh 0.12.4 (the maintained fork of tiny_http), the HTTP server, vendored with a patch of ours
 # (vendor/tiny_http/LANDSCAPER.md). Its authors' licence, which the patch keeps.
 [[annotations]]
