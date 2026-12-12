@@ -31,14 +31,14 @@ from PIL import Image
 # joint, `cut` how far a line must stand out (in the picture's own spread of brightness), `speck` the smallest joint piece kept,
 # `cap` the distance from a joint at which a stone stops rising, `depth` how high it rises, `detail` method 1's share on top.
 TEXTURES = {
-    "gravelPebbles": {"method": "bands", "bands": [1.2, 2.5, 5.0], "amp": 2.0},
+    "gravelPebbles": {"method": "bands", "bands": [1.2, 2.5, 5.0], "amp": 6.0},
     # (Muddy gravel is the same stock picture: the engine gives it this one.)
-    "gravelGrey": {"method": "bands", "bands": [0.8, 1.6, 3.0], "amp": 1.2},
+    "gravelGrey": {"method": "bands", "bands": [0.8, 1.6, 3.0], "amp": 4.0},
     "floorCobble": {"method": "joints", "joint": "dark", "width": 5, "cut": 0.7, "speck": 12, "cap": 6, "depth": 3.0, "detail": 0.4},
     "floorFlag": {"method": "joints", "joint": "dark", "width": 5, "cut": 0.9, "speck": 60, "cap": 10, "depth": 4.0, "detail": 0.5},
     "floorStone": {"method": "joints", "joint": "light", "width": 5, "cut": 0.8, "speck": 30, "cap": 10, "depth": 4.0, "detail": 0.5},
     # Its cracks are a web, not joints around slabs: the joints found are specks, so it takes method 1.
-    "floorSlabs": {"method": "bands", "bands": [1.5, 3.0, 6.0], "amp": 2.5},
+    "floorSlabs": {"method": "bands", "bands": [1.5, 3.0, 6.0], "amp": 8.0},
     "floorBrick": {"method": "joints", "joint": "dark", "width": 3, "cut": 0.5, "speck": 8, "cap": 3, "depth": 2.0, "detail": 0.1},
     "wallFieldstone": {"method": "joints", "joint": "light", "width": 7, "cut": 0.7, "speck": 20, "cap": 8, "depth": 4.0, "detail": 0.5},
     "wallField": {"method": "joints", "joint": "light", "width": 7, "cut": 0.7, "speck": 20, "cap": 8, "depth": 4.0, "detail": 0.5},
