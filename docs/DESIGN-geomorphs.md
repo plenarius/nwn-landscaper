@@ -1,6 +1,9 @@
 # Design: geomorphs
 
-Status: design, nothing built. Written 2026-11-30 for the maintainer's review before any code.
+Status: steps 1 and 2 under way (2026-12-12). The engine has the sets' storage and routes, the socket reader, turns and
+mirrors, the starter set and the generator (`src/geomorph.rs`, `src/geomorph/`, [the handbook](handbook/geomorphs.md)); the
+editor's Save as geomorph, Stamp and Generate are in nwn-landscaper-web. Written 2026-11-30 for the maintainer's review before
+any code; the maintainer's answers to the questions are under [Decisions](#decisions).
 
 A builder keeps a library of small, finished pieces of terrain (a cave junction, a dead end with a pool, a hall with a ramp
 down) whose sides meet at standard places. The Landscaper puts them together into a new area, by chance from a seed or by rules,
@@ -223,6 +226,32 @@ builders use sets.
    with straight walls are where tabletop geomorphs come from.
 7. **A starter set in the release, or only the tools?** Recommendation: a set of five, made with the tools themselves as the
    second step's test, so a builder can generate before authoring anything.
+
+## Decisions
+
+The maintainer's answers (2026-12-12): any square size per set, 4 by 4 for the starter set; sockets read from the ground with
+a manual override per socket; sets in the workspace (`geomorphs/`), shared on a team server as areas are; the layout kept in
+the area after Done; no shared inner tiles yet; interiors as well as caves; a starter set of five cave geomorphs.
+
+What building it changed:
+
+- **Reading direction.** Sockets are stored in one direction per side whatever the turn (north and south from the west, east
+  and west from the south), so two neighbours compare index by index. It is the rule under *Joining* written without the
+  reversal.
+- **The starter set's passages** can't sit at "the middle tile edge" of a 4-tile side, which has none. They sit at the second
+  tile edge counted clockwise, which every turn keeps; mirrored copies have them at the third, where an unmirrored neighbour's
+  arrive, and the generator alternates the two like a chess board. A set with passages at the same place on every side needs an
+  odd number of tiles a side.
+- **Pruning dead ends** links each dead end to one more neighbour rather than emptying its slot, so a set needs no solid
+  geomorph.
+- **The starter set is made in code** (`src/geomorph/starter.rs`) and written into a workspace the first time it has no
+  `geomorphs/` folder, rather than drawn with the editor's tools. Its first shapes ran passages to a chamber at the middle,
+  which is a tile corner: a straight's passage crossed it, and `landscaper check` lost routes on 8 of 12 generated 3 by 3
+  layouts (149 to 351 of 400). Every passage now runs along lines through tile centres; all 12 layouts work, 400 of 400.
+- **Ten starters, not five:** with one geomorph a shape, a slot with four neighbours fixed often had one fit, so rolling it
+  again changed nothing. A second of each shape gives most slots a choice.
+- **Rerolling** keeps the plan with a second seed for the fill alone (`fill_seed`), and locked slots decide the plan's links
+  beside them, so a new seed with some slots locked keeps them.
 
 ## What this design could not check
 

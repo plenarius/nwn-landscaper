@@ -152,6 +152,9 @@ pub enum Command {
         /// The builder's area the way in leads to (a resref or a tileset name) [default: the first]
         entry_area: Option<String>,
     },
+    /// Geomorph sets: generate a layout from one, stamp a layout into an area file (docs/handbook/geomorphs.md)
+    #[command(subcommand)]
+    Geomorph(Geomorph),
     /// Say whose export carries a hidden mark (a team server's `ls_ref` variable, or `ref:<id>` in an area's comments)
     Marker {
         /// The mark: 12 hexadecimal digits
@@ -306,6 +309,56 @@ pub enum Textures {
         /// An index file to add the pack to (made if missing)
         #[arg(long, value_name = "FILE")]
         index: Option<PathBuf>,
+    },
+}
+
+/// `landscaper geomorph`'s commands: the workspace's geomorph sets.
+#[derive(Subcommand, Debug)]
+pub enum Geomorph {
+    /// Generate a layout from a set and print it as JSON (exit 3 when the set can't make a link the plan needs)
+    Generate {
+        /// The set's name (its folder in the workspace's geomorphs/)
+        set: String,
+        /// Slots west to east by south to north, such as 3x3
+        #[arg(long, default_value = "3x3")]
+        slots: String,
+        /// The seed: the same seed and settings give the same layout
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
+        /// Links beyond the tree: none, few or many
+        #[arg(long, default_value = "none")]
+        loops: String,
+        /// Dead ends: keep, or prune (each gets one more link)
+        #[arg(long, default_value = "keep")]
+        dead_ends: String,
+        /// The entrance: a side and the slot along it, such as w:1 [default: at random on the edge]
+        #[arg(long, value_name = "SIDE:N")]
+        entrance: Option<String>,
+        /// The exit, as the entrance [default: the slot farthest from the entrance]
+        #[arg(long, value_name = "SIDE:N")]
+        exit: Option<String>,
+        /// The lowest and highest floor level in 5 m steps, such as -2:0
+        #[arg(long, value_name = "MIN:MAX", allow_hyphen_values = true)]
+        levels: Option<String>,
+        /// The workspace [default: the data folder]
+        #[arg(long, value_name = "DIR")]
+        workspace: Option<PathBuf>,
+    },
+    /// Stamp a layout (from `generate`) into a new area file as the editor saves one, and print it
+    Stamp {
+        /// The layout's JSON file
+        layout: PathBuf,
+        /// The area's name (1 to 9 lower case letters, digits or _)
+        #[arg(long)]
+        name: String,
+        /// The workspace the layout's set is in [default: the data folder]
+        #[arg(long, value_name = "DIR")]
+        workspace: Option<PathBuf>,
+    },
+    /// Write the starter set (caves) into a folder
+    Starter {
+        /// The folder (a workspace's geomorphs/)
+        dir: PathBuf,
     },
 }
 

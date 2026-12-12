@@ -15,6 +15,7 @@ mod canvases;
 mod dialogs;
 mod export;
 mod files;
+mod geomorphs;
 mod glb;
 mod haks;
 mod import;
@@ -711,7 +712,7 @@ struct Ask<'a> {
 
 /// The API's areas, asked in turn: each answers the requests that are its own and returns `None` for the rest. No two
 /// match the same request; anything left is a file of the editor (GET) or refused with 405.
-const ROUTES: [fn(&mut Ask<'_>) -> Option<Answer>; 18] = [
+const ROUTES: [fn(&mut Ask<'_>) -> Option<Answer>; 19] = [
     team::route,
     invites::route,
     session::route,
@@ -722,6 +723,7 @@ const ROUTES: [fn(&mut Ask<'_>) -> Option<Answer>; 18] = [
     areas::route,
     areafile::route,
     canvases::route,
+    geomorphs::route,
     underlay::route,
     export::route,
     glb::route,
