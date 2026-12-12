@@ -329,11 +329,24 @@ fn kind(file: &dyn Fn(&str) -> Result<Vec<u8>>, k: &serde_json::Value) -> Result
     Ok(Kind { id, loops, live, sheets, flock: None, model, looks })
 }
 
-/// A kind's `flock`: `birds` (1 to 400), `seconds` (its loop, 12 to 120), `span` (a bird's wingspan, 0.1 to 2 m), `radius` (how far
-/// the flock wanders, 0 to 60 m), `height`, `floor` and `ceiling` over the ground (m, rising) and `texture` (the birds').
+/// A kind's `flock`: `style` (`murmuration`, the default; `vee` or `loose`, crossing; `soaring`), `birds` (1 to 400), `seconds`
+/// (its loop, 12 to 120), `span` (a bird's wingspan, 0.1 to 2 m), `radius` (how far a murmuration wanders, a band's spread, a
+/// soaring bird's circle: 0 to 60 m), `reach` (how far a crossing flies each side, 40 to 300 m, default 150), `speed` (a crossing
+/// or soaring bird's, 4 to 25 m/s, default 12), `height`, `floor` and `ceiling` over the ground (m, rising) and `texture`.
 fn flock_look(f: &serde_json::Value) -> Result<crate::flock::FlockLook> {
+    use crate::flock::Style;
     let num = |key: &str| f[key].as_f64().map(|v| v as f32).with_context(|| format!("no {key}"));
+    let style = match f["style"].as_str().unwrap_or("murmuration") {
+        "murmuration" => Style::Murmuration,
+        "vee" => Style::Vee,
+        "loose" => Style::Loose,
+        "soaring" => Style::Soaring,
+        other => anyhow::bail!("style {other:?} is not murmuration, vee, loose or soaring"),
+    };
     let look = crate::flock::FlockLook {
+        style,
+        reach: if f["reach"].is_null() { 150.0 } else { num("reach")? },
+        speed: if f["speed"].is_null() { 12.0 } else { num("speed")? },
         birds: f["birds"].as_u64().context("no birds")? as usize,
         seconds: num("seconds")?,
         span: num("span")?,
@@ -347,6 +360,16 @@ fn flock_look(f: &serde_json::Value) -> Result<crate::flock::FlockLook> {
     ensure!((12.0..=120.0).contains(&look.seconds), "seconds {} is not 12 to 120", look.seconds);
     ensure!((0.1..=2.0).contains(&look.span), "span {} m is not 0.1 to 2", look.span);
     ensure!((0.0..=60.0).contains(&look.radius), "radius {} m is not 0 to 60", look.radius);
+    ensure!((40.0..=300.0).contains(&look.reach), "reach {} m is not 40 to 300", look.reach);
+    ensure!((4.0..=25.0).contains(&look.speed), "speed {} m/s is not 4 to 25", look.speed);
+    ensure!(style != Style::Soaring || look.radius >= 5.0, "a soaring bird circles at least 5 m round");
+    ensure!(
+        !matches!(style, Style::Vee | Style::Loose) || 2.0 * look.reach / look.speed <= look.seconds - 2.0,
+        "a crossing of {} m at {} m/s doesn't fit its {} s loop",
+        2.0 * look.reach,
+        look.speed,
+        look.seconds
+    );
     ensure!(
         0.0 <= look.floor && look.floor < look.height && look.height < look.ceiling,
         "floor {}, height {} and ceiling {} must rise from 0",
@@ -463,10 +486,14 @@ impl Plan {
     /// point), once: the tile's nodes and its keys both read it.
     pub fn fly_flocks(&mut self, pack: &Pack, base: impl Fn(usize, usize) -> f32, ground: &dyn Fn(f32, f32) -> f32) {
         for (&(tx, ty), baked) in &mut self.tiles {
+            // (a tile has one animloop01: every flock in it flies the longest loop among them, or a shorter one would stand still
+            // until the tile's loop came round)
+            let longest = baked.iter().filter_map(|b| pack.kinds[b.kind].flock.as_ref()).map(|f| f.seconds).fold(0.0f32, f32::max);
             for b in baked.iter_mut() {
                 let Some(look) = &pack.kinds[b.kind].flock else { continue };
+                let look = crate::flock::FlockLook { seconds: longest, ..look.clone() };
                 let origin = [(tx as f32 + 0.5) * TILE + b.at[0], (ty as f32 + 0.5) * TILE + b.at[1], base(tx, ty) + b.at[2]];
-                b.flight = Some(std::sync::Arc::new(crate::flock::fly(look, origin, b.scale, b.seed, ground)));
+                b.flight = Some(std::sync::Arc::new(crate::flock::fly(&look, origin, b.scale, b.bearing, b.seed, ground)));
             }
         }
     }
@@ -759,7 +786,14 @@ fn keys(tile: &str, baked: &[Baked], sheets: &[crate::mist::Sheet], pack: &Pack)
             let looped = keys.entry("animloop01").or_default().entry(node.clone()).or_default();
             looped.push(("position".into(), Track::Timed(positions)));
             looped.push(("orientation".into(), Track::Timed(turns)));
-            looped.push(("scale".into(), Track::Held(vec![1.0])));
+            looped.push((
+                "scale".into(),
+                if flight.scales.is_empty() {
+                    Track::Held(vec![1.0])
+                } else {
+                    Track::Timed(flight.times.iter().zip(&flight.scales).map(|(&t, s)| (t, vec![s[bird]])).collect())
+                },
+            ));
             keys.entry("tiledefault").or_default().entry(node).or_default().push(("scale".into(), Track::Held(vec![0.0])));
         }
     }
@@ -1064,6 +1098,28 @@ mod tests {
         assert!(key(&m, "night", "amb_0101a1_flies", "birthrate").is_some());
         let textures: Vec<String> = pack.textures_for(&plan.kinds()).into_iter().map(|(n, _)| n).collect();
         assert!(textures.contains(&"lspt_bird".to_string()), "{textures:?}");
+    }
+
+    #[test]
+    fn flocks_sharing_a_tile_fly_its_longest_loop_and_a_crossing_keys_its_scale() {
+        let mut pack = Pack::built_in().unwrap();
+        let m = pack.kind("murmuration").unwrap();
+        let look = pack.kinds[m].flock.as_mut().unwrap();
+        (look.birds, look.seconds) = (8, 12.0);
+        let list = [at("murmuration", 15.0, 15.0, 2.0), at("skein", 14.0, 14.0, 2.0)];
+        let mut plan = plan(&list, Ok(&pack), (3, 3), |_, _| 0.0);
+        plan.fly_flocks(&pack, |_, _| 0.0, &|_, _| 2.0);
+        let baked = &plan.tiles[&(1, 1)];
+        let ends: Vec<f32> = baked.iter().map(|b| *b.flight.as_ref().unwrap().times.last().unwrap()).collect();
+        assert_eq!(ends, vec![40.0, 40.0], "the murmuration flies the V's 40 s, not its own 12");
+        let m = compiled(&tile_text("amb_0101", baked, &pack));
+        let looped = m.animation("animloop01").unwrap();
+        let goose = looped.nodes.iter().find(|n| n.name == "amb_0101a1_b0").unwrap();
+        let scale = goose.controllers.iter().find(|c| c.name == "scale").unwrap();
+        assert_eq!(scale.times.len(), 201, "keyed, shown only while it crosses");
+        let shown = (0..201).filter(|&k| scale.row(k)[0] > 0.0).count();
+        assert!((95..=105).contains(&shown), "{shown} keys shown");
+        assert_eq!(key(&m, "tiledefault", "amb_0101a1_b0", "scale"), Some(vec![0.0]));
     }
 
     #[test]

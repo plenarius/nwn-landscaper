@@ -325,6 +325,11 @@ on a lake valley found the window it reads in: the game's camera can't look abov
 and the flock must be 50 to 80 m off and 14 to 30 m up; past about 100 m, dusk fog hides it. It cost about 1.7% more late
 frames (44 near-repeat frames in 1,297 against 22 in 1,303 without it). [The pack's README, "Flocks"](../packs/particles/README.md#flocks).
 
+**More birds:** geese in a V and a band of crows cross the sky once a loop along the placement's bearing, and a hawk circles,
+banked. They share the murmuration's baking. A crossing is scaled to nothing while out of sight, so it can jump back to its start
+unseen: a loop that blended its end into its start would fly the V backwards. Flocks sharing a tile fly its longest loop, as a
+tile has one `animloop01`.
+
 **Already stock:** mist (`tnp_gmist`, `placeables.2da` row 791), fog (`dag_fog_*`, rows 15080 to 15082; `silm_fog_*`, 15600 to
 15609), light shafts (`tnp_gsol*`, rows 762 to 764 and 825 to 828) and a dust plume (row 148). The pack doesn't repeat them; the
 filming presets use them.
