@@ -118,6 +118,9 @@ const LAKE_RIM: usize = 3;
 const EDGE_BED: f32 = 4.0;
 /// How far under its lowest rim a lake is drawn (m).
 const LAKE_MARGIN: f32 = 0.05;
+/// How far past its outline the editor may draw a lake's water (m): the outline is simplified to 0.6 m and the editor's curve
+/// runs smooth through it (Runestone Falls' lake 1: its banks cut 0.4 m lower than the outline alone says).
+const LAKE_EDGE_SLACK: f32 = 0.8;
 /// A river step: its ground falls at most this much along it (m), its water stands at most this far under the ground at its
 /// low end (m; more and the banks are too low to hold it), and it is at least this long (m).
 const STEP_FALL: f32 = 0.8;
@@ -250,9 +253,9 @@ fn lake_banks(g: &Grid, h: &[f32], lakes: &[Lake]) -> Vec<f32> {
     let mut out = h.to_vec();
     for l in lakes {
         let dry: Vec<bool> = wet_of(g, &l.outline).iter().map(|w| !w).collect();
-        // (in samples to the nearest wet one, less one: the outline may lie up to a sample past it)
+        // (in samples to the nearest wet one, less one: the outline may lie up to a sample past it; and less LAKE_EDGE_SLACK)
         for (k, d) in edt(g, &dry).into_iter().enumerate() {
-            out[k] = out[k].min(l.level + (d - 1.0).max(0.0) * SPACING);
+            out[k] = out[k].min(l.level + ((d - 1.0) * SPACING - LAKE_EDGE_SLACK).max(0.0));
         }
     }
     out
@@ -483,8 +486,10 @@ fn dry_of(along: &Along, spans: &[(usize, usize)], width: f32) -> Vec<Vec<[f32; 
         while i < n && !wet[i] {
             i += 1;
         }
-        if (i - start) as f32 * SPACING >= STEP_MIN {
-            out.push(simplified(&along.p[start..i], 0.3));
+        // (by its simplified line's length: n points span n - 1 gaps, and simplifying cuts corners)
+        let line = simplified(&along.p[start..i], 0.3);
+        if line.windows(2).map(|w| dist2(w[0], w[1])).sum::<f32>() >= STEP_MIN {
+            out.push(line);
         }
     }
     out
