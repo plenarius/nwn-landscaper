@@ -34,7 +34,14 @@ pub struct Road {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Lake {
     pub outline: Vec<[f32; 2]>,
+    /// The level it is drawn at: no higher than its lowest shore holds.
     pub level: f32,
+    /// The model's water surface (m, the middle of its sheet), and how far the drawn level lies under it (m): over a few
+    /// tenths, the model's shore is lower than its water, and the bank wants raising for the water to show.
+    #[serde(default)]
+    pub surface: f32,
+    #[serde(default)]
+    pub below: f32,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -226,7 +233,7 @@ fn lakes(g: &Grid, top: &TopSurface, water: &[bool]) -> (Vec<Lake>, Vec<bool>) {
         for &k in &ks {
             covered[k] = true;
         }
-        out.push(Lake { outline, level });
+        out.push(Lake { outline, level, surface: round2(mid), below: round2((mid - level).max(0.0)) });
     }
     (out, covered)
 }

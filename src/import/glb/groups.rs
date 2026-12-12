@@ -145,7 +145,7 @@ fn dist2(a: &[f32; 3], b: &[f32; 3]) -> f32 {
 /// three by their spread. Returns the centres and each point's group.
 pub fn kmeans(points: &[[f32; 3]], k: usize) -> (Vec<[f32; 3]>, Vec<u8>) {
     let k = k.clamp(1, points.len().max(1));
-    let mut best: Option<(f32, Vec<[f32; 3]>, Vec<u8>)> = None;
+    let mut best: Option<(f64, Vec<[f32; 3]>, Vec<u8>)> = None;
     for seed in 0..3u64 {
         let mut rng = fastrand::Rng::with_seed(0x6c62_7369 + seed);
         // k-means++ over a sample of the points (every point weighs in the rounds below).
@@ -207,7 +207,14 @@ pub fn kmeans(points: &[[f32; 3]], k: usize) -> (Vec<[f32; 3]>, Vec<u8>) {
                 break;
             }
         }
-        let spread: f32 = points.par_iter().zip(&of).map(|(p, &g)| dist2(p, &centres[usize::from(g)])).sum();
+        // (summed in fixed chunks, in order: the same total whatever the threads)
+        let spread: f64 = points
+            .par_chunks(4096)
+            .zip(of.par_chunks(4096))
+            .map(|(p, o)| p.iter().zip(o).map(|(p, &g)| f64::from(dist2(p, &centres[usize::from(g)]))).sum::<f64>())
+            .collect::<Vec<f64>>()
+            .iter()
+            .sum();
         if best.as_ref().is_none_or(|b| spread < b.0) {
             best = Some((spread, centres, of));
         }

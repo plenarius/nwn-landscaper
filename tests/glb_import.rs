@@ -309,6 +309,37 @@ fn a_sample_area_made_into_a_diorama_comes_back_within_half_a_metre_and_mostly_t
     let _ = std::fs::remove_dir_all(&root);
 }
 
+#[test]
+fn the_same_model_gives_the_same_area_whatever_the_threads() {
+    let root = scratch("same");
+    std::fs::write(root.join("vale.glb"), diorama(&sample())).unwrap();
+    let run = |jobs: &str| {
+        let dir = root.join(format!("out{jobs}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = landscaper(&root)
+            .env("LANDSCAPER_JOBS", jobs)
+            .args(["import", "glb"])
+            .arg(root.join("vale.glb"))
+            .arg("vale")
+            .arg(&dir)
+            .args(["--tiles", "8"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        // (the summary's groups, less its time; the area less its random creation id)
+        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        let line = text.lines().find(|l| l.contains("colour groups")).expect("the summary");
+        let said = line.rsplit_once(", ").map_or(line, |(a, _)| a).to_string();
+        let mut area: Value = serde_json::from_slice(&std::fs::read(dir.join("vale.json")).unwrap()).unwrap();
+        area.as_object_mut().unwrap().remove("created");
+        (said, area.to_string(), std::fs::read(dir.join("vale.features.json")).unwrap(), std::fs::read(dir.join("vale.top.png")).unwrap())
+    };
+    let (one, many, again) = (run("1"), run("4"), run("4"));
+    assert_eq!(one.0, many.0);
+    assert!(one == many && many == again, "the import gave different answers");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The local server's port, once it listens.
 fn serve(root: &Path) -> (std::process::Child, u16) {
     std::fs::write(root.join("web/index.html"), "<!doctype html><title>t</title>").unwrap();
