@@ -144,11 +144,12 @@ pub fn features(top: &TopSurface, groups: &Groups, roles: &GroupRoles) -> Featur
     // (and not the strips round a lake's rim, left out of it when measured)
     let near_lake = dilate(&g, &lake_mask, LAKE_RIM + 1);
     let river_water: Vec<bool> = water.iter().zip(&near_lake).map(|(&w, &l)| w && !l).collect();
+    let ground = lake_banks(&g, &top.height, &lakes);
     Features {
         format: 1,
         roads: roads(&g, top, &is(&[Role::Road])),
         lakes,
-        rivers: rivers(&g, top, &river_water, &is(&[Role::WhiteWater])),
+        rivers: rivers(&g, top, ground, &river_water, &is(&[Role::WhiteWater])),
         trees: tree_patches(&g, top, &is(&[Role::Tree])),
         buildings: buildings(&g, top, &is(&[Role::Roof])),
     }
@@ -243,9 +244,29 @@ fn lakes(g: &Grid, top: &TopSurface, water: &[bool]) -> (Vec<Lake>, Vec<bool>) {
     (out, covered)
 }
 
+/// The ground `h` as the lakes leave it: the editor slopes a lake's banks up from its water at 45 degrees (lake.js), so a sample
+/// d metres out stands no higher than the level plus d. (A river drawn after them must keep its water within those banks.)
+fn lake_banks(g: &Grid, h: &[f32], lakes: &[Lake]) -> Vec<f32> {
+    let mut out = h.to_vec();
+    for l in lakes {
+        let dry: Vec<bool> = wet_of(g, &l.outline).iter().map(|w| !w).collect();
+        // (in samples to the nearest wet one, less one: the outline may lie up to a sample past it)
+        for (k, d) in edt(g, &dry).into_iter().enumerate() {
+            out[k] = out[k].min(l.level + (d - 1.0).max(0.0) * SPACING);
+        }
+    }
+    out
+}
+
 /// The lowest ground right outside `outline` as the editor tests a lake (lake.js): a sample inside it is wet, and a neighbour
 /// outside under the water's level lets it out.
 fn rim_of(g: &Grid, h: &[f32], outline: &[[f32; 2]]) -> f32 {
+    let wet = wet_of(g, outline);
+    (0..g.len()).filter(|&k| wet[k]).flat_map(|k| g.around(k)).filter(|&q| !wet[q]).map(|q| h[q]).fold(f32::INFINITY, f32::min)
+}
+
+/// The samples inside `outline`.
+fn wet_of(g: &Grid, outline: &[[f32; 2]]) -> Vec<bool> {
     let inside = |k: usize| {
         let (i, j) = g.xy(k);
         let (x, y) = (i as f32 * SPACING, j as f32 * SPACING);
@@ -257,8 +278,7 @@ fn rim_of(g: &Grid, h: &[f32], outline: &[[f32; 2]]) -> f32 {
         }
         odd
     };
-    let wet: Vec<bool> = (0..g.len()).map(inside).collect();
-    (0..g.len()).filter(|&k| wet[k]).flat_map(|k| g.around(k)).filter(|&q| !wet[q]).map(|q| h[q]).fold(f32::INFINITY, f32::min)
+    (0..g.len()).map(inside).collect()
 }
 
 /// The middle of `v` (sorted in place; 0 when empty).
@@ -269,15 +289,15 @@ fn median_of(v: &mut [f32]) -> f32 {
 
 // Rivers.
 
-fn rivers(g: &Grid, top: &TopSurface, water: &[bool], white: &[bool]) -> Vec<River> {
+fn rivers(g: &Grid, top: &TopSurface, ground: Vec<f32>, water: &[bool], white: &[bool]) -> Vec<River> {
     let mut mask = close(g, water, 2);
     mask = remove_small(g, &mask, (6.0 / (SPACING * SPACING)) as usize);
     let dist = edt(g, &mask);
     let mut sk = thin(g, &mask);
     join_gaps(g, &mut sk, &top.height, GAP_MAX, 60.0);
     let mut out = Vec::new();
-    // (the ground as the rivers' steps leave it, drawn in this order: fit_steps)
-    let mut cut = top.height.clone();
+    // (the ground as the lakes and the rivers' steps leave it, drawn in this order: fit_steps)
+    let mut cut = ground;
     // (a bed traced along the model's edge or the area's is the model's side, not a river)
     let band = (EDGE_BED / SPACING) as usize;
     let off: Vec<bool> = top.hit.iter().map(|&h| !h).collect();
@@ -1172,6 +1192,22 @@ mod tests {
     }
 
     #[test]
+    fn a_river_ending_by_a_lake_keeps_its_water_off_the_lake_s_cut_banks() {
+        // (the sloped channel's valley ending over a pond 14 m across at 5 m, steep-shored, its edge 2 m past where the channel's
+        // water stops: steeper than the editor cuts a lake's banks, so the channel's last banks go down with them)
+        let r = |x: f32, y: f32| (x - 66.0).hypot(y - 20.0);
+        let h = |x: f32, y: f32| (14.0 - x * 0.1 + 0.3 * (y - 20.0).abs()).min(5.0 + (r(x, y) - 7.0).max(0.0) * 2.0);
+        let (top, groups) = surface(129, 65, h, |x, y| u8::from((y - 20.0).abs() <= 1.25 && x < 57.0 || r(x, y) < 7.0));
+        let g = Grid { nx: top.nx, ny: top.ny };
+        let f = features(&top, &groups, &roles(&[(0, Role::Grass), (1, Role::Water)]));
+        assert_eq!(f.lakes.len(), 1, "{:?}", f.lakes);
+        assert_eq!(f.rivers.len(), 1, "{:?}", f.rivers);
+        let banks = lake_banks(&g, &top.height, &f.lakes);
+        assert_eq!(spilling(&g, &banks, &f.rivers[0]), Vec::<f32>::new(), "{:?}", f.rivers[0].steps);
+        assert!(!f.rivers[0].steps.is_empty());
+    }
+
+    #[test]
     fn a_level_pond_gives_one_lake() {
         // (a pond 6 m across at 5 m, the ground rising from its shore)
         let (top, groups) = surface(
@@ -1275,6 +1311,15 @@ mod tests {
             f.trees.len(),
             f.buildings.len()
         );
+        // (steps the editor would refuse, the lakes drawn first)
+        let g = Grid { nx: im.scan.top.nx, ny: im.scan.top.ny };
+        let banks = lake_banks(&g, &im.scan.top.height, &f.lakes);
+        for (i, r) in f.rivers.iter().enumerate() {
+            let s = spilling(&g, &banks, r);
+            if !s.is_empty() {
+                eprintln!("river {} spills at {s:?}", i + 1);
+            }
+        }
         if let Ok(out) = std::env::var("GLB_FEATURES_OUT") {
             std::fs::write(&out, serde_json::to_string_pretty(&f).unwrap()).unwrap();
             // (each sample's group, south row first, for a picture of the groups)
