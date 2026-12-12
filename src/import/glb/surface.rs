@@ -29,6 +29,8 @@ const MARGIN: f32 = 0.01;
 const OPENING_M: f32 = 8.0;
 /// How far above the opened ground a thing stands (m) before it is taken off.
 const THING_M: f32 = 1.0;
+/// How far past the model's edge its corners ease down to the flat (m).
+const EASE_M: f32 = 15.0;
 /// How far an olive thing stands up before it counts as a tree (m).
 const OLIVE_M: f32 = 2.0;
 
@@ -116,13 +118,24 @@ pub fn top_surface(model: &Model, opts: Options) -> Result<Scan> {
     let colour_f = down(&hi_c, res, n, |v| v);
     let colour: Vec<[u8; 3]> = colour_f.iter().map(|c| c.map(|v| (v + 0.5).clamp(0.0, 255.0) as u8)).collect();
     let hit: Vec<bool> = (0..n * n).map(|k| hits[(k / n) * SUPER * res + (k % n) * SUPER].tri != u32::MAX).collect();
+    // Off the model (an island's corners): flat ground at the model's lowest, eased up into its edge.
+    let base = raw.iter().zip(&hit).filter(|&(_, &h)| h).map(|(&r, _)| r).fold(f32::INFINITY, f32::min);
+    let away = chamfer(&hit, n);
+    let raw: Vec<f32> = raw
+        .iter()
+        .zip(&away)
+        .map(|(&r, &d)| {
+            let t = (d * SPACING / EASE_M).min(1.0);
+            base + (r - base) * (1.0 - t * t * (3.0 - 2.0 * t))
+        })
+        .collect();
 
     // The ground under trees and roofs.
     let radius = OPENING_M / 2.0 / SPACING;
     let opened = dilate(&erode(&raw, n, radius), n, radius);
     let ground = blur(&opened, n, 1.0);
     let bump: Vec<f32> = raw.iter().zip(&ground).map(|(r, g)| r - g).collect();
-    let mut thing: Vec<u8> = (0..n * n).map(|k| thing_at(colour_f[k], bump[k])).collect();
+    let mut thing: Vec<u8> = (0..n * n).map(|k| if hit[k] { thing_at(colour_f[k], bump[k]) } else { 0 }).collect();
     // (a sample round each, so a crown's soft edge goes too)
     let grown = grow(&thing, n);
     thing = grown;
@@ -182,6 +195,27 @@ fn thing_at(c: [f32; 3], bump: f32) -> u8 {
     // (only blue standing a metre off the ground is a roof: a river's rapids are blue too)
     let roof = bump > THING_M && (blue || !green && b > r + 0.01 && s < 0.3);
     if roof { 2 } else { 0 }
+}
+
+/// Each sample's distance from the nearest marked one (samples; 0 on a mark), by a two-pass chamfer.
+fn chamfer(mark: &[bool], n: usize) -> Vec<f32> {
+    let mut d: Vec<f32> = mark.iter().map(|&m| if m { 0.0 } else { f32::INFINITY }).collect();
+    let steps = [(-1isize, 0isize, 1.0f32), (0, -1, 1.0), (-1, -1, std::f32::consts::SQRT_2), (1, -1, std::f32::consts::SQRT_2)];
+    let at = |i: isize, j: isize| (i >= 0 && j >= 0 && (i as usize) < n && (j as usize) < n).then(|| j as usize * n + i as usize);
+    for pass in 0..2 {
+        for j0 in 0..n as isize {
+            for i0 in 0..n as isize {
+                let (i, j, sign) = if pass == 0 { (i0, j0, 1) } else { (n as isize - 1 - i0, n as isize - 1 - j0, -1) };
+                let k = j as usize * n + i as usize;
+                for &(di, dj, w) in &steps {
+                    if let Some(m) = at(i + sign * di, j + sign * dj) {
+                        d[k] = d[k].min(d[m] + w);
+                    }
+                }
+            }
+        }
+    }
+    d
 }
 
 /// Each sample marked when it or a neighbour is (with the neighbour's mark).

@@ -223,7 +223,9 @@ pub fn kmeans(points: &[[f32; 3]], k: usize) -> (Vec<[f32; 3]>, Vec<u8>) {
 pub fn groups(top: &TopSurface, slope: &[f32], thing: &[u8], library: &[LibraryColour]) -> Groups {
     let points: Vec<[f32; 3]> = top.colour.par_iter().map(|c| lab(c.map(f32::from))).collect();
     let thing_at = |k: usize| if thing.len() == points.len() { thing[k].min(2) } else { 0 };
-    let mut ground: Vec<usize> = (0..points.len()).filter(|&k| thing_at(k) == 0).collect();
+    // (off the model is left out: `fill_off` gives it a group)
+    let on = |k: usize| top.hit.get(k).copied().unwrap_or(true);
+    let mut ground: Vec<usize> = (0..points.len()).filter(|&k| thing_at(k) == 0 && on(k)).collect();
     if ground.is_empty() {
         ground = (0..points.len()).collect();
     }
@@ -234,6 +236,10 @@ pub fn groups(top: &TopSurface, slope: &[f32], thing: &[u8], library: &[LibraryC
     let mut of: Vec<usize> = (0..points.len()).map(|k2| k + usize::from(thing_at(k2)).saturating_sub(1)).collect();
     for (&k2, &g) in ground.iter().zip(&of_ground) {
         of[k2] = usize::from(g);
+    }
+    for k2 in (0..points.len()).filter(|&k2| !on(k2) && thing_at(k2) == 0) {
+        let d = |c: &[f32; 3]| (0..3).map(|i| (c[i] - points[k2][i]).powi(2)).sum::<f32>();
+        of[k2] = (0..k).min_by(|&a, &b| d(&centres[a]).total_cmp(&d(&centres[b]))).unwrap_or(0);
     }
     let mut sum = [[0.0f64; 3]; 2];
     let mut n = [0usize; 2];
@@ -320,6 +326,9 @@ pub fn default_roles(scan: &Scan, groups: &Groups) -> GroupRoles {
     let mut slope: Vec<Vec<f32>> = vec![Vec::new(); n];
     let mut below: Vec<Vec<f32>> = vec![Vec::new(); n];
     for (k, &g) in groups.of_sample.iter().enumerate() {
+        if !top.hit.get(k).copied().unwrap_or(true) {
+            continue;
+        }
         let g = usize::from(g);
         count[g] += 1;
         things[g][usize::from(scan.thing[k].min(2))] += 1;
@@ -407,6 +416,52 @@ fn spread(of_sample: &[u8], nx: usize, k: usize) -> Vec<f32> {
         }
     }
     edge.iter().zip(&count).map(|(&e, &c)| e as f32 / c.max(1) as f32).collect()
+}
+
+/// Off the model (an island's corners): every sample to one group, the lowest earth or sand group (by its middle height),
+/// else the group most common along the model's edge; its colour too, for the pictures. Shares are counted again.
+pub fn fill_off(top: &mut TopSurface, groups: &mut Groups, roles: &GroupRoles) {
+    let n = top.nx;
+    let off: Vec<usize> = (0..top.hit.len()).filter(|&k| !top.hit[k]).collect();
+    if off.is_empty() {
+        return;
+    }
+    let mut heights: Vec<Vec<f32>> = vec![Vec::new(); groups.k];
+    let mut edge = vec![0usize; groups.k];
+    for k in (0..top.hit.len()).filter(|&k| top.hit[k]) {
+        let g = usize::from(groups.of_sample[k]);
+        heights[g].push(top.height[k]);
+        let (i, j) = (k % n, k / n);
+        if [(i > 0).then(|| k - 1), (i + 1 < n).then(|| k + 1), (j > 0).then(|| k - n), (k + n < top.hit.len()).then(|| k + n)]
+            .into_iter()
+            .flatten()
+            .any(|m| !top.hit[m])
+        {
+            edge[g] += 1;
+        }
+    }
+    let low = |g: &Group| {
+        let v = &mut heights[usize::from(g.id)].clone();
+        v.sort_unstable_by(f32::total_cmp);
+        v.get(v.len() / 2).copied().unwrap_or(f32::INFINITY)
+    };
+    let fill = groups
+        .groups
+        .iter()
+        .filter(|g| roles.of(g.id) == Role::Earth && !heights[usize::from(g.id)].is_empty())
+        .min_by(|a, b| low(a).total_cmp(&low(b)))
+        .map(|g| g.id)
+        .or_else(|| (0..groups.k).max_by_key(|&g| edge[g]).map(|g| g as u8))
+        .unwrap_or(0);
+    let colour = groups.groups[usize::from(fill)].srgb;
+    for &k in &off {
+        groups.of_sample[k] = fill;
+        top.colour[k] = colour;
+    }
+    let total = groups.of_sample.len().max(1) as f32;
+    for g in &mut groups.groups {
+        g.share = groups.of_sample.iter().filter(|&&o| o == g.id).count() as f32 / total;
+    }
 }
 
 /// The area's paint: its palette (each texture once, in the order the groups first use them) and each sample's index in it,
