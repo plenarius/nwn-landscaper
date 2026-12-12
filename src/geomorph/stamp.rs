@@ -251,6 +251,7 @@ mod tests {
             seed: 5,
             levels: [0, 0],
             locked: vec![],
+            fill_seed: None,
         };
         let l = generate(starter::NAME, &set, &s).unwrap();
         let a = area(&root, &l, "geotest").unwrap();

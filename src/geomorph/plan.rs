@@ -17,7 +17,7 @@
 
 use std::collections::BTreeSet;
 
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 
 use super::{Dir, Set, Sockets, Transform, fits};
@@ -122,6 +122,9 @@ pub struct Settings {
     pub levels: [i32; 2],
     #[serde(default)]
     pub locked: Vec<Locked>,
+    /// A second seed for the fill alone: the plan comes from `seed`, the fill from this (rerolling slots keeps the plan).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill_seed: Option<u64>,
 }
 
 /// One filled slot.
@@ -261,26 +264,77 @@ fn random_edge(rng: &mut Rng, w: usize, h: usize) -> Edge {
     Edge { side: SideName::of(d), index: rng.below(along) }
 }
 
-fn plan(s: &Settings, rng: &mut Rng) -> Result<Plan> {
+/// A locked slot as the plan sees it: its sockets as placed and its level.
+struct Fixed {
+    k: usize,
+    sockets: Sockets,
+    level: i32,
+}
+
+/// The two slots of the link from slot `k` on side `d`, lower first.
+fn pair(w: usize, k: usize, d: Dir) -> (usize, usize) {
+    let (dx, dy) = d.step();
+    let m = ((k / w) as i64 + dy) as usize * w + ((k % w) as i64 + dx) as usize;
+    (k.min(m), k.max(m))
+}
+
+fn plan(s: &Settings, locked: &[Fixed], rng: &mut Rng) -> Result<Plan> {
     let [w, h] = s.slots;
     ensure!((1..=MAX_SLOTS).contains(&w) && (1..=MAX_SLOTS).contains(&h), "a layout is 1 to {MAX_SLOTS} slots each way, not {w} by {h}");
     ensure!(s.levels[0] <= s.levels[1], "levels {:?}: the lowest first", s.levels);
     let n = w * h;
-    let entrance = edge_slot(s.entrance.unwrap_or_else(|| random_edge(rng, w, h)), w, h, "entrance")?;
+    // Links a locked slot decides: open where its sockets are, closed where they aren't; two locked neighbours must agree.
+    // A locked slot open off the layout's edge is the entrance or the exit there.
+    let mut fixed: std::collections::BTreeMap<(usize, usize), bool> = std::collections::BTreeMap::new();
+    let mut outer: Vec<Edge> = Vec::new();
+    let mut lifted = vec![None; n];
+    for f in locked {
+        let (x, y) = (f.k % w, f.k / w);
+        lifted[f.k] = Some(f.level);
+        for d in Dir::ALL {
+            let open = f.sockets.open(d);
+            let (dx, dy) = d.step();
+            let (nx, ny) = (x as i64 + dx, y as i64 + dy);
+            if nx < 0 || ny < 0 || nx as usize >= w || ny as usize >= h {
+                if open {
+                    let index = if matches!(d, Dir::N | Dir::S) { x } else { y };
+                    outer.push(Edge { side: SideName::of(d), index });
+                }
+                continue;
+            }
+            let key = pair(w, f.k, d);
+            if fixed.insert(key, open).is_some_and(|was| was != open) {
+                bail!(Unmet {
+                    a: (x, y),
+                    b: Some((nx as usize, ny as usize)),
+                    side: d,
+                    why: format!("the locked slots ({x}, {y}) and ({nx}, {ny}) don't agree whether they connect: unlock one"),
+                });
+            }
+        }
+    }
+    let entrance = match s.entrance.or_else(|| outer.first().copied()) {
+        Some(e) => e,
+        None => random_edge(rng, w, h),
+    };
+    let entrance = edge_slot(entrance, w, h, "entrance")?;
     let mut p = Plan { w, h, open: vec![[false; 4]; n], level: vec![0; n], entrance, exit: entrance };
     // The tree: grown from the entrance, each step from a random slot already reached to a random neighbour not yet.
     let start = entrance.y * w + entrance.x;
     let mut reached = vec![false; n];
     let mut depth = vec![0usize; n];
     reached[start] = true;
-    p.level[start] = s.levels[0].max(0).min(s.levels[1]);
+    p.level[start] = lifted[start].unwrap_or(s.levels[0].max(0).min(s.levels[1]));
     let mut frontier = vec![start];
     let mut tree: BTreeSet<(usize, usize)> = BTreeSet::new();
     while !frontier.is_empty() {
         let pick = rng.below(frontier.len());
         let k = frontier[pick];
         let (x, y) = (k % w, k / w);
-        let free: Vec<Dir> = Dir::ALL.into_iter().filter(|&d| p.neighbour(x, y, d).is_some_and(|(nx, ny)| !reached[ny * w + nx])).collect();
+        let free: Vec<Dir> = Dir::ALL
+            .into_iter()
+            .filter(|&d| p.neighbour(x, y, d).is_some_and(|(nx, ny)| !reached[ny * w + nx]) && fixed.get(&pair(w, k, d)) != Some(&false))
+            .collect();
         if free.is_empty() {
             frontier.swap_remove(pick);
             continue;
@@ -291,12 +345,26 @@ fn plan(s: &Settings, rng: &mut Rng) -> Result<Plan> {
         reached[m] = true;
         depth[m] = depth[k] + 1;
         let step = if s.levels[0] == s.levels[1] { 0 } else { [0, 0, 1, -1][rng.below(4)] };
-        p.level[m] = (p.level[k] + step).clamp(s.levels[0], s.levels[1]);
+        p.level[m] = lifted[m].unwrap_or((p.level[k] + step).clamp(s.levels[0], s.levels[1]));
         p.link(x, y, d);
         tree.insert((k.min(m), k.max(m)));
         frontier.push(m);
     }
-    // Loops: links between neighbours the tree left apart.
+    if let Some(k) = (0..n).find(|&k| !reached[k]) {
+        bail!(Unmet {
+            a: (k % w, k / w),
+            b: None,
+            side: Dir::N,
+            why: format!("the locked slots wall slot ({}, {}) off from the entrance: unlock one beside it", k % w, k / w),
+        });
+    }
+    for (&(a, b), &open) in &fixed {
+        if open {
+            let d = if b == a + 1 { Dir::E } else { Dir::N };
+            p.link(a % w, a / w, d);
+        }
+    }
+    // Loops: links between neighbours the tree left apart (and no locked slot decides).
     let extra = match s.loops {
         Loops::None => 0,
         Loops::Few => n.div_ceil(10),
@@ -307,7 +375,7 @@ fn plan(s: &Settings, rng: &mut Rng) -> Result<Plan> {
         for d in [Dir::N, Dir::E] {
             if let Some((nx, ny)) = p.neighbour(k % w, k / w, d) {
                 let m = ny * w + nx;
-                if !tree.contains(&(k.min(m), k.max(m))) {
+                if !tree.contains(&(k.min(m), k.max(m))) && !fixed.contains_key(&(k.min(m), k.max(m))) {
                     spare.push((k, d));
                 }
             }
@@ -318,7 +386,8 @@ fn plan(s: &Settings, rng: &mut Rng) -> Result<Plan> {
         p.link(k % w, k / w, d);
     }
     // The exit: as asked, or the slot on the edge farthest along the tree from the entrance, opening off its edge.
-    p.exit = match s.exit {
+    let outer_exit = outer.iter().copied().find(|e| edge_slot(*e, w, h, "exit").is_ok_and(|o| o != entrance));
+    p.exit = match s.exit.or(outer_exit) {
         Some(e) => edge_slot(e, w, h, "exit")?,
         None => {
             let on_edge = |k: usize| {
@@ -342,7 +411,10 @@ fn plan(s: &Settings, rng: &mut Rng) -> Result<Plan> {
                 continue;
             }
             let (x, y) = (k % w, k / w);
-            let more: Vec<Dir> = Dir::ALL.into_iter().filter(|&d| p.neighbour(x, y, d).is_some() && !p.open[k][side_index(d)]).collect();
+            let more: Vec<Dir> = Dir::ALL
+                .into_iter()
+                .filter(|&d| p.neighbour(x, y, d).is_some() && !p.open[k][side_index(d)] && !fixed.contains_key(&pair(w, k, d)))
+                .collect();
             if !more.is_empty() {
                 p.link(x, y, more[rng.below(more.len())]);
             }
@@ -405,7 +477,7 @@ fn fill(set: &Set, p: &Plan, locked: &[Locked], rng: &mut Rng) -> Result<Vec<usi
             let Some(gi) = gi else { bail!("slot ({x}, {y}) is locked to {}, which set {} hasn't got", l.id, set.name) };
             let t = Transform { turn: l.turn % 4, mirror: l.mirror };
             let sockets = set.geomorphs[gi].effective().under(t);
-            d.retain(|&c| all[c].sockets == sockets);
+            d.retain(|&c| all[c].geomorph == gi && all[c].sockets == sockets);
             if d.is_empty() {
                 bail!(Unmet {
                     a: (x, y),
@@ -529,19 +601,28 @@ fn fill(set: &Set, p: &Plan, locked: &[Locked], rng: &mut Rng) -> Result<Vec<usi
 pub fn generate(folder: &str, set: &Set, s: &Settings) -> Result<Layout> {
     ensure!(!set.geomorphs.is_empty(), "set {folder} has no geomorphs");
     let mut rng = Rng(s.seed ^ 0x6765_6f6d_6f72_7068);
-    let p = plan(s, &mut rng)?;
+    let [w, h] = s.slots;
+    let mut locked = Vec::new();
+    for l in &s.locked {
+        ensure!(l.x < w && l.y < h, "locked slot ({}, {}) is off a {w} by {h} layout", l.x, l.y);
+        let g = set.get(&l.id).with_context(|| format!("slot ({}, {}) is locked to {}, which set {folder} hasn't got", l.x, l.y, l.id))?;
+        let sockets = g.effective().under(Transform { turn: l.turn % 4, mirror: l.mirror });
+        locked.push(Fixed { k: l.y * w + l.x, sockets, level: l.level });
+    }
+    let p = plan(s, &locked, &mut rng)?;
+    if let Some(f) = s.fill_seed {
+        rng = Rng(f ^ 0x6669_6c6c_7365_6564);
+    }
     let chosen = fill(set, &p, &s.locked, &mut rng)?;
     let all = choices(set);
     let slots = chosen
         .iter()
         .enumerate()
-        .map(|(k, &c)| Slot {
-            x: k % p.w,
-            y: k / p.w,
-            id: set.geomorphs[all[c].geomorph].id.clone(),
-            turn: all[c].t.turn,
-            mirror: all[c].t.mirror,
-            level: p.level[k],
+        .map(|(k, &c)| {
+            let (x, y) = (k % p.w, k / p.w);
+            // A locked slot keeps its own turn and mirror (another placing with the same sockets is the same fit).
+            let t = s.locked.iter().find(|l| (l.x, l.y) == (x, y)).map_or(all[c].t, |l| Transform { turn: l.turn % 4, mirror: l.mirror });
+            Slot { x, y, id: set.geomorphs[all[c].geomorph].id.clone(), turn: t.turn, mirror: t.mirror, level: p.level[k] }
         })
         .collect();
     let mut links = Vec::new();
@@ -579,7 +660,74 @@ mod tests {
             seed,
             levels: [0, 0],
             locked: Vec::new(),
+            fill_seed: None,
         }
+    }
+
+    fn edge_of(o: Opening) -> Edge {
+        Edge { side: o.side, index: if matches!(o.side, SideName::N | SideName::S) { o.x } else { o.y } }
+    }
+
+    fn lock(s: &Slot) -> Locked {
+        Locked { x: s.x, y: s.y, id: s.id.clone(), turn: s.turn, mirror: s.mirror, level: s.level }
+    }
+
+    #[test]
+    fn rerolling_one_slot_keeps_the_plan_and_every_other_slot() {
+        let (set, _) = starter::make();
+        for seed in 0..10 {
+            let mut s = settings(3, 3, seed);
+            s.loops = Loops::Few;
+            let first = generate("caves", &set, &s).unwrap();
+            for free in [4, 0, 8] {
+                let mut r = s.clone();
+                r.entrance = Some(edge_of(first.entrance));
+                r.exit = Some(edge_of(first.exit));
+                r.locked = first.slots.iter().enumerate().filter(|(k, _)| *k != free).map(|(_, x)| lock(x)).collect();
+                let mut seen = BTreeSet::new();
+                for fill in 0..12 {
+                    r.fill_seed = Some(fill);
+                    let again = generate("caves", &set, &r).unwrap_or_else(|e| panic!("seed {seed} slot {free} fill {fill}: {e:#}"));
+                    assert_eq!(again.links, first.links, "the plan is kept");
+                    for (k, (a, b)) in first.slots.iter().zip(&again.slots).enumerate() {
+                        if k != free {
+                            assert_eq!(a, b, "seed {seed}: locked slot {k} kept");
+                        }
+                    }
+                    assert!(all_reached(&set, &again));
+                    seen.insert((again.slots[free].id.clone(), again.slots[free].turn, again.slots[free].mirror));
+                }
+                assert_eq!(generate("caves", &set, &r).unwrap(), generate("caves", &set, &r).unwrap(), "deterministic");
+                let _ = seen;
+            }
+        }
+    }
+
+    #[test]
+    fn rerolling_all_with_some_slots_locked_keeps_them() {
+        let (set, _) = starter::make();
+        for seed in 0..10 {
+            let first = generate("caves", &set, &settings(4, 4, seed)).unwrap();
+            let mut r = settings(4, 4, 1000 + seed);
+            r.entrance = Some(edge_of(first.entrance));
+            r.exit = Some(edge_of(first.exit));
+            r.locked = [1, 6, 9].iter().map(|&k| lock(&first.slots[k])).collect();
+            for reroll in 0..5 {
+                r.seed = 1000 + seed * 10 + reroll;
+                let l = generate("caves", &set, &r).unwrap_or_else(|e| panic!("seed {} with locks: {e:#}", r.seed));
+                for k in [1, 6, 9] {
+                    assert_eq!(l.slots[k], first.slots[k], "seed {}: slot {k} kept", r.seed);
+                }
+                assert!(all_reached(&set, &l), "seed {}", r.seed);
+            }
+        }
+        // Locks without the entrance given: a locked slot open off the edge becomes it.
+        let first = generate("caves", &set, &settings(3, 3, 3)).unwrap();
+        let e = first.entrance;
+        let mut r = settings(3, 3, 77);
+        r.locked = vec![lock(&first.slots[e.y * 3 + e.x])];
+        let l = generate("caves", &set, &r).unwrap();
+        assert_eq!((l.entrance.x, l.entrance.y, l.entrance.side), (e.x, e.y, e.side));
     }
 
     /// Every slot of `l` reached from the entrance through linked sides whose sockets fit.
