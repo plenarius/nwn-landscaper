@@ -41,19 +41,16 @@ fn load(path: &Path) -> Area {
     let b64 = base64::engine::general_purpose::STANDARD;
     let n = a["tiles"].as_u64().unwrap() as usize * 16 + 1;
     let heights: Vec<f32> =
-        b64.decode(a["heights"].as_str().unwrap()).unwrap().chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+        b64.decode(a["heights"].as_str().unwrap()).unwrap().as_chunks::<4>().0.iter().map(|&b| f32::from_le_bytes(b)).collect();
     let palette: Vec<String> = a["palette"].as_array().unwrap().iter().map(|p| p.as_str().unwrap().to_string()).collect();
     let materials = b64.decode(a["materials"].as_str().unwrap()).unwrap();
     let texture = materials.iter().map(|&m| palette[usize::from(m)].clone()).collect();
-    let trees = a["objects"]
-        .as_array()
-        .map(|o| {
-            o.iter()
-                .filter(|o| o["model"].as_str().is_some_and(|m| m.contains("tree")))
-                .map(|o| ["x", "y", "z", "scale"].map(|k| o[k].as_f64().unwrap_or(1.0) as f32))
-                .collect()
-        })
-        .unwrap_or_default();
+    let trees = a["objects"].as_array().map_or_else(Vec::new, |o| {
+        o.iter()
+            .filter(|o| o["model"].as_str().is_some_and(|m| m.contains("tree")))
+            .map(|o| ["x", "y", "z", "scale"].map(|k| o[k].as_f64().unwrap_or(1.0) as f32))
+            .collect()
+    });
     assert_eq!(heights.len(), n * n);
     Area { n, heights, texture, trees }
 }
@@ -194,7 +191,7 @@ fn diorama(area: &Area) -> Vec<u8> {
 fn glb(pos: &[[f32; 3]], uv: &[[f32; 2]], idx: &[u32], png: &[u8]) -> Vec<u8> {
     let mut bin: Vec<u8> = Vec::new();
     let view = |bin: &mut Vec<u8>, bytes: &[u8]| {
-        while bin.len() % 4 != 0 {
+        while !bin.len().is_multiple_of(4) {
             bin.push(0);
         }
         let at = bin.len();
@@ -210,7 +207,7 @@ fn glb(pos: &[[f32; 3]], uv: &[[f32; 2]], idx: &[u32], png: &[u8]) -> Vec<u8> {
         view(&mut bin, &idx.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>()),
         view(&mut bin, png),
     ];
-    while bin.len() % 4 != 0 {
+    while !bin.len().is_multiple_of(4) {
         bin.push(0);
     }
     let doc = json!({
@@ -227,7 +224,7 @@ fn glb(pos: &[[f32; 3]], uv: &[[f32; 2]], idx: &[u32], png: &[u8]) -> Vec<u8> {
         "bufferViews": views, "buffers": [{ "byteLength": bin.len() }]
     });
     let mut json = serde_json::to_vec(&doc).unwrap();
-    while json.len() % 4 != 0 {
+    while !json.len().is_multiple_of(4) {
         json.push(b' ');
     }
     let total = 12 + 8 + json.len() + 8 + bin.len();
