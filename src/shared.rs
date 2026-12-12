@@ -1115,6 +1115,65 @@ mod tests {
     }
 
     #[test]
+    fn the_tile_shaders_read_normal_maps_lit_per_fragment_only_and_keep_the_ground_as_bright() {
+        let fs = patch_fslit(FSLIT).unwrap();
+        // A library texture alone: its normal map in texture1, read once the colour is, only where a material binds one.
+        let tp = patch_triplanar(&fs).unwrap();
+        let lines = code(&tp);
+        let at = |l: &str| lines.iter().position(|x| x == l).unwrap_or_else(|| panic!("no `{l}` in\n{tp}"));
+        let read = at(
+            "vFragmentNormal = lsTriNormal(texUnit0, texUnit1, lsP, lsW, normalize(mat3(m_view_inv) * vFragmentNormal), lsVary) * mat3(m_view_inv);",
+        );
+        assert_eq!(lines[read - 2..read], [LIT_PER_FRAGMENT, "if (texture1Bound != 0)"]);
+        assert!(
+            lines[read + 1] == "#endif"
+                && at("FragmentColor.rgb = ApplyColorSpace(lsTex.rgb);") < read
+                && read < at("ApplyStandardShader();")
+        );
+        // DXT5nm: x in alpha, y in green, and 1 / the level's mean facing from blue, so tilting it doesn't darken.
+        assert!(tp.contains("vec2(t.a, t.g) * 2.0 - 1.0") && tp.contains("1.0 / (1.0 - t.b / 4.0)") && tp.contains("normalize(o) * s;"));
+        for n in [4, 8] {
+            let bl = patch_blend(&fs, n).unwrap();
+            let units = relief_units(n);
+            for (k, u) in BLEND_UNITS[..n].iter().enumerate() {
+                let reads: Vec<usize> = (0..units.len())
+                    .filter(|j| {
+                        bl.contains(&format!(
+                            "if (abs(lsR{j} - {}.0) < 0.5) nm = lsTriNormal(texUnit{u}, texUnit{}, lsWorld / lsM{k}, lsW, lsNw, lsV{k});",
+                            k + 1,
+                            units[*j]
+                        ))
+                    })
+                    .collect();
+                // Up to 4 paints, paint k's in slot k; of 8, slot 0 (unit 10) for the first seven, slot 1 (unit 6) the first six.
+                let want: Vec<usize> = if n == 4 { vec![k] } else { (0..2).filter(|&j| k < 7 - j).collect() };
+                assert_eq!(reads, want, "paint {k} of {n}:\n{bl}");
+            }
+            let lines = code(&bl);
+            let set = lines
+                .iter()
+                .position(|l| l == "if (lsRelief) vFragmentNormal = (lsNo / max(lsTotal, 1e-6)) * mat3(m_view_inv);")
+                .expect(&bl);
+            assert_eq!((lines[set - 1].as_str(), lines[set + 1].as_str()), (LIT_PER_FRAGMENT, "#endif"));
+            assert_eq!(bl.matches("uniform sampler2D texUnit10;").count(), usize::from(n == 8), "declared once");
+        }
+    }
+
+    #[test]
+    fn a_tile_s_relief_slots_go_to_its_paints_with_normal_maps_most_cover_first() {
+        fn with(has: &[usize]) -> impl Fn(usize) -> bool + '_ {
+            move |k| has.contains(&k)
+        }
+        assert_eq!(relief_slots(3, with(&[0, 2])), [(0, 0), (2, 2)], "up to 4 paints, paint k's in slot k");
+        assert_eq!(relief_slots(4, with(&[0, 1, 2, 3])), [(0, 0), (1, 1), (2, 2), (3, 3)]);
+        assert_eq!(relief_slots(5, with(&[1, 3, 4])), [(0, 1), (1, 3)], "past 4, two slots, the paints most cover first");
+        assert_eq!(relief_slots(6, with(&[0, 1, 2, 3, 4, 5])), [(0, 0), (1, 1)]);
+        assert_eq!(relief_slots(7, with(&[2, 5])), [(0, 2)], "7 paints leave one unit");
+        assert!(relief_slots(8, with(&[0, 1])).is_empty(), "8 leave none: all flat");
+        assert_eq!((relief_units(4), relief_units(8)), (&[4, 5, 6, 9][..], &[10, 6][..]));
+    }
+
+    #[test]
     fn a_stock_shader_of_another_shape_is_an_error() {
         let e = patch_fslit(&FSLIT.replace("    ApplyStandardShader();\n", "")).unwrap_err().to_string();
         assert!(e.contains("fslit.shd has 0 lines `ApplyStandardShader();`"), "{e}");

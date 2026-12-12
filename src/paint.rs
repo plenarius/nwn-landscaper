@@ -738,6 +738,28 @@ mod tests {
     }
 
     #[test]
+    fn a_turned_normal_map_leans_the_way_its_turned_picture_does() {
+        // One pixel leaning north (y up, x at the middle): turned a quarter clockwise it leans east, mirrored it still leans
+        // north, and one leaning east mirrored leans west.
+        let one = |x: u8, y: u8| {
+            let mut i = Rgba::new(1, 1);
+            i.data.copy_from_slice(&[x, y, 255, 255]);
+            i
+        };
+        let lean = |i: Rgba| (i.data[0], i.data[1]);
+        assert_eq!(lean(turned_normal(&one(128, 200), 1)), (200, 127), "north goes east");
+        assert_eq!(lean(turned_normal(&one(128, 200), 2)), (127, 55), "and south");
+        assert_eq!(lean(turned_normal(&one(128, 200), 3)), (55, 128), "and west");
+        assert_eq!(lean(turned_normal(&one(128, 200), 4)), (127, 200));
+        assert_eq!(lean(turned_normal(&one(200, 128), 4)), (55, 128));
+        assert_eq!(lean(turned_normal(&one(200, 128), 5)), (128, 200), "mirrored first, then turned: east, west, north");
+        assert!(
+            normal_resref("rootyForestP2~90").starts_with("ln")
+                && normal_resref("rootyForestP2~90")[2..] == resref("rootyForestP2~90")[2..]
+        );
+    }
+
+    #[test]
     fn a_turn_goes_clockwise_seen_from_above_after_its_mirror() {
         // A 3 by 2 picture, rows from the south: its pixel (x, y) is 10 * x + y, in red.
         let mut img = Rgba::new(3, 2);

@@ -1111,6 +1111,22 @@ mod tests {
         assert!(lm.contains("customshaderfs ls_lm_fs\n") && !lm.contains("texture7") && !lm.contains("lsMetres"), "{lm}");
     }
 
+    #[test]
+    fn a_library_texture_s_normal_map_is_bound_beside_it() {
+        let tp = tile_mtr("ls_grass", Some("a_0102s"), Some(paint::Repeat { metres: 4.0, vary: 0.0, normal: true }));
+        assert!(tp.contains("texture0 ls_grass\n") && tp.contains("texture1 ln_grass\n"), "{tp}");
+        let flat = tile_mtr("ls_grass", None, Some(paint::Repeat { metres: 4.0, vary: 0.0, normal: false }));
+        assert!(!flat.contains("texture1"), "{flat}");
+        // Blended: each paint with one in a relief slot, the slot saying whose it holds; grass has none here.
+        let p = painter(|hm, t| {
+            hm.export = Some(serde_json::json!({ "ground": "blended" }));
+            t[1].normal = true;
+        });
+        let mtr = blend_mtr(&p, 1, 0, &[1, 0], &[score_map_name(1, 0, 0)], None);
+        assert!(mtr.contains("texture4 ln_dirt\n") && mtr.contains("parameter float lsR0 1.0\n"), "{mtr}");
+        assert!(!mtr.contains("texture5") && !mtr.contains("lsR1"), "{mtr}");
+    }
+
     /// A painter of a 2 x 1 tile area, 2.5 m between samples, its west tile grass and its east tile dirt, both textures 8 x 8
     /// pictures; `change` first changes the area or the textures.
     fn painter(change: impl FnOnce(&mut heightmap::Heightmap, &mut Vec<paint::Texture>)) -> Painter {
