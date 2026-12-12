@@ -40,7 +40,7 @@ The hak is about 95 MB: 17 textures of about 5.6 MB and 20 small models.
   pixel the average of the area it covers, and stored as DXT1 DDS with its mipmaps: 5,592,476 bytes. 8,192 px is also the
   largest texture some older graphics cards accept.
 - **Models:** Real Skies' band mesh as it is, with each model named after its file. Real Skies names 14 of its 17 models
-  `Sky_001` inside, whatever their file is called.
+  `Sky_001` inside, whatever their file is called. Each says `ignorefog 1`, as the stock skies do; Real Skies' own don't.
 - **`skyboxes.2da`:** unchanged. The rows keep their numbers and model names.
 
 ## Checked in the game

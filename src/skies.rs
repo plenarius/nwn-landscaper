@@ -591,6 +591,7 @@ fn areas_using_in(roots: &[(String, PathBuf)], ids: &[String]) -> Vec<String> {
 
 // --- What the editor shows -------------------------------------------------------------------------------------------------
 
+pub mod fog;
 pub mod picture;
 
 /// What the Sky & fog panel offers: the installed skies (id, name, the preset each suits, its pack and row), their packs, and
@@ -886,6 +887,8 @@ fn prepare_in(dir: &Path, id: &str, table: &mg_2da::TwoDa, codepage: mg_core::Co
     // Rebuilt when the table or a file changes: a sky's textures run to megabytes.
     let mut h = sha2::Sha256::new();
     h.update(&data);
+    // What the hak makes of the files: a hak built before skies ignored fog is built again.
+    h.update(b"ignorefog 1\n");
     for (r, t, p) in &owned {
         let m = std::fs::metadata(p).with_context(|| format!("the sky library's {} is missing: install its pack again", p.display()))?;
         h.update(format!("{r}.{t:?} {} {:?}\n", m.len(), m.modified().ok()).as_bytes());
@@ -897,7 +900,10 @@ fn prepare_in(dir: &Path, id: &str, table: &mg_2da::TwoDa, codepage: mg_core::Co
         let mut hak = mg_erf::ErfWriter::new(*b"HAK ");
         let mut files = Vec::with_capacity(owned.len());
         for (r, t, p) in &owned {
-            files.push((*r, *t, std::fs::read(p)?));
+            let data = std::fs::read(p)?;
+            // Packs made before `skies pack` saw to it (Preset skies up to 1.0.2) lack the line.
+            let data = if *t == ResType::MDL { fog::ignore_fog_bytes(&data).unwrap_or(data) } else { data };
+            files.push((*r, *t, data));
         }
         for (r, t, d) in &files {
             hak.add(*r, *t, d.as_slice())?;
@@ -1052,7 +1058,12 @@ fn make_with(list: &Path, out: &Path, index: Option<&Path>, has: Option<&dyn Fn(
             path.file_stem().and_then(|s| s.to_str()).with_context(|| format!("{}: no file name", f.display()))?.to_ascii_lowercase();
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
         let (name, data) = match ext.as_str() {
-            "mdl" | "dds" => (format!("{stem}.{ext}"), std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?),
+            "mdl" => {
+                let data = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+                // The pack's models ignore fog, as the game's skies do (skies/fog.rs).
+                (format!("{stem}.mdl"), fog::ignore_fog_bytes(&data).unwrap_or(data))
+            }
+            "dds" => (format!("{stem}.dds"), std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?),
             "tga" | "png" => (format!("{stem}.dds"), picture_dds(&path)?),
             _ => bail!("{}: a sky pack takes .mdl and .dds files, and .tga or .png pictures to make a DDS of", f.display()),
         };
@@ -1393,6 +1404,29 @@ mod tests {
         let taken: BTreeSet<usize> = [34].into();
         assert_eq!(choose_rows(&t, &taken, 2).unwrap(), 35);
         assert!(choose_rows(&t, &BTreeSet::new(), 250).is_err());
+    }
+
+    #[test]
+    fn skies_ignore_fog_from_a_new_pack_and_from_one_made_before() {
+        let (src, dir, haks) = (scratch("fog-src"), scratch("fog-lib"), scratch("fog-hak"));
+        let module = Module { table: table(true), has: &stock };
+        let made = make_with(
+            &list(&src, "dusky", "1.0", "dk", &[("dusk", ["dk_dawn", "dk_day", "dk_dusk", "sky_005"])]),
+            &src.join("out"),
+            None,
+            None,
+        )
+        .unwrap();
+        install_with(&dir, &made.zip, &module).unwrap();
+        let fogless = "classification effect\nignorefog 1\nsetanimationscale";
+        assert!(std::fs::read_to_string(dir.join("dk_dawn.mdl")).unwrap().contains(fogless), "the pack's model ignores fog");
+        // A pack made before `skies pack` saw to it: the hak's copy ignores fog all the same.
+        std::fs::write(dir.join("dk_dawn.mdl"), model("dk_dawn", "dk_sky")).unwrap();
+        prepare_in(&dir, "dusk", &module.table, mg_core::Codepage::default(), &haks).unwrap();
+        let bytes = std::fs::read(haks.join("ls_skies.hak")).unwrap();
+        let hak = mg_erf::Erf::read(&bytes).unwrap();
+        let e = hak.entries.iter().find(|e| e.filename() == "dk_dawn.mdl").unwrap();
+        assert!(String::from_utf8(hak.data(e).unwrap().to_vec()).unwrap().contains(fogless));
     }
 
     #[test]

@@ -16,9 +16,10 @@ landscaper skies get preset-skies
 Its seven skies take the first free rows of the module's `skyboxes.2da` from 32 up. The browser page at
 [/try/](https://landscaper.layonara.com/try/) has it installed.
 
-The list offers 1.0.2: the same skies, pictures and models as 1.0.0, its description reworded in 1.0.1, and its pictures
-compressed in the zip in 1.0.2 (26 MB to download instead of 62 MB). A Landscaper with an earlier version installed keeps it,
-and lists 1.0.2 as available; `skies get preset-skies` then replaces it, each sky keeping its row.
+The list offers 1.0.3: the same skies and pictures as 1.0.0, its description reworded in 1.0.1, its pictures compressed in the
+zip in 1.0.2 (26 MB to download instead of 62 MB), and in 1.0.3 its 17 models say `ignorefog 1`, as the game's skies do. A
+Landscaper with an earlier version installed keeps it, and lists 1.0.3 as available; `skies get preset-skies` then replaces it,
+each sky keeping its row. An export fixes the models of an earlier version in `ls_skies.hak` all the same.
 
 ## The skies
 
@@ -62,7 +63,11 @@ For maintainers: how the published pack is made, for a new version.
 
    The first argument is `Real_Skies.hak` or the folder it was unpacked into; the second, the folder to write. `--jobs` sets how
    many pictures are re-encoded at once (default 4, about 150 MB of memory each).
-3. Try it before publishing: `landscaper skies get dist/preset-skies-1.0.2.zip`.
+
+   The encoder has improved since 1.0.0, so the pictures come out as other bytes than the published ones. A version that keeps
+   the pictures (1.0.3 changed only the models) takes the previous version's: unzip its `.dds` files over the folder's before
+   `skies pack`, so NWSync and a module that already serves them need nothing new.
+3. Try it before publishing: `landscaper skies get dist/preset-skies-1.0.3.zip`.
 4. Publish it as an asset of the `texture-packs` release with its entry in that release's `index.json` (`skies pack --index`
    writes the entry), as [texture packs](TEXTURE-PACKS.md) are.
 
@@ -96,4 +101,6 @@ On 2026-11-26 again, with the editor's presets naming their skies (step 4): an a
 editor's own presets, each exported with its sky's row. The new Dawn preset's warm light suits Dawn haze at noon, and standing in
 the area while the clock ran into dawn, its sky faded from the night picture into the dawn one in about 3 minutes.
 
-Not checked: anything on a graphics card.
+On 2026-12-11, on a graphics card: the lsplains showcase area with its fog at 15, the most, Golden haze by night and Swamp by
+day, filmed with 1.0.2's models and with 1.0.3's. The frames match: stars and the Swamp gradient show the same with and without
+`ignorefog 1`, as the client's sky pass turns fog off before it draws a sky.
