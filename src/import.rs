@@ -16,6 +16,8 @@
 )]
 
 mod files;
+pub mod glb;
+pub mod glb_features;
 mod original;
 mod picture;
 mod source;

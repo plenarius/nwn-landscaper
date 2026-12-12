@@ -1,0 +1,368 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Colour groups (docs/DESIGN-glb-import.md, "Paint"): the model's ground colours clustered by k-means in CIE Lab, each group
+//! given the library texture nearest it in hue (lightness weighed 0.35, since Meshy bakes its light into the colours), steep
+//! groups rock only. In the spike's round trip this painted 88% of the samples with the right kind of ground, against 68% for
+//! each sample's nearest texture colour. Each group also gets a role from its colour, slope and what stands on it, which the
+//! features are made from.
+
+use rayon::prelude::*;
+
+use super::surface::Scan;
+use super::{Group, GroupRoles, Groups, Role, TopSurface};
+
+/// Groups a model's colours fall into.
+pub const K: usize = 8;
+/// Lightness counts this much against the colour (a and b) when a texture is matched to a group.
+const LIGHTNESS: f32 = 0.35;
+/// A group whose middle slope is steeper than this (degrees) is painted with rock.
+const STEEP_DEG: f32 = 40.0;
+/// k-means stops after this many rounds, or once no sample changes group.
+const ROUNDS: usize = 60;
+/// Ground texture categories a group may be painted with (not floors and walls).
+const GROUND: [&str; 5] = ["Grass", "Earth", "Sand", "Rock", "Snow"];
+
+/// A library texture's colour, for matching: its id, category and mean colour in Lab.
+#[derive(Clone, Debug)]
+pub struct LibraryColour {
+    /// The texture's id in the library.
+    pub id: String,
+    /// Its category (`Grass`, `Rock`...).
+    pub category: String,
+    /// Its mean colour, Lab.
+    pub lab: [f32; 3],
+}
+
+/// The library's ground textures with their mean colours (from each one's small picture), or, with no library, a few starter
+/// textures at colours of our own choosing, so the command line and the tests still suggest something.
+pub fn library_colours() -> Vec<LibraryColour> {
+    from_library().filter(|l| !l.is_empty()).unwrap_or_else(fallback)
+}
+
+fn from_library() -> Option<Vec<LibraryColour>> {
+    let dir = crate::paint::texture_dir();
+    let catalog: serde_json::Value = serde_json::from_slice(&crate::atomic::read(&dir.join("catalog.json")).ok()?).ok()?;
+    let mut out = Vec::new();
+    for t in catalog["textures"].as_array()? {
+        let (Some(id), Some(category)) = (t["id"].as_str(), t["category"].as_str()) else { continue };
+        if !GROUND.contains(&category) {
+            continue;
+        }
+        let Ok(img) =
+            crate::paint::read_png(&dir.join(format!("{id}_128.png"))).or_else(|_| crate::paint::read_png(&dir.join(format!("{id}.png"))))
+        else {
+            continue;
+        };
+        let px = img.data.chunks_exact(4);
+        let n = px.len().max(1) as f32;
+        let sum = px.fold([0.0f32; 3], |s, p| [s[0] + f32::from(p[0]), s[1] + f32::from(p[1]), s[2] + f32::from(p[2])]);
+        out.push(LibraryColour { id: id.to_string(), category: category.to_string(), lab: lab(sum.map(|v| v / n)) });
+    }
+    Some(out)
+}
+
+fn fallback() -> Vec<LibraryColour> {
+    // Our own rough colours for a few starter textures, used only when there is no library to measure.
+    [
+        ("grassBright", "Grass", [100u8, 150, 60]),
+        ("grassMedium", "Grass", [85, 120, 55]),
+        ("grassForest", "Grass", [60, 85, 40]),
+        ("grassDry", "Grass", [150, 140, 80]),
+        ("dirt", "Earth", [120, 95, 65]),
+        ("dirtDark", "Earth", [80, 65, 50]),
+        ("gravelPebbles", "Earth", [140, 130, 115]),
+        ("gravelGrey", "Earth", [125, 125, 120]),
+        ("mudSwamp", "Earth", [80, 75, 55]),
+        ("sandFine", "Sand", [200, 180, 140]),
+        ("rockGrey", "Rock", [125, 125, 125]),
+        ("rockBrown", "Rock", [120, 100, 80]),
+        ("rockMossy", "Rock", [95, 105, 80]),
+        ("snowFresh", "Snow", [235, 240, 245]),
+    ]
+    .into_iter()
+    .map(|(id, category, c)| LibraryColour { id: id.to_string(), category: category.to_string(), lab: lab(c.map(f32::from)) })
+    .collect()
+}
+
+/// sRGB (0 to 255) as CIE Lab, D65.
+pub fn lab(rgb: [f32; 3]) -> [f32; 3] {
+    let lin = rgb.map(|v| {
+        let v = v / 255.0;
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    });
+    let x = (0.412_456_4 * lin[0] + 0.357_576_1 * lin[1] + 0.180_437_5 * lin[2]) / 0.950_47;
+    let y = 0.212_672_9 * lin[0] + 0.715_152_2 * lin[1] + 0.072_175 * lin[2];
+    let z = (0.019_333_9 * lin[0] + 0.119_192 * lin[1] + 0.950_304_1 * lin[2]) / 1.088_83;
+    let f = |t: f32| if t > 0.008_856 { t.cbrt() } else { 7.787 * t + 16.0 / 116.0 };
+    let (fx, fy, fz) = (f(x), f(y), f(z));
+    [116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)]
+}
+
+/// CIE Lab (D65) as sRGB.
+pub fn srgb(lab: [f32; 3]) -> [u8; 3] {
+    let fy = (lab[0] + 16.0) / 116.0;
+    let (fx, fz) = (fy + lab[1] / 500.0, fy - lab[2] / 200.0);
+    let inv = |f: f32| if f.powi(3) > 0.008_856 { f.powi(3) } else { (f - 16.0 / 116.0) / 7.787 };
+    let (x, y, z) = (inv(fx) * 0.950_47, inv(fy), inv(fz) * 1.088_83);
+    let lin = [
+        3.240_454_2 * x - 1.537_138_5 * y - 0.498_531_4 * z,
+        -0.969_266 * x + 1.876_010_8 * y + 0.041_556 * z,
+        0.055_643_4 * x - 0.204_025_9 * y + 1.057_225_2 * z,
+    ];
+    lin.map(|v| {
+        let v = v.clamp(0.0, 1.0);
+        let s = if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
+        (s * 255.0 + 0.5) as u8
+    })
+}
+
+fn dist2(a: &[f32; 3], b: &[f32; 3]) -> f32 {
+    (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)
+}
+
+/// k-means of `points` into `k` groups: k-means++ starts from a fixed seed (the same model gives the same groups), the best of
+/// three by their spread. Returns the centres and each point's group.
+pub fn kmeans(points: &[[f32; 3]], k: usize) -> (Vec<[f32; 3]>, Vec<u8>) {
+    let k = k.clamp(1, points.len().max(1));
+    let mut best: Option<(f32, Vec<[f32; 3]>, Vec<u8>)> = None;
+    for seed in 0..3u64 {
+        let mut rng = fastrand::Rng::with_seed(0x6c62_7369 + seed);
+        // k-means++ over a sample of the points (every point weighs in the rounds below).
+        let step = (points.len() / 20_000).max(1);
+        let sample: Vec<&[f32; 3]> = points.iter().step_by(step).collect();
+        let mut centres = vec![*sample[rng.usize(..sample.len())]];
+        let mut d: Vec<f32> = sample.iter().map(|p| dist2(p, &centres[0])).collect();
+        while centres.len() < k {
+            let total: f32 = d.iter().sum();
+            let next = if total > 0.0 {
+                let mut r = rng.f32() * total;
+                d.iter()
+                    .position(|&w| {
+                        r -= w;
+                        r <= 0.0
+                    })
+                    .unwrap_or(d.len() - 1)
+            } else {
+                rng.usize(..sample.len())
+            };
+            centres.push(*sample[next]);
+            let c = centres[centres.len() - 1];
+            for (w, p) in d.iter_mut().zip(&sample) {
+                *w = w.min(dist2(p, &c));
+            }
+        }
+        let mut of = vec![0u8; points.len()];
+        for round in 0..ROUNDS {
+            let next: Vec<u8> = points
+                .par_iter()
+                .map(|p| (0..k).min_by(|&a, &b| dist2(p, &centres[a]).total_cmp(&dist2(p, &centres[b]))).unwrap_or(0) as u8)
+                .collect();
+            let changed = round == 0 || next != of;
+            of = next;
+            let mut sum = vec![[0.0f64; 3]; k];
+            let mut count = vec![0usize; k];
+            for (p, &g) in points.iter().zip(&of) {
+                let g = usize::from(g);
+                for c in 0..3 {
+                    sum[g][c] += f64::from(p[c]);
+                }
+                count[g] += 1;
+            }
+            for g in 0..k {
+                if count[g] > 0 {
+                    centres[g] = sum[g].map(|v| (v / count[g] as f64) as f32);
+                } else {
+                    // (an empty group starts again at the point farthest from its centre)
+                    let far = points
+                        .iter()
+                        .enumerate()
+                        .max_by(|a, b| dist2(a.1, &centres[usize::from(of[a.0])]).total_cmp(&dist2(b.1, &centres[usize::from(of[b.0])])));
+                    if let Some((_, p)) = far {
+                        centres[g] = *p;
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        let spread: f32 = points.par_iter().zip(&of).map(|(p, &g)| dist2(p, &centres[usize::from(g)])).sum();
+        if best.as_ref().is_none_or(|b| spread < b.0) {
+            best = Some((spread, centres, of));
+        }
+    }
+    let (_, centres, of) = best.expect("three tries");
+    (centres, of)
+}
+
+/// The colour groups of `top`, the largest first, each with a texture suggested from `library`.
+pub fn groups(top: &TopSurface, library: &[LibraryColour]) -> Groups {
+    let points: Vec<[f32; 3]> = top.colour.par_iter().map(|c| lab(c.map(f32::from))).collect();
+    let (centres, of) = kmeans(&points, K);
+    let k = centres.len();
+    let mut count = vec![0usize; k];
+    for &g in &of {
+        count[usize::from(g)] += 1;
+    }
+    // Ids by share, the largest first; empty groups dropped.
+    let mut order: Vec<usize> = (0..k).filter(|&g| count[g] > 0).collect();
+    order.sort_by_key(|&g| std::cmp::Reverse(count[g]));
+    let mut id_of = vec![0u8; k];
+    for (id, &g) in order.iter().enumerate() {
+        id_of[g] = id as u8;
+    }
+    let of_sample: Vec<u8> = of.iter().map(|&g| id_of[usize::from(g)]).collect();
+    let slope = super::surface::slopes(&top.height, top.nx);
+    let total = of_sample.len().max(1) as f32;
+    let groups = order
+        .iter()
+        .enumerate()
+        .map(|(id, &g)| {
+            let mut s: Vec<f32> = slope.iter().zip(&of_sample).filter(|&(_, &o)| usize::from(o) == id).map(|(&s, _)| s).collect();
+            s.sort_unstable_by(f32::total_cmp);
+            let steep = s.get(s.len() / 2).is_some_and(|&m| m > STEEP_DEG);
+            Group {
+                id: id as u8,
+                lab: centres[g],
+                srgb: srgb(centres[g]),
+                share: count[g] as f32 / total,
+                steep,
+                suggested: suggest(centres[g], steep, library),
+            }
+        })
+        .collect::<Vec<_>>();
+    Groups { k: groups.len(), of_sample, groups }
+}
+
+/// The library texture nearest colour `lab` in hue (lightness weighed [`LIGHTNESS`]); rock only when `steep`.
+pub fn suggest(lab: [f32; 3], steep: bool, library: &[LibraryColour]) -> String {
+    let d = |t: &LibraryColour| (LIGHTNESS * (t.lab[0] - lab[0])).powi(2) + (t.lab[1] - lab[1]).powi(2) + (t.lab[2] - lab[2]).powi(2);
+    let pick = |rock_only: bool| {
+        library.iter().filter(|t| !rock_only || t.category == "Rock").min_by(|a, b| d(a).total_cmp(&d(b))).map(|t| t.id.clone())
+    };
+    (if steep { pick(true) } else { None }).or_else(|| pick(false)).unwrap_or_else(|| crate::textures::EDITOR_DEFAULTS[0].to_string())
+}
+
+/// Each group's role as its colour, slope and what stands on it suggest, for the builder to change.
+pub fn default_roles(scan: &Scan, groups: &Groups) -> GroupRoles {
+    let n = groups.k;
+    let mut things = vec![[0usize; 3]; n];
+    let mut count = vec![0usize; n];
+    for (k, &g) in groups.of_sample.iter().enumerate() {
+        let g = usize::from(g);
+        count[g] += 1;
+        things[g][usize::from(scan.thing[k].min(2))] += 1;
+    }
+    let mut roles: Vec<Role> = groups
+        .groups
+        .iter()
+        .map(|g| {
+            let id = usize::from(g.id);
+            let c = count[id].max(1) as f32;
+            let [r, gr, b] = g.srgb.map(|v| f32::from(v) / 255.0);
+            let (mx, mn) = (r.max(gr).max(b), r.min(gr).min(b));
+            let s = if mx > 0.0 { (mx - mn) / mx } else { 0.0 };
+            if things[id][1] as f32 / c > 0.5 {
+                Role::Tree
+            } else if things[id][2] as f32 / c > 0.5 {
+                Role::Roof
+            } else if b > r + 0.06 && b > gr + 0.02 && s > 0.12 {
+                Role::Water
+            } else if mx > 0.62 && s < 0.14 {
+                Role::WhiteWater
+            } else if g.steep {
+                Role::Rock
+            } else if gr > r && gr > b + 0.04 {
+                Role::Grass
+            } else if s < 0.2 && (0.28..0.62).contains(&mx) {
+                Role::Road
+            } else if r > gr && s > 0.18 {
+                Role::Earth
+            } else if s < 0.2 {
+                Role::Rock
+            } else {
+                Role::Other
+            }
+        })
+        .collect();
+    // White in a model with no water is snow or pale stone, not rapids.
+    if !roles.contains(&Role::Water) {
+        for r in &mut roles {
+            if *r == Role::WhiteWater {
+                *r = Role::Rock;
+            }
+        }
+    }
+    GroupRoles(roles)
+}
+
+/// The area's paint: its palette (each texture once, in the order the groups first use them) and each sample's index in it,
+/// from each group's texture (`textures[id]`).
+pub fn paint(groups: &Groups, textures: &[String]) -> (Vec<String>, Vec<u8>) {
+    let mut palette: Vec<String> = Vec::new();
+    let index: Vec<u8> = (0..groups.k)
+        .map(|id| {
+            let t = textures.get(id).cloned().unwrap_or_else(|| groups.groups[id].suggested.clone());
+            let at = palette.iter().position(|p| *p == t).unwrap_or_else(|| {
+                palette.push(t);
+                palette.len() - 1
+            });
+            at as u8
+        })
+        .collect();
+    (palette, groups.of_sample.iter().map(|&g| index[usize::from(g)]).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lab_round_trips_and_knows_white() {
+        let w = lab([255.0, 255.0, 255.0]);
+        assert!((w[0] - 100.0).abs() < 0.1 && w[1].abs() < 0.1 && w[2].abs() < 0.1, "{w:?}");
+        for c in [[12, 200, 40], [200, 180, 140], [90, 90, 90]] {
+            assert_eq!(srgb(lab(c.map(f32::from))), c);
+        }
+    }
+
+    #[test]
+    fn kmeans_finds_three_clumps_whatever_their_order() {
+        let mut points = Vec::new();
+        for i in 0..300 {
+            let jitter = (i % 7) as f32 * 0.1;
+            points.push([10.0 + jitter, 0.0, 0.0]);
+            points.push([50.0, 40.0 + jitter, 0.0]);
+            if i % 3 == 0 {
+                points.push([90.0, 0.0, -30.0 + jitter]);
+            }
+        }
+        let (centres, of) = kmeans(&points, 3);
+        let mut c: Vec<i32> = centres.iter().map(|c| c[0].round() as i32).collect();
+        c.sort_unstable();
+        assert_eq!(c, [10, 50, 90]);
+        assert_eq!(of[0], of[2]);
+        assert_ne!(of[0], of[1]);
+        // The same points give the same groups.
+        assert_eq!(kmeans(&points, 3).1, of);
+    }
+
+    #[test]
+    fn steep_groups_get_rock_and_green_gets_grass() {
+        let lib = fallback();
+        let green = lab([95.0, 140.0, 58.0]);
+        assert!(suggest(green, false, &lib).starts_with("grass"), "{}", suggest(green, false, &lib));
+        let cat = |id: String| lib.iter().find(|t| t.id == id).unwrap().category.clone();
+        assert_eq!(cat(suggest(green, true, &lib)), "Rock");
+    }
+
+    #[test]
+    fn paint_shares_a_texture_between_groups() {
+        let g = |id| Group { id, ..Group::default() };
+        let groups = Groups { k: 3, of_sample: vec![0, 1, 2, 2], groups: vec![g(0), g(1), g(2)] };
+        let (palette, materials) = paint(&groups, &["dirt".into(), "rockGrey".into(), "dirt".into()]);
+        assert_eq!(palette, ["dirt", "rockGrey"]);
+        assert_eq!(materials, [0, 1, 0, 0]);
+    }
+}
