@@ -20,6 +20,10 @@ const LIGHTNESS: f32 = 0.35;
 const STEEP_DEG: f32 = 40.0;
 /// k-means stops after this many rounds, or once no sample changes group.
 const ROUNDS: usize = 60;
+/// Roads are grey: a gentle group less saturated than this (and neither dark nor pale). Meshy's olive outcrops are 0.19.
+const ROAD_SATURATION: f32 = 0.12;
+/// A white group larger than this share of the area, in a model with no blue water, is snow or pale rock rather than rapids.
+const WHITE_WATER_MOST: f32 = 0.05;
 /// Ground texture categories a group may be painted with (not floors and walls).
 const GROUND: [&str; 5] = ["Grass", "Earth", "Sand", "Rock", "Snow"];
 
@@ -196,23 +200,50 @@ pub fn kmeans(points: &[[f32; 3]], k: usize) -> (Vec<[f32; 3]>, Vec<u8>) {
     (centres, of)
 }
 
-/// The colour groups of `top`, the largest first, each with a texture suggested from `library`.
-pub fn groups(top: &TopSurface, slope: &[f32], library: &[LibraryColour]) -> Groups {
+/// The colour groups of `top`, the largest first, each with a texture suggested from `library`. The samples under trees and
+/// roofs (`thing`, 1 and 2, as [`super::surface::Scan`] marks them) are a group each, whatever their colour: they are a few
+/// percent of a model, scattered, so k-means never gives them one, and the features find trees and buildings by their group.
+/// The rest are grouped by k-means into up to [`K`].
+pub fn groups(top: &TopSurface, slope: &[f32], thing: &[u8], library: &[LibraryColour]) -> Groups {
     let points: Vec<[f32; 3]> = top.colour.par_iter().map(|c| lab(c.map(f32::from))).collect();
-    let (centres, of) = kmeans(&points, K);
+    let thing_at = |k: usize| if thing.len() == points.len() { thing[k].min(2) } else { 0 };
+    let mut ground: Vec<usize> = (0..points.len()).filter(|&k| thing_at(k) == 0).collect();
+    if ground.is_empty() {
+        ground = (0..points.len()).collect();
+    }
+    let ground_points: Vec<[f32; 3]> = ground.iter().map(|&k| points[k]).collect();
+    let (mut centres, of_ground) = kmeans(&ground_points, K);
     let k = centres.len();
-    let mut count = vec![0usize; k];
-    for &g in &of {
-        count[usize::from(g)] += 1;
+    // Each sample's cluster: k-means' for the ground, then k for trees and k + 1 for roofs.
+    let mut of: Vec<usize> = (0..points.len()).map(|k2| k + usize::from(thing_at(k2)).saturating_sub(1)).collect();
+    for (&k2, &g) in ground.iter().zip(&of_ground) {
+        of[k2] = usize::from(g);
+    }
+    let mut sum = [[0.0f64; 3]; 2];
+    let mut n = [0usize; 2];
+    for (k2, &c) in of.iter().enumerate() {
+        if c >= k {
+            for i in 0..3 {
+                sum[c - k][i] += f64::from(points[k2][i]);
+            }
+            n[c - k] += 1;
+        }
+    }
+    for t in 0..2 {
+        centres.push(sum[t].map(|v| (v / n[t].max(1) as f64) as f32));
+    }
+    let mut count = vec![0usize; k + 2];
+    for &c in &of {
+        count[c] += 1;
     }
     // Ids by share, the largest first; empty groups dropped.
-    let mut order: Vec<usize> = (0..k).filter(|&g| count[g] > 0).collect();
+    let mut order: Vec<usize> = (0..k + 2).filter(|&g| count[g] > 0).collect();
     order.sort_by_key(|&g| std::cmp::Reverse(count[g]));
-    let mut id_of = vec![0u8; k];
+    let mut id_of = vec![0u8; k + 2];
     for (id, &g) in order.iter().enumerate() {
         id_of[g] = id as u8;
     }
-    let of_sample: Vec<u8> = of.iter().map(|&g| id_of[usize::from(g)]).collect();
+    let of_sample: Vec<u8> = of.iter().map(|&g| id_of[g]).collect();
     let total = of_sample.len().max(1) as f32;
     let groups = order
         .iter()
@@ -220,27 +251,34 @@ pub fn groups(top: &TopSurface, slope: &[f32], library: &[LibraryColour]) -> Gro
         .map(|(id, &g)| {
             let mut s: Vec<f32> = slope.iter().zip(&of_sample).filter(|&(_, &o)| usize::from(o) == id).map(|(&s, _)| s).collect();
             s.sort_unstable_by(f32::total_cmp);
-            let steep = s.get(s.len() / 2).is_some_and(|&m| m > STEEP_DEG);
+            let steep = g < k && s.get(s.len() / 2).is_some_and(|&m| m > STEEP_DEG);
+            // (the ground under trees is grass, under roofs earth: what shows once they are off it)
+            let only = match g.checked_sub(k) {
+                Some(0) => Some("Grass"),
+                Some(_) => Some("Earth"),
+                None => steep.then_some("Rock"),
+            };
             Group {
                 id: id as u8,
                 lab: centres[g],
                 srgb: srgb(centres[g]),
                 share: count[g] as f32 / total,
                 steep,
-                suggested: suggest(centres[g], steep, library),
+                suggested: suggest_in(centres[g], only, library),
             }
         })
         .collect::<Vec<_>>();
     Groups { k: groups.len(), of_sample, groups }
 }
 
-/// The library texture nearest colour `lab` in hue (lightness weighed [`LIGHTNESS`]); rock only when `steep`.
-pub fn suggest(lab: [f32; 3], steep: bool, library: &[LibraryColour]) -> String {
+/// The library texture nearest colour `lab` in hue (lightness weighed [`LIGHTNESS`]), from the textures of category `only` when
+/// given and the library has any.
+pub(super) fn suggest_in(lab: [f32; 3], only: Option<&str>, library: &[LibraryColour]) -> String {
     let d = |t: &LibraryColour| (LIGHTNESS * (t.lab[0] - lab[0])).powi(2) + (t.lab[1] - lab[1]).powi(2) + (t.lab[2] - lab[2]).powi(2);
-    let pick = |rock_only: bool| {
-        library.iter().filter(|t| !rock_only || t.category == "Rock").min_by(|a, b| d(a).total_cmp(&d(b))).map(|t| t.id.clone())
+    let pick = |only: Option<&str>| {
+        library.iter().filter(|t| only.is_none_or(|c| t.category == c)).min_by(|a, b| d(a).total_cmp(&d(b))).map(|t| t.id.clone())
     };
-    (if steep { pick(true) } else { None }).or_else(|| pick(false)).unwrap_or_else(|| crate::textures::EDITOR_DEFAULTS[0].to_string())
+    only.and_then(|c| pick(Some(c))).or_else(|| pick(None)).unwrap_or_else(|| crate::textures::EDITOR_DEFAULTS[0].to_string())
 }
 
 /// Each group's role as its colour, slope and what stands on it suggest, for the builder to change.
@@ -274,7 +312,7 @@ pub fn default_roles(scan: &Scan, groups: &Groups) -> GroupRoles {
                 Role::Rock
             } else if gr > r && gr > b + 0.04 {
                 Role::Grass
-            } else if s < 0.2 && (0.28..0.62).contains(&mx) {
+            } else if s < ROAD_SATURATION && (0.28..0.62).contains(&mx) {
                 Role::Road
             } else if r > gr && s > 0.18 {
                 Role::Earth
@@ -285,10 +323,10 @@ pub fn default_roles(scan: &Scan, groups: &Groups) -> GroupRoles {
             }
         })
         .collect();
-    // White in a model with no water is snow or pale stone, not rapids.
+    // White in a model with no water is rapids only when it is little, as a river's are; a wide white is snow or pale stone.
     if !roles.contains(&Role::Water) {
-        for r in &mut roles {
-            if *r == Role::WhiteWater {
+        for (r, g) in roles.iter_mut().zip(&groups.groups) {
+            if *r == Role::WhiteWater && g.share > WHITE_WATER_MOST {
                 *r = Role::Rock;
             }
         }
@@ -351,9 +389,9 @@ mod tests {
     fn steep_groups_get_rock_and_green_gets_grass() {
         let lib = fallback();
         let green = lab([95.0, 140.0, 58.0]);
-        assert!(suggest(green, false, &lib).starts_with("grass"), "{}", suggest(green, false, &lib));
+        assert!(suggest_in(green, None, &lib).starts_with("grass"), "{}", suggest_in(green, None, &lib));
         let cat = |id: String| lib.iter().find(|t| t.id == id).unwrap().category.clone();
-        assert_eq!(cat(suggest(green, true, &lib)), "Rock");
+        assert_eq!(cat(suggest_in(green, Some("Rock"), &lib)), "Rock");
     }
 
     #[test]

@@ -385,7 +385,7 @@ fn the_route_previews_a_model_then_saves_it_with_the_textures_picked() {
     assert!(r["preview"]["top_png"].as_str().unwrap().starts_with("data:image/png;base64,"));
     assert!(r["preview"]["relief_m"].as_f64().unwrap() > 5.0, "{}", r["preview"]);
     let groups = r["groups"].as_array().unwrap();
-    assert!((2..=8).contains(&groups.len()), "{} groups", groups.len());
+    assert!((2..=10).contains(&groups.len()), "{} groups", groups.len());
     let share: f64 = groups.iter().map(|g| g["share"].as_f64().unwrap()).sum();
     assert!((share - 1.0).abs() < 1e-3, "{share}");
 

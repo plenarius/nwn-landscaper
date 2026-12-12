@@ -224,8 +224,14 @@ pub fn import_bytes(bytes: &[u8], opts: Options) -> Result<Imported> {
         let scan = top_surface(&model, opts)?;
         drop(model);
         let library = library_colours();
-        let groups = groups(&scan.top, &scan.slope_deg, &library);
+        let mut groups = groups(&scan.top, &scan.slope_deg, &scan.thing, &library);
         let roles = default_roles(&scan, &groups);
+        // (water is drawn by the editor over a bed: the bed is earth, not the water's white or blue)
+        for g in &mut groups.groups {
+            if matches!(roles.of(g.id), Role::Water | Role::WhiteWater) {
+                g.suggested = groups::suggest_in(g.lab, Some("Earth"), &library);
+            }
+        }
         Ok(Imported { scan, groups, roles })
     })
 }
