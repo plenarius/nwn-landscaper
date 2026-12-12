@@ -41,6 +41,8 @@ const WIDE_ROUGH: f32 = 0.8;
 const WIDE_GREY: f32 = 0.34;
 /// How far past the model's edge its corners ease down to the flat (m).
 const EASE_M: f32 = 15.0;
+/// How wide the blur of the edge's heights drawn out over the corners is (samples).
+const EASE_BLUR: f32 = 6.0;
 /// How far an olive thing stands up before it counts as a tree (m).
 const OLIVE_M: f32 = 2.0;
 
@@ -131,12 +133,16 @@ pub fn top_surface(model: &Model, opts: Options) -> Result<Scan> {
     // Off the model (an island's corners): flat ground at the model's lowest, eased up into its edge.
     let base = raw.iter().zip(&hit).filter(|&(_, &h)| h).map(|(&r, _)| r).fold(f32::INFINITY, f32::min);
     let away = chamfer(&hit, n);
-    let raw: Vec<f32> = raw
-        .iter()
-        .zip(&away)
-        .map(|(&r, &d)| {
-            let t = (d * SPACING / EASE_M).min(1.0);
-            base + (r - base) * (1.0 - t * t * (3.0 - 2.0 * t))
+    // (the nearest edge's heights, blurred: drawn out from the edge they run in ridges)
+    let edge = blur(&raw, n, EASE_BLUR);
+    let raw: Vec<f32> = (0..n * n)
+        .map(|k| {
+            if hit[k] {
+                return raw[k];
+            }
+            let t = (away[k] * SPACING / EASE_M).min(1.0);
+            let from = edge[k] + (raw[k] - edge[k]) * (-away[k]).exp();
+            base + (from - base) * (1.0 - t * t * (3.0 - 2.0 * t))
         })
         .collect();
 
