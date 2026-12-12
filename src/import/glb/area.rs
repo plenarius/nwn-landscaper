@@ -21,12 +21,18 @@ const CELL: f32 = 12.0;
 const FALL: f32 = 24.0;
 /// Passes of the band's softening across its rings (`band.js` SOFTEN).
 const SOFTEN: usize = 24;
+/// How wide the paint's edges between groups are blended (m, sigma of a Gaussian over each texture's samples): a group's edge
+/// in a model is where its light or its grass changes over metres, not a line, and painted hard it was a shape dropped on top.
+const SOFT_SIGMA: f32 = 1.5;
+/// A second texture with less than this share of a sample is left out.
+const SOFT_LEAST: f32 = 0.03;
 
 /// The editor's area file for an import: `top`'s ground heights, painted by `groups` with `textures[id]` for each group.
 pub fn area_json(name: &str, top: &TopSurface, groups: &Groups, textures: &[String], tiles: usize) -> Result<Value> {
     let n = top.nx;
     ensure!(n == tiles * super::PER_TILE + 1 && top.ny == n, "the top surface is {}x{}, not an area of {tiles} tiles", top.nx, top.ny);
     let (palette, materials) = paint(groups, textures);
+    let (materials, blend) = soft_paint(&materials, palette.len(), n, top.ny);
     let b64 = base64::engine::general_purpose::STANDARD;
     let heights: Vec<u8> = top.height.iter().flat_map(|h| h.to_le_bytes()).collect();
     let mut settings = crate::config::area_template();
@@ -41,7 +47,7 @@ pub fn area_json(name: &str, top: &TopSurface, groups: &Groups, textures: &[Stri
         "tilesY": tiles,
         "heights": b64.encode(heights),
         "materials": b64.encode(&materials),
-        "blend": null,
+        "blend": blend.map(|b| b64.encode(b)),
         "chasm": null,
         "palette": palette,
         "atmosphere": {
@@ -74,6 +80,80 @@ pub fn area_json(name: &str, top: &TopSurface, groups: &Groups, textures: &[Stri
         "nextCurveId": 1,
         "layers": []
     }))
+}
+
+/// `materials` (indices into a palette of `palette` textures, `nx` samples a row) with their edges blended: each texture's
+/// samples smoothed by a Gaussian of [`SOFT_SIGMA`], each sample painted with the heaviest and given the second as the editor's
+/// blend layer (`blend.js`: per sample the second's index, then its share of the two out of 255, at most 127 as the paint is
+/// the heavier). The layer's bytes, or None when nothing blends.
+fn soft_paint(materials: &[u8], palette: usize, nx: usize, ny: usize) -> (Vec<u8>, Option<Vec<u8>>) {
+    if palette < 2 || materials.len() != nx * ny {
+        return (materials.to_vec(), None);
+    }
+    let s = SOFT_SIGMA / super::SPACING;
+    let r = (3.0 * s).ceil() as isize + 1;
+    let taps: Vec<f32> = (-r..=r).map(|d| (-((d * d) as f32) / (2.0 * s * s)).exp()).collect();
+    let sum: f32 = taps.iter().sum();
+    let taps: Vec<f32> = taps.iter().map(|t| t / sum).collect();
+    // (past the edge, the nearest sample's)
+    let blur = |v: &[f32]| -> Vec<f32> {
+        let mut rows = vec![0.0f32; v.len()];
+        for j in 0..ny {
+            for i in 0..nx {
+                let mut acc = 0.0;
+                for (t, d) in taps.iter().zip(-r..=r) {
+                    let a = (i as isize + d).clamp(0, nx as isize - 1) as usize;
+                    acc += t * v[j * nx + a];
+                }
+                rows[j * nx + i] = acc;
+            }
+        }
+        let mut out = vec![0.0f32; v.len()];
+        for j in 0..ny {
+            for i in 0..nx {
+                let mut acc = 0.0;
+                for (t, d) in taps.iter().zip(-r..=r) {
+                    let b = (j as isize + d).clamp(0, ny as isize - 1) as usize;
+                    acc += t * rows[b * nx + i];
+                }
+                out[j * nx + i] = acc;
+            }
+        }
+        out
+    };
+    let weights: Vec<Vec<f32>> = (0..palette)
+        .map(|p| {
+            let p = p as u8;
+            if materials.contains(&p) {
+                blur(&materials.iter().map(|&m| f32::from(u8::from(m == p))).collect::<Vec<_>>())
+            } else {
+                Vec::new()
+            }
+        })
+        .collect();
+    let mut out = materials.to_vec();
+    let mut layer = vec![0u8; 2 * materials.len()];
+    let mut any = false;
+    for k in 0..materials.len() {
+        let (mut first, mut second) = ((0usize, -1.0f32), (0usize, -1.0f32));
+        for (p, w) in weights.iter().enumerate().filter(|(_, w)| !w.is_empty()) {
+            let w = w[k];
+            if w > first.1 {
+                second = first;
+                first = (p, w);
+            } else if w > second.1 {
+                second = (p, w);
+            }
+        }
+        out[k] = first.0 as u8;
+        let share = second.1.max(0.0) / (first.1 + second.1.max(0.0)).max(f32::EPSILON);
+        if share >= SOFT_LEAST {
+            layer[2 * k] = second.0 as u8;
+            layer[2 * k + 1] = (255.0 * share).round().clamp(1.0, 127.0) as u8;
+            any = true;
+        }
+    }
+    (out, any.then_some(layer))
 }
 
 /// A number from 0 to 1 for whole (x, y) and stream `s` (`band.js` hash).
@@ -174,6 +254,30 @@ fn soften(h: &mut [f32], nx: usize, ny: usize, n: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_groups_meet_over_metres_not_along_a_line() {
+        // (texture 0 west of x = 20 m, texture 1 east of it)
+        let (nx, ny) = (65, 9);
+        let m: Vec<u8> = (0..nx * ny).map(|k| u8::from((k % nx) as f32 * super::super::SPACING >= 20.0)).collect();
+        let (paint, layer) = soft_paint(&m, 2, nx, ny);
+        let layer = layer.expect("a blend layer");
+        let share = |i: usize| {
+            let k = 4 * nx + i;
+            let w = f32::from(layer[2 * k + 1]) / 255.0;
+            if paint[k] == 1 { 1.0 - w } else { w }
+        };
+        // (texture 1's share rises from none to all across the edge, steadily, over about 4 m)
+        let shares: Vec<f32> = (0..nx).map(share).collect();
+        assert!(shares.windows(2).all(|w| w[1] >= w[0] - 1e-3), "{shares:?}");
+        assert_eq!(shares[16], 0.0);
+        assert!((shares[32] - 0.5).abs() < 0.12, "{}", shares[32]);
+        assert_eq!(shares[48], 1.0);
+        let wide = shares.iter().filter(|&&v| v > 0.05 && v < 0.95).count() as f32 * super::super::SPACING;
+        assert!((2.5..6.0).contains(&wide), "{wide} m");
+        // (the paint is the heavier: the layer's weight is at most 127)
+        assert!(layer.chunks(2).all(|c| c[1] <= 127));
+    }
 
     #[test]
     fn a_band_grown_from_a_slope_goes_on_falling_and_levels_off() {

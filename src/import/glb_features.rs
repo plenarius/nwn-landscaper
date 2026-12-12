@@ -23,6 +23,18 @@ pub struct Features {
     pub rivers: Vec<River>,
     pub trees: Vec<TreePatch>,
     pub buildings: Vec<Building>,
+    /// Boulders, placed as rock objects: Meshy's painted as ground were lumps of pebbles in a meadow.
+    #[serde(default)]
+    pub boulders: Vec<Boulder>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Boulder {
+    pub at: [f32; 2],
+    /// Across, as a round stone of its area from above (m).
+    pub size: f32,
+    /// How far it stood over the ground (m).
+    pub height: f32,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -92,6 +104,30 @@ pub struct Building {
     pub turn: f32,
 }
 
+/// The features with the boulders `thing` marks (3, as the scan marks them; empty: none).
+pub fn features_with(top: &TopSurface, groups: &Groups, roles: &GroupRoles, thing: &[u8]) -> Features {
+    let mut f = features(top, groups, roles);
+    if thing.len() == top.height.len() {
+        let g = Grid { nx: top.nx, ny: top.ny };
+        let mask: Vec<bool> = thing.iter().map(|&t| t == 3).collect();
+        let (lbl, n) = label(&g, &mask);
+        for ks in members(&lbl, n) {
+            let pts = g.metres(&ks);
+            let m = pts.len() as f32;
+            let at = [pts.iter().map(|p| p[0]).sum::<f32>() / m, pts.iter().map(|p| p[1]).sum::<f32>() / m];
+            let size = 2.0 * (m * SPACING * SPACING / std::f32::consts::PI).sqrt();
+            let height = ks.iter().map(|&k| top.raw[k] - top.height[k]).fold(0.0, f32::max);
+            if size >= BOULDER_LEAST {
+                f.boulders.push(Boulder { at: round_pt(at), size: round2(size), height: round2(height) });
+            }
+        }
+    }
+    f
+}
+
+/// The smallest boulder placed (m across).
+const BOULDER_LEAST: f32 = 1.0;
+
 /// The editor takes 2 to 64 points a curve (roads.js ANCHORS_MAX).
 const POINTS_MAX: usize = 64;
 /// A thing stands on the ground when it is this much over it (m): Meshy's ground has its own bumps under a metre.
@@ -152,6 +188,7 @@ pub fn features(top: &TopSurface, groups: &Groups, roles: &GroupRoles) -> Featur
         rivers: rivers(&g, top, ground, &river_water, &is(&[Role::WhiteWater])),
         trees: tree_patches(&g, top, &is(&[Role::Tree])),
         buildings: buildings(&g, top, &is(&[Role::Roof])),
+        boulders: Vec::new(),
     }
 }
 
