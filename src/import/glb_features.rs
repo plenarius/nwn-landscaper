@@ -452,7 +452,7 @@ fn band_outline(line: &[[f32; 2]], half: f32) -> Vec<[f32; 2]> {
     };
     let mut out: Vec<[f32; 2]> = (0..n).map(|i| round_pt([core[i][0] + normal(i)[0], core[i][1] + normal(i)[1]])).collect();
     out.extend((0..n).rev().map(|i| round_pt([core[i][0] - normal(i)[0], core[i][1] - normal(i)[1]])));
-    cap(out, |p, e| simplify(p, e))
+    cap(out, simplify)
 }
 
 // Trees and buildings.
@@ -933,12 +933,12 @@ fn outline_of(g: &Grid, inside: &[bool], eps: f32) -> Vec<[f32; 2]> {
     if out.len() < 3 {
         return Vec::new();
     }
-    cap(simplify(&out, eps), |p, e| simplify(p, e))
+    cap(simplify(&out, eps), simplify)
 }
 
 /// `line` simplified to within `eps` metres, to at most POINTS_MAX points, rounded to the centimetre.
 fn simplified(line: &[[f32; 2]], eps: f32) -> Vec<[f32; 2]> {
-    cap(simplify(line, eps), |p, e| simplify(p, e)).into_iter().map(round_pt).collect()
+    cap(simplify(line, eps), simplify).into_iter().map(round_pt).collect()
 }
 
 /// `p` simplified again with a doubling tolerance until it has at most POINTS_MAX points.
