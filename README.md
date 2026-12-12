@@ -101,6 +101,14 @@ A third argument says where the import goes (default: the exports folder in the 
 or one whose tile list doesn't match its size, is refused before the game is opened. A re-import that fails keeps the earlier
 import as it was.
 
+`import glb` makes a new area from an AI-made 3D model of a square of land (a diorama GLB): its heights, its paint by colour
+groups, reference pictures and a features file of its roads, water, trees and buildings
+([An area from a 3D model](docs/handbook/model.md)).
+
+```sh
+landscaper import glb horseshoe.glb horse --tiles 16 --exaggerate 1 --smooth light
+```
+
 ### export
 
 An area file into the game, exactly as the editor's Export does it: its hak into the user folder's `hak/`, its module into

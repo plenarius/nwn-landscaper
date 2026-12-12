@@ -1,0 +1,76 @@
+# An area from a 3D model
+
+AI tools such as Meshy make a *diorama* of a landscape from a picture or a few words: a square block of land with hills,
+cliffs, roads, a river, trees and a few buildings, cut off at the sides like a model on a table. The Landscaper turns one of
+those GLB files into an area for you to finish by hand: the shape of the land, its paint, its roads, water and woods, and the
+model itself as pictures to build by.
+
+## Make one
+
+1. Choose **File**, **New area from a 3D model** and pick the `.glb` file.
+2. Set its size and look:
+   - **Tiles:** the area's side, 1 to 32 tiles (16 by default, 160 m across). The model is scaled to fit.
+   - **Exaggerate:** heights times this, 0.25 to 4. At 1 the area keeps the model's own proportions: a model's 40 m hills at
+     16 tiles are 80 m at 32.
+   - **Smoothing:** off, light (the default) or medium. Meshy's ground has lumps under a metre, which make slopes too steep
+     to walk; light smoothing takes most of them off.
+3. The dialog shows the model from above, its heights in grey, and its **colour groups**: the 6 to 8 colours its ground falls
+   into, each with the share of the area it covers. Each group has a texture picked for it and a role (below): change either.
+4. Tick the features to draw: roads, water, trees and buildings.
+5. Give the area a name and choose **OK**. The area opens. The editor then draws the roads, lakes and streams with its own
+   [Draw](draw.md) tools, so each is a real road or lake you can select, move, undo and redraw.
+
+## Colour groups and roles
+
+The model's own picture is not used as paint: it is blurry at the area's scale, with its light baked in. Instead its colours
+are sorted into groups, and each group is painted with one library texture. The texture suggested is the one nearest the
+group's colour (its lightness counts for little, since the model's shadows are in it); a group that is mostly steeper than
+40° gets a rock texture.
+
+Each group's **role** says what its ground is: grass, earth, rock, road, water, white water, tree, roof or other. The roles
+decide what becomes a road, a lake, a river or a tree patch, so set them right before you choose OK. The import guesses them
+from the colours: check the road and water ones above all.
+
+## What comes in
+
+- **Heights:** what a camera straight above sees of the model, its highest surface at each point. An overhang becomes its top;
+  a tunnel disappears. The model's sides and base are left out, and a hole takes the height of the ground beside it.
+- **Trees and roofs are taken off the ground:** anything over a metre above the ground round it, in a tree's or a roof's
+  colour, leaves the ground under it.
+- **Paint:** each group's texture, with the soft paint's own edges between them.
+- **References:** the model from above, laid over the area as a map, and two looks at it from low down, to match by eye. See
+  them in the **Underlay** panel.
+- **Roads, lakes, rivers:** drawn by the editor's Draw tools. Water in the Landscaper is level, so a river running downhill is
+  a stream bed with level pools stepping down it.
+- **Trees:** patches handed to [Scatter](scatter.md), for you to pick the plants.
+- **Buildings:** listed with their place and size, and shown as pins on the map. Nothing is placed: choose the placeables
+  yourself.
+- **The band past the edge:** grown from the ground near the edge, as **Refill the band** grows it, so the model's cut-off
+  sides don't run out past the edge as long stripes.
+
+## On the command line
+
+```sh
+landscaper import glb MODEL.glb NAME [DIR] --tiles 16 --exaggerate 1 --smooth light
+```
+
+It writes, in `DIR` (the exports folder when not given):
+
+- `NAME.json`: the area file, with the heights, the suggested textures and the grown band. Open it with **File**,
+  **Open area file…**.
+- `NAME.features.json`: the roads, lakes, rivers, tree patches and buildings the model shows, in metres from the area's
+  south-west corner. The command line can't draw them: drawing needs the editor.
+- `NAME.top.png`, `NAME.look1.png`, `NAME.look2.png`: the reference pictures.
+
+It prints what it found: the triangles, the relief, the share of ground under trees or roofs, and each colour group with its
+role and texture. The name is the area's: lower case letters, digits and `_`, at most 9.
+
+## Limits
+
+- One `.glb` file, up to 256 MB and 20 million triangles, with its pictures inside it (PNG or JPEG). A glTF that points at other
+  files is refused.
+- The model's base must be its lowest part: the import finds the footprint from the lowest 2% of its height, and cuts 1% off
+  each side for a diorama's rim.
+- The area is square. A model longer one way fills the square along its longer side; the strips left at the other sides
+  take the height of the model's edge.
+- Tried on Meshy's dioramas. Other tools may bake their colours or scale differently: check the groups' roles.

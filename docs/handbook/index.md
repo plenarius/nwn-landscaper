@@ -7,6 +7,7 @@ The order follows the work on an area:
 
 1. **[Getting started](getting-started.md):** install the app ([Windows](install-windows.md), [macOS](install-macos.md),
    [Linux](install-linux.md)), [the first start](first-start.md), make a new area or import one, move the view.
+   An area can also start from an AI-made 3D model: [An area from a 3D model](model.md).
 2. **[Terrain](terrain.md):** raise, lower, smooth and flatten the ground, and the band round the area that the game shows past
    its edge; water, chasms and cave mouths.
 3. **[Paint and the mix brush](paint.md):** paint the ground with one texture, or with a mix of several in patches.
