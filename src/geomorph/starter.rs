@@ -130,7 +130,7 @@ pub fn make() -> (Set, Vec<(String, Block)>) {
     let mut grounds = Vec::new();
     for (id, name, open, chamber) in SHAPES {
         let (ground, lights) = shape(open, chamber);
-        let (sockets, base) = read_sockets(&ground, SIZE, Some(ROOF));
+        let (sockets, base) = read_sockets(&ground, SIZE, Some(ROOF), None);
         let mut rest = Map::new();
         rest.insert("palette".into(), json!(PALETTE));
         rest.insert("lists".into(), json!({ "lights": lights }));

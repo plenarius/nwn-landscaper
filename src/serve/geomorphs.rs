@@ -6,10 +6,10 @@
 //! - `GET /api/geomorphs`: `{ sets: [{ name, title, size, kind, count }] }`; one that can't be read has `damaged` instead. A
 //!   workspace with no `geomorphs/` folder gets the starter set first.
 //! - `GET /api/geomorph-set?set=`: the set's `set.json`, each geomorph with a `preview` (a PNG data URI, top down).
-//! - `GET /api/geomorph?set=&id=`: `{ geomorph, ground: { width, heights, paint, chasm?, blend? } }`, the ground's grids in
-//!   base64 as `/api/canvas-save` sends a block's.
-//! - `POST /api/geomorph-save?set=&id=` with `{ name, ground, kind, roof, clearance?, size?, weight?, no_mirror?, override?,
-//!   palette?, lists?, ... }`: the geomorph saved (the set made by its first save), answered with the sockets read from its
+//! - `GET /api/geomorph?set=&id=`: `{ geomorph, ground: { width, size, heights, paint, materials, chasm?, blend?, lights } }`,
+//!   the ground's grids in base64 as `/api/canvas-save` sends a block's (paint under both its names) and the tile lights.
+//! - `POST /api/geomorph-save?set=&id=` with `{ name, ground, kind, roof, base?, clearance?, size?, weight?, no_mirror?,
+//!   override?, palette?, lists?, ... }`: the geomorph saved (the set made by its first save), answered with the sockets read from its
 //!   ground: `{ geomorph }`.
 //! - `DELETE /api/geomorph?set=&id=`: `{ deleted }`; a set goes with its last geomorph.
 //! - `POST /api/geomorph-generate?set=` with the settings (`crate::geomorph::plan::Settings`): `{ layout }`, or 422 with
@@ -58,7 +58,7 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                 "geomorph_delete",
                 Some(&format!("{set}/{id}")),
                 deleted.is_ok(),
-                &deleted.as_ref().map_or_else(|e| format!("{e:#}"), |_| String::new()),
+                &deleted.as_ref().map_or_else(|e| format!("{e:#}"), |()| String::new()),
             );
             answer(deleted.map(|()| json!({ "deleted": id })))
         }
@@ -131,29 +131,46 @@ fn get_set(root: &std::path::Path, set: &str) -> Result<Value> {
     Ok(v)
 }
 
-fn ground_json(b: &Block) -> Value {
+/// The ground as the routes send it: the block's grids, under both names the editor knows (`paint` as a canvas block,
+/// `materials` as an area file), its size in samples and tiles, and the geomorph's tile lights.
+fn ground_json(b: &Block, lights: Option<&Value>) -> Value {
     let b64 = base64::engine::general_purpose::STANDARD;
     let heights: Vec<u8> = b.heights.iter().flat_map(|h| h.to_le_bytes()).collect();
+    let paint = b64.encode(&b.paint);
     json!({
         "width": b.width,
+        "size": (b.width - 1) / crate::canvas::TILE_SAMPLES,
         "heights": b64.encode(heights),
-        "paint": b64.encode(&b.paint),
+        "paint": paint,
+        "materials": paint,
         "chasm": b.chasm.as_ref().map(|c| b64.encode(c)),
         "blend": b.blend.as_ref().map(|c| b64.encode(c.as_flattened())),
+        "lights": lights,
     })
 }
 
 fn get_one(root: &std::path::Path, set: &str, id: &str) -> Result<Value> {
     let s = geomorph::load(root, set)?;
     let b = geomorph::ground(root, set, &s, id)?;
-    Ok(json!({ "geomorph": s.get(id), "ground": ground_json(&b) }))
+    let lights = s.get(id).and_then(|g| g.rest.get("lists")).and_then(|l| l.get("lights"));
+    Ok(json!({ "geomorph": s.get(id), "ground": ground_json(&b, lights) }))
 }
 
+/// The ground sent: samples a side as `width`, or tiles a side as `size`; paint as `paint` or `materials`; tile lights, if
+/// sent, are kept in the geomorph's `lists.lights`.
 #[derive(serde::Deserialize)]
 struct GroundBody {
-    width: usize,
+    #[serde(default)]
+    width: Option<usize>,
+    #[serde(default)]
+    size: Option<usize>,
     heights: String,
-    paint: String,
+    #[serde(default)]
+    paint: Option<String>,
+    #[serde(default)]
+    materials: Option<String>,
+    #[serde(default)]
+    lights: Option<Value>,
     #[serde(default)]
     chasm: Option<String>,
     #[serde(default)]
@@ -172,6 +189,8 @@ struct SaveBody {
     #[serde(default)]
     size: Option<usize>,
     #[serde(default)]
+    base: Option<f64>,
+    #[serde(default)]
     weight: Option<f64>,
     #[serde(default)]
     no_mirror: Option<bool>,
@@ -185,7 +204,7 @@ struct SaveBody {
 /// The ground sent, checked as a canvas block is.
 fn block_of(g: &GroundBody) -> Result<Block> {
     let b64 = base64::engine::general_purpose::STANDARD;
-    let n = g.width;
+    let n = g.width.or(g.size.map(|t| t * crate::canvas::TILE_SAMPLES + 1)).context("the ground's width (samples) or size (tiles)")?;
     anyhow::ensure!(n > 1 && n <= geomorph::MAX_TILES * crate::canvas::TILE_SAMPLES + 1, "the ground is {n} samples a side");
     let bytes = |what: &str, s: &str| b64.decode(s).with_context(|| format!("the ground's {what} aren't base64"));
     let heights = bytes("heights", &g.heights)?;
@@ -193,11 +212,18 @@ fn block_of(g: &GroundBody) -> Result<Block> {
     let heights = heights.as_chunks::<4>().0.iter().map(|q| f32::from_le_bytes(*q)).collect();
     let chasm = g.chasm.as_deref().map(|s| bytes("chasm mask", s)).transpose()?;
     let blend = g.blend.as_deref().map(|s| bytes("blend layer", s)).transpose()?;
-    Block::new(n, n, heights, bytes("paint", &g.paint)?, chasm).and_then(|b| b.with_blend(blend.as_deref()))
+    let paint = g.paint.as_deref().or(g.materials.as_deref()).context("the ground's paint (or materials)")?;
+    Block::new(n, n, heights, bytes("paint", paint)?, chasm).and_then(|b| b.with_blend(blend.as_deref()))
 }
 
 fn save(root: &std::path::Path, set: &str, id: &str, body: &[u8]) -> Result<Value> {
-    let sent: SaveBody = serde_json::from_slice(body).context("the save isn't a geomorph save")?;
+    let mut sent: SaveBody = serde_json::from_slice(body).context("the save isn't a geomorph save")?;
+    if let Some(l) = sent.ground.lights.take().filter(|l| !l.is_null()) {
+        let lists = sent.rest.entry("lists").or_insert_with(|| json!({}));
+        anyhow::ensure!(lists.is_object(), "lists: an object");
+        lists["lights"] = l;
+    }
+    anyhow::ensure!(sent.base.is_none_or(f64::is_finite), "base: a height in metres");
     let palette: Vec<String> =
         sent.rest.get("palette").and_then(Value::as_array).into_iter().flatten().filter_map(|p| p.as_str().map(str::to_string)).collect();
     let objects = sent.rest.get("lists").cloned().unwrap_or(Value::Null);
@@ -215,6 +241,7 @@ fn save(root: &std::path::Path, set: &str, id: &str, body: &[u8]) -> Result<Valu
             roof: sent.roof,
             clearance: sent.clearance,
             ground,
+            base: sent.base,
             weight: sent.weight,
             no_mirror: sent.no_mirror,
             r#override: sent.r#override,
@@ -269,6 +296,16 @@ mod tests {
         let refused = generate(&root, "mine", br#"{ "slots": [3, 3], "seed": 3 }"#).unwrap_err();
         assert_eq!(error_json(&refused).0, 422, "{refused:#}");
         assert!(error_json(&refused).1["connection"]["a"].is_array());
+        // The area file's names, and a base sent: levels count from it.
+        let g = &one["ground"];
+        let body = json!({ "ground": { "size": 4, "heights": g["heights"], "materials": g["materials"], "blend": g["blend"],
+            "chasm": null, "lights": [[28, 0]] }, "kind": "underground", "roof": 6, "base": -5 });
+        let saved = save(&root, "mine", "tee3", &serde_json::to_vec(&body).unwrap()).unwrap();
+        assert_eq!(saved["base"], -5.0);
+        assert_eq!(saved["sockets"]["s"][2]["level"], 1);
+        assert_eq!(saved["lists"]["lights"], json!([[28, 0]]));
+        assert_eq!(get_one(&root, "mine", "tee3").unwrap()["ground"]["lights"], json!([[28, 0]]));
+        delete(&root, "mine", "tee3").unwrap();
         delete(&root, "mine", "tee2").unwrap();
         assert_eq!(error_json(&get_set(&root, "mine").unwrap_err()).0, 404);
         let _ = std::fs::remove_dir_all(&root);

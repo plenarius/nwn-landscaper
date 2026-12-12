@@ -247,8 +247,9 @@ pub fn fits(a: &[Option<Socket>], lift_a: i32, b: &[Option<Socket>], lift_b: i32
 }
 
 /// The sockets of `ground`, a geomorph `size` tiles a side under roof `roof` (rock from `roof - 0.3` up is void), and the base
-/// its levels count from: 5 m steps, the lowest open socket's floor rounded to a step (0 with none open).
-pub fn read_sockets(ground: &Block, size: usize, roof: Option<f32>) -> (Sockets, f64) {
+/// its levels count from: `base` when given (the editor sends the cave's floor), else the lowest open socket's floor rounded
+/// to a 5 m step (0 with none open).
+pub fn read_sockets(ground: &Block, size: usize, roof: Option<f32>, base: Option<f64>) -> (Sockets, f64) {
     let n = size * TILE_SAMPLES + 1;
     let floor = |k: usize| ground.chasm.as_ref().is_none_or(|c| c[k] == 0) && roof.is_none_or(|r| ground.heights[k] < r - VOID_BELOW);
     let at = |d: Dir, t: usize| match d {
@@ -272,7 +273,7 @@ pub fn read_sockets(ground: &Block, size: usize, roof: Option<f32>) -> (Sockets,
         }
     }
     let lowest = found.iter().filter_map(|f| f.2.map(|o| f64::from(o.0))).fold(f64::INFINITY, f64::min);
-    let base = if lowest.is_finite() { LEVEL_M * (lowest / LEVEL_M).round() } else { 0.0 };
+    let base = base.unwrap_or(if lowest.is_finite() { LEVEL_M * (lowest / LEVEL_M).round() } else { 0.0 });
     let mut s = Sockets { n: vec![None; size], e: vec![None; size], s: vec![None; size], w: vec![None; size] };
     for (d, k, open) in found {
         s.side_mut(d)[k] = open.map(|(h, width)| Socket { level: ((f64::from(h) - base) / LEVEL_M).round() as i32, width });
@@ -481,6 +482,8 @@ pub struct Save {
     pub roof: f64,
     pub clearance: Option<f64>,
     pub ground: Block,
+    /// The height levels count from; None: read from the ground.
+    pub base: Option<f64>,
     pub weight: Option<f64>,
     pub no_mirror: Option<bool>,
     pub r#override: Option<Override>,
@@ -499,7 +502,7 @@ pub fn save(root: &Path, set: &str, s: Save) -> Result<Geomorph> {
         Ok(c) => c,
         Err(e) if e.downcast_ref::<Missing>().is_some() => {
             let n = s.ground.width;
-            ensure!(n > 1 && (n - 1) % TILE_SAMPLES == 0, "the ground is {n} samples a side: 16 a tile plus one");
+            ensure!(n > 1 && (n - 1).is_multiple_of(TILE_SAMPLES), "the ground is {n} samples a side: 16 a tile plus one");
             Set {
                 format: FORMAT,
                 name: set.to_string(),
@@ -525,7 +528,7 @@ pub fn save(root: &Path, set: &str, s: Save) -> Result<Geomorph> {
         s.ground.height,
         current.size
     );
-    let (sockets, base) = read_sockets(&s.ground, current.size, Some(current.roof as f32));
+    let (sockets, base) = read_sockets(&s.ground, current.size, Some(current.roof as f32), s.base);
     let old = current.get(&s.id).cloned();
     let g = Geomorph {
         id: s.id.clone(),
@@ -679,7 +682,7 @@ mod tests {
             }
         });
         // Under a roof at 26 the rock at 6 is floor too: every socket is open.
-        assert!(read_sockets(&g, 2, Some(26.0)).0.n.iter().all(Option::is_some));
+        assert!(read_sockets(&g, 2, Some(26.0), None).0.n.iter().all(Option::is_some));
         let g = ground(2, |x, y| {
             if (y - 15.0).abs() < 3.0 && x < 8.0 {
                 Some(-10.0)
@@ -691,7 +694,7 @@ mod tests {
                 None
             }
         });
-        let (sockets, base) = read_sockets(&g, 2, Some(6.0));
+        let (sockets, base) = read_sockets(&g, 2, Some(6.0), None);
         assert_eq!(base, -10.0);
         assert_eq!(sockets.w, vec![None, s(0)]);
         assert_eq!(sockets.n, vec![s(1), None]);
@@ -699,7 +702,7 @@ mod tests {
         assert_eq!(sockets.e, vec![None, None]);
         // Floor across a whole tile edge is wide.
         let g = ground(2, |_, y| (y <= 10.0).then_some(0.0));
-        let (sockets, _) = read_sockets(&g, 2, Some(6.0));
+        let (sockets, _) = read_sockets(&g, 2, Some(6.0), None);
         assert_eq!(sockets.s, vec![Some(Socket { level: 0, width: Width::Wide }); 2]);
         assert_eq!(sockets.w[0], Some(Socket { level: 0, width: Width::Wide }));
         assert_eq!(sockets.w[1], None);
@@ -714,12 +717,12 @@ mod tests {
                 || (y > 14.0 && y < 20.0 && x > 14.0))
                 .then_some(if x > 25.0 { 5.0 } else { 0.0 })
         });
-        let (read, _) = read_sockets(&g, 3, Some(16.0));
+        let (read, _) = read_sockets(&g, 3, Some(16.0), None);
         for turn in 0..4 {
             for mirror in [false, true] {
                 let t = Transform { turn, mirror };
                 let moved = transform_block(&g, t);
-                assert_eq!(read_sockets(&moved, 3, Some(16.0)).0, read.under(t), "{t:?}");
+                assert_eq!(read_sockets(&moved, 3, Some(16.0), None).0, read.under(t), "{t:?}");
             }
         }
         let back = transform_block(
@@ -769,6 +772,7 @@ mod tests {
             roof: 6.0,
             clearance: None,
             ground: b,
+            base: None,
             weight: Some(2.0),
             no_mirror: None,
             r#override: Some(Override { n: vec![Some(Fix::Closed(Closed::Closed)), None], ..Override::default() }),

@@ -152,7 +152,8 @@ pub fn area(root: &Path, layout: &Layout, name: &str) -> Result<Value> {
 /// Where the entrance or exit's passage leaves slot (x, y) by side `d`: 3 m in from the edge, at its first open socket.
 fn opening_point(set: &Set, layout: &Layout, x: usize, y: usize, d: Dir) -> (f64, f64) {
     let slot = &layout.slots[y * layout.settings.slots[0] + x];
-    let sockets = set.get(&slot.id).map(|g| g.effective().under(Transform { turn: slot.turn, mirror: slot.mirror })).unwrap_or_default();
+    let sockets =
+        set.get(&slot.id).map_or_else(Default::default, |g| g.effective().under(Transform { turn: slot.turn, mirror: slot.mirror }));
     let k = sockets.side(d).iter().position(Option::is_some).unwrap_or(0);
     let side = set.size as f64 * 10.0;
     let along = k as f64 * 10.0 + 5.0;
