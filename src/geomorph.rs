@@ -21,6 +21,7 @@
 //! samples a side, so nothing is resampled.
 
 pub mod plan;
+pub mod stamp;
 pub mod starter;
 
 use std::path::{Path, PathBuf};
@@ -39,8 +40,6 @@ pub const FORMAT: u64 = 1;
 pub const MAX_TILES: usize = 32;
 /// Metres between samples.
 pub const SPACING: f64 = 0.625;
-/// Metres a tile.
-pub const TILE_M: f64 = 10.0;
 /// A level step (the export's tile levels, `TRANSITION` in generator/terrain.rs).
 pub const LEVEL_M: f64 = 5.0;
 /// A cave's rock is void from this far under its roof up (heightmap.rs `VOID_BELOW`).
@@ -119,16 +118,6 @@ impl Dir {
             Dir::S => "s",
             Dir::W => "w",
         }
-    }
-
-    pub fn parse(s: &str) -> Option<Dir> {
-        Some(match s {
-            "n" => Dir::N,
-            "e" => Dir::E,
-            "s" => Dir::S,
-            "w" => Dir::W,
-            _ => return None,
-        })
     }
 }
 

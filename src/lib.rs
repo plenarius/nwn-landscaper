@@ -356,6 +356,7 @@ fn run(cli: cli::Cli) -> Result<()> {
             let report = devpack::pack(&base, &workspace, &hak_dir, &area, &waypoint, entry_area.as_deref(), &out_dir)?;
             println!("{}", serde_json::to_string_pretty(&report)?);
         }
+        C::Geomorph(g) => geomorph_command(g)?,
         C::Marker { id } => {
             let id = id.trim().to_ascii_lowercase();
             anyhow::ensure!(
@@ -403,6 +404,56 @@ fn run(cli: cli::Cli) -> Result<()> {
         C::SimPredict { n, seeds } => {
             research::sim_predict(n.unwrap_or(40), 1..=seeds.unwrap_or(5), std::env::var_os("LS_VERBOSE").is_some())?;
         }
+    }
+    Ok(())
+}
+
+/// `landscaper geomorph`.
+fn geomorph_command(g: cli::Geomorph) -> Result<()> {
+    use cli::Geomorph as G;
+    let root = |w: Option<PathBuf>| w.unwrap_or_else(workspace::root);
+    match g {
+        G::Generate { set, slots, seed, loops, dead_ends, entrance, exit, levels, workspace } => {
+            let root = root(workspace);
+            geomorph::ensure_starter(&root)?;
+            let (w, h): (usize, usize) = slots.split_once('x').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))).context("--slots: such as 3x3")?;
+            let edge = |e: Option<String>, what: &str| -> Result<serde_json::Value> {
+                Ok(match e {
+                    None => serde_json::Value::Null,
+                    Some(e) => {
+                        let (side, k) = e.split_once(':').with_context(|| format!("--{what}: a side and a slot, such as w:1"))?;
+                        serde_json::json!({ "side": side, "index": k.parse::<usize>().with_context(|| format!("--{what}: {e}"))? })
+                    }
+                })
+            };
+            let levels: [i32; 2] = match levels {
+                None => [0, 0],
+                Some(l) => {
+                    let (a, b) = l.split_once(':').context("--levels: such as -2:0")?;
+                    [a.parse()?, b.parse()?]
+                }
+            };
+            let settings: geomorph::plan::Settings = serde_json::from_value(serde_json::json!({
+                "slots": [w, h], "seed": seed, "loops": loops, "dead_ends": dead_ends, "levels": levels,
+                "entrance": edge(entrance, "entrance")?, "exit": edge(exit, "exit")?,
+            }))?;
+            let s = geomorph::load(&root, &set)?;
+            match geomorph::plan::generate(&set, &s, &settings) {
+                Ok(l) => println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "layout": l }))?),
+                Err(e) if e.downcast_ref::<geomorph::plan::Unmet>().is_some() => {
+                    eprintln!("{e:#}");
+                    std::process::exit(3);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        G::Stamp { layout, name, workspace } => {
+            let text = std::fs::read_to_string(&layout).with_context(|| format!("reading {}", layout.display()))?;
+            let v: serde_json::Value = serde_json::from_str(&text)?;
+            let l: geomorph::plan::Layout = serde_json::from_value(if v["layout"].is_object() { v["layout"].clone() } else { v })?;
+            println!("{}", serde_json::to_string(&geomorph::stamp::area(&root(workspace), &l, &name)?)?);
+        }
+        G::Starter { dir } => geomorph::starter::write(&dir)?,
     }
     Ok(())
 }

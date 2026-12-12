@@ -104,7 +104,7 @@ fn shape(open: &[Dir], chamber: f64) -> (Block, Vec<[u32; 2]>) {
                 paint[k] = if d < -1.0 { 1 } else { 2 };
                 if d < 0.0 && d > -1.5 {
                     blend[k * 2] = 1;
-                    blend[k * 2 + 1] = ((1.0 + d / 1.5) * 160.0) as u8;
+                    blend[k * 2 + 1] = ((1.0 + d / 1.5) * 120.0) as u8;
                 }
             }
         }
