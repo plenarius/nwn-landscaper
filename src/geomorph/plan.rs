@@ -280,8 +280,7 @@ fn plan(s: &Settings, rng: &mut Rng) -> Result<Plan> {
         let pick = rng.below(frontier.len());
         let k = frontier[pick];
         let (x, y) = (k % w, k / w);
-        let free: Vec<Dir> =
-            Dir::ALL.into_iter().filter(|&d| p.neighbour(x, y, d).is_some_and(|(nx, ny)| !reached[ny * w + nx])).collect();
+        let free: Vec<Dir> = Dir::ALL.into_iter().filter(|&d| p.neighbour(x, y, d).is_some_and(|(nx, ny)| !reached[ny * w + nx])).collect();
         if free.is_empty() {
             frontier.swap_remove(pick);
             continue;
@@ -326,7 +325,10 @@ fn plan(s: &Settings, rng: &mut Rng) -> Result<Plan> {
                 let (x, y) = (k % w, k / w);
                 Dir::ALL.into_iter().find(|&d| p.neighbour(x, y, d).is_none() && !(k == start && d == entrance.side.dir()))
             };
-            let far = (0..n).filter(|&k| k != start || n == 1).filter_map(|k| on_edge(k).map(|d| (depth[k], k, d))).max_by_key(|t| (t.0, std::cmp::Reverse(t.1)));
+            let far = (0..n)
+                .filter(|&k| k != start || n == 1)
+                .filter_map(|k| on_edge(k).map(|d| (depth[k], k, d)))
+                .max_by_key(|t| (t.0, std::cmp::Reverse(t.1)));
             match far {
                 Some((_, k, d)) => Opening { x: k % w, y: k / w, side: SideName::of(d) },
                 None => entrance,
@@ -340,8 +342,7 @@ fn plan(s: &Settings, rng: &mut Rng) -> Result<Plan> {
                 continue;
             }
             let (x, y) = (k % w, k / w);
-            let more: Vec<Dir> =
-                Dir::ALL.into_iter().filter(|&d| p.neighbour(x, y, d).is_some() && !p.open[k][side_index(d)]).collect();
+            let more: Vec<Dir> = Dir::ALL.into_iter().filter(|&d| p.neighbour(x, y, d).is_some() && !p.open[k][side_index(d)]).collect();
             if !more.is_empty() {
                 p.link(x, y, more[rng.below(more.len())]);
             }
@@ -487,10 +488,8 @@ fn fill(set: &Set, p: &Plan, locked: &[Locked], rng: &mut Rng) -> Result<Vec<usi
             });
         }
         // The open slot with the fewest choices left.
-        let next = (0..n)
-            .filter(|&k| placed[k].is_none())
-            .map(|k| (domain[k].iter().filter(|&&c| fits_here(k, c, &placed)).count(), k))
-            .min();
+        let next =
+            (0..n).filter(|&k| placed[k].is_none()).map(|k| (domain[k].iter().filter(|&&c| fits_here(k, c, &placed)).count(), k)).min();
         let Some((_, k)) = next else { break };
         let mut options: Vec<usize> = domain[k].iter().copied().filter(|&c| fits_here(k, c, &placed)).collect();
         // A weighted shuffle: each option keyed by u^(1/weight), largest first (Efraimidis and Spirakis).
@@ -553,7 +552,16 @@ pub fn generate(folder: &str, set: &Set, s: &Settings) -> Result<Layout> {
             }
         }
     }
-    Ok(Layout { set: folder.to_string(), size: set.size, seed: s.seed, settings: s.clone(), entrance: p.entrance, exit: p.exit, slots, links })
+    Ok(Layout {
+        set: folder.to_string(),
+        size: set.size,
+        seed: s.seed,
+        settings: s.clone(),
+        entrance: p.entrance,
+        exit: p.exit,
+        slots,
+        links,
+    })
 }
 
 #[cfg(test)]
@@ -577,11 +585,8 @@ mod tests {
     /// Every slot of `l` reached from the entrance through linked sides whose sockets fit.
     fn all_reached(set: &Set, l: &Layout) -> bool {
         let [w, h] = l.settings.slots;
-        let sockets: Vec<Sockets> = l
-            .slots
-            .iter()
-            .map(|s| set.get(&s.id).unwrap().effective().under(Transform { turn: s.turn, mirror: s.mirror }))
-            .collect();
+        let sockets: Vec<Sockets> =
+            l.slots.iter().map(|s| set.get(&s.id).unwrap().effective().under(Transform { turn: s.turn, mirror: s.mirror })).collect();
         let mut seen = vec![false; w * h];
         let mut todo = vec![l.entrance.y * w + l.entrance.x];
         seen[todo[0]] = true;
@@ -682,12 +687,17 @@ mod tests {
         let s0 = generate("caves", &set, &settings(3, 3, 7)).unwrap();
         let keep = s0.slots[4].clone();
         let mut s = settings(3, 3, 99);
-        s.entrance = Some(s0.settings.entrance.unwrap_or(Edge { side: s0.entrance.side, index: if matches!(s0.entrance.side, SideName::N | SideName::S) { s0.entrance.x } else { s0.entrance.y } }));
+        s.entrance = Some(s0.settings.entrance.unwrap_or(Edge {
+            side: s0.entrance.side,
+            index: if matches!(s0.entrance.side, SideName::N | SideName::S) { s0.entrance.x } else { s0.entrance.y },
+        }));
         s.locked = vec![Locked { x: 1, y: 1, id: keep.id.clone(), turn: keep.turn, mirror: keep.mirror, level: 0 }];
         if let Ok(l) = generate("caves", &set, &s) {
             let k = &l.slots[4];
-            assert_eq!(set.get(&k.id).unwrap().effective().under(Transform { turn: k.turn, mirror: k.mirror }),
-                set.get(&keep.id).unwrap().effective().under(Transform { turn: keep.turn, mirror: keep.mirror }));
+            assert_eq!(
+                set.get(&k.id).unwrap().effective().under(Transform { turn: k.turn, mirror: k.mirror }),
+                set.get(&keep.id).unwrap().effective().under(Transform { turn: keep.turn, mirror: keep.mirror })
+            );
         }
         // A straight whose north end is a level up: with it the plan may climb.
         let mut ramp = set.get("straight").unwrap().clone();
@@ -698,7 +708,9 @@ mod tests {
         s.entrance = Some(Edge { side: SideName::S, index: 0 });
         s.exit = Some(Edge { side: SideName::N, index: 0 });
         s.levels = [0, 2];
-        let climbed = (0..200).filter_map(|seed| generate("caves", &set, &Settings { seed, ..s.clone() }).ok()).find(|l| l.slots.iter().any(|x| x.level > 0));
+        let climbed = (0..200)
+            .filter_map(|seed| generate("caves", &set, &Settings { seed, ..s.clone() }).ok())
+            .find(|l| l.slots.iter().any(|x| x.level > 0));
         let l = climbed.expect("a layout that climbs");
         assert!(l.slots.iter().any(|x| x.id == "ramp"));
         assert!(all_reached(&set, &l));

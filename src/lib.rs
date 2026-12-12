@@ -416,7 +416,8 @@ fn geomorph_command(g: cli::Geomorph) -> Result<()> {
         G::Generate { set, slots, seed, loops, dead_ends, entrance, exit, levels, workspace } => {
             let root = root(workspace);
             geomorph::ensure_starter(&root)?;
-            let (w, h): (usize, usize) = slots.split_once('x').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))).context("--slots: such as 3x3")?;
+            let (w, h): (usize, usize) =
+                slots.split_once('x').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))).context("--slots: such as 3x3")?;
             let edge = |e: Option<String>, what: &str| -> Result<serde_json::Value> {
                 Ok(match e {
                     None => serde_json::Value::Null,

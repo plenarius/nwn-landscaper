@@ -43,13 +43,23 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                 Err(refused) => return Some(refused),
             };
             let saved = save(&root(), &set, &id, &body);
-            crate::audit::log("geomorph_save", Some(&format!("{set}/{id}")), saved.is_ok(), &saved.as_ref().map_or_else(|e| format!("{e:#}"), |_| String::new()));
+            crate::audit::log(
+                "geomorph_save",
+                Some(&format!("{set}/{id}")),
+                saved.is_ok(),
+                &saved.as_ref().map_or_else(|e| format!("{e:#}"), |_| String::new()),
+            );
             answer(saved.map(|g| json!({ "geomorph": g })))
         }
         (Method::Delete, "/api/geomorph") => {
             let (set, id) = (query.text("set"), query.text("id"));
             let deleted = delete(&root(), &set, &id);
-            crate::audit::log("geomorph_delete", Some(&format!("{set}/{id}")), deleted.is_ok(), &deleted.as_ref().map_or_else(|e| format!("{e:#}"), |_| String::new()));
+            crate::audit::log(
+                "geomorph_delete",
+                Some(&format!("{set}/{id}")),
+                deleted.is_ok(),
+                &deleted.as_ref().map_or_else(|e| format!("{e:#}"), |_| String::new()),
+            );
             answer(deleted.map(|()| json!({ "deleted": id })))
         }
         (Method::Post, "/api/geomorph-generate") => {

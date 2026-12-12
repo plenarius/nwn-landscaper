@@ -250,9 +250,7 @@ pub fn fits(a: &[Option<Socket>], lift_a: i32, b: &[Option<Socket>], lift_b: i32
 /// its levels count from: 5 m steps, the lowest open socket's floor rounded to a step (0 with none open).
 pub fn read_sockets(ground: &Block, size: usize, roof: Option<f32>) -> (Sockets, f64) {
     let n = size * TILE_SAMPLES + 1;
-    let floor = |k: usize| {
-        ground.chasm.as_ref().is_none_or(|c| c[k] == 0) && roof.is_none_or(|r| ground.heights[k] < r - VOID_BELOW)
-    };
+    let floor = |k: usize| ground.chasm.as_ref().is_none_or(|c| c[k] == 0) && roof.is_none_or(|r| ground.heights[k] < r - VOID_BELOW);
     let at = |d: Dir, t: usize| match d {
         Dir::N => (n - 1) * n + t,
         Dir::S => t,
@@ -395,8 +393,14 @@ impl Set {
             ensure!(ids.insert(g.id.as_str()), "geomorph {} twice", g.id);
             ensure!(g.weight.is_finite() && g.weight >= 0.0, "geomorph {}: weight {} (0 or more)", g.id, g.weight);
             for d in Dir::ALL {
-                ensure!(g.sockets.side(d).len() == set.size, "geomorph {}: {} sockets on side {}, {} expected", g.id,
-                    g.sockets.side(d).len(), d.key(), set.size);
+                ensure!(
+                    g.sockets.side(d).len() == set.size,
+                    "geomorph {}: {} sockets on side {}, {} expected",
+                    g.id,
+                    g.sockets.side(d).len(),
+                    d.key(),
+                    set.size
+                );
             }
         }
         Ok(set)
@@ -410,7 +414,6 @@ impl Set {
     pub fn get(&self, id: &str) -> Option<&Geomorph> {
         self.geomorphs.iter().find(|g| g.id == id)
     }
-
 }
 
 /// A set the workspace hasn't got, or a geomorph a set hasn't.
@@ -579,8 +582,7 @@ pub fn preview(ground: &Block, roof: Option<f32>, px: usize) -> Result<Vec<u8>> 
     let n = ground.width;
     let side_m = (n - 1) as f64 * SPACING;
     let w = (side_m * px as f64).round() as usize;
-    let floors: Vec<f32> =
-        ground.heights.iter().copied().filter(|h| roof.is_none_or(|r| *h < r - VOID_BELOW)).collect();
+    let floors: Vec<f32> = ground.heights.iter().copied().filter(|h| roof.is_none_or(|r| *h < r - VOID_BELOW)).collect();
     let (lo, hi) = floors.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(a, b), h| (a.min(*h), b.max(*h)));
     let span = (hi - lo).max(1.0);
     let mut rgba = vec![0u8; w * w * 4];
@@ -706,7 +708,9 @@ mod tests {
     #[test]
     fn the_ground_turned_reads_the_sockets_turned() {
         let g = ground(3, |x, y| {
-            ((x > 10.0 && x < 20.0 && y > 10.0 && y < 20.0) || ((y - 15.0).abs() < 3.5 && x < 15.0) || ((x - 25.0).abs() < 3.5 && y > 15.0)
+            ((x > 10.0 && x < 20.0 && y > 10.0 && y < 20.0)
+                || ((y - 15.0).abs() < 3.5 && x < 15.0)
+                || ((x - 25.0).abs() < 3.5 && y > 15.0)
                 || (y > 14.0 && y < 20.0 && x > 14.0))
                 .then_some(if x > 25.0 { 5.0 } else { 0.0 })
         });
@@ -718,8 +722,13 @@ mod tests {
                 assert_eq!(read_sockets(&moved, 3, Some(16.0)).0, read.under(t), "{t:?}");
             }
         }
-        let back = transform_block(&transform_block(&transform_block(&transform_block(&g, Transform { turn: 1, mirror: false }),
-            Transform { turn: 1, mirror: false }), Transform { turn: 1, mirror: false }), Transform { turn: 1, mirror: false });
+        let back = transform_block(
+            &transform_block(
+                &transform_block(&transform_block(&g, Transform { turn: 1, mirror: false }), Transform { turn: 1, mirror: false }),
+                Transform { turn: 1, mirror: false },
+            ),
+            Transform { turn: 1, mirror: false },
+        );
         assert_eq!(back, g);
         let m = Transform { turn: 0, mirror: true };
         assert_eq!(transform_block(&transform_block(&g, m), m), g);

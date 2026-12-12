@@ -109,7 +109,8 @@ fn shape(open: &[Dir], chamber: f64) -> (Block, Vec<[u32; 2]>) {
             }
         }
     }
-    let ground = Block::new(n, n, heights, paint, None).and_then(|b| b.with_blend(Some(&blend))).unwrap_or_else(|_| Block::flat(n, n, ROOF));
+    let ground =
+        Block::new(n, n, heights, paint, None).and_then(|b| b.with_blend(Some(&blend))).unwrap_or_else(|_| Block::flat(n, n, ROOF));
     let mut lights = vec![[0, 0]; SIZE * SIZE];
     for ty in 0..SIZE {
         for tx in 0..SIZE {
@@ -136,7 +137,15 @@ pub fn make() -> (Set, Vec<(String, Block)>) {
         geomorphs.push(Geomorph { id: id.into(), name: name.into(), weight: 1.0, no_mirror: false, base, sockets, r#override: None, rest });
         grounds.push((id.to_string(), ground));
     }
-    let set = Set { format: FORMAT, name: "Caves".into(), size: SIZE, kind: "underground".into(), roof: f64::from(ROOF), clearance: None, geomorphs };
+    let set = Set {
+        format: FORMAT,
+        name: "Caves".into(),
+        size: SIZE,
+        kind: "underground".into(),
+        roof: f64::from(ROOF),
+        clearance: None,
+        geomorphs,
+    };
     (set, grounds)
 }
 
