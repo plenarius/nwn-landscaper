@@ -16,7 +16,10 @@
 )]
 
 mod files;
+// (not in the browser build: no threads there, and nothing to upload a model to)
+#[cfg(not(target_family = "wasm"))]
 pub mod glb;
+#[cfg(not(target_family = "wasm"))]
 pub mod glb_features;
 mod original;
 mod picture;

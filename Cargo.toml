@@ -107,18 +107,19 @@ log = "0.4"
 sha1 = "0.10"
 # An export's id and the hashes a trusted service checks its downloads by (docs/REVIEW-SERVICE.md, "Fetching exports").
 sha2 = "0.10"
-# Reading a diorama GLB (`landscaper import glb`, docs/DESIGN-glb-import.md): the file's JSON and binary chunk only, no loader of
-# outside files or pictures; its base colour picture is a PNG (png, above) or a JPEG.
-gltf = { version = "1.4", default-features = false, features = ["utils"] }
-jpeg-decoder = { version = "0.3", default-features = false }
-# The GLB import's depth buffer and filters, a band of rows a task.
-rayon = "1"
 
 # Off WASI only (the browser build, scripts/build-wasm.sh): mg-area draws with wgpu, which doesn't build there, and only importing
 # an area needs it; ureq's TLS (rustls, ring) can't reach anything from a browser's WASI, which has no sockets.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 ureq = { version = "2", features = ["json"] }
 mg-area = { git = "https://github.com/jadzziaa/moonglow-toolset", rev = "ac17ade3292c9e9a81ac72efbd75411899cf4583" }
+# Reading a diorama GLB (`landscaper import glb`, docs/DESIGN-glb-import.md; not in the browser build, which
+# has no threads and takes no uploads): the file's JSON and binary chunk only, no loader of
+# outside files or pictures; its base colour picture is a PNG (png, above) or a JPEG.
+gltf = { version = "1.4", default-features = false, features = ["utils"] }
+jpeg-decoder = { version = "0.3", default-features = false }
+# The GLB import's depth buffer and filters, a band of rows a task.
+rayon = "1"
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 ureq = { version = "2", default-features = false, features = ["json"] }

@@ -322,6 +322,7 @@ fn run(cli: cli::Cli) -> Result<()> {
     }
     match cli.command {
         C::Serve(s) => serve_command(s)?,
+        #[cfg(not(target_family = "wasm"))]
         C::Import { from: Some(cli::ImportFrom::Glb { model, name, dir, tiles, exaggerate, smooth }), .. } => {
             let opts = import::glb::Options { tiles, exaggerate, smooth: smooth.parse()? };
             import::glb::run(&model, &name, dir.as_deref(), opts)?;

@@ -71,11 +71,11 @@ pub fn look_png(top: &TopSurface, from_deg: f32) -> Result<Vec<u8>> {
     let side = (n - 1) as f32 * SPACING;
     let heights = if top.raw.len() == n * m { &top.raw } else { &top.height };
     let (lo, hi) = heights.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(a, b), &v| (a.min(v), b.max(v)));
-    let centre = Vec3::new(side / 2.0, (m - 1) as f32 * SPACING / 2.0, (lo + hi) / 2.0);
+    let centre = Vec3::new(side / 2.0, (m - 1) as f32 * SPACING / 2.0, lo + (hi - lo) * 0.3);
     let bearing = from_deg.to_radians();
     let dir = Vec3::new(bearing.sin(), bearing.cos(), 0.0);
-    let pitch = 22f32.to_radians();
-    let dist = side * 1.25;
+    let pitch = 24f32.to_radians();
+    let dist = side * 0.95;
     let eye = centre + dir * dist * pitch.cos() + Vec3::Z * dist * pitch.sin();
     let view = Mat4::look_at_rh(eye, centre, Vec3::Z);
     let proj = Mat4::perspective_rh(45f32.to_radians(), w as f32 / h as f32, 1.0, dist * 4.0);
