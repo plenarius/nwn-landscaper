@@ -105,6 +105,8 @@ const GAP_MAX: f32 = 8.0;
 /// Water lying this level (the height's deviation, m) is a lake; at least this big (m²).
 const LAKE_FLAT: f32 = 0.3;
 const LAKE_MIN: f32 = 30.0;
+/// The rim left out when measuring how level a lake lies (samples).
+const LAKE_RIM: usize = 3;
 /// A river step: its ground falls at most this much along it (m), its water stands at most this far under the ground at its
 /// low end (m; more and the banks are too low to hold it), and it is at least this long (m).
 const STEP_FALL: f32 = 0.8;
@@ -128,7 +130,9 @@ pub fn features(top: &TopSurface, groups: &Groups, roles: &GroupRoles) -> Featur
     let is = |r: &[Role]| -> Vec<bool> { role.iter().map(|x| r.contains(x)).collect() };
     let water = is(&[Role::Water, Role::WhiteWater]);
     let (lakes, lake_mask) = lakes(&g, top, &water);
-    let river_water: Vec<bool> = water.iter().zip(&lake_mask).map(|(&w, &l)| w && !l).collect();
+    // (and not the strips round a lake's rim, left out of it when measured)
+    let near_lake = dilate(&g, &lake_mask, LAKE_RIM + 1);
+    let river_water: Vec<bool> = water.iter().zip(&near_lake).map(|(&w, &l)| w && !l).collect();
     Features {
         format: 1,
         roads: roads(&g, top, &is(&[Role::Road])),
@@ -195,15 +199,23 @@ fn lakes(g: &Grid, top: &TopSurface, water: &[bool]) -> (Vec<Lake>, Vec<bool>) {
             continue;
         }
         let hs: Vec<f32> = ks.iter().map(|&k| top.height[k]).collect();
-        let mean = hs.iter().sum::<f32>() / hs.len() as f32;
-        let dev = (hs.iter().map(|h| (h - mean).powi(2)).sum::<f32>() / hs.len() as f32).sqrt();
+        let inside: Vec<bool> = (0..g.len()).map(|k| lbl[k] == c as u32 + 1).collect();
+        // (how level it lies: over its interior, as a model's water climbs its shore at the rim, and as the median's spread, as a
+        // dip in its bed lies under the water anyway)
+        let core = erode(g, &inside, LAKE_RIM);
+        let mut flat: Vec<f32> = ks.iter().filter(|&&k| core[k]).map(|&k| top.height[k]).collect();
+        if (flat.len() as f32) * SPACING * SPACING < LAKE_MIN / 2.0 {
+            flat.clone_from(&hs);
+        }
+        let mid = median_of(&mut flat);
+        let mut off: Vec<f32> = flat.iter().map(|h| (h - mid).abs()).collect();
+        let dev = 1.4826 * median_of(&mut off);
         if dev > LAKE_FLAT {
             continue;
         }
         let mut sorted = hs.clone();
         sorted.sort_unstable_by(f32::total_cmp);
         // (no higher than the ground in a ring round it: the editor refuses water that spills over a low shore)
-        let inside: Vec<bool> = (0..g.len()).map(|k| lbl[k] == c as u32 + 1).collect();
         let ring = dilate(g, &inside, 2);
         let shore = (0..g.len()).filter(|&k| ring[k] && !inside[k]).map(|k| top.height[k]).fold(f32::INFINITY, f32::min);
         let level = floor_dm(sorted[sorted.len() / 2].min(shore));
@@ -217,6 +229,12 @@ fn lakes(g: &Grid, top: &TopSurface, water: &[bool]) -> (Vec<Lake>, Vec<bool>) {
         out.push(Lake { outline, level });
     }
     (out, covered)
+}
+
+/// The middle of `v` (sorted in place; 0 when empty).
+fn median_of(v: &mut [f32]) -> f32 {
+    v.sort_unstable_by(f32::total_cmp);
+    v.get(v.len() / 2).copied().unwrap_or(0.0)
 }
 
 // Rivers.
