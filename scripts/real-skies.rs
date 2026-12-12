@@ -12,7 +12,7 @@
 //!   Real Skies' 24-bit TGAs are 77 MB and more.
 //! - Icy, which Real Skies covers by day only, gets Winter_Clear's dawn, dusk and night.
 //! - Each model is named after its file: Real Skies names most of them `Sky_001` inside, whatever their file is called.
-//! - Each model ignores the area's fog, as the stock skies do: Real Skies' don't, so under fog they are a flat sheet of its colour.
+//! - Each model says `ignorefog 1`, as the stock skies do; Real Skies' don't.
 //! - The models replace the stock ones by name, so `skyboxes.2da` stays as it is.
 
 #[path = "real_skies_common.rs"]

@@ -393,7 +393,7 @@ mod tests {
             }
         }
         assert!(m.starts_with("# Preset skies") && m.contains("\nnewmodel psk_mist_day\n") && m.contains("  bitmap psk_mist_day\n"));
-        assert!(m.contains("\nclassification EFFECT\nignorefog 1\n"), "a fogged sky is a flat sheet of the fog colour");
+        assert!(m.contains("\nclassification EFFECT\nignorefog 1\n"), "skies ignore fog, as the stock ones do");
     }
 
     #[test]

@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! A sky drawn through the area's fog: the game fogs a model unless it says `ignorefog 1`, and a fogged sky is a flat sheet of
-//! the fog colour (a starry night is lost under the lightest fog). Every stock sky has the line. Shared with the pack scripts
-//! (`scripts/preset-skies.rs`, `scripts/real-skies.rs`), so it needs nothing but std.
+//! Skies say `ignorefog 1`, as every stock sky does. The game's client draws skies with fog off whatever the model says (its sky
+//! pass turns fog off), so the line changes nothing seen there; it keeps the models as the game's own, and as a module that
+//! fixed its copies has them. Shared with the pack scripts (`scripts/preset-skies.rs`, `scripts/real-skies.rs`), so it needs
+//! nothing but std.
 
 /// An ASCII model with `ignorefog 1` on the line after its `classification` (after `newmodel` without one), as the stock skies
 /// have it; an `ignorefog 0` becomes 1. Everything else, line endings included, is kept, and a model that already ignores fog

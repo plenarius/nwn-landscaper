@@ -901,7 +901,7 @@ fn prepare_in(dir: &Path, id: &str, table: &mg_2da::TwoDa, codepage: mg_core::Co
         let mut files = Vec::with_capacity(owned.len());
         for (r, t, p) in &owned {
             let data = std::fs::read(p)?;
-            // Packs made before `skies pack` saw to it (Preset skies up to 1.0.2) have fogged skies.
+            // Packs made before `skies pack` saw to it (Preset skies up to 1.0.2) lack the line.
             let data = if *t == ResType::MDL { fog::ignore_fog_bytes(&data).unwrap_or(data) } else { data };
             files.push((*r, *t, data));
         }
@@ -1060,7 +1060,7 @@ fn make_with(list: &Path, out: &Path, index: Option<&Path>, has: Option<&dyn Fn(
         let (name, data) = match ext.as_str() {
             "mdl" => {
                 let data = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
-                // A fogged sky is a flat sheet of the fog colour: the pack's models ignore fog, as the game's skies do.
+                // The pack's models ignore fog, as the game's skies do (skies/fog.rs).
                 (format!("{stem}.mdl"), fog::ignore_fog_bytes(&data).unwrap_or(data))
             }
             "dds" => (format!("{stem}.dds"), std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?),
