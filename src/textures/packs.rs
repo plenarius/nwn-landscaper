@@ -765,6 +765,83 @@ mod tests {
         z.finish().unwrap();
     }
 
+    /// A pack list in `dir` with texture `id`, given a normal map (green down, DirectX's way) when `normal`.
+    fn normal_list(dir: &Path, version: &str, normal: bool) -> PathBuf {
+        paint::write_png(&dir.join("floor.png"), &picture(512, 512, 90)).unwrap();
+        // (Leaning north, green down: its green is low.)
+        paint::write_png(&dir.join("floor_n.png"), &paint::picture(1024, 1024, |_, _| [0.5, 0.15, 0.85])).unwrap();
+        let mut t = json!({ "id": "nmFloor", "name": "Floor", "category": "Floors", "picture": "floor.png" });
+        if normal {
+            t["normal"] = "floor_n.png".into();
+            t["normal_green"] = "down".into();
+        }
+        let l = dir.join(format!("nm-{version}.list.json"));
+        let v = json!({ "id": "nm", "version": version, "name": "Pack nm", "licence": "CC0-1.0", "prefix": "nm", "textures": [t] });
+        std::fs::write(&l, serde_json::to_vec(&v).unwrap()).unwrap();
+        l
+    }
+
+    #[test]
+    fn a_pack_s_normal_map_is_made_installed_listed_and_removed_with_it() {
+        let (src, dir) = (scratch("normal-src"), library("normal-lib"));
+        let made = make(&normal_list(&src, "1.0", true), &src.join("out"), None).unwrap();
+        let r = install_into(&dir, &Source::File(made.zip.clone()), &Expect::default(), &quiet, &nobody).unwrap();
+        assert_eq!(r.textures, 1);
+        let entry = |dir: &Path| catalog(dir)["textures"].as_array().unwrap().iter().find(|e| e["id"] == "nmFloor").cloned().unwrap();
+        // The editor's contract (docs/TEXTURE-PACKS.md): the catalog names it, `<id>_n.png`, the colour's size, green up.
+        assert_eq!(entry(&dir)["normal"], "nmFloor_n.png");
+        let n = paint::read_png(&dir.join("nmFloor_n.png")).unwrap();
+        assert_eq!((n.width, n.height), (512, 512));
+        assert!(n.pixel(5, 5)[1] > 200, "green down turned up: {:?}", n.pixel(5, 5));
+        assert!(paint::Repeat::of(&entry(&dir)).normal);
+        // A new version without it takes it away; so does removing the pack.
+        let made = make(&normal_list(&src, "2.0", false), &src.join("out"), None).unwrap();
+        install_into(&dir, &Source::File(made.zip), &Expect::default(), &quiet, &nobody).unwrap();
+        assert!(entry(&dir)["normal"].is_null() && !dir.join("nmFloor_n.png").exists());
+        let made = make(&normal_list(&src, "3.0", true), &src.join("out"), None).unwrap();
+        install_into(&dir, &Source::File(made.zip), &Expect::default(), &quiet, &nobody).unwrap();
+        assert!(dir.join("nmFloor_n.png").is_file());
+        remove_from(&dir, "nm", false, &nobody).unwrap();
+        assert!(!dir.join("nmFloor_n.png").exists() && !dir.join("nmFloor.png").exists());
+        // A normal map of another size than its colour is refused at install.
+        let made = make(&normal_list(&src, "4.0", true), &src.join("out"), None).unwrap();
+        let bad = src.join("bad.zip");
+        let small = {
+            let p = src.join("small.png");
+            paint::write_png(&p, &paint::picture(256, 256, |_, _| [0.5, 0.5, 1.0])).unwrap();
+            std::fs::read(&p).unwrap()
+        };
+        let sha = hex(&sha2::Sha256::digest(&small));
+        rebuild_with(&made.zip, &bad, "nmFloor_n.png", &small, &sha);
+        let e = format!("{:#}", install_into(&dir, &Source::File(bad), &Expect::default(), &quiet, &nobody).unwrap_err());
+        assert!(e.contains("nmFloor_n.png: 256 x 256 px; its colour picture is 512 x 512"), "{e}");
+        let _ = std::fs::remove_dir_all(&src);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The zip `made` with entry `name` replaced by `data`, pack.json giving it `sha256`.
+    fn rebuild_with(made: &Path, to: &Path, name: &str, data: &[u8], sha256: &str) {
+        let mut a = zip::ZipArchive::new(std::fs::File::open(made).unwrap()).unwrap();
+        let mut z = zip::ZipWriter::new(std::fs::File::create(to).unwrap());
+        let o = zip::write::SimpleFileOptions::default();
+        for k in 0..a.len() {
+            let mut e = a.by_index(k).unwrap();
+            let entry = e.name().to_string();
+            let mut bytes = Vec::new();
+            e.read_to_end(&mut bytes).unwrap();
+            if entry == "pack.json" {
+                let mut v: Value = serde_json::from_slice(&bytes).unwrap();
+                v["textures"][0]["files"]["normal"]["sha256"] = sha256.into();
+                bytes = serde_json::to_vec(&v).unwrap();
+            } else if entry == name {
+                bytes = data.to_vec();
+            }
+            z.start_file(entry, o).unwrap();
+            z.write_all(&bytes).unwrap();
+        }
+        z.finish().unwrap();
+    }
+
     #[test]
     fn a_pack_is_made_installed_upgraded_and_removed() {
         let (src, dir) = (scratch("make-src"), library("make-lib"));

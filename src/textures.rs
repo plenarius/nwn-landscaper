@@ -1168,6 +1168,96 @@ mod tests {
         d
     }
 
+    /// A 24-bit TGA of `img` (rows bottom first), its rows stored top first with the header saying so when `top_first`.
+    fn tga(img: &Rgba, top_first: bool) -> Vec<u8> {
+        let mut out = vec![0u8, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        out.extend((img.width as u16).to_le_bytes());
+        out.extend((img.height as u16).to_le_bytes());
+        out.extend([24, if top_first { 0x20 } else { 0 }]);
+        let rows = if top_first { img.top_down() } else { img.clone() };
+        for p in rows.data.as_chunks::<4>().0 {
+            out.extend([p[2], p[1], p[0]]);
+        }
+        out
+    }
+
+    /// A normal picture (rows bottom first) whose top half leans north and bottom half faces straight up; `green_down` writes
+    /// it DirectX's way.
+    fn north_top(w: u32, h: u32, green_down: bool) -> Rgba {
+        let g = if green_down { 0.15 } else { 0.85 };
+        paint::picture(w, h, |_, y| if y >= h / 2 { [0.5, g, 0.85] } else { [0.5, 0.5, 1.0] })
+    }
+
+    /// Whether library normal picture `img`'s top half leans north (green up) and its bottom half faces up.
+    fn leans_north_at_top(img: &Rgba) -> bool {
+        let (top, bottom) = (img.pixel(img.width / 2, img.height - 2), img.pixel(img.width / 2, 1));
+        top[1] > 200 && (126..=130).contains(&bottom[1]) && bottom[2] == 255
+    }
+
+    #[test]
+    fn a_normal_map_beside_a_picture_goes_in_green_up_and_lies_over_it() {
+        let dir = scratch("normals");
+        let (folder, library) = (dir.join("pictures"), dir.join("library"));
+        std::fs::create_dir_all(&folder).unwrap();
+        // A PNG pair, the normal map twice the colour's size; a TGA pair, the colour's rows bottom first and the normal map's
+        // top first (as a pack of floors ships them): the library's normal map still lies over the colour.
+        paint::write_png(&folder.join("stone.png"), &picture(64, 64)).unwrap();
+        paint::write_png(&folder.join("stone_n.png"), &north_top(128, 128, false)).unwrap();
+        std::fs::write(folder.join("wood.tga"), tga(&picture(32, 32), false)).unwrap();
+        std::fs::write(folder.join("wood_n.tga"), tga(&north_top(32, 32, false), true)).unwrap();
+        // A picture whose name ends in _n with no picture of its own beside it is a texture.
+        paint::write_png(&folder.join("lone_n.png"), &picture(16, 16)).unwrap();
+        let report = build_into(&library, &folder, Some("Floors"), None).unwrap();
+        assert_eq!((report.added, report.problems.len()), (3, 0), "{:?}", report.problems);
+        let catalog: Value = serde_json::from_slice(&std::fs::read(library.join("catalog.json")).unwrap()).unwrap();
+        let normal_of = |id: &str| catalog["textures"].as_array().unwrap().iter().find(|t| t["id"] == id).unwrap()["normal"].clone();
+        assert_eq!(normal_of("stone"), "stone_n.png");
+        assert_eq!(normal_of("wood"), "wood_n.png");
+        assert!(normal_of("lonen").is_null());
+        let stone = paint::read_png(&library.join("stone_n.png")).unwrap();
+        assert_eq!((stone.width, stone.height), (64, 64), "halved to the colour's size");
+        assert!(leans_north_at_top(&stone));
+        assert!(leans_north_at_top(&paint::read_png(&library.join("wood_n.png")).unwrap()), "the TGA turned over to match");
+        // Every pixel a unit vector.
+        for p in stone.data.as_chunks::<4>().0 {
+            let v = [0, 1, 2].map(|k| f32::from(p[k]) / 127.5 - 1.0);
+            assert!(((v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt() - 1.0).abs() < 0.02, "{p:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_normal_map_green_down_is_turned_green_up_and_one_of_another_shape_is_refused() {
+        let up = library_normal(north_top(64, 64, true), true, (64, 64)).unwrap();
+        assert!(leans_north_at_top(&up));
+        let e = library_normal(north_top(64, 32, false), false, (64, 64)).unwrap_err().to_string();
+        assert!(e.contains("64 x 32 px") && e.contains("64 x 64"), "{e}");
+        assert!(library_normal(north_top(32, 32, false), false, (64, 64)).is_err(), "never enlarged");
+    }
+
+    #[test]
+    fn a_picture_put_again_loses_the_normal_map_of_the_one_it_replaces() {
+        let dir = scratch("renormal");
+        let mut lib = Library::open(&dir).unwrap();
+        let spec = Spec {
+            id: "floorTest".into(),
+            name: "Floor".into(),
+            category: "Floors".into(),
+            surface: 4,
+            resref: String::new(),
+            repeats: 1,
+            foot: 0.0,
+            metres: STANDARD_METRES,
+            normal: None,
+        };
+        lib.put(&spec, "test", "x", picture(32, 32)).unwrap();
+        lib.set_normal("floorTest", north_top(32, 32, false), false).unwrap();
+        assert!(dir.join("floorTest_n.png").is_file() && lib.entries[0]["normal"] == "floorTest_n.png");
+        lib.put(&spec, "test", "x", picture(32, 32)).unwrap();
+        assert!(!dir.join("floorTest_n.png").exists() && lib.entries[0]["normal"].is_null());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_picture_is_fitted_written_and_listed_the_way_the_loader_reads_it() {
         let dir = scratch("put");
