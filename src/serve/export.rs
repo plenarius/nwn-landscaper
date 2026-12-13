@@ -373,6 +373,40 @@ pub(super) fn export_request(query: &str, body: &[u8], check: bool) -> Result<se
     export_area(&r.name, r.header, r.heights, r.materials, r.blend.as_flattened(), &r.imports, check)
 }
 
+/// Area `name` as the editor last saved it, read as its export would read it (None: never saved, and not imported either): what
+/// an import's `keep.json` fingerprints are checked against. Its files are written to a scratch folder of the exports.
+pub(super) fn saved_terrain(name: &str) -> Result<Option<std::sync::Arc<crate::heightmap::Heightmap>>> {
+    let saved = areas_dir().join(format!("{name}.json"));
+    let Ok(text) = crate::atomic::read_to_string(&saved) else {
+        // (freshly imported, never saved: the import's own header)
+        let header = exports_dir().join(format!("{name}.json"));
+        return if header.is_file() { crate::heightmap::read(&header).map(Some) } else { Ok(None) };
+    };
+    let r = crate::editor_area::request(&text)?;
+    let p = request_parts(&r.query, &r.body)?;
+    let dir = exports_dir().join(".tile-swap");
+    std::fs::create_dir_all(&dir)?;
+    let mut header = p.header;
+    crate::atomic::write(&dir.join(format!("{name}.f32")), p.heights)?;
+    header["data"] = format!("{name}.f32").into();
+    if p.materials.is_empty() {
+        if let Some(h) = header.as_object_mut() {
+            h.remove("palette");
+        }
+    } else {
+        crate::atomic::write(&dir.join(format!("{name}.materials")), p.materials)?;
+        header["materials"] = format!("{name}.materials").into();
+    }
+    let blend = p.blend.as_flattened();
+    if !p.materials.is_empty() && blend.chunks(2).any(|b| b[1] > 0) {
+        crate::atomic::write(&dir.join(format!("{name}.blend")), blend)?;
+        header["blend"] = format!("{name}.blend").into();
+    }
+    let json = dir.join(format!("{name}.json"));
+    crate::atomic::write(&json, serde_json::to_string_pretty(&header)?.as_bytes())?;
+    crate::heightmap::read(&json).map(Some)
+}
+
 /// What [`export_request`] reads of a request, checked, before anything is written.
 struct Parts<'a> {
     name: String,

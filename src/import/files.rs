@@ -207,7 +207,7 @@ pub(super) fn write(imp: &Imported, name: &str, dir: &Path) -> Result<()> {
 }
 
 /// A picture scaled down to w by h (box filter).
-fn shrink(img: &Rgba, w: u32, h: u32) -> Rgba {
+pub(super) fn shrink(img: &Rgba, w: u32, h: u32) -> Rgba {
     let mut out = Rgba::new(w, h);
     let (fx, fy) = (img.width / w, img.height / h);
     for y in 0..h {

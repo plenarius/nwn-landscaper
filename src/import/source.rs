@@ -100,7 +100,7 @@ impl Source {
 }
 
 /// The module's own hak list: from the review service on a team server, else the module checkout's module.ifo.json.
-fn default_haks() -> Vec<String> {
+pub(super) fn default_haks() -> Vec<String> {
     let from_api = crate::review::module_haks();
     if !from_api.is_empty() {
         return from_api;
