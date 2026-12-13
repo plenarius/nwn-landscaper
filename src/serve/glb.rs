@@ -254,7 +254,12 @@ mod native {
         let body = serde_json::to_vec(&area)?;
         let (saved, version) = crate::serve::areas::save_area(name, &body, true, replace, None)?;
         let features = filtered(
-            serde_json::to_value(crate::import::glb_features::features(&imp.scan.top, &imp.groups, &GroupRoles(roles.0)))?,
+            serde_json::to_value(crate::import::glb_features::features_with(
+                &imp.scan.top,
+                &imp.groups,
+                &GroupRoles(roles.0),
+                &imp.scan.thing,
+            ))?,
             &sent["features"],
         );
         let names = ["Model from above", "Model from the south-west", "Model from the north-east"];
@@ -266,12 +271,17 @@ mod native {
         Ok(json!({ "area": name, "saved": saved, "version": version, "area_json": area, "features": features, "references": references }))
     }
 
-    /// The features file with only the kinds `ticks` ask for (`{ roads, water, trees, buildings }`; a kind not given is kept).
+    /// The features file with only the kinds `ticks` ask for (`{ roads, water, trees, buildings, boulders }`; a kind not given is
+    /// kept).
     fn filtered(mut features: Value, ticks: &Value) -> Value {
         let off = |k: &str| ticks[k].as_bool() == Some(false);
-        for (tick, kinds) in
-            [("roads", &["roads"][..]), ("water", &["lakes", "rivers"]), ("trees", &["trees"]), ("buildings", &["buildings"])]
-        {
+        for (tick, kinds) in [
+            ("roads", &["roads"][..]),
+            ("water", &["lakes", "rivers"]),
+            ("trees", &["trees"]),
+            ("buildings", &["buildings"]),
+            ("boulders", &["boulders"]),
+        ] {
             if off(tick) {
                 for kind in kinds {
                     if features.get(*kind).is_some() {
@@ -299,9 +309,12 @@ mod native {
 
         #[test]
         fn unticked_kinds_are_left_out() {
-            let f = json!({ "format": 1, "roads": [1], "lakes": [2], "rivers": [3], "trees": [4], "buildings": [5] });
-            let out = filtered(f, &json!({ "water": false, "trees": true }));
-            assert_eq!(out, json!({ "format": 1, "roads": [1], "lakes": [], "rivers": [], "trees": [4], "buildings": [5] }));
+            let f = json!({ "format": 1, "roads": [1], "lakes": [2], "rivers": [3], "trees": [4], "buildings": [5], "boulders": [6] });
+            let out = filtered(f, &json!({ "water": false, "trees": true, "boulders": false }));
+            assert_eq!(
+                out,
+                json!({ "format": 1, "roads": [1], "lakes": [], "rivers": [], "trees": [4], "buildings": [5], "boulders": [] })
+            );
         }
     }
 }

@@ -52,6 +52,9 @@ pub struct LibraryColour {
     pub category: String,
     /// Its mean colour, Lab.
     pub lab: [f32; 3],
+    /// How far its pixels lie from that mean on average (Lab, lightness counted half): high for a patchy texture, whose mean
+    /// is a colour none of it is.
+    pub spread: f32,
 }
 
 /// The library's ground textures with their mean colours (from each one's small picture), or, with no library, a few starter
@@ -77,7 +80,16 @@ fn from_library() -> Option<Vec<LibraryColour>> {
         let px = img.data.as_chunks::<4>().0;
         let n = px.len().max(1) as f32;
         let sum = px.iter().fold([0.0f32; 3], |s, p| [s[0] + f32::from(p[0]), s[1] + f32::from(p[1]), s[2] + f32::from(p[2])]);
-        out.push(LibraryColour { id: id.to_string(), category: category.to_string(), lab: lab(sum.map(|v| v / n)) });
+        let mean = lab(sum.map(|v| v / n));
+        let spread = px
+            .iter()
+            .map(|p| {
+                let l = lab([f32::from(p[0]), f32::from(p[1]), f32::from(p[2])]);
+                (0.25 * (l[0] - mean[0]).powi(2) + (l[1] - mean[1]).powi(2) + (l[2] - mean[2]).powi(2)).sqrt()
+            })
+            .sum::<f32>()
+            / n;
+        out.push(LibraryColour { id: id.to_string(), category: category.to_string(), lab: mean, spread });
     }
     Some(out)
 }
@@ -101,7 +113,7 @@ fn fallback() -> Vec<LibraryColour> {
         ("snowFresh", "Snow", [235, 240, 245]),
     ]
     .into_iter()
-    .map(|(id, category, c)| LibraryColour { id: id.to_string(), category: category.to_string(), lab: lab(c.map(f32::from)) })
+    .map(|(id, category, c)| LibraryColour { id: id.to_string(), category: category.to_string(), lab: lab(c.map(f32::from)), spread: 0.0 })
     .collect()
 }
 
@@ -229,7 +241,10 @@ pub fn kmeans(points: &[[f32; 3]], k: usize) -> (Vec<[f32; 3]>, Vec<u8>) {
 /// The rest are grouped by k-means into up to [`K`].
 pub fn groups(top: &TopSurface, slope: &[f32], thing: &[u8], library: &[LibraryColour]) -> Groups {
     let points: Vec<[f32; 3]> = top.colour.par_iter().map(|c| lab(c.map(f32::from))).collect();
-    let thing_at = |k: usize| if thing.len() == points.len() { thing[k].min(2) } else { 0 };
+    // (a boulder, 3, takes the group of the ground round it below: it is placed as an object. It is still clustered with the
+    // rest, as leaving its samples out moves every other group's edges: a model's water took its shaded banks.)
+    let thing_at = |k: usize| if thing.len() == points.len() && thing[k] < 3 { thing[k] } else { 0 };
+    let boulder = |k: usize| thing.len() == points.len() && thing[k] == 3;
     // (off the model is left out: `fill_off` gives it a group)
     let on = |k: usize| top.hit.get(k).copied().unwrap_or(true);
     let mut ground: Vec<usize> = (0..points.len()).filter(|&k| thing_at(k) == 0 && on(k)).collect();
@@ -247,6 +262,24 @@ pub fn groups(top: &TopSurface, slope: &[f32], thing: &[u8], library: &[LibraryC
     for k2 in (0..points.len()).filter(|&k2| !on(k2) && thing_at(k2) == 0) {
         let d = |c: &[f32; 3]| (0..3).map(|i| (c[i] - points[k2][i]).powi(2)).sum::<f32>();
         of[k2] = (0..k).min_by(|&a, &b| d(&centres[a]).total_cmp(&d(&centres[b]))).unwrap_or(0);
+    }
+    // (each boulder sample: the group of the nearest sample round it that isn't one, breadth first)
+    let nx = top.nx.max(1);
+    let mut queue: std::collections::VecDeque<usize> = (0..points.len()).filter(|&k2| !boulder(k2)).collect();
+    let mut done: Vec<bool> = (0..points.len()).map(|k2| !boulder(k2)).collect();
+    while let Some(k2) = queue.pop_front() {
+        let (i, j) = (k2 % nx, k2 / nx);
+        for m in
+            [(i > 0).then(|| k2 - 1), (i + 1 < nx).then(|| k2 + 1), (j > 0).then(|| k2 - nx), (k2 + nx < points.len()).then(|| k2 + nx)]
+                .into_iter()
+                .flatten()
+        {
+            if !done[m] {
+                done[m] = true;
+                of[m] = of[k2];
+                queue.push_back(m);
+            }
+        }
     }
     let mut sum = [[0.0f64; 3]; 2];
     let mut n = [0usize; 2];
@@ -300,10 +333,16 @@ pub fn groups(top: &TopSurface, slope: &[f32], thing: &[u8], library: &[LibraryC
     Groups { k: groups.len(), of_sample, groups }
 }
 
-/// The library texture nearest colour `lab` in hue (lightness weighed [`LIGHTNESS`]), from the textures of category `only` when
-/// given and the library has any.
+/// The library texture nearest colour `lab` in hue (lightness weighed [`LIGHTNESS`]), a patchy one ([`PATCHY`]) counted farther,
+/// from the textures of category `only` when given and the library has any. (By mean alone, snow with brown heather through it
+/// was the nearest to a model's sunlit snow, and painted a mountain in blotches.)
 pub(super) fn suggest_in(lab: [f32; 3], only: Option<&str>, library: &[LibraryColour]) -> String {
-    let d = |t: &LibraryColour| (LIGHTNESS * (t.lab[0] - lab[0])).powi(2) + (t.lab[1] - lab[1]).powi(2) + (t.lab[2] - lab[2]).powi(2);
+    let d = |t: &LibraryColour| {
+        (LIGHTNESS * (t.lab[0] - lab[0])).powi(2)
+            + (t.lab[1] - lab[1]).powi(2)
+            + (t.lab[2] - lab[2]).powi(2)
+            + (PATCHY_WEIGHT * (t.spread - PATCHY).max(0.0)).powi(2)
+    };
     let pick = |only: Option<&str>| {
         library
             .iter()
@@ -313,6 +352,11 @@ pub(super) fn suggest_in(lab: [f32; 3], only: Option<&str>, library: &[LibraryCo
     };
     only.and_then(|c| pick(Some(c))).or_else(|| pick(None)).unwrap_or_else(|| crate::textures::EDITOR_DEFAULTS[0].to_string())
 }
+
+/// A texture's spread ([`LibraryColour::spread`]) over which it counts as patchy, and how much each unit over counts against it as
+/// a colour difference: a grass's blades and shadows spread 7 to 13, snow through heather 20.
+const PATCHY: f32 = 14.0;
+const PATCHY_WEIGHT: f32 = 2.0;
 
 /// Lab lightness under which a group is no snow: a pale grey sand or stone is not offered a winter texture.
 const SNOWY_L: f32 = 70.0;
@@ -338,7 +382,7 @@ pub fn default_roles(scan: &Scan, groups: &Groups) -> GroupRoles {
         }
         let g = usize::from(g);
         count[g] += 1;
-        things[g][usize::from(scan.thing[k].min(2))] += 1;
+        things[g][usize::from(if scan.thing[k] < 3 { scan.thing[k] } else { 0 })] += 1;
         slope[g].push(scan.slope_deg.get(k).copied().unwrap_or(0.0));
         below[g].push(top.height[k] - around[k]);
     }
@@ -406,6 +450,134 @@ pub fn default_roles(scan: &Scan, groups: &Groups) -> GroupRoles {
         })
         .collect();
     GroupRoles(roles)
+}
+
+/// Two ground groups are one surface in two lights when their hues are this close (degrees), their chromas within this ratio and
+/// their lightness within this (Lab): Meshy bakes sun, shade and occlusion into its colours, so k-means cuts one grass into
+/// bands of brightness, which painted with textures of their own drew a meadow as patches of three greens and a brown. Greys
+/// (chroma under GREY_C) are one surface within GREY_DL of lightness.
+const SHADE_HUE: f32 = 15.0;
+const SHADE_CHROMA: f32 = 2.2;
+const SHADE_DL: f32 = 20.0;
+const GREY_C: f32 = 8.0;
+const GREY_DL: f32 = 20.0;
+
+/// How far apart groups `a` and `b` are as one surface: 1 or under, the same surface in another light; infinite, never.
+fn shade_apart(a: &Group, b: &Group) -> f32 {
+    let chroma = |l: &[f32; 3]| l[1].hypot(l[2]);
+    let (ca, cb) = (chroma(&a.lab), chroma(&b.lab));
+    let dl = (a.lab[0] - b.lab[0]).abs();
+    if ca < GREY_C && cb < GREY_C {
+        return dl / GREY_DL;
+    }
+    if ca < GREY_C || cb < GREY_C || dl > SHADE_DL {
+        return f32::INFINITY;
+    }
+    let hue = |l: &[f32; 3]| l[2].atan2(l[1]).to_degrees();
+    let mut dh = (hue(&a.lab) - hue(&b.lab)).abs();
+    if dh > 180.0 {
+        dh = 360.0 - dh;
+    }
+    (dh / SHADE_HUE).max((ca / cb).ln().abs() / SHADE_CHROMA.ln())
+}
+
+/// Groups of one ground surface in different light ([`shade_apart`]) made one, the closest pairs first and every member within
+/// reach of every other, so a run of small steps never joins two surfaces. Only ground joins: grass with grass or earth (an
+/// alpine meadow's sunlit side reads yellow), rock with rock, road with road, each steep or not alike; trees, roofs and water
+/// keep theirs, as the features are found by them. The joined group takes the larger's role and steepness, the members' mean
+/// colour weighed by share, and a texture suggested afresh; ids go by share again.
+pub fn merge_shades(groups: &mut Groups, roles: &mut GroupRoles, library: &[LibraryColour]) {
+    let n = groups.k;
+    let kind = |r: Role| match r {
+        Role::Grass | Role::Earth => Some(0),
+        Role::Rock => Some(1),
+        Role::Road => Some(2),
+        _ => None,
+    };
+    let joins = |a: usize, b: usize| {
+        let (ga, gb) = (&groups.groups[a], &groups.groups[b]);
+        kind(roles.of(ga.id)).is_some() && kind(roles.of(ga.id)) == kind(roles.of(gb.id)) && ga.steep == gb.steep
+    };
+    // (each group's set, by its first member)
+    let mut set: Vec<usize> = (0..n).collect();
+    loop {
+        let members = |s: usize, set: &[usize]| (0..n).filter(move |&g| set[g] == s).collect::<Vec<_>>();
+        let mut best: Option<(f32, usize, usize)> = None;
+        let heads: Vec<usize> = (0..n).filter(|&g| set[g] == g).collect();
+        for (i, &x) in heads.iter().enumerate() {
+            for &y in &heads[i + 1..] {
+                let (mx, my) = (members(x, &set), members(y, &set));
+                if !mx.iter().all(|&a| my.iter().all(|&b| joins(a, b))) {
+                    continue;
+                }
+                let d = mx
+                    .iter()
+                    .flat_map(|&a| my.iter().map(move |&b| (a, b)))
+                    .map(|(a, b)| shade_apart(&groups.groups[a], &groups.groups[b]))
+                    .fold(0.0, f32::max);
+                if d <= 1.0 && best.is_none_or(|(e, _, _)| d < e) {
+                    best = Some((d, x, y));
+                }
+            }
+        }
+        let Some((_, x, y)) = best else { break };
+        for s in &mut set {
+            if *s == y {
+                *s = x;
+            }
+        }
+    }
+    if (0..n).all(|g| set[g] == g) {
+        return;
+    }
+    let heads: Vec<usize> = (0..n).filter(|&g| set[g] == g).collect();
+    let merged: Vec<(Group, Role)> = heads
+        .iter()
+        .map(|&h| {
+            let ms: Vec<&Group> = (0..n).filter(|&g| set[g] == h).map(|g| &groups.groups[g]).collect();
+            let big = ms.iter().max_by(|a, b| a.share.total_cmp(&b.share)).copied().unwrap_or(&groups.groups[h]);
+            let share: f32 = ms.iter().map(|g| g.share).sum();
+            let mut lab = [0.0f32; 3];
+            for g in &ms {
+                for (i, v) in lab.iter_mut().enumerate() {
+                    *v += g.lab[i] * g.share / share.max(f32::EPSILON);
+                }
+            }
+            let role = roles.of(big.id);
+            let suggested = if ms.len() == 1 {
+                big.suggested.clone()
+            } else {
+                let only = match role {
+                    Role::Grass => Some("Grass"),
+                    Role::Rock => Some("Rock"),
+                    _ => big.steep.then_some("Rock"),
+                };
+                suggest_in(lab, only, library)
+            };
+            (Group { id: 0, lab, srgb: srgb(lab), share, steep: big.steep, suggested }, role)
+        })
+        .collect();
+    let mut order: Vec<usize> = (0..heads.len()).collect();
+    order.sort_by(|&a, &b| merged[b].0.share.total_cmp(&merged[a].0.share));
+    let mut new_of_head = vec![0u8; n];
+    for (id, &m) in order.iter().enumerate() {
+        new_of_head[heads[m]] = id as u8;
+    }
+    let remap: Vec<u8> = (0..n).map(|g| new_of_head[set[g]]).collect();
+    for o in &mut groups.of_sample {
+        *o = remap[usize::from(*o)];
+    }
+    let mut out = Vec::with_capacity(order.len());
+    let mut out_roles = Vec::with_capacity(order.len());
+    for (id, &m) in order.iter().enumerate() {
+        let (mut g, r) = merged[m].clone();
+        g.id = id as u8;
+        out.push(g);
+        out_roles.push(r);
+    }
+    groups.k = out.len();
+    groups.groups = out;
+    *roles = GroupRoles(out_roles);
 }
 
 /// For each group, the share of its samples with another group's sample within `SPREAD` samples across or down: low for one
@@ -533,7 +705,7 @@ mod tests {
 
     #[test]
     fn only_snow_light_groups_are_offered_winter_textures() {
-        let at = |id: &str, srgb: [f32; 3]| LibraryColour { id: id.into(), category: "Rock".into(), lab: lab(srgb) };
+        let at = |id: &str, srgb: [f32; 3]| LibraryColour { id: id.into(), category: "Rock".into(), lab: lab(srgb), spread: 0.0 };
         let lib = [at("winterRock", [150.0, 150.0, 152.0]), at("rockBrown", [120.0, 100.0, 80.0])];
         assert_eq!(suggest_in(lab([150.0, 148.0, 145.0]), None, &lib), "rockBrown");
         assert_eq!(suggest_in(lab([230.0, 230.0, 232.0]), None, &lib), "winterRock");
@@ -592,5 +764,37 @@ mod tests {
         let (palette, materials) = paint(&groups, &["dirt".into(), "rockGrey".into(), "dirt".into()]);
         assert_eq!(palette, ["dirt", "rockGrey"]);
         assert_eq!(materials, [0, 1, 0, 0]);
+    }
+
+    #[test]
+    fn one_grass_in_sun_and_shade_is_one_group_and_water_and_brown_keep_theirs() {
+        // (Meshy's grass lit and shaded, a little olive in between, a bare brown, a lake of the same lightness)
+        let labs = [[55.0, -25.0, 45.0], [38.0, -18.0, 32.0], [46.0, -14.0, 36.0], [45.0, 10.0, 30.0], [46.0, -10.0, -20.0]];
+        let roles = [Role::Grass, Role::Grass, Role::Grass, Role::Earth, Role::Water];
+        let groups: Vec<Group> = labs
+            .iter()
+            .enumerate()
+            .map(|(id, &lab)| Group { id: id as u8, lab, srgb: srgb(lab), share: 0.2, suggested: format!("t{id}"), ..Group::default() })
+            .collect();
+        let mut groups = Groups { k: 5, of_sample: vec![0, 1, 2, 3, 4], groups };
+        let mut roles = GroupRoles(roles.to_vec());
+        merge_shades(&mut groups, &mut roles, &fallback());
+        assert_eq!(groups.k, 3, "{:?}", groups.groups);
+        let grass = groups.of_sample[0];
+        assert_eq!(&groups.of_sample[..3], [grass; 3]);
+        assert_ne!(groups.of_sample[3], grass);
+        assert_eq!(roles.of(groups.of_sample[4]), Role::Water);
+        assert!((groups.groups[usize::from(grass)].share - 0.6).abs() < 1e-6);
+        assert_eq!(groups.groups.iter().map(|g| g.id).collect::<Vec<_>>(), [0, 1, 2]);
+    }
+
+    #[test]
+    fn a_patchy_texture_loses_to_a_plain_one_its_mean_matches_less_well() {
+        let tex = |id: &str, lab: [f32; 3], spread: f32| LibraryColour { id: id.into(), category: "Snow".into(), lab, spread };
+        // (snow through heather averages to the model's sunlit snow; plain snow is bluer)
+        let library = [tex("patchySnow", [80.0, 1.0, -2.0], 20.0), tex("snow", [89.0, -2.0, -8.0], 2.0)];
+        assert_eq!(suggest_in([84.0, 0.5, -1.0], Some("Snow"), &library), "snow");
+        let library = [tex("patchySnow", [80.0, 1.0, -2.0], 12.0), tex("snow", [89.0, -2.0, -8.0], 2.0)];
+        assert_eq!(suggest_in([84.0, 0.5, -1.0], Some("Snow"), &library), "patchySnow");
     }
 }

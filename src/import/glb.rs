@@ -225,8 +225,20 @@ pub fn import_bytes(bytes: &[u8], opts: Options) -> Result<Imported> {
         drop(model);
         let library = library_colours();
         let mut groups = groups(&scan.top, &scan.slope_deg, &scan.thing, &library);
-        let roles = default_roles(&scan, &groups);
+        let mut roles = default_roles(&scan, &groups);
+        groups::merge_shades(&mut groups, &mut roles, &library);
         groups::fill_off(&mut scan.top, &mut groups, &roles);
+        // (the ground under trees is the open ground's about them, not a green of its own: the largest grass, else earth)
+        let open = [Role::Grass, Role::Earth].into_iter().find_map(|r| {
+            groups.groups.iter().filter(|g| roles.of(g.id) == r).max_by(|a, b| a.share.total_cmp(&b.share)).map(|g| g.suggested.clone())
+        });
+        if let Some(open) = open {
+            for g in &mut groups.groups {
+                if roles.of(g.id) == Role::Tree {
+                    g.suggested.clone_from(&open);
+                }
+            }
+        }
         // (water is drawn by the editor over a bed: the bed is earth, not the water's white or blue)
         for g in &mut groups.groups {
             if matches!(roles.of(g.id), Role::Water | Role::WhiteWater) {
@@ -288,7 +300,8 @@ pub fn run(model: &Path, name: &str, dir: Option<&Path>, opts: Options) -> Resul
 
 /// The features the model shows, as the features file holds them (docs: the contract's "Features file").
 pub fn features_of(imp: &Imported) -> serde_json::Value {
-    serde_json::to_value(super::glb_features::features(&imp.scan.top, &imp.groups, &imp.roles)).unwrap_or_else(|_| serde_json::json!({}))
+    serde_json::to_value(super::glb_features::features_with(&imp.scan.top, &imp.groups, &imp.roles, &imp.scan.thing))
+        .unwrap_or_else(|_| serde_json::json!({}))
 }
 
 /// The reference pictures of a top surface: the map seen from above (`top`), and two looks from low down (`look1`, `look2`),

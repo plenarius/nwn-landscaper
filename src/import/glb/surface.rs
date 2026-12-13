@@ -45,12 +45,23 @@ const EASE_M: f32 = 15.0;
 const EASE_BLUR: f32 = 6.0;
 /// How far an olive thing stands up before it counts as a tree (m).
 const OLIVE_M: f32 = 2.0;
+/// A boulder: a grey lump standing this far over the ground (m), this big from above (m², least and most), most of the ground
+/// round it not grey (a crag among crags is the mountain, not a boulder on it), at most this saturated.
+const BOULDER_UP: f32 = 0.6;
+const BOULDER_LEAST: f32 = 1.0;
+const BOULDER_MOST: f32 = 200.0;
+const BOULDER_GREY: f32 = 0.2;
+/// A boulder stands at least this high for its width and at most that (a dome): a flat stone pad or a yard is ground, and a
+/// spire taller than it is wide is a crag of the land. And it is round on top: at most this share of it stands within a fifth
+/// of its top (a raised pad is flat there).
+const BOULDER_DOME: (f32, f32) = (0.3, 1.0);
+const BOULDER_TOP: f32 = 0.4;
 
 /// What [`top_surface`] made of a model, with the numbers the import reports.
 pub struct Scan {
     /// The top surface on the area's grid.
     pub top: TopSurface,
-    /// What stands on each sample: 0 nothing, 1 a tree, 2 a roof (taken off the ground).
+    /// What stands on each sample: 0 nothing, 1 a tree, 2 a roof, 3 a boulder (taken off the ground).
     pub thing: Vec<u8>,
     /// How far each sample's top surface stands above the opened ground (m).
     #[allow(dead_code, reason = "for the features step (glb_features), which may read it")]
@@ -167,6 +178,12 @@ pub fn top_surface(model: &Model, opts: Options) -> Result<Scan> {
     for &k in &under_wide {
         ground[k] = wide[k];
     }
+    // (a big boulder is wider than the opening: measured over the wide one's ground, and taken off down to it)
+    let wide_bump: Vec<f32> = raw.iter().zip(&wide).zip(&bump).map(|((&r, &w), &b)| (r - w).max(b)).collect();
+    for k in boulders(&thing, &wide_bump, &hit, &colour_f, n) {
+        thing[k] = 3;
+        ground[k] = ground[k].min(wide[k]);
+    }
     let mut height: Vec<f32> = raw.iter().zip(&ground).zip(&thing).map(|((&r, &g), &t)| if t > 0 { g.min(r) } else { r }).collect();
     let soft = blur(&height, n, 1.5);
     for k in 0..n * n {
@@ -223,6 +240,66 @@ fn thing_at(c: [f32; 3], bump: f32) -> u8 {
     // (only blue standing a metre off the ground is a roof: a river's rapids are blue too)
     let roof = bump > THING_M && (blue || !green && b > r + 0.01 && s < 0.3);
     if roof { 2 } else { 0 }
+}
+
+/// The samples of boulders: pieces of grey samples standing [`BOULDER_UP`] over the ground (`bump`), with nothing else on
+/// them, [`BOULDER_LEAST`] to [`BOULDER_MOST`] m² and most of the ring round them not grey; with a sample round each, so the
+/// lump's foot goes too. Meshy's boulders painted as ground were lumps of pebbles and cliff rock in a meadow.
+fn boulders(thing: &[u8], bump: &[f32], hit: &[bool], colour: &[[f32; 3]], n: usize) -> Vec<usize> {
+    let grey = |k: usize| {
+        let [r, g, b] = colour[k];
+        let (mx, mn) = (r.max(g).max(b), r.min(g).min(b));
+        mx > 0.0 && (mx - mn) / mx < BOULDER_GREY
+    };
+    let up = |k: usize| hit[k] && thing[k] == 0 && bump[k] > BOULDER_UP && grey(k);
+    let near = |k: usize| {
+        let (i, j) = (k % n, k / n);
+        [(i > 0).then(|| k - 1), (i + 1 < n).then(|| k + 1), (j > 0).then(|| k - n), (j + 1 < n).then(|| k + n)].into_iter().flatten()
+    };
+    let (least, most) = ((BOULDER_LEAST / (SPACING * SPACING)) as usize, (BOULDER_MOST / (SPACING * SPACING)) as usize);
+    let mut seen = vec![false; n * n];
+    let mut out = Vec::new();
+    for seed in 0..n * n {
+        if seen[seed] || !up(seed) {
+            continue;
+        }
+        let mut piece = vec![seed];
+        seen[seed] = true;
+        let mut at = 0;
+        while at < piece.len() && piece.len() <= most {
+            let k = piece[at];
+            at += 1;
+            for m in near(k) {
+                if !seen[m] && up(m) {
+                    seen[m] = true;
+                    piece.push(m);
+                }
+            }
+        }
+        if piece.len() < least || piece.len() > most {
+            continue;
+        }
+        let across = 2.0 * (piece.len() as f32 * SPACING * SPACING / std::f32::consts::PI).sqrt();
+        let top = piece.iter().map(|&k| bump[k]).fold(0.0, f32::max);
+        let flat = piece.iter().filter(|&&k| bump[k] >= 0.8 * top).count() as f32 / piece.len() as f32;
+        if top < BOULDER_DOME.0 * across || top > BOULDER_DOME.1 * across || flat > BOULDER_TOP {
+            continue;
+        }
+        let inside: std::collections::HashSet<usize> = piece.iter().copied().collect();
+        let mut ring: std::collections::HashSet<usize> = std::collections::HashSet::new();
+        for &k in &piece {
+            for m in near(k).flat_map(|m| std::iter::once(m).chain(near(m))) {
+                if !inside.contains(&m) {
+                    ring.insert(m);
+                }
+            }
+        }
+        if ring.iter().filter(|&&m| hit[m] && !grey(m)).count() * 2 > ring.len() {
+            out.extend(&piece);
+            out.extend(ring.iter().filter(|&&m| thing[m] == 0 && grey(m)));
+        }
+    }
+    out
 }
 
 /// The samples of buildings wider than the opening: pieces of grey or brown-grey samples (no greener than red) standing over
@@ -714,5 +791,30 @@ mod tests {
         assert_eq!(thing_at(colour[k], raw[k] - ground[k]), 1);
         // Grass that high is a hill, not a tree.
         assert_eq!(thing_at([120.0, 170.0, 80.0], 5.0), 0);
+    }
+
+    #[test]
+    fn a_grey_dome_in_a_meadow_is_a_boulder_and_a_flat_grey_pad_is_not() {
+        // (a dome 5 m across and 2 m high, and a pad as wide standing a metre up, both grey, in green grass)
+        let n = 48;
+        let at = |k: usize, c: (f32, f32)| ((k % n) as f32 * SPACING - c.0).hypot((k / n) as f32 * SPACING - c.1);
+        let (dome, pad) = ((8.0, 15.0), (22.0, 15.0));
+        let bump: Vec<f32> = (0..n * n)
+            .map(|k| {
+                let d = at(k, dome) / 2.5;
+                if d < 1.0 {
+                    2.0 * (1.0 - d * d)
+                } else if at(k, pad) < 2.5 {
+                    1.0
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+        let colour: Vec<[f32; 3]> = (0..n * n).map(|k| if bump[k] > 0.0 { [0.5, 0.5, 0.48] } else { [0.3, 0.5, 0.2] }).collect();
+        let found = boulders(&vec![0; n * n], &bump, &vec![true; n * n], &colour, n);
+        assert!(!found.is_empty());
+        assert!(found.iter().all(|&k| at(k, dome) < 3.5), "{found:?}");
+        assert!(found.iter().any(|&k| at(k, dome) < 0.5));
     }
 }
