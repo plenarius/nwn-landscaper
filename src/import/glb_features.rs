@@ -35,6 +35,10 @@ pub struct Boulder {
     pub size: f32,
     /// How far it stood over the ground (m).
     pub height: f32,
+    /// Its mean colour in the model (sRGB), so it is placed as a rock of its colour: a red desert boulder stood out in a grey
+    /// alpine meadow.
+    #[serde(default)]
+    pub colour: [u8; 3],
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -117,8 +121,15 @@ pub fn features_with(top: &TopSurface, groups: &Groups, roles: &GroupRoles, thin
             let at = [pts.iter().map(|p| p[0]).sum::<f32>() / m, pts.iter().map(|p| p[1]).sum::<f32>() / m];
             let size = 2.0 * (m * SPACING * SPACING / std::f32::consts::PI).sqrt();
             let height = ks.iter().map(|&k| top.raw[k] - top.height[k]).fold(0.0, f32::max);
+            let mut sum = [0.0f32; 3];
+            for c in ks.iter().filter_map(|&k| top.colour.get(k)) {
+                for i in 0..3 {
+                    sum[i] += f32::from(c[i]);
+                }
+            }
+            let colour = sum.map(|v| (v / m).round().clamp(0.0, 255.0) as u8);
             if size >= BOULDER_LEAST {
-                f.boulders.push(Boulder { at: round_pt(at), size: round2(size), height: round2(height) });
+                f.boulders.push(Boulder { at: round_pt(at), size: round2(size), height: round2(height), colour });
             }
         }
     }
