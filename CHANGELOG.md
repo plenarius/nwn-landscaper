@@ -6,6 +6,34 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.18.0
+
+- **An area from a 3D model.** `landscaper import glb MODEL.glb NAME` and the engine's `POST /api/import/glb` (then
+  `/confirm`) turn an AI-made diorama GLB into an area: its top surface as the heights (trees and roofs taken off, light
+  smoothing), its colours in up to 8 groups each painted with the nearest library texture, the model from above and from two
+  low angles as references, and the band past the edge grown from the edge. Models up to 512 MB; Meshy's dioramas of 2 to
+  7.5 M triangles import in under 2 seconds. The features it shows (roads, lakes, rivers, tree patches, buildings) are written as `NAME.features.json`
+  for the editor to draw. See [An area from a 3D model](docs/handbook/model.md).
+- **An imported diorama's roads, water, woods and buildings.** `import glb` lists them in `NAME.features.json`: roads as
+  centre lines with widths, joined across shadows and junctions and branching off each other, yards and forts left out; level
+  water as lakes; water down a slope as a river with level steps, each fitted to its banks the way the editor tests a stream,
+  dry stretches between them and falls where it drops; tree patches with a density for Scatter; and each building's place, size,
+  height and turn. On the 66 MB Horseshoe model the editor drew every road, step and dry stretch it found, at 16 and 32 tiles.
+- **An imported diorama paints as one surface, not splotches.** A model's light is baked into its colours, so one meadow came
+  in as bright and olive groups with a hard line between them. Groups of one surface in different light now join under one
+  texture, groups blend into each other over a few metres, and texture matching passes over patchy textures (snow through
+  heather blotched a mountain). Grey boulders standing in the grass are taken off the ground and listed in
+  `NAME.features.json` with their size, height and colour, for the editor to place as rocks. A river ending in a lake keeps
+  clear of the lake's banks, and dry stretches under 2 m are dropped, so the editor draws every feature of the five models it
+  was tried on. See [An area from a 3D model](docs/handbook/model.md).
+- **Geomorphs, the engine's side.** A workspace keeps sets of geomorphs in `geomorphs/<set>/` (a `set.json` and one ground file
+  each, in a canvas block's format), shared on a team server as areas are. Saving one reads its sockets from its ground; the
+  generator lays out a grid of slots from a set and a seed (a plan of links, loops and dead ends, then a fill that turns and
+  mirrors geomorphs until every socket fits), and names the link a set can't make. New routes `/api/geomorphs`,
+  `/api/geomorph-set`, `/api/geomorph`, `/api/geomorph-save` and `/api/geomorph-generate`; new commands
+  `landscaper geomorph generate`, `stamp` and `starter`. Every workspace gets the starter set *caves* (ten cave geomorphs) on
+  its first start; locked slots and a fill seed roll slots again. See [Geomorphs](docs/handbook/geomorphs.md).
+
 ## 0.17.0
 
 - **Stones, cobbles and floors with relief in the game.** A library texture can have a normal map (`<id>_n.png`, the
