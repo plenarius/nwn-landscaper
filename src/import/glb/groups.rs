@@ -52,6 +52,9 @@ pub struct LibraryColour {
     pub category: String,
     /// Its mean colour, Lab.
     pub lab: [f32; 3],
+    /// How far its pixels lie from that mean on average (Lab, lightness counted half): high for a patchy texture, whose mean
+    /// is a colour none of it is.
+    pub spread: f32,
 }
 
 /// The library's ground textures with their mean colours (from each one's small picture), or, with no library, a few starter
@@ -77,7 +80,16 @@ fn from_library() -> Option<Vec<LibraryColour>> {
         let px = img.data.as_chunks::<4>().0;
         let n = px.len().max(1) as f32;
         let sum = px.iter().fold([0.0f32; 3], |s, p| [s[0] + f32::from(p[0]), s[1] + f32::from(p[1]), s[2] + f32::from(p[2])]);
-        out.push(LibraryColour { id: id.to_string(), category: category.to_string(), lab: lab(sum.map(|v| v / n)) });
+        let mean = lab(sum.map(|v| v / n));
+        let spread = px
+            .iter()
+            .map(|p| {
+                let l = lab([f32::from(p[0]), f32::from(p[1]), f32::from(p[2])]);
+                (0.25 * (l[0] - mean[0]).powi(2) + (l[1] - mean[1]).powi(2) + (l[2] - mean[2]).powi(2)).sqrt()
+            })
+            .sum::<f32>()
+            / n;
+        out.push(LibraryColour { id: id.to_string(), category: category.to_string(), lab: mean, spread });
     }
     Some(out)
 }
@@ -101,7 +113,7 @@ fn fallback() -> Vec<LibraryColour> {
         ("snowFresh", "Snow", [235, 240, 245]),
     ]
     .into_iter()
-    .map(|(id, category, c)| LibraryColour { id: id.to_string(), category: category.to_string(), lab: lab(c.map(f32::from)) })
+    .map(|(id, category, c)| LibraryColour { id: id.to_string(), category: category.to_string(), lab: lab(c.map(f32::from)), spread: 0.0 })
     .collect()
 }
 
@@ -321,10 +333,16 @@ pub fn groups(top: &TopSurface, slope: &[f32], thing: &[u8], library: &[LibraryC
     Groups { k: groups.len(), of_sample, groups }
 }
 
-/// The library texture nearest colour `lab` in hue (lightness weighed [`LIGHTNESS`]), from the textures of category `only` when
-/// given and the library has any.
+/// The library texture nearest colour `lab` in hue (lightness weighed [`LIGHTNESS`]), a patchy one ([`PATCHY`]) counted farther,
+/// from the textures of category `only` when given and the library has any. (By mean alone, snow with brown heather through it
+/// was the nearest to a model's sunlit snow, and painted a mountain in blotches.)
 pub(super) fn suggest_in(lab: [f32; 3], only: Option<&str>, library: &[LibraryColour]) -> String {
-    let d = |t: &LibraryColour| (LIGHTNESS * (t.lab[0] - lab[0])).powi(2) + (t.lab[1] - lab[1]).powi(2) + (t.lab[2] - lab[2]).powi(2);
+    let d = |t: &LibraryColour| {
+        (LIGHTNESS * (t.lab[0] - lab[0])).powi(2)
+            + (t.lab[1] - lab[1]).powi(2)
+            + (t.lab[2] - lab[2]).powi(2)
+            + (PATCHY_WEIGHT * (t.spread - PATCHY).max(0.0)).powi(2)
+    };
     let pick = |only: Option<&str>| {
         library
             .iter()
@@ -334,6 +352,11 @@ pub(super) fn suggest_in(lab: [f32; 3], only: Option<&str>, library: &[LibraryCo
     };
     only.and_then(|c| pick(Some(c))).or_else(|| pick(None)).unwrap_or_else(|| crate::textures::EDITOR_DEFAULTS[0].to_string())
 }
+
+/// A texture's spread ([`LibraryColour::spread`]) over which it counts as patchy, and how much each unit over counts against it as
+/// a colour difference: a grass's blades and shadows spread 7 to 13, snow through heather 20.
+const PATCHY: f32 = 14.0;
+const PATCHY_WEIGHT: f32 = 2.0;
 
 /// Lab lightness under which a group is no snow: a pale grey sand or stone is not offered a winter texture.
 const SNOWY_L: f32 = 70.0;
@@ -682,7 +705,7 @@ mod tests {
 
     #[test]
     fn only_snow_light_groups_are_offered_winter_textures() {
-        let at = |id: &str, srgb: [f32; 3]| LibraryColour { id: id.into(), category: "Rock".into(), lab: lab(srgb) };
+        let at = |id: &str, srgb: [f32; 3]| LibraryColour { id: id.into(), category: "Rock".into(), lab: lab(srgb), spread: 0.0 };
         let lib = [at("winterRock", [150.0, 150.0, 152.0]), at("rockBrown", [120.0, 100.0, 80.0])];
         assert_eq!(suggest_in(lab([150.0, 148.0, 145.0]), None, &lib), "rockBrown");
         assert_eq!(suggest_in(lab([230.0, 230.0, 232.0]), None, &lib), "winterRock");
@@ -763,5 +786,15 @@ mod tests {
         assert_eq!(roles.of(groups.of_sample[4]), Role::Water);
         assert!((groups.groups[usize::from(grass)].share - 0.6).abs() < 1e-6);
         assert_eq!(groups.groups.iter().map(|g| g.id).collect::<Vec<_>>(), [0, 1, 2]);
+    }
+
+    #[test]
+    fn a_patchy_texture_loses_to_a_plain_one_its_mean_matches_less_well() {
+        let tex = |id: &str, lab: [f32; 3], spread: f32| LibraryColour { id: id.into(), category: "Snow".into(), lab, spread };
+        // (snow through heather averages to the model's sunlit snow; plain snow is bluer)
+        let library = [tex("patchySnow", [80.0, 1.0, -2.0], 20.0), tex("snow", [89.0, -2.0, -8.0], 2.0)];
+        assert_eq!(suggest_in([84.0, 0.5, -1.0], Some("Snow"), &library), "snow");
+        let library = [tex("patchySnow", [80.0, 1.0, -2.0], 12.0), tex("snow", [89.0, -2.0, -8.0], 2.0)];
+        assert_eq!(suggest_in([84.0, 0.5, -1.0], Some("Snow"), &library), "patchySnow");
     }
 }
