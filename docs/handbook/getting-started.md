@@ -74,7 +74,7 @@ history.
 | Zoom | wheel | `+` `-` |
 | Look straight down | | `Home` |
 | Frame the area | | `F` |
-| Brush size | | `[` `]` |
+| Brush size | Alt+wheel | `[` `]` |
 | Undo, redo | | Ctrl+Z, Ctrl+Y |
 
 Each tool has a key, shown under its button. The status bar shows the position, height and tile under the cursor, and whether

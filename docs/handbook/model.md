@@ -18,7 +18,7 @@ model itself as pictures to build by.
 3. Choose **Read the model**. The dialog shows the model from above, its heights in grey, and its **colour groups**: up to
    10, the colours its ground falls into plus the ground under its trees and under its roofs, each with the share of the area
    it covers. Each group has a **role** (below) and a **texture** from the library: change either.
-4. Tick the features to draw: **Roads**, **Lakes and rivers**, **Tree patches**, **Building pins**.
+4. Tick the features to draw: **Roads**, **Lakes and rivers**, **Tree patches**, **Building pins**, **Boulders**.
 5. Give the area a name and choose **Create**. The area opens. The editor then draws the roads, lakes and streams with its
    own [Draw](draw.md) tools, so each is a real road or lake you can select, move, undo and redraw; the status line says how
    many of each were drawn, and why any were not.
@@ -27,8 +27,13 @@ model itself as pictures to build by.
 
 The model's own picture is not used as paint: it is blurry at the area's scale, with its light baked in. Instead its colours
 are sorted into groups, and each group is painted with one library texture. The texture suggested is the one nearest the
-group's colour (its lightness counts for little, since the model's shadows are in it); a group that is mostly steeper than
-40° gets a rock texture.
+group's colour (its lightness counts for little, since the model's shadows are in it), passing over patchy textures whose
+average hides two colours (snow through brown heather); a group that is mostly steeper than 40° gets a rock texture.
+
+A model's light is baked into its colours, so one meadow comes out as a sunlit and a shaded group. Groups of one surface in
+different light, the same hue a little lighter or darker, are joined into one with one texture: grass with grass or earth,
+rock with rock, road with road, steep or not alike. Where two groups meet, their textures blend over a few metres instead of
+meeting along a line.
 
 Each group's **role** says what its ground is: grass, earth, rock, road, water, white water, tree, roof or other. The roles
 decide what becomes a road, a lake, a river or a tree patch, so set them right before you choose **Create**. The import guesses them
@@ -45,7 +50,11 @@ one sheet and a track when it is spread out. Check the road and water ones above
 - **Trees and roofs are taken off the ground:** anything over a metre above the ground round it, in a tree's or a roof's
   colour, leaves the ground under it. So do wider buildings: grey or brown-grey blocks up to about 40 m across, standing over
   3.5 m and flat inside their walls. A pitched roof wider than 8 m, or a building in other colours, stays in the ground.
-- **Paint:** each group's texture, with the soft paint's own edges between them.
+- **Paint:** each group's texture, blended into the next over a few metres in the paint's blend layer (see [Paint](paint.md)).
+- **Boulders:** grey lumps standing in the grass, 1 to 200 m², rounded and wider than tall, are taken off the ground and
+  placed as rocks from the library: the loose rocks and boulders wider than tall, each boulder the rock nearest its shape and
+  colour, scaled to its width and sunk a fifth of its height. Untick **Boulders** to leave them out; the ground under them is
+  still taken off.
 - **References:** the model from above, laid over the area as a map, and two looks at it from low down, to match by eye. See
   them in the **Underlay** panel.
 - **Roads, lakes, rivers:** drawn by the editor's Draw tools. Water in the Landscaper is level, so a river running downhill is
@@ -66,7 +75,7 @@ It writes, in `DIR` (the exports folder when not given):
 
 - `NAME.json`: the area file, with the heights, the suggested textures and the grown band. Open it with **File**,
   **Open area file…**.
-- `NAME.features.json`: the roads, lakes, rivers, tree patches and buildings the model shows, in metres from the area's
+- `NAME.features.json`: the roads, lakes, rivers, tree patches, buildings and boulders the model shows, in metres from the area's
   south-west corner. The command line can't draw them: drawing needs the editor.
 - `NAME.top.png`, `NAME.look1.png`, `NAME.look2.png`: the reference pictures.
 
