@@ -85,10 +85,12 @@ it. The bed is deepest along its line (**Depth**, 0.25 to 10 m) and shallows to 
   along the bank that Walkable showed red and the game's paths went round.) A bed you ask to be steeper than that on flat
   ground, narrow and deep, is cut as you ask. A dry stream saved before 0.11.0 keeps the bed it was cut with until you change
   it.
-- With **Water**, the bed is cut its depth below the **Level** you give, like a canal, and holds water to that level, only in
-  its bed. The level starts at the lowest ground under the line: water higher than the ground at the stream's low end would
-  run out of it. Downhill, a stream with water is a level cut through the slope; there is no flow. Above the water its banks
-  slope up to the ground at 45 degrees, past its width where the cut is deep, rather than standing as walls.
+- With **Water**, the bed holds water **Water depth** deep (up to its **Depth**; empty, full). Its water stands at one level,
+  worked out from the lowest dry ground along the line, so there the bed is cut as a dry one is. Water higher than the ground
+  at the stream's low end would run out of it. Downhill, a stream with water is a level cut through the slope; there is no
+  flow. Above the water its banks slope up to the ground at 45 degrees, past its width where the cut is deep, rather than
+  standing as walls: the panel says how far the ground rises along the line and how wide the trench gets there. To follow a
+  slope, give a section its own water level where the stream should step down (see [Sections](draw.md#sections)).
 - **Paint its bed** paints the bed, dry or wet, with Paint's texture or mix, its edge as soft as you like: see
   [Paint a stream's bed](draw.md#paint-a-streams-bed).
 - A stream whose water reaches the area's edge runs on past it into the scenery band, straight on the way its line ends, bed
