@@ -30,7 +30,7 @@ each with its unit: **Width** first, then the kind's own, then **Side**, then **
 | Kind | Fields | Ticks |
 |---|---|---|
 | Road | Width, Soft edge | Level the ground under it, Ford the streams it crosses |
-| Stream | Width, Depth, Water level, Soft edge | Water, Paint its bed |
+| Stream | Width, Depth, Water depth, Soft edge | Water, Paint its bed |
 | Lake | Depth, Bank, Profile, Floor, Water level, Soft edge | Water, Paint its bed |
 | Coast | Width, Depth, Shelf, Sea, Water level, Soft edge | Water, Paint its bed |
 | Cliff | Width, Height, Falloff, Rough, Side | Closed outline, Paint its face |
@@ -38,12 +38,12 @@ each with its unit: **Width** first, then the kind's own, then **Side**, then **
 | Waterfall | Drop | Sound |
 | Megalith | Find a placeable, Stone type, Stone count | |
 
-A field that waits on a tick is greyed out until you tick it (a stream's **Water level** on **Water**, its **Soft edge** on
-**Paint its bed**, a road's **Ford** on **Level the ground under it**), and a closed outline greys out **Width** and **Side**.
-The box keeps one height whichever kind you pick, so its buttons and the textures below it stay where they are. Paint's
-textures show below it only when the kind paints: a road, a stream, lake or coast with **Paint its bed**, a cliff with
-**Paint its face**.
-Click a point inside an open road or stream and **Section from this point** shows under the fields (see [Sections](#sections)).
+A field that waits on a tick is greyed out until you tick it (a stream's **Water depth**, and a lake's or coast's **Water
+level**, on **Water**, its **Soft edge** on **Paint its bed**, a road's **Ford** on **Level the ground under it**), and a
+closed outline greys out **Width** and **Side**. The box keeps one height whichever kind you pick, so its buttons and the
+textures below it stay where they are. Paint's textures show below it only when the kind paints: a road, a stream, lake or
+coast with **Paint its bed**, a cliff with **Paint its face**. Click a point inside an open road or stream and **Section from
+this point** shows under the fields (see [Sections](#sections)).
 
 ## Soft edge and level ground
 
@@ -95,7 +95,7 @@ opens into a pool. A stream's part can have its own depth and banks too.
 - **Banks** is how steep a wet stream's banks rise from the water to the ground: metres up for each metre out, 0.25 to 4. 1,
   the stream's own, is 45 degrees; 0.5 is a gentle beach that reaches twice as far.
 - A section's width is 1 to 30 m for a road, 1.25 to 30 m for a stream; its depth 0.25 to 10 m. The stream's water stays at
-  its one **Level** (a deeper section is deeper water) unless the section has its own **Water** level: then the stream steps
+  its one level (a deeper section is deeper water) unless the section has its own **Water** level: then the stream steps
   there, and falls where it steps down a drop of 1 m or more (see [Waterfalls](#waterfalls)).
 - A section's **Water** level is a step at its point, never eased. Down a cliff the section cuts a groove its depth deep into
   the face rather than a canyon down to its water, and the first ground past the step stands 2 cm over the water above it, a

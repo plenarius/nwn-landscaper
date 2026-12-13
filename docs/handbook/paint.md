@@ -45,6 +45,20 @@ Press `I` (or click **Pick from the ground**, or Alt-click) and click the ground
 On an imported area it picks the tileset's own texture under the click and adds it to the library, under **Tileset**, the first
 time. It then paints like any other texture and goes into your texture hak at export.
 
+## Replace a texture
+
+To swap one texture for another everywhere it is, choose what to paint (one texture or a mix), click **Replace…**, then click
+ground with the texture to swap. All of it becomes what Paint paints, over the area and the scenery band past its edge, in
+one step: Ctrl+Z takes it back.
+
+- To replace it in one part only, switch to **Fill a shape** first, outline the part, then click the ground: only the ground
+  inside the outline changes.
+- **Soft edge** (metres, 2 to start) fades the new paint over the ground beside it, and in from an outline's border, so it
+  meets the other textures as a soft brush would. At 0 the edges stay as they were.
+- Ground that was only partly that texture, at a soft brush's edge, keeps its other part, so soft edges stay soft.
+- A mix replaces with all its patches; its **Cover** isn't used, since the uncovered part would still be the old texture.
+- On an imported area its tiles' ground is one texture to the editor, so picking it replaces all of that ground.
+
 ## Walls and steep ground
 
 The ground's texture is drawn from above on level ground and from the side on walls and cliffs, so it keeps its size on every

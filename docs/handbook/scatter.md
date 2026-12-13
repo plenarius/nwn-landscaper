@@ -39,13 +39,16 @@ Click a placed model to select it, then:
 | `G` | move (then `X` or `Y` locks an axis) |
 | `R` | turn |
 | `S` | size |
+| `H` | height: raise it above the ground, or sink it into it |
 | `Q`, `E` | turn 15 degrees |
 | `Delete` | remove |
 | `Esc` | deselect, or cancel a move |
 
-After `G`, `R` or `S`, move the mouse and click, or type a number for an exact value. Ctrl snaps. You can also drag the handles
-on the model: the arrows move it, the ring turns it, the corner box sizes it. To move or delete several at once, use
-[Select](#select-several).
+After `G`, `R`, `S` or `H`, move the mouse and click, or type a number for an exact value. Ctrl snaps. You can also drag the
+handles on the model: the arrows move it, the ring turns it, the corner box sizes it, the upward arrow raises or sinks it. The
+**Height** field in the Selected box does the same in metres: 0 stands the model on the ground, below 0 sinks it (a tree set
+too deep comes up with a positive one). It keeps its height when it is moved or the ground under it changes. To move or delete
+several at once, use [Select](#select-several).
 
 ## Select several
 
