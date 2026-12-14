@@ -45,8 +45,8 @@
 //! are the middles of its ends, on the ground it joins; `deck` its height, the ends ramping to it from the ground they meet
 //! ([`Bridge::height_along`]), else a deck sloping straight from one end's ground to the other's. `style` (`planks`, `arch` or
 //! `kit:<id>`, a kit of the server's) and `rails` say how bridge.rs models it; planks with rails when not given. A kit's deck is
-//! level at `deck` (else the higher end's ground) and as wide as its pieces' walkable width; a kit the server doesn't have is
-//! built as planks.
+//! level at `deck`, else slopes straight from end to end, and is as wide as its pieces' walkable width; a kit the server doesn't
+//! have is built as planks.
 //!
 //! Tag prefix, optional: `"tagPrefix": "rivl"`, what the tags the engine gives start with (entrance doors `<prefix>_ent<id>`,
 //! object-mode placeables `<prefix>_p<id>`) in place of the area's name: a canvas's pieces share the canvas's, so a re-cut that moves
@@ -138,16 +138,16 @@ impl Bridge {
 
     /// The deck's height `s` metres from `from` along it: each end's ground, ramping at [`BRIDGE_RAMP`] to the deck's height and
     /// level between. Ramps that would meet before reaching it meet where they cross when the deck is over or under both ends,
-    /// and else give way to a straight slope from end to end.
+    /// and else give way to a straight slope from end to end. A kit's deck has no ramps: level at its height, else straight.
     pub fn height_along(&self, s: f32) -> f32 {
         let len = self.length();
         let [a, b] = self.z;
         let s = s.clamp(0.0, len);
         let straight = a + (b - a) * s / len.max(1e-6);
-        if matches!(self.style, BridgeStyle::Kit(_)) {
-            return self.deck.unwrap_or(a.max(b));
-        }
         let Some(d) = self.deck else { return straight };
+        if matches!(self.style, BridgeStyle::Kit(_)) {
+            return d;
+        }
         let k = BRIDGE_RAMP;
         if d >= a && d >= b {
             d.min(a + k * s).min(b + k * (len - s))

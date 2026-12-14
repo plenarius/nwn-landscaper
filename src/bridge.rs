@@ -458,23 +458,30 @@ fn kit_model(b: &Bridge, kit: &Kit, load: &dyn Fn(&str) -> anyhow::Result<std::s
         })
         .collect();
     let lens = [0, 1, 2].map(|k| (ext[k][1] - ext[k][0]).max(0.0));
-    let deck = b.height_along(0.0) + LIFT;
+    // Each vertex raised by the deck's height where it stands along the bridge: a sloped deck shears its pieces, so their posts
+    // stay upright.
+    let len = b.length();
+    let rise = (b.height_along(len) - b.height_along(0.0)) / len.max(1e-6);
+    let deck = |s: f32| b.height_along(s) + LIFT;
     let mut out = Flat::default();
-    for (k, s0, s1) in fit(lens, b.length()) {
+    for (k, s0, s1) in fit(lens, len) {
         let Some(m) = &models[k] else { continue };
         let stretch = (s1 - s0) / lens[k].max(1e-3);
-        let z = deck - kit.pieces[k].deck;
         // Model (along, across to its right, up) to area metres, turned, never mirrored; the frame's across is to the left.
         let local = |p: &[f32; 3]| if kit.along_x { (p[0], -p[1]) } else { (p[1], p[0]) };
         let first = out.mesh.positions.len() / 3;
         for p in &m.mesh.positions {
             let (a, r) = local(p);
-            out.mesh.positions.push(f.at(s0 + (a - ext[k][0]) * stretch, -r, z + p[2]));
+            let s = s0 + (a - ext[k][0]) * stretch;
+            out.mesh.positions.push(f.at(s, -r, deck(s) - kit.pieces[k].deck + p[2]));
         }
         if m.normals.len() == m.mesh.positions.len() {
             for n in &m.normals {
                 let (a, r) = local(n);
-                out.normals.push(f.dir(a, -r, n[2]));
+                // (A normal under the shear z += rise * s.)
+                let d = f.dir(a - rise * n[2], -r, n[2]);
+                let l = d.iter().map(|c| c * c).sum::<f32>().sqrt().max(1e-6);
+                out.normals.push(d.map(|c| c / l));
             }
         } else {
             out.normals.extend(m.mesh.positions.as_chunks::<3>().0.iter().map(|_| [0.0, 0.0, 1.0]).flat_map(|n| [n; 3]));
@@ -614,7 +621,7 @@ mod tests {
     }
 
     #[test]
-    fn a_kit_bridge_lays_its_pieces_level_at_the_deck() {
+    fn a_kit_bridge_slopes_bank_to_bank_its_pieces_sheared() {
         let models = |m: &str| -> anyhow::Result<std::sync::Arc<Flat>> {
             match m {
                 "start" | "end" => Ok(std::sync::Arc::new(slab(2.0))),
@@ -624,18 +631,37 @@ mod tests {
         };
         let b = Bridge { z: [7.0, 8.0], deck: None, width: kit().width(), ..bridge(BridgeStyle::Kit(std::sync::Arc::new(kit()))) };
         assert_eq!(b.width, 4.5, "walked as wide as its narrowest piece");
-        assert_eq!(b.height_along(3.0), 8.0, "level with the higher bank");
+        assert!((b.height_along(0.0) - 7.0).abs() < 1e-5 && (b.height_along(28.0) - 8.0).abs() < 1e-5, "meets both banks");
+        assert!((b.height_along(14.0) - 7.5).abs() < 1e-5, "straight between, no ramps");
         let f = kit_model(&b, &kit(), &models);
-        let (xs, zs): (Vec<f32>, Vec<f32>) = f.mesh.positions.iter().map(|p| (p[0], p[2])).unzip();
+        let (xs, _): (Vec<f32>, Vec<f32>) = f.mesh.positions.iter().map(|p| (p[0], p[2])).unzip();
         assert!((xs.iter().fold(f32::MAX, |a, &b| a.min(b)) - 16.0).abs() < 1e-3, "from the start bank");
         assert!((xs.iter().fold(f32::MIN, |a, &b| a.max(b)) - 44.0).abs() < 1e-3, "to the end bank");
-        assert!((zs.iter().fold(f32::MIN, |a, &b| a.max(b)) - (8.0 + LIFT)).abs() < 1e-4, "its top at the deck");
         assert!(f.mesh.positions.iter().all(|p| (p[1] - 25.0).abs() <= 1.5 + 1e-4), "as wide as its models");
         assert_eq!(f.mesh.groups.len(), 10, "start, eight middles and end");
         assert!(f.mesh.footprint.is_empty(), "nothing blocked under it");
-        // Faces still face out: the top's normals up.
-        let up = f.mesh.positions.as_chunks::<3>().0.iter().filter(|t| t.iter().all(|p| (p[2] - 8.03).abs() < 1e-4));
-        assert!(up.map(|t| normal(*t)).all(|n| n[2] > 0.99));
+        // Every vertex on the deck's line where it stands (its top) or 0.5 m under it (its bottom), straight under its top: the
+        // slab's upright sides stay upright.
+        let line = |x: f32| 7.0 + (x - 16.0) / 28.0 + LIFT;
+        let (top, bottom): (Vec<&[f32; 3]>, Vec<&[f32; 3]>) = f.mesh.positions.iter().partition(|p| (p[2] - line(p[0])).abs() < 1e-4);
+        assert!(!top.is_empty() && bottom.iter().all(|p| (p[2] - (line(p[0]) - 0.5)).abs() < 1e-4), "on the line or 0.5 under");
+        assert!(
+            bottom.iter().all(|p| top.iter().any(|q| (q[0] - p[0]).abs() < 1e-5 && (q[1] - p[1]).abs() < 1e-5)),
+            "every foot straight under its top"
+        );
+        // Faces still face out: the top's normals up the slope's way, given and worked out alike.
+        let up: Vec<_> =
+            f.mesh.positions.as_chunks::<3>().0.iter().filter(|t| t.iter().all(|p| (p[2] - line(p[0])).abs() < 1e-4)).collect();
+        assert!(!up.is_empty() && up.iter().all(|t| (normal(**t)[0] + 1.0 / 28.0).abs() < 1e-3 && normal(**t)[2] > 0.99));
+        let given = f.mesh.positions.iter().zip(&f.normals).filter(|(p, _)| (p[2] - line(p[0])).abs() < 1e-4);
+        assert!(
+            given.clone().any(|(_, n)| n[2] > 0.99) && given.filter(|(_, n)| n[2] > 0.99).all(|(_, n)| (n[0] + 1.0 / 28.0).abs() < 1e-3)
+        );
+        // With a Deck height it stays level there.
+        let level = Bridge { deck: Some(9.0), ..b.clone() };
+        assert_eq!((level.height_along(0.0), level.height_along(14.0)), (9.0, 9.0));
+        let f = kit_model(&level, &kit(), &models);
+        assert!(f.mesh.positions.iter().all(|p| (p[2] - (9.0 + LIFT)).abs() < 1e-4 || (p[2] - (8.5 + LIFT)).abs() < 1e-4));
         // A model that can't be read: its pieces left out, the rest laid.
         let none = |m: &str| if m == "middle" { anyhow::bail!("no {m}") } else { models(m) };
         assert_eq!(kit_model(&b, &kit(), &none).mesh.groups.len(), 2);

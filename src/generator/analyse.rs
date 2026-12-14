@@ -537,10 +537,22 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
             .enumerate()
             .map(|(k, ((from, to), crossed))| {
                 if !crossed {
+                    // A deck left to slope from bank to bank, steeper than the walkmesh's slope limit, has no walkable faces.
+                    let b = &hm.bridges[k];
+                    let why = if b.deck.is_none() && (b.z[1] - b.z[0]).abs() > max_slope * b.length() {
+                        format!(
+                            "this bridge slopes {:.0} degrees from bank to bank, steeper than the {:.0} creatures walk: give it \
+                             a Deck height, or move its ends onto banks nearer the same height",
+                            ((b.z[1] - b.z[0]).abs() / b.length()).atan().to_degrees(),
+                            max_slope.atan().to_degrees()
+                        )
+                    } else {
+                        "the game's pathfinding can't walk this bridge from one bank to the other: move its ends onto ground \
+                         creatures stand on, widen it, or lower its deck nearer the banks"
+                            .to_string()
+                    };
                     warnings.push(serde_json::json!({
-                        "kind": "bridge_not_crossed", "bridge": k, "from": [from.0, from.1], "to": [to.0, to.1],
-                        "why": "the game's pathfinding can't walk this bridge from one bank to the other: move its ends onto \
-                                ground creatures stand on, widen it, or lower its deck nearer the banks",
+                        "kind": "bridge_not_crossed", "bridge": k, "from": [from.0, from.1], "to": [to.0, to.1], "why": why,
                     }));
                 }
                 serde_json::json!({ "from": [from.0, from.1], "to": [to.0, to.1], "crossed": crossed })
