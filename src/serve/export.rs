@@ -211,6 +211,10 @@ fn game_check(area: &str, body: &[u8]) -> Result<serde_json::Value> {
 }
 
 fn export_answer(query: &str, body: &[u8], check: bool, area: &str, turn: &dyn Fn() -> bool) -> (u16, serde_json::Value) {
+    let asked = check.then(|| check_digest(query, body));
+    if let Some(report) = asked.as_ref().and_then(|d| repeat_check(query, body, d)) {
+        return (200, report);
+    }
     let done = {
         let _job = super::job_as(format!("the {} of {area}", if check { "path check" } else { "export" }));
         if turn() { export_request(query, body, check) } else { Err(crate::generator::Cancelled.into()) }
@@ -233,6 +237,9 @@ fn export_answer(query: &str, body: &[u8], check: bool, area: &str, turn: &dyn F
             if !check {
                 crate::audit::log("export", Some(area), true, &crate::generator::routes_work(&report));
             }
+            if let Some(d) = asked {
+                keep_check(area, d, &report);
+            }
             (200, report)
         }
         Err(e) => {
@@ -248,6 +255,58 @@ fn export_answer(query: &str, body: &[u8], check: bool, area: &str, turn: &dyn F
             (400, serde_json::json!({ "error": crate::workspace::scrub(&msg), "cancelled": cancelled }))
         }
     }
+}
+
+/// How long a path check's answer stands for the same request: as long as the blueprints a check reads are kept
+/// (things.rs), so a repeat sees nothing older than a fresh check could.
+const CHECK_KEPT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Each builder's last path check of each area: (area, the digest of what it was asked) and when, and its answer. The editor's
+/// Live check asks again after edits that change nothing it sends, and a large area's check takes many seconds of every core.
+type Checks = std::collections::HashMap<(String, String), ([u8; 32], std::time::Instant, serde_json::Value)>;
+
+fn checks() -> std::sync::MutexGuard<'static, Checks> {
+    static CHECKS: std::sync::LazyLock<std::sync::Mutex<Checks>> = std::sync::LazyLock::new(Default::default);
+    CHECKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// A digest of a check's request and of the area's last export, which a check compares against.
+fn check_digest(query: &str, body: &[u8]) -> [u8; 32] {
+    use sha2::Digest;
+    let mut h = sha2::Sha256::new();
+    h.update(crate::workspace::acting_user().as_bytes());
+    h.update([0]);
+    h.update(query.as_bytes());
+    h.update([0]);
+    h.update(body);
+    let name = Query::new(query).text("name");
+    if area_name_ok(&name)
+        && let Ok(m) = std::fs::metadata(exports_dir().join(format!("{name}.json")))
+    {
+        h.update(m.len().to_le_bytes());
+        h.update(format!("{:?}", m.modified().ok()).as_bytes());
+    }
+    h.finalize().into()
+}
+
+/// The answer of the same check asked again within [`CHECK_KEPT`], once its guards still let it through (an assignment may
+/// have ended since).
+fn repeat_check(query: &str, body: &[u8], digest: &[u8; 32]) -> Option<serde_json::Value> {
+    let r = request_parts(query, body).ok()?;
+    let key = (crate::workspace::acting_user(), Query::new(query).text("name"));
+    let report = {
+        let checks = checks();
+        let (d, at, report) = checks.get(&key)?;
+        (d == digest && at.elapsed() < CHECK_KEPT).then(|| report.clone())?
+    };
+    (guard_new_name(&r.name).is_ok() && guard_assignment(&r.name, &r.imports).is_ok()).then_some(report)
+}
+
+/// Keeps a check's answer for [`repeat_check`]; drops the ones too old to be used.
+fn keep_check(area: &str, digest: [u8; 32], report: &serde_json::Value) {
+    let mut checks = checks();
+    checks.retain(|_, (_, at, _)| at.elapsed() < CHECK_KEPT);
+    checks.insert((crate::workspace::acting_user(), area.to_string()), (digest, std::time::Instant::now(), report.clone()));
 }
 
 /// A builder's export job under way or last ended (`/api/export/job`). Jobs take turns with every other heavy job (`job()`);
@@ -1009,6 +1068,25 @@ mod tests {
         let bad = body(serde_json::json!({ "layers": [{ "id": "a", "name": "A", "order": 0, "items": ["object:1"] }] }));
         let e = format!("{:#}", request_parts("name=grp&tiles=3", &bad).err().unwrap());
         assert!(e.contains("curve: or picture:"), "{e}");
+    }
+
+    #[test]
+    fn the_same_check_asked_again_is_answered_from_the_last_until_anything_it_was_asked_changes() {
+        let mut b = vec![0u8; 49 * 49 * 5];
+        b.extend(serde_json::to_vec(&serde_json::json!({ "palette": ["a"] })).unwrap());
+        let q = "name=rptchk&tiles=3";
+        let d = check_digest(q, &b);
+        assert_eq!(repeat_check(q, &b, &d), None);
+        keep_check("rptchk", d, &serde_json::json!({ "routes": 1 }));
+        assert_eq!(repeat_check(q, &b, &d), Some(serde_json::json!({ "routes": 1 })));
+        // One sample changed: checked afresh.
+        let mut c = b.clone();
+        c[0] = 1;
+        assert_ne!(check_digest(q, &c), d);
+        assert_eq!(repeat_check(q, &c, &check_digest(q, &c)), None);
+        // Too old.
+        checks().get_mut(&(crate::workspace::acting_user(), "rptchk".into())).unwrap().1 -= CHECK_KEPT;
+        assert_eq!(repeat_check(q, &b, &d), None);
     }
 
     #[test]
