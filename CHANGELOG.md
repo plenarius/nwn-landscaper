@@ -6,6 +6,28 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.19.0
+
+- **Bridges have a model, made to their span.** A bridge is built of wood planks on beams, with posts down to the ground under
+  it and rails, or as a stone arch with its feet in the banks and parapets, in the game's own textures. It is baked into the
+  tiles it crosses and casts shadows, its posts block walking under it, and its deck ramps from each bank to its height. An
+  area file's bridge takes `style` (`planks` or `arch`) and `rails`. `GET /api/bridge` gives the editor the same model.
+  **Check paths** walks every bridge from bank to bank on its deck, and warns of one it can't cross. See
+  [Bridges](docs/handbook/draw.md#bridges).
+- **Bridge kits.** A server's `bridge_kits.json` (in the data folder, or the file `LANDSCAPER_BRIDGE_KITS` names) lists kits of
+  three placeable models, a start, a middle and an end, each with its deck height and walkable width. A bridge of style
+  `kit:<id>` lays the start and end at its banks and the middle between as often as it fits, stretched to fit exactly, baked
+  and walked like any bridge. `GET /api/bridge-kits` lists them. None ship. See [Bridge kits](docs/handbook/draw.md#bridge-kits).
+- **An export takes a third less memory, and a team server gives it back.** The minimaps drawn from above read each tile's
+  baked ground at 256 texels rather than 1024 (they draw a tile in 64 pixels; the hak is the same byte for byte), and the
+  engine uses the mimalloc allocator. A 20 by 20 area's export on 12 threads peaked at 4.8 GB and 5.4 GB on the next exports;
+  now 3.2 GB each time, and the idle server keeps 0.9 GB after three exports rather than 3.1 GB. A path check asked again with
+  the same area within two minutes answers from the last one at once. Team servers outside the container image should set
+  `MIMALLOC_PURGE_DELAY=0` ([configuration](docs/CONFIGURATION.md#running-it-for-a-team)).
+- **Area > Swap tiles** on an imported area: pick a tile, then step through the tiles of its tileset that fit there with Next
+  and Back (`]` and `[`). The engine imports the new tile with its neighbours and the export keeps them as the tileset's own
+  tiles. Tiles of a piece of several tiles are left out ([getting started](docs/handbook/getting-started.md)).
+
 ## 0.18.0
 
 - **An area from a 3D model.** `landscaper import glb MODEL.glb NAME` and the engine's `POST /api/import/glb` (then
