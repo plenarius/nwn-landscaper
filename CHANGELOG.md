@@ -6,6 +6,14 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.19.3
+
+- **A rope bridge lies on its banks and hangs from their edges.** It was fitted to keep half a metre over the ground all
+  along the straight line between its ends, so one whose ends stood back on flat banks hardly sagged and its slats sank into
+  the banks. It now lies on that line over the banks and hangs between their edges, the last places the ground is within half
+  a metre of it, with its posts there: a 36 m rope bridge over a canyon, its ends back on the banks, sags 2 m. See
+  [Bridges](docs/handbook/draw.md#bridges).
+
 ## 0.19.2
 
 - **A bridge kit with Deck empty slopes from bank to bank.** Its deck was level at the higher bank, so on banks of different
