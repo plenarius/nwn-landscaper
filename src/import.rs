@@ -24,6 +24,7 @@ pub mod glb_features;
 mod original;
 mod picture;
 mod source;
+mod swap;
 mod tile;
 
 use std::collections::HashMap;
@@ -37,6 +38,7 @@ pub use self::files::{ground_surfaces, pick_at};
 pub use self::original::{KEPT, adopt, legacy_tiles, original, production_name, recorded, remove_imports_of};
 use self::picture::{fill_gaps, fill_holes, inpaint, load_texture, patch, pick_blocks, raster, sample};
 pub use self::source::{Source, import_to, reimport_to, run, sources};
+pub use self::swap::{Choice, fits, game_for, refresh_keep, swap};
 use self::tile::{bounds, cluster, flat_of, tile_parts};
 use crate::models;
 
@@ -111,6 +113,8 @@ pub struct Water {
     pub level: f32,
     /// The samples it may fill (i0, j0, i1, j1, inclusive).
     pub bounds: [usize; 4],
+    /// The tile (rows from the south) whose water it is: a tile swap replaces that tile's.
+    pub tile: usize,
 }
 
 /// A thing an import found standing on a tile (or the tile's cliffs and
@@ -367,7 +371,7 @@ fn import_native(game: &GameData, are: &mg_gff::Struct) -> Result<Imported> {
         }
         for (level, seed, bounds) in levels {
             if let Some((i, j)) = seed {
-                water.push(Water { i, j, level, bounds });
+                water.push(Water { i, j, level, bounds, tile: t });
             }
         }
     }

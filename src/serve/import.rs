@@ -214,16 +214,88 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                 }
             }
         }
+        // The tiles that fit in place of an imported tile (its tileset's of the same corners and edges). Read only.
+        (Method::Get, "/api/import-tiles") => {
+            let name = query.text("name");
+            match tile_at(query).and_then(|(x, y)| {
+                guard_assignment(&name, &[])?;
+                let dir = crate::paint::import_dir(&name);
+                let game = crate::import::game_for(&dir)?;
+                crate::import::fits(&game, &dir, x, y)
+            }) {
+                Ok(v) => json_response(200, &v).with_header(response_header("Cache-Control", "no-store")),
+                Err(e) => denied_or(e, 400),
+            }
+        }
+        // Swaps an imported tile for one that fits there: its files rewritten, and what the editor applies answered.
+        (Method::Post, "/api/import-tile") => {
+            let (name, area) = (query.text("name"), query.text("area"));
+            let res = {
+                let _job = super::job_as("a tile swap");
+                tile_swap_request(query, &name, &area)
+            };
+            match res {
+                Ok(v) => json_response(200, &v),
+                Err(e) => denied_or(e, 400),
+            }
+        }
+        // After the editor saved a tile swap: keep.json's fingerprints of the tile and its neighbours brought up to date.
+        (Method::Post, "/api/import-tile-keep") => {
+            let (name, area) = (query.text("name"), query.text("area"));
+            let res = guard_assignment(&name, &[]).and_then(|()| {
+                anyhow::ensure!(area_name_ok(&area), "bad area name");
+                match super::export::saved_terrain(&area)? {
+                    Some(hm) => crate::import::refresh_keep(&crate::paint::import_dir(&name), &hm),
+                    None => Ok(0),
+                }
+            });
+            match res {
+                Ok(n) => json_response(200, &serde_json::json!({ "kept": n })),
+                Err(e) => denied_or(e, 400),
+            }
+        }
         (Method::Get, p) if p.starts_with("/api/import/") => {
             // An imported area's picture, for the editor.
             let name = percent_decode(p.trim_start_matches("/api/import/"));
             match short_name_ok(&name).then(|| std::fs::read(exports_dir().join(format!("{name}.import.view.png")))) {
-                Some(Ok(png)) => Response::from_data(png).with_header(response_header("Content-Type", "image/png")),
+                // (a tile swap redraws part of it)
+                Some(Ok(png)) => Response::from_data(png)
+                    .with_header(response_header("Content-Type", "image/png"))
+                    .with_header(response_header("Cache-Control", "no-cache")),
                 _ => refuse(404, &format!("no imported area {name}")),
             }
         }
         _ => return None,
     })
+}
+
+/// The tile `x`, `y` a request names.
+fn tile_at(query: Query<'_>) -> Result<(usize, usize)> {
+    let at = |k: &str| query.text(k).parse::<usize>().with_context(|| format!("{k}: a tile number"));
+    Ok((at("x")?, at("y")?))
+}
+
+/// A failure as 403 when it is an assignment's refusal, else as `status`.
+fn denied_or(e: anyhow::Error, status: u16) -> Answer {
+    if e.downcast_ref::<Denied>().is_some() { fail(403, &e) } else { fail(status, &e) }
+}
+
+/// `POST /api/import-tile`: tile (`x`, `y`) of import `name` swapped for tile `id` turned `orientation` at `height`, checked
+/// against area `area` as the editor last saved it.
+fn tile_swap_request(query: Query<'_>, name: &str, area: &str) -> Result<serde_json::Value> {
+    guard_assignment(name, &[])?;
+    anyhow::ensure!(area_name_ok(area), "bad area name");
+    let (x, y) = tile_at(query)?;
+    let num = |k: &str| query.text(k).parse::<i64>().with_context(|| format!("{k}: a number"));
+    let to = crate::import::Choice {
+        id: u32::try_from(num("id")?).context("id")?,
+        orientation: u8::try_from(num("orientation")?.rem_euclid(4)).unwrap_or(0),
+        height: i32::try_from(num("height")?).context("height")?,
+    };
+    let dir = crate::paint::import_dir(name);
+    let before = super::export::saved_terrain(area)?;
+    let game = crate::import::game_for(&dir)?;
+    crate::import::swap(&game, &dir, x, y, to, before.as_deref())
 }
 
 /// Imports an NWN area (one `import::sources` lists) as a new landscaper area. Never over an area that exists (a working

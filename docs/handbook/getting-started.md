@@ -60,6 +60,13 @@ characters, a `name` that isn't its file's name, or broken JSON) is listed greye
 area's row says where it came from, when that was recorded: imported from the module (and which area), from your own file, made
 new, a copy of a showcase area, opened from an area file or cut from a canvas.
 
+**Area > Swap tiles** (an imported area only) changes one tile for another of its tileset. Click a tile, then **Next** and
+**Back** (`]` and `[`) step through the tiles that fit there: the same ground at each corner, at the same heights, and the same
+road, stream or wall across each edge, so the tile still meets its neighbours. Each step brings the new tile's ground, trees and
+rocks as an import makes them, and the export keeps it and its neighbours as the tileset's own tiles. Each step is one undo.
+Tiles of a piece of several tiles (a big building, a 2 by 2 rock) can't be swapped. In a live session, the others see the new
+tile's ground after they reload.
+
 The engine saves each change a moment after you make it, and the File menu says so at its top. There is no Save button: Ctrl+S
 (⌘S on a Mac) saves at once and says that too. On a team server, **File > Save version** keeps a named copy in the team's
 history.
