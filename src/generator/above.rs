@@ -6,6 +6,8 @@
 //! nwn-bake draws nothing (a cave's void) the terrain's own minimap ([`super::minimap`]) shows through.
 
 use anyhow::{Context, Result, ensure};
+use mg_core::{ResRef, ResType};
+use mg_resman::{LayerClass, MemContainer, ResKey};
 use nwn_bake::area::SceneOptions;
 use nwn_bake::iso::region::Region;
 use nwn_bake::iso::{Background, GAME_SUN, IsoOptions, Look, Picture, View};
@@ -20,11 +22,24 @@ const OVERSAMPLE: u32 = 2;
 /// off the next tile.
 const SHADOW_LENGTH: f32 = 0.5;
 
+/// The most texels a side the top view reads of a tile's baked ground: four times the pixels it draws a tile in, so every mip level
+/// it samples is still there. (A 20 by 20 area's 1024-texel baked tiles took 2.1 GB decoded with their mips; at this size, 130 MB.)
+const BAKED_SIDE: usize = (MINIMAP * OVERSAMPLE * 4) as usize;
+
 /// The area `area` (`are`, `git`) drawn from above, north up, at [`OVERSAMPLE`] pixels a minimap pixel, with the game opened over
-/// `haks` (the module's hak list: the area's own hak, then the shared one).
-pub(super) fn top_view(haks: &[String], area: &str, are: mg_gff::Gff, git: Option<mg_gff::Gff>) -> Result<Picture> {
+/// `haks` (the module's hak list: the area's own hak, then the shared one). `baked`: the tiles' baked ground textures (DDS) as the
+/// area's hak has them, read at [`BAKED_SIDE`].
+pub(super) fn top_view(
+    haks: &[String],
+    area: &str,
+    are: mg_gff::Gff,
+    git: Option<mg_gff::Gff>,
+    baked: &[(ResRef, &[u8])],
+) -> Result<Picture> {
     let t0 = std::time::Instant::now();
-    let game = crate::models::open_game(nwn_bake::game::Haks::List(haks.to_vec()), nwn_bake::game::Tlk::None)?;
+    let mut game = crate::models::open_game(nwn_bake::game::Haks::List(haks.to_vec()), nwn_bake::game::Tlk::None)?;
+    // (Over the hak: the game's lookup tries every directory layer before any hak.)
+    game.data.resman.add(mg_resman::priority::TEMP, "baked ground for the minimaps", LayerClass::Directory, small_copies(baked));
     let t_open = t0.elapsed().as_secs_f32();
     // (An import's own haks may be missing here: what they hold is then left out, as in the toolset.)
     let ours = &haks[..haks.len().min(2)];
@@ -50,6 +65,38 @@ pub(super) fn top_view(haks: &[String], area: &str, are: mg_gff::Gff, git: Optio
     };
     let rendered = nwn_bake::iso::render(&scene, &o)?;
     rendered.pictures.into_iter().next().context("no top view")
+}
+
+/// `baked` (DDS textures) as uncompressed TGAs no larger than [`BAKED_SIDE`] a side: the mip level of each that size, as nwn-bake
+/// makes it, so the levels made from it are the ones the drawing would have read from the full-size texture. One that can't be read
+/// is left out (the hak's own is drawn).
+fn small_copies(baked: &[(ResRef, &[u8])]) -> MemContainer {
+    let small = super::in_parallel(baked, |(r, dds)| {
+        let rgba = mg_image::read(ResType::DDS, dds).ok()?.to_rgba();
+        if rgba.width as usize <= BAKED_SIDE && rgba.height as usize <= BAKED_SIDE {
+            return None;
+        }
+        let mut mips = nwn_bake::texture::Mipped::new(String::new(), &rgba);
+        let level = mips.levels.swap_remove(mips.level_within(BAKED_SIDE));
+        Some((r, tga32(level.width as u16, level.height as u16, &level.rgba)))
+    });
+    let mut layer = MemContainer::new();
+    for (r, tga) in small.into_iter().flatten() {
+        layer.insert(ResKey::new(r, ResType::TGA), tga);
+    }
+    layer
+}
+
+/// An uncompressed 32-bit TGA of `rgba` (rows from the bottom, as `mg_image` keeps them), alpha kept.
+fn tga32(width: u16, height: u16, rgba: &[u8]) -> Vec<u8> {
+    let mut out = vec![0u8, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    out.extend(width.to_le_bytes());
+    out.extend(height.to_le_bytes());
+    out.extend([32, 8]);
+    for p in rgba.as_chunks::<4>().0 {
+        out.extend([p[2], p[1], p[0], p[3]]);
+    }
+    out
 }
 
 /// `top` cut into each tile's minimap (row by row from the south, as `under`), drawn over the terrain's minimaps `under`: a minimap
@@ -142,6 +189,30 @@ mod tests {
         let mut g = mg_image::Rgba::new(MINIMAP, MINIMAP);
         g.data.chunks_mut(4).for_each(|p| p.copy_from_slice(&[9, 9, 9, 255]));
         g
+    }
+
+    /// A baked tile read small draws as the full-size one: the copy's mip levels are the full-size texture's from [`BAKED_SIDE`]
+    /// down, so each level the drawing picks (one per halving fewer) holds the same texels, alpha kept.
+    #[test]
+    fn a_small_copy_has_the_full_size_textures_levels() {
+        let mut img = mg_image::Rgba::new(1024, 512);
+        for (k, p) in img.data.chunks_mut(4).enumerate() {
+            let (x, y) = (k % 1024, k / 1024);
+            p.copy_from_slice(&[(x * 7 % 256) as u8, (y * 3 % 256) as u8, ((x ^ y) % 256) as u8, if x < 40 { 0 } else { 255 }]);
+        }
+        let dds = crate::dds::dds(&img);
+        let r = ResRef::from_str("ls_0000t").unwrap();
+        let layer = small_copies(&[(r, dds.as_slice())]);
+        let tga = layer.shared(&ResKey::new(r, ResType::TGA)).expect("a small copy");
+        let full = nwn_bake::texture::Mipped::new(String::new(), &mg_image::read(ResType::DDS, &dds).unwrap().to_rgba());
+        let small = nwn_bake::texture::Mipped::new(String::new(), &mg_image::read(ResType::TGA, tga).unwrap().to_rgba());
+        assert_eq!((small.levels[0].width, small.levels[0].height), (BAKED_SIDE, BAKED_SIDE / 2));
+        let skip = full.levels.len() - small.levels.len();
+        assert_eq!(skip, 2);
+        assert!(small.levels.iter().zip(&full.levels[skip..]).all(|(a, b)| a == b));
+        // One already that small has none: the hak's own is read.
+        let tiny = crate::dds::dds(&mg_image::Rgba::new(64, 64));
+        assert!(small_copies(&[(r, tiny.as_slice())]).shared(&ResKey::new(r, ResType::TGA)).is_none());
     }
 
     /// Each tile takes its own square, north up, rows from the south; a transparent top view shows the terrain's minimap.

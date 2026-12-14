@@ -355,6 +355,8 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
     progress::tiles_end(f64::from(ph[3]), f64::from(ph[2]), f64::from(ph[0] + ph[1] + ph[4] + ph[5]));
     progress::step("hak")?;
     let mut kept = 0;
+    // The tiles' baked ground textures, which the minimaps from above read small.
+    let mut baked_refs = Vec::new();
     for ((tx, ty), tile) in tiles.iter().copied().zip(made) {
         let TileFiles { name, faces, text, mtrs, shadow, shadow_dds, baked: baked_dds, maps, paints, mini, compiled, wok } = match tile? {
             Made::Built(t) => *t,
@@ -402,6 +404,7 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
                 paint::write_png(&out_dir.join(format!("{}.png", baked_name(tx, ty))), &mg_image::read(ResType::DDS, &dds)?.to_rgba())?;
             }
             owned.push((ResRef::from_str(&baked_name(tx, ty))?, ResType::DDS, dds));
+            baked_refs.push(ResRef::from_str(&baked_name(tx, ty))?);
             // Clamped, so the edges don't pick up the opposite side's pixels.
             owned.push((ResRef::from_str(&baked_name(tx, ty))?, ResType::TXI, b"clamp 3\r\n".to_vec()));
             baked += 1;
@@ -834,7 +837,11 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
     } else {
         let start = std::time::Instant::now();
         let git = m.gff(&ResKey { resref: area, restype: ResType::GIT }).transpose()?;
-        match super::above::top_view(&list, &area.to_string(), m.gff(&are_key).context("no area")??, git) {
+        let baked: Vec<(ResRef, &[u8])> =
+            owned.iter().filter(|(r, t, _)| *t == ResType::DDS && baked_refs.contains(r)).map(|(r, _, d)| (*r, d.as_slice())).collect();
+        let top = super::above::top_view(&list, &area.to_string(), m.gff(&are_key).context("no area")??, git, &baked);
+        drop(baked);
+        match top {
             Ok(top) => {
                 let maps = super::above::slice(&top, [tiles_x(), tiles_y()], &terrain_minimaps);
                 for (i, mini) in maps.iter().enumerate() {
