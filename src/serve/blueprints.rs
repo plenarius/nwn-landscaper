@@ -177,6 +177,13 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
             Ok(list) => json_response(200, &serde_json::json!({ "doors": list })),
             Err(e) => fail(500, &e),
         },
+        // A bridge's model (bridge.rs) as the editor draws it, in the shape of /api/model's: `b`, its entry and the ground under it.
+        (Method::Get, "/api/bridge") => {
+            match serde_json::from_str(&query.text("b")).map_err(anyhow::Error::from).and_then(|j| crate::bridge::preview(&j)) {
+                Ok(f) => json_response(200, &serde_json::to_value(&f).unwrap_or_default()),
+                Err(e) => fail(400, &e),
+            }
+        }
         (Method::Get, p) if p.starts_with("/api/model/") || p.starts_with("/api/texture/") => {
             let name = percent_decode(p.rsplit('/').next().unwrap_or("")).to_ascii_lowercase();
             // A resref, or an import's standing things (@import:<name>:<xxyy>).

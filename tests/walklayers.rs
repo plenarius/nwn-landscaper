@@ -305,6 +305,12 @@ fn a_bridges_tiles_are_stacked_with_a_layer_tile_each_for_the_floor_and_the_deck
             }
         }
     }
+    // The bridge's model (bridge.rs: planks on beams, posts in the canyon, rails) baked into the tiles it crosses.
+    for name in ["wlc_0202.mdl", "wlc_0302.mdl", "wlc_0102.mdl"] {
+        let e = erf.entries.iter().find(|e| e.filename().eq_ignore_ascii_case(name)).unwrap_or_else(|| panic!("no {name}"));
+        let mdl = String::from_utf8_lossy(&erf.data(e).unwrap()).to_ascii_lowercase();
+        assert!(mdl.contains("tin01_plank") && mdl.contains("tcm02_wood01"), "{name}: the bridge's planks and timber are drawn");
+    }
     // The rim tiles the deck rests on: plain tiles, no layer tiles; the deck in their walkmesh, walkable and wood (surfacemat.2da
     // row 5) from the rim to the edge it crosses into the stacked tile.
     for (x, inner) in [(1, 4.99f32), (4, -4.99)] {

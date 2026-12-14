@@ -149,13 +149,16 @@ static SCENE: RwLock<Option<Arc<Scene>>> = RwLock::new(None);
 /// The objects of the loaded terrain (built once per load).
 pub fn scene() -> Option<Arc<Scene>> {
     let hm = crate::heightmap::current()?;
-    if hm.objects.is_empty() {
+    if hm.objects.is_empty() && hm.bridges.is_empty() {
         return None;
     }
     if let Some(s) = SCENE.read().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().filter(|s| s.serial == hm.serial) {
         return Some(s.clone());
     }
     let mut built = build(&hm.objects, hm.serial, area_of(&hm), hm.halo.is_some(), hm.export_settings().tree_placeables);
+    if !hm.bridges.is_empty() {
+        add_bridges(&mut built, &hm.bridges, &|x, y| (!hm.in_chasm(x, y)).then(|| hm.at(x, y)), area_of(&hm));
+    }
     built.lowest = hm.data.iter().copied().fold(f32::MAX, f32::min);
     let built = Arc::new(built);
     *SCENE.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(built.clone());
@@ -274,6 +277,40 @@ fn build_with(
         placeable_xs,
         serial,
     }
+}
+
+/// Adds `bridges`' models (bridge.rs) to `scene`, after the area's objects, baked: drawn into the tiles and casting shadows like
+/// them, their posts' and arch's feet blocking walking. Their decks are walked by stack.rs and the plan, not as walkable tops.
+fn add_bridges(scene: &mut Scene, bridges: &[crate::heightmap::Bridge], ground: &dyn Fn(f32, f32) -> Option<f32>, [aw, ah]: [f32; 2]) {
+    for b in bridges {
+        let flat = crate::bridge::model(b, ground);
+        let o = Object {
+            model: String::new(),
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            bearing: 0.0,
+            scale: 1.0,
+            solid: true,
+            baked: true,
+            appearance: None,
+            id: None,
+            top: None,
+        };
+        let mut p = place(&o, &flat, model_digest(&flat));
+        p.what = format!("bridge:{b:?}");
+        for t in &p.footprint {
+            let (x0, x1) = (t.iter().map(|q| q[0]).fold(f32::MAX, f32::min), t.iter().map(|q| q[0]).fold(f32::MIN, f32::max));
+            let (y0, y1) = (t.iter().map(|q| q[1]).fold(f32::MAX, f32::min), t.iter().map(|q| q[1]).fold(f32::MIN, f32::max));
+            for cy in cells_between(y0, y1, CELL, ah) {
+                for cx in cells_between(x0, x1, CELL, aw) {
+                    scene.cells.entry((cx, cy)).or_default().push(*t);
+                }
+            }
+        }
+        scene.objects.push(p);
+    }
+    scene.occluders = crate::occluders::Occluders::build(&scene.objects);
 }
 
 /// The bake fades what stands higher than this (m) over a model's base (generator/tile.rs `FADE_HEIGHT`): a tree's crown.

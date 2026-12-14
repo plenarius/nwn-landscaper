@@ -17,6 +17,7 @@ mod atmosphere;
 mod atomic;
 mod audit;
 mod blueprints;
+mod bridge;
 mod canvas;
 mod canvas_publish;
 mod cli;

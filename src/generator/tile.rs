@@ -470,8 +470,6 @@ pub(super) fn tile_model(
     if let Some(o) = overhang {
         s.push_str(&o.nodes(name, tx, ty, &g, origin));
     }
-    // A bridge's deck over it (stack.rs).
-    s.push_str(&super::stack::deck_nodes(name, tx, ty, origin));
     let _ = writeln!(
         s,
         "node aabb {name}_wg\n  parent {name}\n  ambient 0.2 0.2 0.2\n  diffuse 0.8 0.8 0.8\n  specular 0 0 0\n  shininess 1\n  render 0"

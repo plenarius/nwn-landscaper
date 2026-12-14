@@ -40,9 +40,11 @@
 //! `"haloCuts": [true, false, false, false]` (a canvas's pieces) says which sides (i below 0, past the area, j below 0, past
 //! it) are cuts, ground a player crosses onto: their edge scenery is drawn as sharp as the area.
 //!
-//! Bridges, optional: `"bridges": [{ "from": [16, 25], "to": [44, 25], "width": 4, "deck": 8 }]`, decks (area metres) a creature
-//! walks over while others walk under them, for NWNX WalkLayers (generator/stack.rs). `from` and `to` are the middles of its ends,
-//! on the ground it joins; `deck` its height, else each end's ground height (a deck sloping between them).
+//! Bridges, optional: `"bridges": [{ "from": [16, 25], "to": [44, 25], "width": 4, "deck": 8, "style": "planks", "rails": true }]`,
+//! decks (area metres) a creature walks over while others walk under them, for NWNX WalkLayers (generator/stack.rs). `from` and `to`
+//! are the middles of its ends, on the ground it joins; `deck` its height, the ends ramping to it from the ground they meet
+//! ([`Bridge::height_along`]), else a deck sloping straight from one end's ground to the other's. `style` (`planks` or `arch`) and
+//! `rails` say how bridge.rs models it; planks with rails when not given.
 //!
 //! Tag prefix, optional: `"tagPrefix": "rivl"`, what the tags the engine gives start with (entrance doors `<prefix>_ent<id>`,
 //! object-mode placeables `<prefix>_p<id>`) in place of the area's name: a canvas's pieces share the canvas's, so a re-cut that moves
@@ -80,44 +82,91 @@ pub struct Entrance {
     pub link: Option<String>,
 }
 
-/// A bridge's deck (see the module comment): the middles of its ends, its width, and its height at each end (m).
+/// How a bridge is built (bridge.rs): what it is made of and what holds it up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum BridgeStyle {
+    /// A plank deck on timber beams, on pairs of posts where the ground is far enough below.
+    #[default]
+    Planks,
+    /// A stone deck on a masonry arch springing from the banks.
+    Arch,
+}
+
+impl BridgeStyle {
+    /// The style named `name` in an area file (`planks`, `arch`); None for any other.
+    pub fn of(name: &str) -> Option<BridgeStyle> {
+        match name {
+            "planks" => Some(BridgeStyle::Planks),
+            "arch" => Some(BridgeStyle::Arch),
+            _ => None,
+        }
+    }
+}
+
+/// A bridge's deck (see the module comment): the middles of its ends, its width, and its height at each end and between (m).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bridge {
     pub from: [f32; 2],
     pub to: [f32; 2],
     pub width: f32,
-    /// Its height at `from` and at `to`.
+    /// Its height at `from` and at `to`: the ground it meets there.
     pub z: [f32; 2],
+    /// The deck's height between the ramps from its ends; None: it slopes straight from one end to the other.
+    pub deck: Option<f32>,
+    /// How it is built.
+    pub style: BridgeStyle,
+    /// Whether it has rails (planks) or parapets (arch) along its sides.
+    pub rails: bool,
 }
 
+/// How much (m) a bridge's ramp rises a metre from an end to its deck: about 19 degrees, well under the walkmesh's 50.
+pub const BRIDGE_RAMP: f32 = 0.35;
+
 impl Bridge {
-    /// The deck's height at area point (x, y), if the deck is over it.
-    pub fn deck_at(&self, x: f32, y: f32) -> Option<f32> {
-        let (dx, dy) = (self.to[0] - self.from[0], self.to[1] - self.from[1]);
-        let len = (dx * dx + dy * dy).sqrt();
-        let (px, py) = (x - self.from[0], y - self.from[1]);
-        let along = (px * dx + py * dy) / len;
-        let across = (px * dy - py * dx) / len;
-        ((0.0..=len).contains(&along) && across.abs() <= self.width / 2.0).then(|| self.z[0] + (self.z[1] - self.z[0]) * along / len)
+    /// Its length (m), end to end.
+    pub fn length(&self) -> f32 {
+        (self.to[0] - self.from[0]).hypot(self.to[1] - self.from[1])
     }
 
-    /// The deck's outline, anticlockwise: (x, y) and its height.
-    pub fn outline(&self) -> [[f32; 3]; 4] {
-        let (dx, dy) = (self.to[0] - self.from[0], self.to[1] - self.from[1]);
-        let len = (dx * dx + dy * dy).sqrt();
-        let (nx, ny) = (-dy / len * self.width / 2.0, dx / len * self.width / 2.0);
+    /// The deck's height `s` metres from `from` along it: each end's ground, ramping at [`BRIDGE_RAMP`] to the deck's height and
+    /// level between. Ramps that would meet before reaching it meet where they cross when the deck is over or under both ends,
+    /// and else give way to a straight slope from end to end.
+    pub fn height_along(&self, s: f32) -> f32 {
+        let len = self.length();
         let [a, b] = self.z;
-        [
-            [self.from[0] - nx, self.from[1] - ny, a],
-            [self.to[0] - nx, self.to[1] - ny, b],
-            [self.to[0] + nx, self.to[1] + ny, b],
-            [self.from[0] + nx, self.from[1] + ny, a],
-        ]
+        let s = s.clamp(0.0, len);
+        let straight = a + (b - a) * s / len.max(1e-6);
+        let Some(d) = self.deck else { return straight };
+        let k = BRIDGE_RAMP;
+        if d >= a && d >= b {
+            d.min(a + k * s).min(b + k * (len - s))
+        } else if d <= a && d <= b {
+            d.max(a - k * s).max(b - k * (len - s))
+        } else if ((d - a).abs() + (d - b).abs()) / k <= len {
+            let ramp = |e: f32, from_end: f32| (e - d).signum() * ((e - d).abs() - k * from_end).max(0.0);
+            d + ramp(a, s) + ramp(b, len - s)
+        } else {
+            straight
+        }
+    }
+
+    /// Area point (x, y) in the bridge's frame: metres along it from `from`, and across it (left of the way to `to` positive).
+    pub fn frame(&self, x: f32, y: f32) -> (f32, f32) {
+        let (dx, dy) = (self.to[0] - self.from[0], self.to[1] - self.from[1]);
+        let len = self.length();
+        let (px, py) = (x - self.from[0], y - self.from[1]);
+        ((px * dx + py * dy) / len, (py * dx - px * dy) / len)
+    }
+
+    /// The deck's height at area point (x, y), if the deck is over it.
+    pub fn deck_at(&self, x: f32, y: f32) -> Option<f32> {
+        let (along, across) = self.frame(x, y);
+        ((0.0..=self.length()).contains(&along) && across.abs() <= self.width / 2.0).then(|| self.height_along(along))
     }
 }
 
 /// The area's bridges in `j` (see the module comment), their heights from `at` (the ground) where not given.
-fn bridges_of(j: &serde_json::Value, at: impl Fn(f32, f32) -> f32) -> Result<Vec<Bridge>> {
+pub(crate) fn bridges_of(j: &serde_json::Value, at: impl Fn(f32, f32) -> f32) -> Result<Vec<Bridge>> {
     let Some(list) = j.as_array() else { return Ok(Vec::new()) };
     list.iter()
         .enumerate()
@@ -131,11 +180,14 @@ fn bridges_of(j: &serde_json::Value, at: impl Fn(f32, f32) -> f32) -> Result<Vec
             let width = b["width"].as_f64().unwrap_or(4.0) as f32;
             let len = ((to[0] - from[0]).powi(2) + (to[1] - from[1]).powi(2)).sqrt();
             anyhow::ensure!(len >= 1.0 && (1.5..=10.0).contains(&width), "bridge {k}: at least 1 m long and 1.5 to 10 m wide");
-            let z = match b["deck"].as_f64() {
-                Some(z) => [z as f32; 2],
-                None => [at(from[0], from[1]), at(to[0], to[1])],
+            let z = [at(from[0], from[1]), at(to[0], to[1])];
+            let deck = b["deck"].as_f64().map(|d| d as f32);
+            let style = match b["style"].as_str() {
+                None => BridgeStyle::Planks,
+                Some(name) => BridgeStyle::of(name).with_context(|| format!("bridge {k}: style {name:?} is not planks or arch"))?,
             };
-            Ok(Bridge { from, to, width, z })
+            let rails = b["rails"].as_bool().unwrap_or(true);
+            Ok(Bridge { from, to, width, z, deck, style, rails })
         })
         .collect()
 }

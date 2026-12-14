@@ -1,0 +1,416 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! A bridge's model, made to its span: the deck, the rails or parapets, and what holds it up, as triangles in area metres. The
+//! export bakes it like any baked object (objects.rs: drawn into the tiles it crosses, casting and taking shadows), and the
+//! editor shows the same triangles (`GET /api/bridge`). The deck's walking is stack.rs's and the plan's: this is what is seen, and
+//! the posts' and the arch's feet, which block walking under the deck.
+//!
+//! Two styles ([`BridgeStyle`]): planks on two timber beams, on pairs of posts down to the ground where it is more than
+//! [`POST_MIN`] below (none in a chasm); and a stone deck over a masonry arch springing from the banks. Textures are the base
+//! game's, the ones the starter texture library names (`floorPlank`, `wallWood`, `floorCobble`, `wallFieldstone`), so every
+//! install has them and nothing is shipped.
+
+use crate::heightmap::{Bridge, BridgeStyle};
+use crate::models::Flat;
+
+/// The planks on the deck (the starter library's `floorPlank`) and the timber of the beams, posts and rails (`wallWood`).
+const PLANKS: &str = "tin01_plank";
+const TIMBER: &str = "tcm02_wood01";
+/// The stone deck's cobbles (`floorCobble`) and the arch's and parapets' masonry (`wallFieldstone`).
+const COBBLES: &str = "tcm02_cobble01";
+const MASONRY: &str = "trm02_wall01";
+
+/// The deck's top over its walking height (m): 3 cm, so the walkmesh under it never shows through.
+const LIFT: f32 = 0.03;
+/// The plank deck's thickness and its beams' depth under it (m).
+const PLANK_THICK: f32 = 0.15;
+const BEAM_DEEP: f32 = 0.35;
+/// Ground more than this (m) under the beams gets posts; nearer, the beams rest on it.
+pub const POST_MIN: f32 = 0.6;
+/// Posts no longer than this (m): a deeper drop is spanned, not stood in.
+const POST_MAX: f32 = 40.0;
+/// At most this far (m) between pairs of posts, and between a rail's posts.
+const POST_SPAN: f32 = 4.0;
+const RAIL_SPAN: f32 = 2.0;
+/// The rails' height over the deck (m), and the parapets'.
+const RAIL_HIGH: f32 = 1.0;
+const PARAPET_HIGH: f32 = 0.85;
+/// The masonry under the deck at its thinnest, and over the arch's crown (m).
+const ARCH_SLAB: f32 = 0.6;
+const ARCH_CROWN: f32 = 0.9;
+/// How far (m) the arch springs below the ground at each end, so its foot is in the bank.
+const ARCH_FOOT: f32 = 0.4;
+/// The arch springs no lower than this (m) under the deck's top.
+const ARCH_DEPTH: f32 = 12.0;
+/// Under an arch lower than this over the ground (m), creatures can't walk: its feet block it.
+const ARCH_HEADROOM: f32 = 1.8;
+/// The deck is cut every this many metres along, so it follows its ramps and the arch its curve.
+const STEP: f32 = 0.5;
+/// How many metres one repeat of a texture covers (the starter library's 2 m for planks and cobbles, 4 m for the timber and walls).
+const FINE_M: f32 = 2.0;
+const COARSE_M: f32 = 4.0;
+
+/// Triangles gathered by texture.
+#[derive(Default)]
+struct Mesh {
+    groups: Vec<(&'static str, Vec<[[f32; 3]; 3]>, Vec<[[f32; 2]; 3]>)>,
+    footprint: Vec<[[f32; 2]; 3]>,
+}
+
+impl Mesh {
+    fn tri(&mut self, texture: &'static str, t: [[f32; 3]; 3], uv: [[f32; 2]; 3], out: [f32; 3]) {
+        let n = normal(t);
+        let (t, uv) = if dot(n, out) < 0.0 { ([t[0], t[2], t[1]], [uv[0], uv[2], uv[1]]) } else { (t, uv) };
+        let k = match self.groups.iter().position(|g| g.0 == texture) {
+            Some(k) => k,
+            None => {
+                self.groups.push((texture, Vec::new(), Vec::new()));
+                self.groups.len() - 1
+            }
+        };
+        self.groups[k].1.push(t);
+        self.groups[k].2.push(uv);
+    }
+
+    /// Quad a-b-c-d (in order round it), facing `out`, its texture laid by `uv` (metres to texture coordinates).
+    fn quad(&mut self, texture: &'static str, q: [[f32; 3]; 4], out: [f32; 3], uv: &dyn Fn([f32; 3]) -> [f32; 2]) {
+        let u = q.map(uv);
+        self.tri(texture, [q[0], q[1], q[2]], [u[0], u[1], u[2]], out);
+        self.tri(texture, [q[0], q[2], q[3]], [u[0], u[2], u[3]], out);
+    }
+
+    fn flat(self) -> Flat {
+        let mut f = Flat::default();
+        for (texture, tris, uvs) in self.groups {
+            f.mesh.groups.push((texture.to_string(), f.mesh.positions.len() / 3, tris.len()));
+            f.mesh.transparency.push(0);
+            for (t, uv) in tris.into_iter().zip(uvs) {
+                let n = normal(t);
+                f.mesh.positions.extend(t);
+                f.mesh.uvs.extend(uv);
+                f.normals.extend([n; 3]);
+            }
+        }
+        f.mesh.footprint = self.footprint;
+        let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+        for p in &f.mesh.positions {
+            for c in 0..3 {
+                lo[c] = lo[c].min(p[c]);
+                hi[c] = hi[c].max(p[c]);
+            }
+        }
+        if !f.mesh.positions.is_empty() {
+            (f.mesh.min, f.mesh.max) = (lo, hi);
+        }
+        f
+    }
+}
+
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// Triangle `t`'s unit normal, its corners anticlockwise seen from the side it faces.
+fn normal(t: [[f32; 3]; 3]) -> [f32; 3] {
+    let (a, b) = ([t[1][0] - t[0][0], t[1][1] - t[0][1], t[1][2] - t[0][2]], [t[2][0] - t[0][0], t[2][1] - t[0][1], t[2][2] - t[0][2]]);
+    let n = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let len = dot(n, n).sqrt();
+    if len > 0.0 { n.map(|c| c / len) } else { [0.0, 0.0, 1.0] }
+}
+
+/// The bridge's frame: area points from metres along it, across it (left positive) and up.
+struct Frame {
+    from: [f32; 2],
+    /// Unit vectors along it and to its left.
+    along: [f32; 2],
+    left: [f32; 2],
+}
+
+impl Frame {
+    fn of(b: &Bridge) -> Frame {
+        let len = b.length().max(1e-6);
+        let along = [(b.to[0] - b.from[0]) / len, (b.to[1] - b.from[1]) / len];
+        Frame { from: b.from, along, left: [-along[1], along[0]] }
+    }
+
+    fn at(&self, s: f32, t: f32, z: f32) -> [f32; 3] {
+        [self.from[0] + self.along[0] * s + self.left[0] * t, self.from[1] + self.along[1] * s + self.left[1] * t, z]
+    }
+
+    /// A direction in the frame (along, across, up) in area axes.
+    fn dir(&self, s: f32, t: f32, z: f32) -> [f32; 3] {
+        [self.along[0] * s + self.left[0] * t, self.along[1] * s + self.left[1] * t, z]
+    }
+}
+
+/// A beam swept along the bridge from `s0` to `s1`, between `t0` and `t1` across it, its top at `top(s)` and its bottom at
+/// `bottom(s)` (heights, m): its top in `top_tex`, its other faces in `side_tex`; `caps` closes its ends.
+fn sweep(
+    m: &mut Mesh,
+    f: &Frame,
+    [s0, s1]: [f32; 2],
+    [t0, t1]: [f32; 2],
+    top: &dyn Fn(f32) -> f32,
+    bottom: &dyn Fn(f32) -> f32,
+    [top_tex, side_tex]: [&'static str; 2],
+    caps: bool,
+) {
+    let n = ((s1 - s0) / STEP).ceil().max(1.0) as usize;
+    let stations: Vec<f32> = (0..=n).map(|k| s0 + (s1 - s0) * k as f32 / n as f32).collect();
+    let fine = |p: [f32; 3]| [p[0] / FINE_M, p[1] / FINE_M];
+    let (sa, ca) = (f.along[1], f.along[0]);
+    // Upright faces take the texture along the bridge and up, so it isn't smeared.
+    let upright = move |p: [f32; 3]| [(p[0] * ca + p[1] * sa) / COARSE_M, -p[2] / COARSE_M];
+    let across = move |p: [f32; 3]| [(-p[0] * sa + p[1] * ca) / COARSE_M, -p[2] / COARSE_M];
+    let level = |p: [f32; 3]| [p[0] / COARSE_M, p[1] / COARSE_M];
+    let top_uv: &dyn Fn([f32; 3]) -> [f32; 2] = if top_tex == side_tex { &level } else { &fine };
+    for w in stations.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let (ta, tb, ba, bb) = (top(a), top(b), bottom(a), bottom(b));
+        m.quad(top_tex, [f.at(a, t0, ta), f.at(b, t0, tb), f.at(b, t1, tb), f.at(a, t1, ta)], [0.0, 0.0, 1.0], top_uv);
+        if ba < ta - 1e-3 || bb < tb - 1e-3 {
+            m.quad(side_tex, [f.at(a, t0, ba), f.at(b, t0, bb), f.at(b, t1, bb), f.at(a, t1, ba)], [0.0, 0.0, -1.0], &level);
+            m.quad(side_tex, [f.at(a, t1, ba), f.at(b, t1, bb), f.at(b, t1, tb), f.at(a, t1, ta)], f.dir(0.0, 1.0, 0.0), &upright);
+            m.quad(side_tex, [f.at(a, t0, ba), f.at(b, t0, bb), f.at(b, t0, tb), f.at(a, t0, ta)], f.dir(0.0, -1.0, 0.0), &upright);
+        }
+    }
+    if caps {
+        for (s, out) in [(s0, -1.0), (s1, 1.0)] {
+            let (zt, zb) = (top(s), bottom(s));
+            if zb < zt - 1e-3 {
+                m.quad(side_tex, [f.at(s, t0, zb), f.at(s, t1, zb), f.at(s, t1, zt), f.at(s, t0, zt)], f.dir(out, 0.0, 0.0), &across);
+            }
+        }
+    }
+}
+
+/// An upright post centred at (`s`, `t`), `half` metres a side each way, from `z0` up to `z1`.
+fn post(m: &mut Mesh, f: &Frame, s: f32, t: f32, half: f32, [z0, z1]: [f32; 2], texture: &'static str) {
+    sweep(m, f, [s - half, s + half], [t - half, t + half], &|_| z1, &|_| z0, [texture, texture], true);
+}
+
+/// Bridge `b`'s model in area metres. `ground` gives the ground's height at an area point, None where there is none to stand on
+/// (a chasm): no post or arch foot goes there.
+pub fn model(b: &Bridge, ground: &dyn Fn(f32, f32) -> Option<f32>) -> Flat {
+    let f = Frame::of(b);
+    let len = b.length();
+    let half = b.width / 2.0;
+    let deck = |s: f32| b.height_along(s) + LIFT;
+    let mut m = Mesh::default();
+    match b.style {
+        BridgeStyle::Planks => {
+            let under = |s: f32| deck(s) - PLANK_THICK;
+            sweep(&mut m, &f, [0.0, len], [-half, half], &deck, &under, [PLANKS, TIMBER], true);
+            // Two beams under the deck's edges.
+            let beam = |s: f32| under(s) - BEAM_DEEP;
+            for t in [-half + 0.1, half - 0.35] {
+                sweep(&mut m, &f, [0.0, len], [t, t + 0.25], &under, &beam, [TIMBER, TIMBER], true);
+            }
+            // Pairs of posts under the beams, where the ground is far enough below, and a cross beam between them.
+            let pairs = (len / POST_SPAN).ceil().max(1.0) as usize;
+            for k in 1..pairs {
+                let s = len * k as f32 / pairs as f32;
+                let foot = |t: f32| {
+                    let p = f.at(s, t, 0.0);
+                    ground(p[0], p[1]).filter(|g| (POST_MIN..POST_MAX).contains(&(beam(s) - g)))
+                };
+                let (left, right) = (foot(half - 0.225), foot(-half + 0.225));
+                let (Some(gl), Some(gr)) = (left, right) else { continue };
+                for (t, g) in [(half - 0.225, gl), (-half + 0.225, gr)] {
+                    post(&mut m, &f, s, t, 0.125, [g - 0.3, beam(s)], TIMBER);
+                    let c = [
+                        f.at(s - 0.2, t - 0.2, 0.0),
+                        f.at(s + 0.2, t - 0.2, 0.0),
+                        f.at(s + 0.2, t + 0.2, 0.0),
+                        f.at(s - 0.2, t + 0.2, 0.0),
+                    ];
+                    m.footprint.push([[c[0][0], c[0][1]], [c[1][0], c[1][1]], [c[2][0], c[2][1]]]);
+                    m.footprint.push([[c[0][0], c[0][1]], [c[2][0], c[2][1]], [c[3][0], c[3][1]]]);
+                }
+                sweep(&mut m, &f, [s - 0.1, s + 0.1], [-half + 0.1, half - 0.1], &|_| beam(s), &|_| beam(s) - 0.2, [TIMBER, TIMBER], true);
+            }
+            if b.rails {
+                let posts = (len / RAIL_SPAN).ceil().max(1.0) as usize;
+                for side in [-1.0f32, 1.0] {
+                    let t = side * (half - 0.08);
+                    for k in 0..=posts {
+                        let s = (len * k as f32 / posts as f32).clamp(0.08, (len - 0.08).max(0.08));
+                        post(&mut m, &f, s, t, 0.07, [deck(s) - 0.05, deck(s) + RAIL_HIGH], TIMBER);
+                    }
+                    for (z0, z1) in [(RAIL_HIGH - 0.12, RAIL_HIGH - 0.02), (RAIL_HIGH * 0.5 - 0.05, RAIL_HIGH * 0.5 + 0.04)] {
+                        sweep(&mut m, &f, [0.0, len], [t - 0.05, t + 0.05], &|s| deck(s) + z1, &|s| deck(s) + z0, [TIMBER, TIMBER], true);
+                    }
+                }
+            }
+        }
+        BridgeStyle::Arch => {
+            // The arch spans where the ground falls away under the deck (with room for its crown), springing from the lowest
+            // ground there (a little into it, no lower than [`ARCH_DEPTH`] under the deck, over a chasm or a deep gorge) and
+            // rising in a half ellipse to its crown, [`ARCH_CROWN`] under the deck; beyond it the masonry goes down into the
+            // banks. Never nearer the deck than [`ARCH_SLAB`].
+            let n = (len / STEP).ceil().max(1.0) as usize;
+            let at = |s: f32| {
+                let p = f.at(s, 0.0, 0.0);
+                ground(p[0], p[1])
+            };
+            let stations: Vec<f32> = (0..=n).map(|k| len * k as f32 / n as f32).collect();
+            let top = stations.iter().map(|&s| b.height_along(s)).fold(f32::MIN, f32::max);
+            let open: Vec<f32> =
+                stations.iter().copied().filter(|&s| at(s).is_none_or(|g| g < b.height_along(s) - ARCH_CROWN - 0.3)).collect();
+            let span = open.first().zip(open.last()).map(|(&a, &z)| ((a - STEP).max(0.0), (z + STEP).min(len)));
+            let floor = span.map_or(f32::MAX, |(a, z)| {
+                stations.iter().filter(|&&s| (a..=z).contains(&s)).filter_map(|&s| at(s)).fold(f32::MAX, f32::min)
+            });
+            let spring = (floor - ARCH_FOOT).max(top - ARCH_DEPTH);
+            let arch = move |s: f32| {
+                let bank = at(s).map_or(spring, |g| g - ARCH_FOOT);
+                let under = match span {
+                    Some((a, z)) if (a..=z).contains(&s) => {
+                        let (mid, half_span) = ((a + z) / 2.0, ((z - a) / 2.0).max(1e-3));
+                        let rise = (b.height_along(mid) - ARCH_CROWN - spring).max(0.0);
+                        let u = (s - mid) / half_span;
+                        spring + rise * (1.0 - u * u).max(0.0).sqrt()
+                    }
+                    _ => bank,
+                };
+                under.min(deck(s) - ARCH_SLAB)
+            };
+            sweep(&mut m, &f, [0.0, len], [-half, half], &deck, &arch, [COBBLES, MASONRY], true);
+            // Too little room under the arch to walk: its feet, where the ground is.
+            for k in 0..n {
+                let (s0, s1) = (len * k as f32 / n as f32, len * (k + 1) as f32 / n as f32);
+                let mid = f.at((s0 + s1) / 2.0, 0.0, 0.0);
+                let Some(g) = ground(mid[0], mid[1]) else { continue };
+                if arch((s0 + s1) / 2.0) - g < ARCH_HEADROOM && b.height_along((s0 + s1) / 2.0) - g > 0.5 {
+                    let c = [f.at(s0, -half, 0.0), f.at(s1, -half, 0.0), f.at(s1, half, 0.0), f.at(s0, half, 0.0)];
+                    m.footprint.push([[c[0][0], c[0][1]], [c[1][0], c[1][1]], [c[2][0], c[2][1]]]);
+                    m.footprint.push([[c[0][0], c[0][1]], [c[2][0], c[2][1]], [c[3][0], c[3][1]]]);
+                }
+            }
+            if b.rails {
+                for t in [-half, half - 0.3] {
+                    sweep(&mut m, &f, [0.0, len], [t, t + 0.3], &|s| deck(s) + PARAPET_HIGH, &deck, [MASONRY, MASONRY], true);
+                }
+            }
+        }
+    }
+    m.flat()
+}
+
+/// The model of the bridge the editor shows (`GET /api/bridge`): `j` is its area-file entry (`from`, `to`, `width`, `deck`, `style`,
+/// `rails`) with `ground`, the ground's height at even steps along its middle from `from` to `to` (null: a chasm), the
+/// editor's ground as it is now, not yet saved.
+pub fn preview(j: &serde_json::Value) -> anyhow::Result<Flat> {
+    let profile: Vec<Option<f32>> =
+        j["ground"].as_array().map_or_else(Vec::new, |a| a.iter().map(|h| h.as_f64().map(|h| h as f32)).collect());
+    anyhow::ensure!(profile.len() >= 2 && profile.len() <= 4096, "bridge: ground is its heights along it, 2 to 4096 of them");
+    let along = |k: f32| -> Option<f32> {
+        let k = k.clamp(0.0, (profile.len() - 1) as f32);
+        let (i, t) = (k.floor() as usize, k.fract());
+        let (a, b) = (profile[i], profile[(i + 1).min(profile.len() - 1)]);
+        match (a, b) {
+            (Some(a), Some(b)) => Some(a + (b - a) * t),
+            (Some(a), None) if t < 0.5 => Some(a),
+            (None, Some(b)) if t >= 0.5 => Some(b),
+            _ => None,
+        }
+    };
+    let ends = profile.first().copied().flatten().zip(profile.last().copied().flatten());
+    let mut list = crate::heightmap::bridges_of(&serde_json::Value::Array(vec![j.clone()]), |_, _| 0.0)?;
+    let mut b = list.pop().expect("one bridge in, one out");
+    let len = b.length();
+    if let Some((a, z)) = ends {
+        b.z = [a, z];
+    }
+    let frame = (b.clone(), (profile.len() - 1) as f32 / len);
+    Ok(model(&b, &|x, y| along(frame.0.frame(x, y).0 * frame.1)))
+}
+
+/// The walkmesh surface (surfacemat.2da row) of a deck of style `style`: wood for planks, stone for an arch.
+pub fn surface(style: BridgeStyle) -> u32 {
+    match style {
+        BridgeStyle::Planks => 5,
+        BridgeStyle::Arch => 4,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bridge(style: BridgeStyle) -> Bridge {
+        Bridge { from: [16.0, 25.0], to: [44.0, 25.0], width: 4.0, z: [8.0, 8.0], deck: Some(8.0), style, rails: true }
+    }
+
+    #[test]
+    fn the_deck_ramps_from_each_bank_to_its_height() {
+        let b = Bridge { z: [8.0, 6.0], ..bridge(BridgeStyle::Planks) };
+        assert!((b.height_along(0.0) - 8.0).abs() < 1e-5);
+        assert!((b.height_along(28.0) - 6.0).abs() < 1e-5, "the lower end meets its bank");
+        assert!((b.height_along(14.0) - 8.0).abs() < 1e-5, "level with the higher bank between");
+        // 2 m at 0.35 a metre: the ramp is about 5.7 m long.
+        assert!((b.height_along(28.0 - 2.0) - (6.0 + 0.7)).abs() < 1e-4);
+        // A deck over both banks, too short for its ramps: they meet where they cross.
+        let short = Bridge { to: [20.0, 25.0], deck: Some(12.0), ..bridge(BridgeStyle::Planks) };
+        assert!((short.height_along(2.0) - 8.7).abs() < 1e-4);
+        // None: straight from bank to bank.
+        let straight = Bridge { z: [8.0, 4.0], deck: None, ..bridge(BridgeStyle::Planks) };
+        assert!((straight.height_along(14.0) - 6.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_plank_bridge_over_a_gully_stands_on_posts_and_spans_a_chasm() {
+        let gully = |x: f32, _: f32| Some(if (20.0..40.0).contains(&x) { 3.0 } else { 8.0 });
+        let f = model(&bridge(BridgeStyle::Planks), &gully);
+        assert!(!f.mesh.footprint.is_empty(), "posts stand in the gully");
+        assert!(f.mesh.footprint.iter().flatten().all(|p| (19.7..40.3).contains(&p[0])), "only where the ground is low");
+        assert!(f.mesh.min[2] < 3.0, "the posts reach the gully's floor: {:?}", f.mesh.min);
+        assert!((f.mesh.max[2] - (8.0 + LIFT + RAIL_HIGH)).abs() < 0.01, "the rails on top: {:?}", f.mesh.max);
+        let chasm = |x: f32, _: f32| (!(20.0..40.0).contains(&x)).then_some(8.0);
+        let f = model(&bridge(BridgeStyle::Planks), &chasm);
+        assert!(f.mesh.footprint.is_empty(), "nothing stands in a chasm");
+        let textures: Vec<&str> = f.mesh.groups.iter().map(|g| g.0.as_str()).collect();
+        assert_eq!(textures, [PLANKS, TIMBER]);
+    }
+
+    #[test]
+    fn a_stone_arch_rises_from_the_banks_and_blocks_only_where_it_is_low() {
+        // A gully with sloping sides, 6 m deep, 16 m wide at its floor.
+        let gully = |x: f32, _: f32| Some((2.0 + (22.0 - x).max(x - 38.0).max(0.0)).min(8.0));
+        let b = bridge(BridgeStyle::Arch);
+        let f = model(&b, &gully);
+        let lowest = |x0: f32, x1: f32| f.mesh.positions.iter().filter(|p| (x0..x1).contains(&p[0])).map(|p| p[2]).fold(f32::MAX, f32::min);
+        // Its crown under the deck's middle, its feet in the banks.
+        assert!((lowest(29.5, 30.5) - (8.0 - ARCH_CROWN)).abs() < 0.05, "{}", lowest(29.5, 30.5));
+        assert!(lowest(15.9, 16.6) < 8.0 - 0.3, "its ends go down into the banks");
+        // Walkable under its middle (5 m of room), blocked near its feet, where the gully's sides rise under it.
+        let blocked = |x: f32| f.mesh.footprint.iter().flatten().any(|p| (p[0] - x).abs() < 0.5);
+        assert!(!blocked(30.0) && blocked(19.0));
+        // Every face outward: the top up, the arch's underside down.
+        let up = f.normals.iter().zip(&f.mesh.positions).filter(|(n, p)| n[2] > 0.9 && (p[2] - (8.0 + LIFT)).abs() < 1e-3).count();
+        assert!(up > 0);
+    }
+
+    #[test]
+    fn the_editor_preview_reads_the_ground_along_the_bridge() {
+        // 28 m at 0.5 m: 57 heights, a gully 5 m deep in the middle, a chasm at its very middle.
+        let ground: Vec<serde_json::Value> = (0..57)
+            .map(|k| if k == 28 { serde_json::Value::Null } else { serde_json::json!(if (8..48).contains(&k) { 3.0 } else { 8.0 }) })
+            .collect();
+        let j = serde_json::json!({ "from": [16, 25], "to": [44, 25], "width": 4, "deck": 8, "style": "planks", "ground": ground });
+        let f = preview(&j).unwrap();
+        assert!(f.mesh.min[2] < 3.0 && !f.mesh.footprint.is_empty());
+        assert!(preview(&serde_json::json!({ "from": [0, 0], "to": [5, 0], "ground": [1] })).is_err());
+        assert!(preview(&serde_json::json!({ "from": [0, 0], "to": [5, 0], "style": "rope", "ground": [1, 1] })).is_err());
+    }
+
+    #[test]
+    fn rails_off_leaves_only_the_deck_and_its_supports() {
+        let flat = |_: f32, _: f32| Some(8.0);
+        let with = model(&bridge(BridgeStyle::Planks), &flat);
+        let without = model(&Bridge { rails: false, ..bridge(BridgeStyle::Planks) }, &flat);
+        assert!(without.mesh.positions.len() < with.mesh.positions.len());
+        assert!(without.mesh.max[2] < 8.1);
+    }
+}
