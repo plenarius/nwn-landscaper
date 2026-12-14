@@ -43,10 +43,11 @@
 //! Bridges, optional: `"bridges": [{ "from": [16, 25], "to": [44, 25], "width": 4, "deck": 8, "style": "planks", "rails": true }]`,
 //! decks (area metres) a creature walks over while others walk under them, for NWNX WalkLayers (generator/stack.rs). `from` and `to`
 //! are the middles of its ends, on the ground it joins; `deck` its height, the ends ramping to it from the ground they meet
-//! ([`Bridge::height_along`]), else a deck sloping straight from one end's ground to the other's. `style` (`planks`, `arch` or
-//! `kit:<id>`, a kit of the server's) and `rails` say how bridge.rs models it; planks with rails when not given. A kit's deck is
-//! level at `deck`, else slopes straight from end to end, and is as wide as its pieces' walkable width; a kit the server doesn't
-//! have is built as planks.
+//! ([`Bridge::height_along`]), else a deck sloping straight from one end's ground to the other's. `style` (`planks`, `arch`, `rope`
+//! or `kit:<id>`, a kit of the server's) and `rails` say how bridge.rs models it; planks with rails when not given. A rope
+//! bridge ignores `deck`: it hangs from one end's ground to the other's ([`Bridge::fit_rope`]). A kit's deck is level at `deck`,
+//! else slopes straight from end to end, and is as wide as its pieces' walkable width; a kit the server doesn't have is built
+//! as planks.
 //!
 //! Tag prefix, optional: `"tagPrefix": "rivl"`, what the tags the engine gives start with (entrance doors `<prefix>_ent<id>`,
 //! object-mode placeables `<prefix>_p<id>`) in place of the area's name: a canvas's pieces share the canvas's, so a re-cut that moves
@@ -92,17 +93,21 @@ pub enum BridgeStyle {
     Planks,
     /// A stone deck on a masonry arch springing from the banks.
     Arch,
+    /// Slats on two ropes hung from posts at the banks, `sag` metres under the straight line between its ends at the middle
+    /// ([`Bridge::fit_rope`] sets it).
+    Rope { sag: f32 },
     /// A kit of three game placeables, `kit:<id>` in the area file (bridge.rs [`crate::bridge::Kit`]).
     Kit(Arc<crate::bridge::Kit>),
 }
 
 impl BridgeStyle {
-    /// The style named `name` in an area file (`planks`, `arch`, `kit:<id>` of a kit in [`crate::bridge::kits`]); None for any
-    /// other.
+    /// The style named `name` in an area file (`planks`, `arch`, `rope`, `kit:<id>` of a kit in [`crate::bridge::kits`]); None
+    /// for any other. A rope's sag is 0 until [`Bridge::fit_rope`].
     pub fn of(name: &str) -> Option<BridgeStyle> {
         match name {
             "planks" => Some(BridgeStyle::Planks),
             "arch" => Some(BridgeStyle::Arch),
+            "rope" => Some(BridgeStyle::Rope { sag: 0.0 }),
             _ => {
                 let id = name.strip_prefix("kit:")?;
                 crate::bridge::kits().into_iter().find(|k| k.id == id).map(BridgeStyle::Kit)
@@ -130,6 +135,13 @@ pub struct Bridge {
 /// How much (m) a bridge's ramp rises a metre from an end to its deck: about 19 degrees, well under the walkmesh's 50.
 pub const BRIDGE_RAMP: f32 = 0.35;
 
+/// A rope bridge sags this much of its length under the straight line between its ends, at most.
+pub const ROPE_SAG: f32 = 1.0 / 12.0;
+/// A rope bridge's deck stays this far (m) over the ground or water under it, where the straight line between its ends does;
+/// near the banks it may sink this little into them.
+const ROPE_CLEAR: f32 = 0.5;
+const ROPE_SINK: f32 = 0.25;
+
 impl Bridge {
     /// Its length (m), end to end.
     pub fn length(&self) -> f32 {
@@ -144,6 +156,10 @@ impl Bridge {
         let [a, b] = self.z;
         let s = s.clamp(0.0, len);
         let straight = a + (b - a) * s / len.max(1e-6);
+        if let BridgeStyle::Rope { sag } = self.style {
+            let u = s / len.max(1e-6);
+            return straight - sag * 4.0 * u * (1.0 - u);
+        }
         let Some(d) = self.deck else { return straight };
         if matches!(self.style, BridgeStyle::Kit(_)) {
             return d;
@@ -159,6 +175,29 @@ impl Bridge {
         } else {
             straight
         }
+    }
+
+    /// Fits a rope bridge's sag: [`ROPE_SAG`] of its length, less where its ends' steeper slope would pass [`BRIDGE_RAMP`] (a
+    /// parabola's ends are 4 sag / length steeper than its chord) or where it would come nearer than [`ROPE_CLEAR`] to what is
+    /// under it: `under` (x, y), the ground or water's top, None where there is nothing (a chasm). No other style changes.
+    pub fn fit_rope(&mut self, under: &dyn Fn(f32, f32) -> Option<f32>) {
+        let BridgeStyle::Rope { .. } = self.style else { return };
+        let len = self.length();
+        let [a, b] = self.z;
+        let mut sag = (ROPE_SAG * len).min(((BRIDGE_RAMP - (b - a).abs() / len.max(1e-6)) * len / 4.0).max(0.0));
+        let n = (len / 0.5).ceil().max(1.0) as usize;
+        let (dx, dy) = ((self.to[0] - self.from[0]) / len.max(1e-6), (self.to[1] - self.from[1]) / len.max(1e-6));
+        for k in 1..n {
+            let u = k as f32 / n as f32;
+            let chord = a + (b - a) * u;
+            for t in [-self.width / 2.0, 0.0, self.width / 2.0] {
+                let (x, y) = (self.from[0] + dx * u * len - dy * t, self.from[1] + dy * u * len + dx * t);
+                if let Some(g) = under(x, y) {
+                    sag = sag.min((chord - g - ROPE_CLEAR).max(ROPE_SINK) / (4.0 * u * (1.0 - u)));
+                }
+            }
+        }
+        self.style = BridgeStyle::Rope { sag };
     }
 
     /// Area point (x, y) in the bridge's frame: metres along it from `from`, and across it (left of the way to `to` positive).
@@ -200,14 +239,18 @@ pub(crate) fn bridges_of(j: &serde_json::Value, at: impl Fn(f32, f32) -> f32) ->
                     eprintln!("  bridge {k}: no bridge kit {:?} here, so it is built as planks", &name[4..]);
                     BridgeStyle::Planks
                 }),
-                Some(name) => BridgeStyle::of(name).with_context(|| format!("bridge {k}: style {name:?} is not planks, arch or a kit"))?,
+                Some(name) => {
+                    BridgeStyle::of(name).with_context(|| format!("bridge {k}: style {name:?} is not planks, arch, rope or a kit"))?
+                }
             };
             let width = match &style {
                 BridgeStyle::Kit(kit) => kit.width(),
                 _ => width,
             };
             let rails = b["rails"].as_bool().unwrap_or(true);
-            Ok(Bridge { from, to, width, z, deck, style, rails })
+            let mut bridge = Bridge { from, to, width, z, deck, style, rails };
+            bridge.fit_rope(&|x, y| Some(at(x, y)));
+            Ok(bridge)
         })
         .collect()
 }
@@ -668,6 +711,11 @@ pub(crate) fn read(json_path: &Path) -> Result<Arc<Heightmap>> {
         bridges: Vec::new(),
     };
     hm.bridges = bridges_of(&j["bridges"], |x, y| hm.at(x, y))?;
+    // (A rope hangs clear of the water too; a chasm has nothing under it to touch.)
+    let mut bridges = std::mem::take(&mut hm.bridges);
+    let under = |x: f32, y: f32| (!hm.in_chasm(x, y)).then(|| hm.at(x, y).max(hm.surface_at(x, y).unwrap_or(f32::MIN)));
+    bridges.iter_mut().for_each(|b| b.fit_rope(&under));
+    hm.bridges = bridges;
     let hm = Arc::new(hm);
     in_range(&hm)?;
     Ok(hm)
