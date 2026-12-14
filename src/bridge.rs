@@ -6,9 +6,10 @@
 //! editor shows the same triangles (`GET /api/bridge`). The deck's walking is stack.rs's and the plan's: this is what is seen, and
 //! the posts' and the arch's feet, which block walking under the deck.
 //!
-//! Two styles ([`BridgeStyle`]): planks on two timber beams, on pairs of posts down to the ground where it is more than
-//! [`POST_MIN`] below (none in a chasm); and a stone deck over a masonry arch springing from the banks. Textures are the base
-//! game's, the ones the starter texture library names (`floorPlank`, `wallWood`, `floorCobble`, `wallFieldstone`), so every
+//! Three styles ([`BridgeStyle`]): planks on two timber beams, on pairs of posts down to the ground where it is more than
+//! [`POST_MIN`] below (none in a chasm); a stone deck over a masonry arch springing from the banks; and slats on two ropes hung
+//! between posts at the banks, with rope handrails. Textures are the base game's, the ones the starter texture library names
+//! (`floorPlank`, `wallWood`, `floorCobble`, `wallFieldstone`) and the rope of the game's coil of rope placeable, so every
 //! install has them and nothing is shipped.
 //!
 //! A server may also have bridge kits ([`Kit`], [`kits`]): three placeable models of the game's or a hak's (a start, a middle and
@@ -25,6 +26,8 @@ const TIMBER: &str = "tcm02_wood01";
 /// The stone deck's cobbles (`floorCobble`) and the arch's and parapets' masonry (`wallFieldstone`).
 const COBBLES: &str = "tcm02_cobble01";
 const MASONRY: &str = "trm02_wall01";
+/// The rope bridge's ropes: the game's coil of rope's (`plc_rope01`, a twisted strand along its width).
+const ROPE: &str = "plc_rope01";
 
 /// The deck's top over its walking height (m): 3 cm, so the walkmesh under it never shows through.
 const LIFT: f32 = 0.03;
@@ -50,6 +53,19 @@ const ARCH_FOOT: f32 = 0.4;
 const ARCH_DEPTH: f32 = 12.0;
 /// Under an arch lower than this over the ground (m), creatures can't walk: its feet block it.
 const ARCH_HEADROOM: f32 = 1.8;
+/// A rope bridge's slats: one every this many metres, this long along it and this thick (m).
+const SLAT_EVERY: f32 = 0.4;
+const SLAT_LONG: f32 = 0.3;
+const SLAT_THICK: f32 = 0.06;
+/// Its ropes' half thickness (m): the two under the slats, the handrails, and the ties between them every [`TIE_EVERY`] metres.
+const ROPE_HALF: f32 = 0.04;
+const RAIL_ROPE_HALF: f32 = 0.03;
+const TIE_HALF: f32 = 0.012;
+const TIE_EVERY: f32 = 1.0;
+/// Its posts at the banks: half their thickness, how far they reach over the handrails and how deep into the bank (m).
+const ROPE_POST_HALF: f32 = 0.13;
+const ROPE_POST_OVER: f32 = 0.3;
+const ROPE_POST_FOOT: f32 = 0.6;
 /// The deck is cut every this many metres along, so it follows its ramps and the arch its curve.
 const STEP: f32 = 0.5;
 /// How many metres one repeat of a texture covers (the starter library's 2 m for planks and cobbles, 4 m for the timber and walls).
@@ -195,6 +211,45 @@ fn post(m: &mut Mesh, f: &Frame, s: f32, t: f32, half: f32, [z0, z1]: [f32; 2], 
     sweep(m, f, [s - half, s + half], [t - half, t + half], &|_| z1, &|_| z0, [texture, texture], true);
 }
 
+/// A rope of square section, `half` metres from its middle to each side, along `path` (area points), facing out on all four
+/// sides; [`ROPE`]'s strand runs along it.
+fn rope(m: &mut Mesh, path: &[[f32; 3]], half: f32) {
+    let sub = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let unit = |v: [f32; 3]| {
+        let l = dot(v, v).sqrt().max(1e-6);
+        v.map(|c| c / l)
+    };
+    let cross = |a: [f32; 3], b: [f32; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    // One repeat of the texture's width covers about a rope's girth along it.
+    let repeat = 8.0 * half;
+    let mut run = 0.0;
+    for w in path.windows(2) {
+        let (p, q) = (w[0], w[1]);
+        let along = sub(q, p);
+        let l = dot(along, along).sqrt();
+        if l < 1e-4 {
+            continue;
+        }
+        let tangent = along.map(|c| c / l);
+        let reference = if tangent[2].abs() > 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 0.0, 1.0] };
+        let side = unit(cross(tangent, reference));
+        let up = cross(side, tangent);
+        // Its four faces' outward directions, round it.
+        let outs = [up, side, up.map(|c| -c), side.map(|c| -c)];
+        for k in 0..4 {
+            let (o, next) = (outs[k], outs[(k + 1) % 4]);
+            let corner = |c: [f32; 3], d: [f32; 3], e: [f32; 3]| [0, 1, 2].map(|i| c[i] + (d[i] + e[i]) * half);
+            let prev = outs[(k + 3) % 4];
+            let (a0, a1) = (corner(p, o, prev), corner(p, o, next));
+            let (b0, b1) = (corner(q, o, prev), corner(q, o, next));
+            let (u0, u1, v0, v1) = (run / repeat, (run + l) / repeat, k as f32 / 4.0, (k + 1) as f32 / 4.0);
+            m.tri(ROPE, [a0, b0, b1], [[u0, v0], [u1, v0], [u1, v1]], o);
+            m.tri(ROPE, [a0, b1, a1], [[u0, v0], [u1, v1], [u0, v1]], o);
+        }
+        run += l;
+    }
+}
+
 /// Bridge `b`'s model in area metres. `ground` gives the ground's height at an area point, None where there is none to stand on
 /// (a chasm): no post or arch foot goes there.
 pub fn model(b: &Bridge, ground: &dyn Fn(f32, f32) -> Option<f32>) -> Flat {
@@ -304,8 +359,49 @@ pub fn model(b: &Bridge, ground: &dyn Fn(f32, f32) -> Option<f32>) -> Flat {
                 }
             }
         }
+        BridgeStyle::Rope { .. } => rope_bridge(&mut m, b, &f, &deck),
     }
     m.flat()
+}
+
+/// A rope bridge's slats, ropes and posts (see [`model`]): `deck(s)`, its slats' top `s` metres along.
+fn rope_bridge(m: &mut Mesh, b: &Bridge, f: &Frame, deck: &dyn Fn(f32) -> f32) {
+    let len = b.length();
+    let half = b.width / 2.0;
+    let n = (len / SLAT_EVERY).floor().max(1.0) as usize;
+    let gap = (len - SLAT_LONG) / n.max(1) as f32;
+    for k in 0..=n {
+        let s0 = (k as f32 * gap).min(len - SLAT_LONG).max(0.0);
+        let s1 = (s0 + SLAT_LONG).min(len);
+        sweep(m, f, [s0, s1], [-half, half], deck, &|s| deck(s) - SLAT_THICK, [PLANKS, PLANKS], true);
+    }
+    // The ropes follow the deck every half metre.
+    let stations: Vec<f32> = {
+        let n = (len / STEP).ceil().max(1.0) as usize;
+        (0..=n).map(|k| len * k as f32 / n as f32).collect()
+    };
+    let along = |t: f32, over: f32| -> Vec<[f32; 3]> { stations.iter().map(|&s| f.at(s, t, deck(s) + over)).collect() };
+    let under = -SLAT_THICK - ROPE_HALF;
+    for side in [-1.0f32, 1.0] {
+        rope(m, &along(side * (half - 0.2), under), ROPE_HALF);
+        if b.rails {
+            rope(m, &along(side * half, RAIL_HIGH), RAIL_ROPE_HALF);
+            let ties = (len / TIE_EVERY).round().max(1.0) as usize;
+            for k in 1..ties {
+                let s = len * k as f32 / ties as f32;
+                rope(m, &[f.at(s, side * (half - 0.2), deck(s) + under), f.at(s, side * half, deck(s) + RAIL_HIGH)], TIE_HALF);
+            }
+        }
+        // A post either side of each end, beside the deck, into the bank; it blocks walking where it stands.
+        for (s, z) in [(0.0, b.z[0]), (len, b.z[1])] {
+            let t = side * (half + ROPE_POST_HALF - 0.03);
+            post(m, f, s, t, ROPE_POST_HALF, [z - ROPE_POST_FOOT, z + LIFT + RAIL_HIGH + ROPE_POST_OVER], TIMBER);
+            let r = ROPE_POST_HALF + 0.05;
+            let c = [f.at(s - r, t - r, 0.0), f.at(s + r, t - r, 0.0), f.at(s + r, t + r, 0.0), f.at(s - r, t + r, 0.0)];
+            m.footprint.push([[c[0][0], c[0][1]], [c[1][0], c[1][1]], [c[2][0], c[2][1]]]);
+            m.footprint.push([[c[0][0], c[0][1]], [c[2][0], c[2][1]], [c[3][0], c[3][1]]]);
+        }
+    }
 }
 
 /// The model of the bridge the editor shows (`GET /api/bridge`): `j` is its area-file entry (`from`, `to`, `width`, `deck`, `style`,
@@ -334,14 +430,19 @@ pub fn preview(j: &serde_json::Value) -> anyhow::Result<Flat> {
         b.z = [a, z];
     }
     let frame = (b.clone(), (profile.len() - 1) as f32 / len);
-    Ok(model(&b, &|x, y| along(frame.0.frame(x, y).0 * frame.1)))
+    let ground = |x: f32, y: f32| along(frame.0.frame(x, y).0 * frame.1);
+    // (A rope's sag was fitted to no ground: again, to this.)
+    b.fit_rope(&ground);
+    Ok(model(&b, &ground))
 }
 
-/// The walkmesh surface (surfacemat.2da row) of a deck of style `style`: wood for planks, stone for an arch, a kit's own.
+/// The walkmesh surface (surfacemat.2da row) of a deck of style `style`: wood for planks and rope, stone for an arch, a kit's
+/// own.
 pub fn surface(style: &BridgeStyle) -> u32 {
     match style {
         BridgeStyle::Planks => 5,
         BridgeStyle::Arch => 4,
+        BridgeStyle::Rope { .. } => 5,
         BridgeStyle::Kit(kit) => kit.surface,
     }
 }
@@ -574,7 +675,85 @@ mod tests {
         let f = preview(&j).unwrap();
         assert!(f.mesh.min[2] < 3.0 && !f.mesh.footprint.is_empty());
         assert!(preview(&serde_json::json!({ "from": [0, 0], "to": [5, 0], "ground": [1] })).is_err());
-        assert!(preview(&serde_json::json!({ "from": [0, 0], "to": [5, 0], "style": "rope", "ground": [1, 1] })).is_err());
+        assert!(preview(&serde_json::json!({ "from": [0, 0], "to": [5, 0], "style": "vine", "ground": [1, 1] })).is_err());
+    }
+
+    /// A rope bridge from x = 16 to 44 at y = 25, its ends at `z`, fitted to `under`.
+    fn rope_over(z: [f32; 2], under: &dyn Fn(f32, f32) -> Option<f32>) -> Bridge {
+        let mut b = Bridge { z, deck: Some(20.0), ..bridge(BridgeStyle::Rope { sag: 0.0 }) };
+        b.fit_rope(under);
+        b
+    }
+
+    fn sag(b: &Bridge) -> f32 {
+        let BridgeStyle::Rope { sag } = b.style else { panic!("not a rope") };
+        sag
+    }
+
+    #[test]
+    fn a_rope_bridge_hangs_from_its_banks_a_twelfth_of_its_span() {
+        // 28 m over a gully 10 m deep: free to sag the full 28 / 12.
+        let gully = |x: f32, _: f32| Some(if (16.2..43.8).contains(&x) { -2.0 } else { 8.0 });
+        let b = rope_over([8.0, 8.0], &gully);
+        assert!((b.height_along(0.0) - 8.0).abs() < 1e-5 && (b.height_along(28.0) - 8.0).abs() < 1e-5, "its ends at the banks");
+        assert!((sag(&b) - 28.0 / 12.0).abs() < 1e-4, "{}", sag(&b));
+        assert!((b.height_along(14.0) - (8.0 - 28.0 / 12.0)).abs() < 1e-4, "lowest in the middle, deck ignored");
+        let steepest = (b.height_along(0.0) - b.height_along(0.01)) / 0.01;
+        assert!(steepest <= crate::heightmap::BRIDGE_RAMP + 1e-3, "walkable at its ends: {steepest}");
+        // Uneven banks: the steeper end keeps within the ramp's slope, the sag less.
+        let b = rope_over([8.0, 5.0], &gully);
+        let ends = [(b.height_along(0.0) - b.height_along(0.01)) / 0.01, (b.height_along(28.0) - b.height_along(27.99)) / 0.01];
+        assert!(ends.iter().all(|e| e.abs() <= crate::heightmap::BRIDGE_RAMP + 1e-3), "{ends:?}");
+        assert!(sag(&b) < 28.0 / 12.0 && sag(&b) > 0.5, "{}", sag(&b));
+        // Ends too far apart in height for any sag: straight.
+        assert_eq!(sag(&rope_over([8.0, -4.0], &gully)), 0.0);
+        // Water or ground near under it: the sag shrinks to keep clear of it.
+        let shallow = |x: f32, _: f32| Some(if (16.2..43.8).contains(&x) { 7.0 } else { 8.0 });
+        let b = rope_over([8.0, 8.0], &shallow);
+        let clear =
+            (1..56).map(|k| b.height_along(k as f32 * 0.5) - shallow(16.0 + k as f32 * 0.5, 25.0).unwrap()).fold(f32::MAX, f32::min);
+        assert!(clear >= 0.5 - 1e-3, "{clear}");
+        assert!((sag(&b) - 0.5).abs() < 0.01, "a metre down, half a metre clear: {}", sag(&b));
+        // Its ends set back 2 m from the gully's edges: it may dip a little into the banks, no more.
+        let set_back = |x: f32, _: f32| Some(if (18.0..42.0).contains(&x) { -2.0 } else { 8.0 });
+        let b = rope_over([8.0, 8.0], &set_back);
+        assert!(b.height_along(2.0) >= 8.0 - 0.25 - 1e-4 && sag(&b) < 28.0 / 12.0, "{}", sag(&b));
+        // A chasm (nothing under it) leaves the full sag.
+        assert!((sag(&rope_over([8.0, 8.0], &|x, _| (!(16.2..43.8).contains(&x)).then_some(8.0))) - 28.0 / 12.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_rope_bridge_is_slats_and_rope_on_posts_at_its_banks() {
+        let gully = |x: f32, _: f32| Some(if (16.2..43.8).contains(&x) { -2.0 } else { 8.0 });
+        let b = rope_over([8.0, 8.0], &gully);
+        let f = model(&b, &gully);
+        let textures: Vec<&str> = f.mesh.groups.iter().map(|g| g.0.as_str()).collect();
+        assert_eq!(textures, [PLANKS, ROPE, TIMBER]);
+        // Four posts at the banks block walking, nothing in the gully.
+        assert_eq!(f.mesh.footprint.len(), 8);
+        assert!(f.mesh.footprint.iter().flatten().all(|p| p[0] < 16.5 || p[0] > 43.5));
+        assert!(f.mesh.min[2] > 8.0 - 28.0 / 12.0 - 0.3, "nothing hangs below its ropes: {:?}", f.mesh.min);
+        // The handrails follow the deck a metre over it.
+        let rail_mid = f.mesh.positions.iter().filter(|p| (p[0] - 30.0).abs() < 0.3 && (p[1] - 23.0).abs() < 0.05).map(|p| p[2]);
+        let top = rail_mid.fold(f32::MIN, f32::max);
+        assert!((top - (b.height_along(14.0) + RAIL_HIGH + RAIL_ROPE_HALF)).abs() < 0.05, "{top}");
+        // Without rails: no handrails or ties, the posts stay.
+        let without = model(&Bridge { rails: false, ..b.clone() }, &gully);
+        assert!(without.mesh.positions.len() < f.mesh.positions.len());
+        assert_eq!(without.mesh.footprint.len(), 8);
+        assert_eq!(surface(&b.style), 5);
+    }
+
+    #[test]
+    fn a_rope_bridge_is_read_and_previewed() {
+        let j = serde_json::json!([{ "from": [16, 25], "to": [40, 25], "width": 4, "style": "rope", "rails": false }]);
+        let list = crate::heightmap::bridges_of(&j, |x, _| if (16.2..39.8).contains(&x) { 0.0 } else { 6.0 }).unwrap();
+        assert!(matches!(list[0].style, BridgeStyle::Rope { sag } if (sag - 2.0).abs() < 1e-4), "{:?}", list[0].style);
+        assert!(!list[0].rails);
+        // The editor's profile: 24 m every 0.5 m, a gully 6 m deep.
+        let ground: Vec<f32> = (0..49).map(|k| if (1..48).contains(&k) { 0.0 } else { 6.0 }).collect();
+        let f = preview(&serde_json::json!({ "from": [16, 25], "to": [40, 25], "width": 4, "style": "rope", "ground": ground })).unwrap();
+        assert!((f.mesh.min[2] - (6.0 - 2.0 - SLAT_THICK - 2.0 * ROPE_HALF)).abs() < 0.1, "sags 2 m: {:?}", f.mesh.min);
     }
 
     #[test]
