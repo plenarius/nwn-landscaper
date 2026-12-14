@@ -96,6 +96,7 @@ serde_json = { version = "1", features = ["raw_value"] }
 # The patch also keeps the server taking connections after it runs out of file descriptors, which ended its accept thread.
 tiny_http = { package = "tiny_http_dh", path = "vendor/tiny_http" }
 png = "0.17"
+flate2 = "1"
 mg-image = { git = "https://github.com/jadzziaa/moonglow-toolset", rev = "ac17ade3292c9e9a81ac72efbd75411899cf4583" }
 serde = { version = "1.0.229", features = ["derive"] }
 glam = "0.30"

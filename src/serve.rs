@@ -30,6 +30,7 @@ mod service;
 mod session;
 mod skies;
 mod team;
+mod texture;
 mod underlay;
 pub(crate) use underlay::{PICTURES_MAX, picture_ok};
 
@@ -51,6 +52,52 @@ fn json_response(status: u16, value: &serde_json::Value) -> Response<std::io::Cu
     Response::from_data(serde_json::to_vec(value).unwrap_or_default())
         .with_status_code(status)
         .with_header(response_header("Content-Type", "application/json"))
+}
+
+/// The smallest JSON answer worth gzipping: below it the gzip header and the time cost more than they save.
+const GZIP_FROM: usize = 8 << 10;
+
+/// Whether a request with `headers` takes a gzipped answer: its `Accept-Encoding` names `gzip` (or `*`) with a weight above zero.
+fn takes_gzip(headers: &[Header]) -> bool {
+    headers.iter().filter(|h| h.field.equiv("Accept-Encoding")).flat_map(|h| h.value.as_str().split(',')).any(|coding| {
+        let mut parts = coding.split(';').map(str::trim);
+        let name = parts.next().unwrap_or("").to_ascii_lowercase();
+        let weight = parts.find_map(|p| p.strip_prefix("q=").or_else(|| p.strip_prefix("Q="))).map_or(1.0, |q| q.parse().unwrap_or(0.0));
+        matches!(name.as_str(), "gzip" | "x-gzip" | "*") && weight > 0.0
+    })
+}
+
+/// `a`, gzipped when it is JSON of at least [`GZIP_FROM`] bytes and the request takes gzip (`gzip`, from [`takes_gzip`]). Models
+/// and bridges are megabytes of numbers, which gzip to about a third. Such an answer says it varies with `Accept-Encoding`, so a
+/// cache between keeps both. Only for answers sent over a connection: the browser build's answers go through the page's own
+/// worker, which would hand the page the gzip bytes undone.
+fn gzipped(a: Answer, gzip: bool) -> Answer {
+    use std::io::Write;
+    let json = a.headers().iter().any(|h| h.field.equiv("Content-Type") && h.value.as_str().starts_with("application/json"));
+    let encoded = a.headers().iter().any(|h| h.field.equiv("Content-Encoding"));
+    if !json || encoded || a.data_length().unwrap_or(0) < GZIP_FROM {
+        return a;
+    }
+    let a = a.with_header(response_header("Vary", "Accept-Encoding"));
+    if !gzip {
+        return a;
+    }
+    let (status, headers) = (a.status_code(), a.headers().to_vec());
+    let body = a.into_reader().into_inner();
+    // (The fastest level: a bridge's 8 MB in a tenth of the time of the default, for a few percent more bytes.)
+    let mut z = flate2::write::GzEncoder::new(Vec::with_capacity(body.len() / 3), flate2::Compression::fast());
+    let packed = z.write_all(&body).and_then(|()| z.finish());
+    match packed {
+        Ok(packed) => {
+            let len = packed.len();
+            Response::new(status, headers, std::io::Cursor::new(packed), Some(len), None)
+                .with_header(response_header("Content-Encoding", "gzip"))
+        }
+        Err(_) => {
+            let len = body.len();
+            Response::new(status, headers, std::io::Cursor::new(body), Some(len), None)
+        }
+    }
 }
 
 /// The request header the editor sends with every API call. A web page on another site can't add a header of its own to a
@@ -533,7 +580,10 @@ fn guarded<R: Into<Reply>>(mut req: tiny_http::Request, make: impl FnOnce(&mut t
         json_response(500, &serde_json::json!({ "error": "the server hit a bug answering this; the server's log has the details" })).into()
     });
     let _ = match response {
-        Reply::Data(a) => req.respond(a),
+        Reply::Data(a) => {
+            let gzip = takes_gzip(req.headers());
+            req.respond(gzipped(a, gzip))
+        }
         Reply::Stream(s) => req.respond(s),
         Reply::Events(e) => {
             e.spawn(req);
@@ -1226,6 +1276,44 @@ mod tests {
         assert_eq!(meta_policy("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src\u{7}x\">"), None);
         let names: Vec<String> = security_headers(&None).iter().map(|h| h.field.to_string()).collect();
         assert_eq!(names, ["Content-Security-Policy", "X-Content-Type-Options", "X-Frame-Options"]);
+    }
+
+    #[test]
+    fn large_json_is_gzipped_only_for_a_request_that_takes_gzip() {
+        use std::io::Read;
+        let h = |v: &str| vec![response_header("Accept-Encoding", v)];
+        assert!(!takes_gzip(&[]));
+        assert!(takes_gzip(&h("gzip, deflate, br, zstd")));
+        assert!(takes_gzip(&h("br;q=1.0, GZIP;q=0.5")));
+        assert!(takes_gzip(&h("*")));
+        assert!(!takes_gzip(&h("gzip;q=0, br")));
+        assert!(!takes_gzip(&h("identity, deflate")));
+        let value = serde_json::json!({ "positions": vec![[1.25f32, -0.5, 3.0]; 2000] });
+        let header = |a: &Answer, name: &'static str| a.headers().iter().find(|h| h.field.equiv(name)).map(|h| h.value.to_string());
+        let body = |a: Answer| a.into_reader().into_inner();
+        // No Accept-Encoding: the JSON as it is.
+        let plain = gzipped(json_response(200, &value), false);
+        assert_eq!(header(&plain, "Content-Encoding"), None);
+        assert_eq!(header(&plain, "Vary").as_deref(), Some("Accept-Encoding"));
+        let plain = body(plain);
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&plain).unwrap(), value);
+        // gzip: smaller, said so, its length the gzip's, and the same JSON once undone.
+        let packed = gzipped(json_response(200, &value), true);
+        assert_eq!(header(&packed, "Content-Encoding").as_deref(), Some("gzip"));
+        assert_eq!(header(&packed, "Content-Type").as_deref(), Some("application/json"));
+        assert_eq!(packed.status_code().0, 200);
+        let len = packed.data_length();
+        let packed = body(packed);
+        assert_eq!(len, Some(packed.len()));
+        assert!(packed.len() < plain.len() / 4);
+        let mut undone = Vec::new();
+        flate2::read::GzDecoder::new(&packed[..]).read_to_end(&mut undone).unwrap();
+        assert_eq!(undone, plain);
+        // A small answer, and one that isn't JSON, are left alone.
+        let small = gzipped(json_response(200, &serde_json::json!({ "ok": true })), true);
+        assert_eq!((header(&small, "Content-Encoding"), header(&small, "Vary")), (None, None));
+        let png = Response::from_data(vec![0u8; GZIP_FROM * 2]).with_header(response_header("Content-Type", "image/png"));
+        assert_eq!(header(&gzipped(png, true), "Content-Encoding"), None);
     }
 
     #[test]

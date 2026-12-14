@@ -180,7 +180,7 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
         // A bridge's model (bridge.rs) as the editor draws it, in the shape of /api/model's: `b`, its entry and the ground under it.
         (Method::Get, "/api/bridge") => {
             match serde_json::from_str(&query.text("b")).map_err(anyhow::Error::from).and_then(|j| crate::bridge::preview(&j)) {
-                Ok(f) => json_response(200, &serde_json::to_value(&f).unwrap_or_default()),
+                Ok(f) => model_response(&f),
                 Err(e) => fail(400, &e),
             }
         }
@@ -196,13 +196,13 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                 refuse(400, "bad resref")
             } else if p.starts_with("/api/model/") {
                 match crate::models::game().and_then(|g| crate::models::flat(g, &name)) {
-                    Ok(f) => json_response(200, &serde_json::to_value(&*f).unwrap_or_default()),
+                    Ok(f) => model_response(&f),
                     Err(e) => fail(404, &e),
                 }
             } else {
-                match crate::models::game().and_then(|g| crate::models::texture_png(g, &name)) {
+                match crate::models::game().and_then(|g| super::texture::editor_png(g, &name)) {
                     // The game's textures don't change while it runs.
-                    Ok(png) => Response::from_data(png)
+                    Ok(png) => Response::from_data(png.to_vec())
                         .with_header(response_header("Content-Type", "image/png"))
                         .with_header(response_header("Cache-Control", "max-age=3600")),
                     Err(e) => fail(404, &e),
@@ -211,4 +211,38 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
         }
         _ => return None,
     })
+}
+
+/// A model as the editor reads it (`/api/model`, `/api/bridge`): its positions to the millimetre and its UVs to 1/10,000 (a fifth of
+/// a 2048 texture's texel), written from their f32. Through a `serde_json::Value` every number was an f64 of 17 digits: a bridge
+/// was 4 to 23 MB.
+fn model_response(f: &crate::models::Flat) -> Answer {
+    // (Divided, not multiplied by a step: the nearest f32 to k / 1000, which is written in the fewest digits.)
+    let round = |v: f32, per: f32| (v * per).round() / per + 0.0;
+    let mut f = f.clone();
+    f.normals = Vec::new();
+    for p in &mut f.mesh.positions {
+        *p = p.map(|v| round(v, 1e3));
+    }
+    for uv in &mut f.mesh.uvs {
+        *uv = uv.map(|v| round(v, 1e4));
+    }
+    Response::from_data(serde_json::to_vec(&f).unwrap_or_default()).with_header(response_header("Content-Type", "application/json"))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_models_numbers_are_written_short_in_the_same_shape() {
+        let mut f = crate::models::Flat::default();
+        f.mesh.positions = vec![[0.1, -1.000_04, 123.456_79]];
+        f.mesh.uvs = vec![[0.333_333_34, -0.000_01]];
+        f.mesh.groups = vec![("tin01_plank".into(), 0, 1)];
+        f.mesh.max = [0.1, 1.0, 2.0];
+        let text = String::from_utf8(super::model_response(&f).into_reader().into_inner()).unwrap();
+        assert_eq!(
+            text,
+            r#"{"positions":[[0.1,-1.0,123.457]],"uvs":[[0.3333,0.0]],"groups":[["tin01_plank",0,1]],"transparency":[],"footprint":[],"min":[0.0,0.0,0.0],"max":[0.1,1.0,2.0]}"#
+        );
+    }
 }

@@ -2569,6 +2569,7 @@ dependencies = [
  "base64 0.23.1",
  "clap",
  "fastrand",
+ "flate2",
  "glam",
  "gltf",
  "jpeg-decoder",
