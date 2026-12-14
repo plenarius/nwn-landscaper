@@ -388,16 +388,18 @@ What the game makes of it:
 - Over ground creatures can walk, more than 0.5 m below, its tiles are stacked for the NWNX WalkLayers plugin: a creature on
   the deck walks the deck and one under it walks the ground. The export says so, and where there is less than 2.5 m of room
   under the deck. See [Bridges in the game](export.md#bridges-in-the-game).
-- **Check paths** walks every bridge from bank to bank on its deck; one it can't cross is a warning, with the reason. A bridge
+- **Check paths** walks every bridge from bank to bank on its deck; one it can't cross is a warning, with the reason. A deck
+  sloping from bank to bank is walked only up to the walkmesh's 50 degrees: steeper, the warning says so. A bridge
   that runs right along the edge between two tiles is not crossed on stacked tiles: move it off the edge.
 - The posts and the arch's low ends block walking under them; the rest of the ground under the deck stays open.
 
 ### Bridge kits
 
 A kit builds bridges of three placeable models: a start piece laid at the first bank, an end piece at the other, and as many
-middle pieces between as fit, the middles stretched a little so the whole is exactly as long as the bridge. Its deck is
-level, at **Deck** (else the higher bank), and as wide as its narrowest piece's walkable width: **Width** and **Rails** are
-greyed out, the pieces being what they are.
+middle pieces between as fit, the middles stretched a little so the whole is exactly as long as the bridge. With **Deck** empty
+(no `deck` in the area file), its deck runs straight from one bank's height to the other's; each piece is sheared to follow it,
+so its posts and piers stay upright and their feet keep to the slope. With a **Deck** height, it is level there, with no ramps.
+It is as wide as its narrowest piece's walkable width: **Width** and **Rails** are greyed out, the pieces being what they are.
 
 Kits are a server's: list them in `bridge_kits.json` in the data folder (`~/.local/share/landscaper`), or in the file
 `LANDSCAPER_BRIDGE_KITS` names. None come with the Landscaper. Each entry:
