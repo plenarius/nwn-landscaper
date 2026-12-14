@@ -6,6 +6,19 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.19.2
+
+- **A bridge kit with Deck empty slopes from bank to bank.** Its deck was level at the higher bank, so on banks of different
+  heights it stood off the lower one (2 m on a canyon with banks of 24.0 and 26.1 m). It now runs straight from one bank's height
+  to the other's, as a plank bridge does, and each piece is sheared to follow it: posts and piers stay upright. The walkmesh,
+  **Check paths** and the export walk the same slope; a deck steeper than the walkmesh's 50 degrees is a Check paths warning
+  that says so. A kit with a Deck height stays level ([Bridge kits](docs/handbook/draw.md#bridge-kits)).
+- **Rope bridges.** A bridge of style `rope` hangs from posts at its banks: wood slats on two ropes, sagging about a twelfth of
+  its length in the middle, with rope handrails tied down every metre. It sags less where the ground or water under it is near,
+  and where its ends would be steeper than a bridge's ramp (0.35 m a metre), so creatures still walk it; its deck height is not
+  used. The walkmesh, **Check paths** and stacked tiles follow its curve, and `GET /api/bridge` models it. See
+  [Bridges](docs/handbook/draw.md#bridges).
+
 ## 0.19.1
 
 - **The editor downloads far less for models, bridges and large textures.** `GET /api/texture/<name>` sends a texture larger
