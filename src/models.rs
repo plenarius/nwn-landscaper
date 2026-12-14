@@ -738,12 +738,13 @@ mod tests {
             game.clone()
         };
         assert_eq!(refresh(&mut watch, Duration::from_secs(31), &open), "one", "unchanged");
-        replace("two");
+        // (A new size: Windows has no inode, and two writes this close can share a modified time.)
+        replace("the second");
         assert_eq!(refresh(&mut watch, Duration::from_secs(40), &open), "one", "before the interval");
         let broken = || anyhow::bail!("half written");
         assert_eq!(refresh(&mut watch, Duration::from_secs(61), &broken), "one", "kept when it won't open");
-        assert_eq!(refresh(&mut watch, Duration::from_secs(91), &open), "two", "tried again at the next look");
-        assert_eq!(refresh(&mut watch, Duration::from_secs(121), &|| anyhow::bail!("not opened again")), "two", "seen as it is");
+        assert_eq!(refresh(&mut watch, Duration::from_secs(91), &open), "the second", "tried again at the next look");
+        assert_eq!(refresh(&mut watch, Duration::from_secs(121), &|| anyhow::bail!("not opened again")), "the second", "seen as it is");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
