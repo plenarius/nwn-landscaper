@@ -34,7 +34,8 @@ COPY --from=build /usr/local/bin/nwn_gff /usr/local/bin/nwn_gff
 COPY --from=build /web /opt/landscaper/web
 # Mounted: the game's files (NWN_ROOT, read only), your haks and talk table (NWN_HOME: hak/, tlk/) and the data folder
 # (workspaces, the audit log, the texture library the first export builds).
-ENV NWN_ROOT=/nwn/game NWN_HOME=/nwn/home XDG_DATA_HOME=/data LANDSCAPER_TEAM=1
+# (MIMALLOC_PURGE_DELAY=0: memory an export frees goes back at once, not a second later; docs/CONFIGURATION.md.)
+ENV NWN_ROOT=/nwn/game NWN_HOME=/nwn/home XDG_DATA_HOME=/data LANDSCAPER_TEAM=1 MIMALLOC_PURGE_DELAY=0
 USER landscaper
 EXPOSE 8766
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD curl -sf http://127.0.0.1:8766/healthz || exit 1
