@@ -5,15 +5,18 @@
 //! rest, and the footprint of their walkmesh (`.pwk`) where it can't be walked.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result};
 use mg_core::ResType;
 use mg_rules::GameData;
 
 /// The game's data as the editor reads it: the install and user folder (`--root`, `--user`, else as the game finds them: NWN_ROOT,
-/// NWN_HOME) with the editor's haks over them ([`editor_haks`]), opened once, and again after [`reopen`]. The haks are only mapped
-/// and their tables read: with a module's 57 haks (16 GB) it opens and reads its 21,201 placeables in 0.16 s.
+/// NWN_HOME) with the editor's haks over them ([`editor_haks`]), opened once, and again after [`reopen`] or when its haks or talk
+/// table are replaced on disk ([`CHECK_EVERY`]). The haks are only mapped and their tables read: with a module's 57 haks (16 GB) it
+/// opens and reads its 21,201 placeables in 0.16 s.
 pub fn game() -> Result<&'static GameData> {
     Ok(&opened()?.data)
 }
@@ -21,11 +24,29 @@ pub fn game() -> Result<&'static GameData> {
 /// The game [`game`] gives. Each one opened is kept for good (a job may still be reading the one before a [`reopen`], and what
 /// is kept per game goes by its address: [`game_key`]); a new hak list is rare.
 static GAME: RwLock<Option<&'static nwn_bake::game::Game>> = RwLock::new(None);
-/// Held while the game is opened, so it is opened once at a time.
-static OPENING: Mutex<()> = Mutex::new(());
+/// Held while the game is opened, so it is opened once at a time; it keeps what the open game's files were.
+static OPENING: Mutex<Watch> = Mutex::new(Watch { every: CHECK_EVERY, at: None, seen: Vec::new() });
+/// Bumped each time [`GAME`] is set: see [`generation`].
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// How often the open game's haks and talk table are looked at on disk: a deployment that replaces them is read without a restart.
+const CHECK_EVERY: Duration = Duration::from_secs(30);
 
 fn kept() -> Option<&'static nwn_bake::game::Game> {
     *GAME.read().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Which opening of the editor's game [`game`] gives: changes when it is opened again, for caches that hold what was read from
+/// it but aren't kept by [`game_key`].
+pub fn generation() -> u64 {
+    GENERATION.load(Ordering::Relaxed)
+}
+
+fn keep(g: nwn_bake::game::Game) -> &'static nwn_bake::game::Game {
+    let g: &'static nwn_bake::game::Game = Box::leak(Box::new(g));
+    *GAME.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(g);
+    GENERATION.fetch_add(1, Ordering::Relaxed);
+    g
 }
 
 /// The game [`game`] gives, opened. While a review service is set but hasn't given the module's haks (it is down as the server
@@ -33,9 +54,9 @@ fn kept() -> Option<&'static nwn_bake::game::Game> {
 pub fn opened() -> Result<&'static nwn_bake::game::Game> {
     static STAND_IN: OnceLock<nwn_bake::game::Game> = OnceLock::new();
     if let Some(g) = kept() {
-        return Ok(g);
+        return Ok(checked(g));
     }
-    let _one = OPENING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut watch = OPENING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(g) = kept() {
         return Ok(g);
     }
@@ -56,15 +77,101 @@ pub fn opened() -> Result<&'static nwn_bake::game::Game> {
     if !g.missing_haks().is_empty() {
         eprintln!("haks not found in the user folder's hak/ or the game's data/hk/: {}", g.missing_haks().join(", "));
     }
-    let g: &'static nwn_bake::game::Game = Box::leak(Box::new(g));
-    *GAME.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(g);
-    Ok(g)
+    watch.saw(files_of(&g), Instant::now());
+    Ok(keep(g))
+}
+
+/// `g`, or the game opened again when its files changed on disk since it was opened (looked at once each [`CHECK_EVERY`]). One
+/// that won't open (a hak half written) leaves `g` in use, and is tried again at the next look.
+fn checked(g: &'static nwn_bake::game::Game) -> &'static nwn_bake::game::Game {
+    // (Another call opening it, or looking: this one goes on with the game it has.)
+    let mut watch = match OPENING.try_lock() {
+        Ok(w) => w,
+        Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return g,
+    };
+    if !kept().is_some_and(|k| std::ptr::eq(k, g)) {
+        return kept().unwrap_or(g);
+    }
+    let reopened = watch.refresh(
+        Instant::now(),
+        || files_of(g),
+        || {
+            let again = open_editor(g.haks())?;
+            eprintln!("the game's haks or talk table changed on disk: opened again");
+            Ok(again)
+        },
+    );
+    match reopened {
+        Ok(Some(again)) => keep(again),
+        Ok(None) => g,
+        Err(e) => {
+            eprintln!(
+                "the game's files changed on disk but don't open (kept the game as it was, trying again in {}s): {e:#}",
+                watch.every.as_secs()
+            );
+            g
+        }
+    }
 }
 
 /// Opens the game again at the next [`game`], with the editor's haks as they are then: the builder changed the list.
 pub fn reopen() {
     let _one = OPENING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     *GAME.write().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+}
+
+/// A file the open game read, as it is on disk: its path, size, time and (on unix) inode; None where there is none. A hak copied
+/// over (rsync writes a new file and renames it) differs in at least its time and inode.
+type Stamp = Option<(std::path::PathBuf, u64, Option<SystemTime>, u64)>;
+
+fn stamp(path: Option<&std::path::Path>) -> Stamp {
+    let path = path?;
+    let m = std::fs::metadata(path).ok()?;
+    #[cfg(unix)]
+    let ino = std::os::unix::fs::MetadataExt::ino(&m);
+    #[cfg(not(unix))]
+    let ino = 0;
+    Some((path.to_path_buf(), m.len(), m.modified().ok(), ino))
+}
+
+/// The open game's haks (where the game finds each now: a hak that turns up, or one in a higher folder, counts as a change) and
+/// its talk table, as they are on disk.
+fn files_of(g: &nwn_bake::game::Game) -> Vec<Stamp> {
+    let haks = g.haks().iter().map(|h| stamp(g.install().find_hak(h).as_deref()));
+    haks.chain([stamp(g.tlk_path())]).collect()
+}
+
+/// When the open game's files were last looked at, and what they were when it was opened.
+struct Watch {
+    every: Duration,
+    at: Option<Instant>,
+    seen: Vec<Stamp>,
+}
+
+impl Watch {
+    /// The game was opened from `files`, at `now`.
+    fn saw(&mut self, files: Vec<Stamp>, now: Instant) {
+        (self.seen, self.at) = (files, Some(now));
+    }
+
+    /// The game `open` gives, when [`Watch::every`] has gone by since the last look and the files `look` finds differ from those
+    /// it was opened from; None when it isn't time or they don't. When `open` fails the files stay as they were, so the next look
+    /// tries again.
+    fn refresh<G>(&mut self, now: Instant, look: impl FnOnce() -> Vec<Stamp>, open: impl FnOnce() -> Result<G>) -> Result<Option<G>> {
+        if self.at.is_some_and(|at| now.saturating_duration_since(at) < self.every) {
+            return Ok(None);
+        }
+        self.at = Some(now);
+        let files = look();
+        if files == self.seen {
+            return Ok(None);
+        }
+        let g = open()?;
+        // (The files as they were before it opened: one replaced while it opened is opened again at the next look.)
+        self.seen = files;
+        Ok(Some(g))
+    }
 }
 
 fn open_editor(haks: &[String]) -> Result<nwn_bake::game::Game> {
@@ -609,6 +716,41 @@ pub fn door_appearances(game: &GameData) -> Result<Vec<serde_json::Value>> {
 mod tests {
     use super::{Decal, EditorHaks, Flat, import_file, normals_of};
     use crate::config::Haks;
+
+    /// A hak replaced on disk as a deployment does (written beside it, then renamed over it) is opened again at the first look
+    /// after the interval, not before; one that won't open keeps the game as it was and is tried again at the next look.
+    #[test]
+    fn a_hak_replaced_on_disk_is_opened_again_at_the_next_look() {
+        use std::time::{Duration, Instant};
+        let dir = std::env::temp_dir().join(format!("ls-hak-watch-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let hak = dir.join("mine.hak");
+        let replace = |text: &str| {
+            std::fs::write(dir.join(".mine.hak.part"), text).unwrap();
+            std::fs::rename(dir.join(".mine.hak.part"), &hak).unwrap();
+        };
+        replace("one");
+        let look = || vec![super::stamp(Some(&hak))];
+        let open = || std::fs::read_to_string(&hak).map_err(anyhow::Error::from);
+        let start = Instant::now();
+        let mut watch = super::Watch { every: Duration::from_secs(30), at: None, seen: Vec::new() };
+        watch.saw(look(), start);
+        let mut game = open().unwrap();
+        let mut refresh = |watch: &mut super::Watch, at: Duration, open: &dyn Fn() -> anyhow::Result<String>| {
+            if let Some(again) = watch.refresh(start + at, look, open).unwrap_or(None) {
+                game = again;
+            }
+            game.clone()
+        };
+        assert_eq!(refresh(&mut watch, Duration::from_secs(31), &open), "one", "unchanged");
+        replace("two");
+        assert_eq!(refresh(&mut watch, Duration::from_secs(40), &open), "one", "before the interval");
+        let broken = || anyhow::bail!("half written");
+        assert_eq!(refresh(&mut watch, Duration::from_secs(61), &broken), "one", "kept when it won't open");
+        assert_eq!(refresh(&mut watch, Duration::from_secs(91), &open), "two", "tried again at the next look");
+        assert_eq!(refresh(&mut watch, Duration::from_secs(121), &|| anyhow::bail!("not opened again")), "two", "seen as it is");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn an_old_imports_long_texture_names_are_read_as_the_game_finds_them() {

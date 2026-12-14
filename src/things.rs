@@ -163,9 +163,10 @@ pub(crate) fn from_json(text: &str, ext: &str, resref: &str) -> Result<Struct> {
     Ok(nwn_bake::module::gff_from(&format!("{resref}.{ext}.json"), text.as_bytes())?.root)
 }
 
-/// The module's and the game's blueprints looked up (and the ones not found) are kept a couple of minutes: an edited or newly
-/// added one is seen soon. The same for everyone, so a builder's own new blueprints (in their workspace) are never kept here.
-static CACHE: Mutex<Option<HashMap<(String, String), (std::time::Instant, Option<Struct>)>>> = Mutex::new(None);
+/// The module's and the game's blueprints looked up (and the ones not found) are kept a couple of minutes, and until the game is
+/// opened again ([`crate::models::generation`]): an edited or newly added one is seen soon. The same for everyone, so a builder's
+/// own new blueprints (in their workspace) are never kept here.
+static CACHE: Mutex<Option<HashMap<(String, String), (std::time::Instant, u64, Option<Struct>)>>> = Mutex::new(None);
 const CACHE_SECS: u64 = 120;
 
 /// A blueprint: the builder's own new one (`newbp`), else the module's, else the game's (haks and base game); None when there
@@ -194,8 +195,10 @@ fn blueprint_from(ext: &str, resref: &str, own: Option<String>, shared: impl FnO
         return Ok(Some(from_json(&text, ext, resref)?));
     }
     let key = (ext.to_string(), resref.to_string());
-    if let Some((at, hit)) = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().and_then(|m| m.get(&key))
+    let generation = crate::models::generation();
+    if let Some((at, of, hit)) = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().and_then(|m| m.get(&key))
         && at.elapsed().as_secs() < CACHE_SECS
+        && *of == generation
     {
         return Ok(hit.clone());
     }
@@ -204,7 +207,7 @@ fn blueprint_from(ext: &str, resref: &str, own: Option<String>, shared: impl FnO
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .get_or_insert_with(HashMap::new)
-        .insert(key, (std::time::Instant::now(), found.clone()));
+        .insert(key, (std::time::Instant::now(), generation, found.clone()));
     Ok(found)
 }
 

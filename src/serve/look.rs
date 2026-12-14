@@ -128,10 +128,12 @@ fn eta(tiles: usize) -> f32 {
     }
 }
 
-/// A 64-bit hash of `bytes` (the same within a run): the cache's key for an area as it was sent.
+/// A 64-bit hash of `bytes` (the same within a run, until the game is opened again with new haks): the cache's key for an area as it
+/// was sent.
 fn hash(bytes: &[u8]) -> u64 {
     let mut h = std::hash::DefaultHasher::new();
     h.write(bytes);
+    h.write_u64(crate::models::generation());
     h.finish()
 }
 
