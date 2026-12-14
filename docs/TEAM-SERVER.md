@@ -73,6 +73,10 @@ of the proxy's own stops the page loading. To give the proxy's own answers (a si
 the same protection, set them only where the answer has none, as `deploy/self-host/Caddyfile.example` does with Caddy's `?`
 form (`header ?X-Frame-Options DENY`).
 
+The engine gzips a JSON answer of 8 KB or more (a model, a bridge) when the request's `Accept-Encoding` allows it, and sends the
+editor a texture at most 1024 pixels a side (the game and exports keep it whole). A proxy needn't compress again; one that does
+must pass an answer that already has a `Content-Encoding` through as it is.
+
 Names that become file names (an area's, a blueprint's, a script's, a file's) are checked before anything is read or written: an
 area's name is 1 to 9 lower case letters, digits or `_`; anything else (`../`, a slash or backslash, NUL) is refused.
 

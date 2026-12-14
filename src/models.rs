@@ -574,11 +574,6 @@ pub(crate) fn import_file(tex: &std::path::Path, name: &str, ext: &str) -> Optio
     })
 }
 
-/// A texture as PNG (rows top first), from an import's copy of it, else the image the game means by it ([`nwn_bake::texture::png`]).
-pub fn texture_png(game: &GameData, name: &str) -> Result<Vec<u8>> {
-    nwn_bake::texture::png(game, name, import_texture(name))
-}
-
 /// The door looks the game has: generic doors (`genericdoors.2da`, chosen with `Appearance` 0 and `GenericType_New`) and tile doors
 /// (`doortypes.2da`, chosen with `Appearance`): `[{generic, row, name, model}]`.
 pub fn door_appearances(game: &GameData) -> Result<Vec<serde_json::Value>> {
