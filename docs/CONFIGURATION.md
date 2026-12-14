@@ -129,6 +129,7 @@ does (the container images set it); `--bind 0.0.0.0` listens on every address, a
 | `LANDSCAPER_GITEA_URL`, `LANDSCAPER_GITEA_TOKEN`, `LANDSCAPER_GITEA_REPO` | Optional: keep saved versions of areas in a Gitea repository |
 | `LANDSCAPER_NOREPLY_DOMAIN` | The domain of the commit address for saved versions (default `users.noreply.invalid`) |
 | `LANDSCAPER_DISCORD_WEBHOOK` | Optional: a Discord webhook told when a builder imports an existing area, tries one that isn't theirs, or hits the search limit |
+| `MIMALLOC_PURGE_DELAY` | `0` gives memory a job frees back to the system at once rather than a second later (the container image sets it). An export of a 20 by 20 area peaked at 3.2 GB with it and 3.7 GB without; the time is the same |
 | `LANDSCAPER_SEARCH_PER_MIN`, `LANDSCAPER_SEARCH_PER_DAY` | How many searches a builder may make (default 30 a minute, 300 a day); admins are not limited |
 
 Presets send: `authentik` `X-authentik-username` / `-groups` (split on `|`) / `-name`; `oauth2-proxy` and `headers`

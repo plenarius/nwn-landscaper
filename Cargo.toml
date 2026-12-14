@@ -120,6 +120,8 @@ gltf = { version = "1.4", default-features = false, features = ["utils"] }
 jpeg-decoder = { version = "0.3", default-features = false }
 # The GLB import's depth buffer and filters, a band of rows a task.
 rayon = "1"
+# The allocator: glibc keeps each export thread's freed memory in its own pool, so an idle team server held gigabytes (#332).
+mimalloc = { version = "0.1", default-features = false }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 ureq = { version = "2", default-features = false, features = ["json"] }
