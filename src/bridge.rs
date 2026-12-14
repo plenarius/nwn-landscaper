@@ -392,8 +392,10 @@ fn rope_bridge(m: &mut Mesh, b: &Bridge, f: &Frame, deck: &dyn Fn(f32) -> f32) {
                 rope(m, &[f.at(s, side * (half - 0.2), deck(s) + under), f.at(s, side * half, deck(s) + RAIL_HIGH)], TIE_HALF);
             }
         }
-        // A post either side of each end, beside the deck, into the bank; it blocks walking where it stands.
-        for (s, z) in [(0.0, b.z[0]), (len, b.z[1])] {
+        // A post either side of each bank's edge it hangs from, beside the deck, into the bank; it blocks walking where it stands.
+        let BridgeStyle::Rope { hang, .. } = b.style else { unreachable!("a rope bridge") };
+        for s in hang.map(|h| h * len) {
+            let z = b.height_along(s);
             let t = side * (half + ROPE_POST_HALF - 0.03);
             post(m, f, s, t, ROPE_POST_HALF, [z - ROPE_POST_FOOT, z + LIFT + RAIL_HIGH + ROPE_POST_OVER], TIMBER);
             let r = ROPE_POST_HALF + 0.05;
@@ -680,13 +682,13 @@ mod tests {
 
     /// A rope bridge from x = 16 to 44 at y = 25, its ends at `z`, fitted to `under`.
     fn rope_over(z: [f32; 2], under: &dyn Fn(f32, f32) -> Option<f32>) -> Bridge {
-        let mut b = Bridge { z, deck: Some(20.0), ..bridge(BridgeStyle::Rope { sag: 0.0 }) };
+        let mut b = Bridge { z, deck: Some(20.0), ..bridge(BridgeStyle::Rope { sag: 0.0, hang: [0.0, 1.0] }) };
         b.fit_rope(under);
         b
     }
 
     fn sag(b: &Bridge) -> f32 {
-        let BridgeStyle::Rope { sag } = b.style else { panic!("not a rope") };
+        let BridgeStyle::Rope { sag, .. } = b.style else { panic!("not a rope") };
         sag
     }
 
@@ -714,10 +716,15 @@ mod tests {
             (1..56).map(|k| b.height_along(k as f32 * 0.5) - shallow(16.0 + k as f32 * 0.5, 25.0).unwrap()).fold(f32::MAX, f32::min);
         assert!(clear >= 0.5 - 1e-3, "{clear}");
         assert!((sag(&b) - 0.5).abs() < 0.01, "a metre down, half a metre clear: {}", sag(&b));
-        // Its ends set back 2 m from the gully's edges: it may dip a little into the banks, no more.
+        // Its ends set back 2 m from the gully's edges: it lies on the banks and hangs a twelfth of the gully from its edges (the
+        // last half-metre steps on the banks, x = 17.5 and 42).
         let set_back = |x: f32, _: f32| Some(if (18.0..42.0).contains(&x) { -2.0 } else { 8.0 });
         let b = rope_over([8.0, 8.0], &set_back);
-        assert!(b.height_along(2.0) >= 8.0 - 0.25 - 1e-4 && sag(&b) < 28.0 / 12.0, "{}", sag(&b));
+        assert!([0.0, 1.0, 1.5, 26.0, 28.0].iter().all(|&s| (b.height_along(s) - 8.0).abs() < 1e-5), "level on the banks");
+        assert!((sag(&b) - 24.5 / 12.0).abs() < 1e-4, "{}", sag(&b));
+        assert!((b.height_along(13.75) - (8.0 - 24.5 / 12.0)).abs() < 1e-4, "lowest over the gully's middle");
+        let m = model(&b, &set_back);
+        assert!(m.mesh.footprint.iter().flatten().all(|p| (p[0] - 17.5).abs() < 0.5 || (p[0] - 42.0).abs() < 0.5), "posts at the edges");
         // A chasm (nothing under it) leaves the full sag.
         assert!((sag(&rope_over([8.0, 8.0], &|x, _| (!(16.2..43.8).contains(&x)).then_some(8.0))) - 28.0 / 12.0).abs() < 1e-4);
     }
@@ -748,7 +755,7 @@ mod tests {
     fn a_rope_bridge_is_read_and_previewed() {
         let j = serde_json::json!([{ "from": [16, 25], "to": [40, 25], "width": 4, "style": "rope", "rails": false }]);
         let list = crate::heightmap::bridges_of(&j, |x, _| if (16.2..39.8).contains(&x) { 0.0 } else { 6.0 }).unwrap();
-        assert!(matches!(list[0].style, BridgeStyle::Rope { sag } if (sag - 2.0).abs() < 1e-4), "{:?}", list[0].style);
+        assert!(matches!(list[0].style, BridgeStyle::Rope { sag, .. } if (sag - 2.0).abs() < 1e-4), "{:?}", list[0].style);
         assert!(!list[0].rails);
         // The editor's profile: 24 m every 0.5 m, a gully 6 m deep.
         let ground: Vec<f32> = (0..49).map(|k| if (1..48).contains(&k) { 0.0 } else { 6.0 }).collect();
