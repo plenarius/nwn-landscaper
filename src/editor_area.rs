@@ -374,7 +374,7 @@ pub(crate) fn request(text: &str) -> Result<Request> {
     if !falls.is_empty() {
         extra.insert("falls", raw_of(&falls));
     }
-    // Bridges (WalkLayers), as saved: no editor tool makes them yet.
+    // Bridges (Draw > Bridge; WalkLayers), as saved.
     if o["bridges"].is_array()
         && let Some(b) = r.get("bridges")
     {

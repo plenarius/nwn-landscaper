@@ -17,18 +17,13 @@ use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
 
 use super::plan::{Walk, area_plan, plan_digest, plan_rounds_with, sim_area_of, simulate_all, walkmesh_on};
-use super::{MAT_NONWALK, TILE, WALKABLE_NZ, aabb_body, mdl, num, tile_level, tile_name, tiles_x, tiles_y, transition, walk_ground};
+use super::{MAT_NONWALK, TILE, WALKABLE_NZ, aabb_body, num, tile_level, tile_name, tiles_x, tiles_y, transition, walk_ground};
 use crate::heightmap::{self, Bridge};
 
 /// A deck this far (m) over the ground under it is a layer of its own; nearer, it rests on the ground.
 const OVER: f32 = 0.5;
 /// Less room (m) than this under a deck and creatures under it would stand in it: said in the export.
 const HEADROOM: f32 = 2.5;
-/// The deck's thickness (m), drawn.
-const THICK: f32 = 0.4;
-/// The deck's texture (the base game's planks) and walkmesh surface (surfacemat.2da: wood).
-const PLANKS: &str = "tin01_plank";
-const MAT_WOOD: u32 = 5;
 
 /// The resource type of [`config`] in the hak, `<area>.jui`: the game has no JSON type, and nothing else opens a JUI by an area's
 /// resref (the plugin's README, "Setup file").
@@ -281,26 +276,34 @@ fn split_of(p: &Pressed, tx: usize, ty: usize) -> f32 {
     (floor + deck) / 2.0 - base
 }
 
-/// Face `f` of tile (tx, ty)'s walkmesh `w`: its middle (area x, y; z over the tile's base) and whether it lies on a deck.
-fn on_deck(bridges: &[Bridge], w: &Walk, f: [u32; 3], tx: usize, ty: usize) -> ([f32; 3], bool) {
+/// Face `f` of tile (tx, ty)'s walkmesh `w`: its middle (area x, y; z over the tile's base) and the bridge whose deck it lies on.
+fn deck_of(bridges: &[Bridge], w: &Walk, f: [u32; 3], tx: usize, ty: usize) -> ([f32; 3], Option<usize>) {
     let base = tile_level(tx, ty) as f32 * transition();
     let (ox, oy) = (tx as f32 * TILE + TILE / 2.0, ty as f32 * TILE + TILE / 2.0);
     let c = f.map(|v| w.verts[v as usize]);
     let (x, y, z) =
         ((c[0][0] + c[1][0] + c[2][0]) / 3.0 + ox, (c[0][1] + c[1][1] + c[2][1]) / 3.0 + oy, (c[0][2] + c[1][2] + c[2][2]) / 3.0);
-    ([x, y, z], deck_at(bridges, x, y).is_some_and(|d| (d - base - z).abs() < 0.25))
+    ([x, y, z], bridges.iter().position(|b| b.deck_at(x, y).is_some_and(|d| (d - base - z).abs() < 0.25)))
 }
 
-/// Tile (tx, ty)'s walkmesh with its surfaces (`surfaced` before): the walkable faces on a deck wood.
+/// Face `f` of tile (tx, ty)'s walkmesh `w`: its middle (area x, y; z over the tile's base) and whether it lies on a deck.
+fn on_deck(bridges: &[Bridge], w: &Walk, f: [u32; 3], tx: usize, ty: usize) -> ([f32; 3], bool) {
+    let (c, k) = deck_of(bridges, w, f, tx, ty);
+    (c, k.is_some())
+}
+
+/// Tile (tx, ty)'s walkmesh with its surfaces (`surfaced` before): the walkable faces on a deck its style's, wood or stone.
 pub(super) fn wooden(mut w: Walk, tx: usize, ty: usize) -> Walk {
     let bridges = bridges();
     if bridges.is_empty() {
         return w;
     }
-    let on: Vec<bool> = w.faces.iter().map(|(f, _)| on_deck(&bridges, &w, *f, tx, ty).1).collect();
+    let on: Vec<Option<usize>> = w.faces.iter().map(|(f, _)| deck_of(&bridges, &w, *f, tx, ty).1).collect();
     for ((_, m), on) in w.faces.iter_mut().zip(on) {
-        if on && *m != MAT_NONWALK {
-            *m = MAT_WOOD;
+        if let Some(k) = on
+            && *m != MAT_NONWALK
+        {
+            *m = crate::bridge::surface(&bridges[k].style);
         }
     }
     w
@@ -471,80 +474,6 @@ pub(super) fn config(l: &Layers) -> serde_json::Value {
     serde_json::json!({ "version": 1, "tiles": tiles })
 }
 
-/// The decks over tile (tx, ty), drawn: a plank slab, cut at the tile's edges. `origin`: the tile's (0, 0, 0) in the area.
-pub(super) fn deck_nodes(name: &str, tx: usize, ty: usize, origin: [f32; 3]) -> String {
-    let mut s = String::new();
-    let (x0, y0) = (tx as f32 * TILE, ty as f32 * TILE);
-    for (k, b) in bridges().iter().enumerate() {
-        let poly = clip(b.outline().to_vec(), [x0, y0, x0 + TILE, y0 + TILE]);
-        if poly.len() < 3 {
-            continue;
-        }
-        let g = slab(&poly, [x0, y0, x0 + TILE, y0 + TILE], origin);
-        mdl::trimesh(&mut s, &format!("{name}_br{k}"), name, PLANKS, &g, &g.tris, |v| [(v[0] + origin[0]) / 2.0, (v[1] + origin[1]) / 2.0]);
-    }
-    s
-}
-
-/// `poly` (x, y, z; z flat or sloping evenly) cut to the rectangle `[x0, y0, x1, y1]` (Sutherland-Hodgman).
-fn clip(mut poly: Vec<[f32; 3]>, r: [f32; 4]) -> Vec<[f32; 3]> {
-    // Each side: which coordinate, the limit, and whether inside is below it.
-    for (axis, limit, below) in [(0, r[0], false), (0, r[2], true), (1, r[1], false), (1, r[3], true)] {
-        let inside = |p: &[f32; 3]| if below { p[axis] <= limit } else { p[axis] >= limit };
-        let mut out = Vec::new();
-        for k in 0..poly.len() {
-            let (a, b) = (poly[k], poly[(k + 1) % poly.len()]);
-            if inside(&a) {
-                out.push(a);
-            }
-            if inside(&a) != inside(&b) {
-                let t = (limit - a[axis]) / (b[axis] - a[axis]);
-                out.push(std::array::from_fn(|c| a[c] + (b[c] - a[c]) * t));
-            }
-        }
-        poly = out;
-        if poly.is_empty() {
-            break;
-        }
-    }
-    poly
-}
-
-/// A slab under the convex outline `poly` (area metres): its top, bottom, and sides where it is not cut by the tile's edge `r`;
-/// tile-centred about `origin`.
-fn slab(poly: &[[f32; 3]], r: [f32; 4], origin: [f32; 3]) -> mdl::Grid {
-    let local = |p: [f32; 3], dz: f32| [p[0] - origin[0], p[1] - origin[1], p[2] - origin[2] + dz];
-    let mut g = mdl::Grid { verts: Vec::new(), tris: Vec::new() };
-    let tri = |g: &mut mdl::Grid, t: [[f32; 3]; 3], up: [f32; 3]| {
-        let n = super::face_normal(t);
-        let t = if n[0] * up[0] + n[1] * up[1] + n[2] * up[2] < 0.0 { [t[0], t[2], t[1]] } else { t };
-        let k = g.verts.len() as u32;
-        g.verts.extend(t);
-        g.tris.push([k, k + 1, k + 2]);
-    };
-    // (3 cm over the walkmesh, so the ground it rests on does not show through.)
-    let (top, bottom): (Vec<_>, Vec<_>) = poly.iter().map(|&p| (local(p, 0.03), local(p, 0.03 - THICK))).unzip();
-    for k in 1..poly.len() - 1 {
-        tri(&mut g, [top[0], top[k], top[k + 1]], [0.0, 0.0, 1.0]);
-        tri(&mut g, [bottom[0], bottom[k], bottom[k + 1]], [0.0, 0.0, -1.0]);
-    }
-    let centre = poly.iter().fold([0.0f32; 2], |c, p| [c[0] + p[0] / poly.len() as f32, c[1] + p[1] / poly.len() as f32]);
-    let on_edge = |a: [f32; 3], b: [f32; 3]| {
-        (0..2).any(|c| (a[c] - r[c]).abs() < 1e-3 && (b[c] - r[c]).abs() < 1e-3)
-            || (0..2).any(|c| (a[c] - r[c + 2]).abs() < 1e-3 && (b[c] - r[c + 2]).abs() < 1e-3)
-    };
-    for k in 0..poly.len() {
-        let j = (k + 1) % poly.len();
-        if on_edge(poly[k], poly[j]) {
-            continue;
-        }
-        let mid = [(poly[k][0] + poly[j][0]) / 2.0 - centre[0], (poly[k][1] + poly[j][1]) / 2.0 - centre[1], 0.0];
-        tri(&mut g, [top[k], top[j], bottom[j]], mid);
-        tri(&mut g, [top[k], bottom[j], bottom[k]], mid);
-    }
-    g
-}
-
 /// The heights a stacked tile's layers are told apart by, printed (for the export's log).
 pub(super) fn describe(l: &Layers) -> String {
     let w = tiles_x();
@@ -563,7 +492,15 @@ mod tests {
     use super::*;
 
     fn bridge() -> Bridge {
-        Bridge { from: [16.0, 25.0], to: [44.0, 25.0], width: 4.0, z: [8.0, 8.0] }
+        Bridge {
+            from: [16.0, 25.0],
+            to: [44.0, 25.0],
+            width: 4.0,
+            z: [8.0, 8.0],
+            deck: None,
+            style: heightmap::BridgeStyle::Planks,
+            rails: true,
+        }
     }
 
     #[test]
@@ -598,21 +535,5 @@ mod tests {
         let a = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
         assert!(!overlap(&a, &[[1.0, 0.0, 5.0], [0.0, 1.0, 5.0], [1.0, 1.0, 5.0]]));
         assert!(overlap(&a, &[[0.2, 0.2, 5.0], [2.0, 0.2, 5.0], [0.2, 2.0, 5.0]]));
-    }
-
-    #[test]
-    fn a_deck_cut_at_a_tile_keeps_its_slope_and_sides_off_the_cut() {
-        let b = Bridge { z: [8.0, 4.0], ..bridge() };
-        let poly = clip(b.outline().to_vec(), [20.0, 20.0, 30.0, 30.0]);
-        assert_eq!(poly.len(), 4);
-        for p in &poly {
-            assert!((20.0..=30.0).contains(&p[0]) && (23.0..=27.0).contains(&p[1]));
-            assert!((p[2] - b.deck_at(p[0].clamp(16.01, 43.99), 25.0).unwrap()).abs() < 1e-3, "{p:?}");
-        }
-        // Top and bottom 2 triangles each, the two long sides 2 each; the cut ends none.
-        let g = slab(&poly, [20.0, 20.0, 30.0, 30.0], [25.0, 25.0, 0.0]);
-        assert_eq!(g.tris.len(), 8);
-        let up = g.tris.iter().filter(|t| super::super::face_normal(t.map(|v| g.verts[v as usize]))[2] > 0.9).count();
-        assert_eq!(up, 2, "the top faces up");
     }
 }

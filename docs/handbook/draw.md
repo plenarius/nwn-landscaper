@@ -3,7 +3,8 @@
 **Draw** lays a road along a curve you can change later: its points and their handles stay with the area, so you can move the
 road, widen it, give it another texture or delete it, and the ground under it comes back. The same curves make
 [streams](terrain.md#streams), [lakes](#lakes), [coasts](#coasts), [cliffs](#cliffs), [forest edges](#forest-edges) and
-[waterfalls](#waterfalls); **Megalith** places a [stone circle](#stone-circles).
+[waterfalls](#waterfalls); **Megalith** places a [stone circle](#stone-circles), and **Bridge** lays a [bridge](#bridges)
+from one bank to the other.
 
 ## Draw a road
 
@@ -23,7 +24,7 @@ road, widen it, give it another texture or delete it, and the ground under it co
 
 ## The panel
 
-Draw's box sits at the top of Paint's panel: the eight kinds, one line on what to do (its **?** opens this page), the kind's
+Draw's box sits at the top of Paint's panel: the nine kinds, one line on what to do (its **?** opens this page), the kind's
 fields, then **Apply**, **Cancel** and, for a curve you opened, **Delete**. Every kind lists its fields in the same order,
 each with its unit: **Width** first, then the kind's own, then **Side**, then **Soft edge**; its ticks come after them.
 
@@ -37,6 +38,7 @@ each with its unit: **Width** first, then the kind's own, then **Side**, then **
 | Forest edge | Width, Spacing, Density, Side | Closed outline |
 | Waterfall | Drop | Sound |
 | Megalith | Find a placeable, Stone type, Stone count | |
+| Bridge | Width, Deck, Style | Rails |
 
 A field that waits on a tick is greyed out until you tick it (a stream's **Water depth**, and a lake's or coast's **Water
 level**, on **Water**, its **Soft edge** on **Paint its bed**, a road's **Ford** on **Level the ground under it**), and a
@@ -360,6 +362,61 @@ game's waterfall sound.
 - Placeables are ticked in the **Show** menu as the stones go down, so they stay in view outside the Things tool.
 - The circle must stay inside the area, every stone on ground (not over a chasm), and the stones at least 0.5 m apart.
 - It isn't a curve: once placed, change the stones with Select or Things, not by opening the circle again.
+
+## Bridges
+
+**Bridge** lays a bridge across a stream, a gully or a chasm: a deck you walk over while others walk under it.
+
+1. Set the bridge's **Width** (4 to 10 m), **Deck** height (leave it empty for level with the higher bank), **Style** and
+   **Rails**.
+2. Drag from one bank to the other, from the middle of one end to the middle of the other. The bridge is laid as you let go,
+   as one step: Ctrl+Z takes it back. The 3D view shows it as the export will build it.
+
+- **Wood planks**: a plank deck on two beams, standing on pairs of posts wherever the ground is more than about 0.6 m under it
+  (never in a chasm), with rails along both sides. **Stone arch**: a cobbled deck on a masonry arch over the low ground, its
+  feet in the banks, with low parapets. Both use the game's own textures, so they need nothing installed.
+- The deck ramps up or down from each bank to its height, so creatures walk on and off it; a deck higher than the bank needs
+  room for its ramp.
+- Click a bridge to open it: drag either end, or the deck to move it whole; change its fields and they apply at once. **Delete
+  bridge** (or Delete) takes it away, **Escape** closes it. Every change is one Ctrl+Z, and is shared in a live session.
+- A bridge is at least 2 m long, and an area has at most 64.
+- A server can add bridge kits to **Style**, after the two styles: see [Bridge kits](#bridge-kits).
+
+What the game makes of it:
+
+- Over water or a chasm, or where the ground is less than 0.5 m under it, the deck is part of the tile's own walkmesh.
+- Over ground creatures can walk, more than 0.5 m below, its tiles are stacked for the NWNX WalkLayers plugin: a creature on
+  the deck walks the deck and one under it walks the ground. The export says so, and where there is less than 2.5 m of room
+  under the deck. See [Bridges in the game](export.md#bridges-in-the-game).
+- **Check paths** walks every bridge from bank to bank on its deck; one it can't cross is a warning, with the reason. A bridge
+  that runs right along the edge between two tiles is not crossed on stacked tiles: move it off the edge.
+- The posts and the arch's low ends block walking under them; the rest of the ground under the deck stays open.
+
+### Bridge kits
+
+A kit builds bridges of three placeable models: a start piece laid at the first bank, an end piece at the other, and as many
+middle pieces between as fit, the middles stretched a little so the whole is exactly as long as the bridge. Its deck is
+level, at **Deck** (else the higher bank), and as wide as its narrowest piece's walkable width: **Width** and **Rails** are
+greyed out, the pieces being what they are.
+
+Kits are a server's: list them in `bridge_kits.json` in the data folder (`~/.local/share/landscaper`), or in the file
+`LANDSCAPER_BRIDGE_KITS` names. None come with the Landscaper. Each entry:
+
+```json
+[{
+  "id": "oak", "name": "Oak trestle", "axis": "y", "surface": 5,
+  "start": { "model": "my_brg_s", "deck": 0.4, "width": 4 },
+  "middle": { "model": "my_brg_m", "deck": 0.4, "width": 4 },
+  "end": { "model": "my_brg_e", "deck": 0.4, "width": 4 }
+}]
+```
+
+- `model`: the piece's model (a resref, from the game or a hak), built running along its y axis from start to end, or its x
+  axis with `"axis": "x"`, centred across.
+- `deck`: the height of the piece's walking surface over its model's origin; `width`: how wide it is walked, 4 to 10 m.
+- `surface`: the deck's walkmesh surface (a `surfacemat.2da` row), wood (5) when not given.
+- The pieces are baked into the tiles like other baked objects, shadows included, and their own walkmeshes are not used: the
+  deck is walked as any bridge's is. An area that names a kit this server hasn't got builds that bridge as wood planks.
 
 ## Layers
 

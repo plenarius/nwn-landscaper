@@ -512,6 +512,41 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
         }
     }
     lap("long routes");
+    // Each bridge walked end to end, from 3 m before one end to 3 m past the other: on its deck layer where it has stacked tiles
+    // (stack.rs), else on the area's own walkmesh, its deck pressed into it.
+    let bridges: Vec<serde_json::Value> = {
+        let ends: Vec<((f32, f32), (f32, f32))> = hm
+            .bridges
+            .iter()
+            .map(|b| {
+                let (dx, dy) = (b.to[0] - b.from[0], b.to[1] - b.from[1]);
+                let k = 3.0 / dx.hypot(dy);
+                ((b.from[0] - dx * k, b.from[1] - dy * k), (b.to[0] + dx * k, b.to[1] + dy * k))
+            })
+            .collect();
+        let crossed: Vec<bool> = match super::stack::layers() {
+            Some(l) => l.crossed.clone(),
+            None => simulate_clicks(&area, digest, &ends)
+                .iter()
+                .zip(&ends)
+                .map(|(r, (_, to))| (r.end.0 - to.0).hypot(r.end.1 - to.1) < 1.5)
+                .collect(),
+        };
+        ends.iter()
+            .zip(crossed)
+            .enumerate()
+            .map(|(k, ((from, to), crossed))| {
+                if !crossed {
+                    warnings.push(serde_json::json!({
+                        "kind": "bridge_not_crossed", "bridge": k, "from": [from.0, from.1], "to": [to.0, to.1],
+                        "why": "the game's pathfinding can't walk this bridge from one bank to the other: move its ends onto \
+                                ground creatures stand on, widen it, or lower its deck nearer the banks",
+                    }));
+                }
+                serde_json::json!({ "from": [from.0, from.1], "to": [to.0, to.1], "crossed": crossed })
+            })
+            .collect()
+    };
     let fixed = fixed_routes(&hm, &area, digest, &wide, &conn, aw, ah);
     lap("fixed places");
     // One warning per tile with crossings over the limit: its worst, how many, and what that one costs the server in full.
@@ -573,6 +608,7 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
         "routes": { "ok": ok, "total": total, "long": long_routes.len() },
         "long_routes": long_routes,
         "checked_routes": checked,
+        "bridges": bridges,
         "fixed": fixed,
         "start": start_point(),
         "warnings": warnings,
