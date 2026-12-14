@@ -10,6 +10,11 @@
 //! [`POST_MIN`] below (none in a chasm); and a stone deck over a masonry arch springing from the banks. Textures are the base
 //! game's, the ones the starter texture library names (`floorPlank`, `wallWood`, `floorCobble`, `wallFieldstone`), so every
 //! install has them and nothing is shipped.
+//!
+//! A server may also have bridge kits ([`Kit`], [`kits`]): three placeable models of the game's or a hak's (a start, a middle and
+//! an end piece), laid end to end along the span, the start at `from`, the end at `to` and as many middles between as fit, these
+//! stretched along the bridge so the whole is exactly its length ([`fit`]). They are described in `bridge_kits.json`, never in
+//! code; none ship with the Landscaper.
 
 use crate::heightmap::{Bridge, BridgeStyle};
 use crate::models::Flat;
@@ -193,12 +198,17 @@ fn post(m: &mut Mesh, f: &Frame, s: f32, t: f32, half: f32, [z0, z1]: [f32; 2], 
 /// Bridge `b`'s model in area metres. `ground` gives the ground's height at an area point, None where there is none to stand on
 /// (a chasm): no post or arch foot goes there.
 pub fn model(b: &Bridge, ground: &dyn Fn(f32, f32) -> Option<f32>) -> Flat {
+    if let BridgeStyle::Kit(kit) = &b.style {
+        let game = crate::models::game();
+        return kit_model(b, kit, &|model| game.as_ref().map_err(|e| anyhow::anyhow!("{e:#}")).and_then(|g| crate::models::flat(g, model)));
+    }
     let f = Frame::of(b);
     let len = b.length();
     let half = b.width / 2.0;
     let deck = |s: f32| b.height_along(s) + LIFT;
     let mut m = Mesh::default();
     match b.style {
+        BridgeStyle::Kit(_) => unreachable!("built above"),
         BridgeStyle::Planks => {
             let under = |s: f32| deck(s) - PLANK_THICK;
             sweep(&mut m, &f, [0.0, len], [-half, half], &deck, &under, [PLANKS, TIMBER], true);
@@ -327,12 +337,167 @@ pub fn preview(j: &serde_json::Value) -> anyhow::Result<Flat> {
     Ok(model(&b, &|x, y| along(frame.0.frame(x, y).0 * frame.1)))
 }
 
-/// The walkmesh surface (surfacemat.2da row) of a deck of style `style`: wood for planks, stone for an arch.
-pub fn surface(style: BridgeStyle) -> u32 {
+/// The walkmesh surface (surfacemat.2da row) of a deck of style `style`: wood for planks, stone for an arch, a kit's own.
+pub fn surface(style: &BridgeStyle) -> u32 {
     match style {
         BridgeStyle::Planks => 5,
         BridgeStyle::Arch => 4,
+        BridgeStyle::Kit(kit) => kit.surface,
     }
+}
+
+/// One piece of a [`Kit`]: its model, and its walking surface's height over the model's origin and width (m).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Piece {
+    pub model: String,
+    pub deck: f32,
+    pub width: f32,
+}
+
+/// A bridge kit: an entry of `bridge_kits.json` (see [`kits`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Kit {
+    /// What the area file names it by, `kit:<id>`.
+    pub id: String,
+    /// What the editor's Style list shows.
+    pub name: String,
+    /// Start, middle and end.
+    pub pieces: [Piece; 3],
+    /// Its deck's walkmesh surface (surfacemat.2da row); wood when not given.
+    pub surface: u32,
+    /// The models run along their x axis (`"axis": "x"`), not their y (the default): from the start's end to the end's.
+    pub along_x: bool,
+}
+
+impl Kit {
+    /// How wide its deck is walked (m): its narrowest piece's walkable width.
+    pub fn width(&self) -> f32 {
+        self.pieces.iter().map(|p| p.width).fold(f32::MAX, f32::min)
+    }
+
+    fn of(j: &serde_json::Value) -> anyhow::Result<Kit> {
+        use anyhow::Context as _;
+        let id = j["id"].as_str().filter(|i| !i.is_empty() && i.chars().all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c)));
+        let id = id.context("a kit's id is letters, digits, _, - and .")?.to_string();
+        let piece = |k: &str| -> anyhow::Result<Piece> {
+            let p = &j[k];
+            let model = p["model"].as_str().filter(|m| !m.is_empty() && m.len() <= 16);
+            let model = model.with_context(|| format!("kit {id}: {k}.model is a model's resref"))?.to_ascii_lowercase();
+            let deck = p["deck"].as_f64().with_context(|| format!("kit {id}: {k}.deck is its walking height (m)"))? as f32;
+            // (A narrower deck isn't crossed: the walkmesh cut along its edges leaves too little.)
+            let width = p["width"].as_f64().filter(|w| (4.0..=10.0).contains(w));
+            let width = width.with_context(|| format!("kit {id}: {k}.width is its walkable width, 4 to 10 m"))? as f32;
+            Ok(Piece { model, deck, width })
+        };
+        Ok(Kit {
+            name: j["name"].as_str().unwrap_or(&id).to_string(),
+            pieces: [piece("start")?, piece("middle")?, piece("end")?],
+            surface: j["surface"].as_u64().map_or(5, |s| s as u32),
+            along_x: j["axis"].as_str() == Some("x"),
+            id,
+        })
+    }
+}
+
+/// The bridge kits file: `LANDSCAPER_BRIDGE_KITS`, else `bridge_kits.json` in the data folder.
+pub fn kits_file() -> std::path::PathBuf {
+    std::env::var_os("LANDSCAPER_BRIDGE_KITS")
+        .filter(|v| !v.is_empty())
+        .map_or_else(|| crate::paint::data_dir().join("bridge_kits.json"), std::path::PathBuf::from)
+}
+
+/// The server's bridge kits, from [`kits_file`]: a JSON list of `{"id", "name", "start", "middle", "end", "surface", "axis"}`,
+/// each piece `{"model", "deck", "width"}`. None when there is no file; a kit that can't be read is said and left out.
+pub fn kits() -> Vec<std::sync::Arc<Kit>> {
+    let path = kits_file();
+    let Ok(text) = std::fs::read_to_string(&path) else { return Vec::new() };
+    let Ok(serde_json::Value::Array(list)) = serde_json::from_str::<serde_json::Value>(&text) else {
+        eprintln!("{}: not a JSON list of bridge kits", path.display());
+        return Vec::new();
+    };
+    list.iter().filter_map(|j| Kit::of(j).map_err(|e| eprintln!("{}: {e:#}", path.display())).ok()).map(std::sync::Arc::new).collect()
+}
+
+/// The kits for the editor's Style list (`GET /api/bridge-kits`).
+pub fn kits_json() -> serde_json::Value {
+    let kits: Vec<_> =
+        kits().iter().map(|k| serde_json::json!({ "id": format!("kit:{}", k.id), "name": k.name, "width": k.width() })).collect();
+    serde_json::json!({ "kits": kits })
+}
+
+/// Where a kit's pieces go along a span of `len` m, as (piece: 0 start, 1 middle, 2 end; from, to): the start and end at their
+/// own lengths `l`, and between them as many middles as their length fits best (at least one where there is room), each stretched
+/// alike so the pieces meet the ends exactly. A span shorter than the start and end has no middle, and they are squeezed alike.
+pub fn fit(l: [f32; 3], len: f32) -> Vec<(usize, f32, f32)> {
+    let [a, m, c] = l.map(|x| x.max(1e-3));
+    let rest = len - a - c;
+    if rest <= 0.0 {
+        let k = len / (a + c);
+        return vec![(0, 0.0, a * k), (2, a * k, len)];
+    }
+    let n = (rest / m).round().max(1.0) as usize;
+    let step = rest / n as f32;
+    let mut out = vec![(0, 0.0, a)];
+    out.extend((0..n).map(|i| (1, a + step * i as f32, a + step * (i + 1) as f32)));
+    out.push((2, len - c, len));
+    out
+}
+
+/// Bridge `b` built of `kit`'s pieces ([`fit`]), their models from `load`, each piece's walking height at the deck's. A model
+/// that can't be read leaves its pieces out (said). A kit blocks nothing under it: its pieces' own walkmeshes are not read.
+fn kit_model(b: &Bridge, kit: &Kit, load: &dyn Fn(&str) -> anyhow::Result<std::sync::Arc<Flat>>) -> Flat {
+    let f = Frame::of(b);
+    let models: Vec<Option<std::sync::Arc<Flat>>> =
+        kit.pieces.iter().map(|p| load(&p.model).map_err(|e| eprintln!("bridge kit {}: {}: {e:#}", kit.id, p.model)).ok()).collect();
+    // Each model's extent along its run, and its length.
+    let ext: Vec<[f32; 2]> = models
+        .iter()
+        .map(|m| {
+            let along = m.as_ref().map(|m| m.mesh.positions.iter().map(|p| if kit.along_x { p[0] } else { p[1] }));
+            along.map_or([0.0, 0.0], |a| a.fold([f32::MAX, f32::MIN], |[lo, hi], v| [lo.min(v), hi.max(v)]))
+        })
+        .collect();
+    let lens = [0, 1, 2].map(|k| (ext[k][1] - ext[k][0]).max(0.0));
+    let deck = b.height_along(0.0) + LIFT;
+    let mut out = Flat::default();
+    for (k, s0, s1) in fit(lens, b.length()) {
+        let Some(m) = &models[k] else { continue };
+        let stretch = (s1 - s0) / lens[k].max(1e-3);
+        let z = deck - kit.pieces[k].deck;
+        // Model (along, across to its right, up) to area metres, turned, never mirrored; the frame's across is to the left.
+        let local = |p: &[f32; 3]| if kit.along_x { (p[0], -p[1]) } else { (p[1], p[0]) };
+        let first = out.mesh.positions.len() / 3;
+        for p in &m.mesh.positions {
+            let (a, r) = local(p);
+            out.mesh.positions.push(f.at(s0 + (a - ext[k][0]) * stretch, -r, z + p[2]));
+        }
+        if m.normals.len() == m.mesh.positions.len() {
+            for n in &m.normals {
+                let (a, r) = local(n);
+                out.normals.push(f.dir(a, -r, n[2]));
+            }
+        } else {
+            out.normals.extend(m.mesh.positions.as_chunks::<3>().0.iter().map(|_| [0.0, 0.0, 1.0]).flat_map(|n| [n; 3]));
+        }
+        out.mesh.uvs.extend(&m.mesh.uvs);
+        out.mesh.groups.extend(m.mesh.groups.iter().map(|(t, a, n)| (t.clone(), first + a, *n)));
+        out.mesh.transparency.extend(&m.mesh.transparency);
+        if !m.glow.is_empty() || !out.glow.is_empty() {
+            out.glow.resize(out.mesh.groups.len() - m.mesh.groups.len(), [0.0; 3]);
+            out.glow.extend(if m.glow.is_empty() { vec![[0.0; 3]; m.mesh.groups.len()] } else { m.glow.clone() });
+        }
+    }
+    let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+    for p in &out.mesh.positions {
+        for c in 0..3 {
+            lo[c] = lo[c].min(p[c]);
+            hi[c] = hi[c].max(p[c]);
+        }
+    }
+    if !out.mesh.positions.is_empty() {
+        (out.mesh.min, out.mesh.max) = (lo, hi);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -394,7 +559,7 @@ mod tests {
 
     #[test]
     fn the_editor_preview_reads_the_ground_along_the_bridge() {
-        // 28 m at 0.5 m: 57 heights, a gully 5 m deep in the middle, a chasm at its very middle.
+        // 28 m at 0.5 m: 57 heights, a gully 5 m deep in the middle, a chasm in its middle 2 m.
         let ground: Vec<serde_json::Value> = (0..57)
             .map(|k| if k == 28 { serde_json::Value::Null } else { serde_json::json!(if (8..48).contains(&k) { 3.0 } else { 8.0 }) })
             .collect();
@@ -412,5 +577,83 @@ mod tests {
         let without = model(&Bridge { rails: false, ..bridge(BridgeStyle::Planks) }, &flat);
         assert!(without.mesh.positions.len() < with.mesh.positions.len());
         assert!(without.mesh.max[2] < 8.1);
+    }
+
+    /// A stand-in piece: a box `len` m along y, 3 m wide, its top 0.5 m over its origin.
+    fn slab(len: f32) -> Flat {
+        let mut m = Mesh::default();
+        let f = Frame { from: [0.0, -len / 2.0], along: [0.0, 1.0], left: [-1.0, 0.0] };
+        sweep(&mut m, &f, [0.0, len], [-1.5, 1.5], &|_| 0.5, &|_| 0.0, ["stand_in", "stand_in"], true);
+        m.flat()
+    }
+
+    fn kit() -> Kit {
+        let piece = |model: &str, width| Piece { model: model.to_string(), deck: 0.5, width };
+        Kit {
+            id: "test".to_string(),
+            name: "Test".to_string(),
+            pieces: [piece("start", 5.0), piece("middle", 4.5), piece("end", 5.0)],
+            surface: 4,
+            along_x: false,
+        }
+    }
+
+    #[test]
+    fn kit_pieces_fill_the_span_exactly() {
+        for len in [3.0, 9.0, 10.0, 17.3, 28.0, 41.0] {
+            let pieces = fit([2.0, 3.0, 2.0], len);
+            assert_eq!(pieces.first().map(|p| (p.0, p.1)), Some((0, 0.0)), "{len}: the start at from");
+            assert!(pieces.last().is_some_and(|p| p.0 == 2 && (p.2 - len).abs() < 1e-4), "{len}: the end at to");
+            assert!(pieces.windows(2).all(|w| (w[0].2 - w[1].1).abs() < 1e-4), "{len}: end to end");
+            for &(_, s0, s1) in pieces.iter().filter(|p| p.0 == 1) {
+                assert!(((s1 - s0) / 3.0 - 1.0).abs() <= 0.5, "{len}: a middle stretched {}", (s1 - s0) / 3.0);
+            }
+        }
+        assert_eq!(fit([2.0, 3.0, 2.0], 28.0).len(), 10, "eight middles of 3 m in 24");
+        assert_eq!(fit([2.0, 3.0, 2.0], 3.0).len(), 2, "too short for a middle: start and end squeezed");
+    }
+
+    #[test]
+    fn a_kit_bridge_lays_its_pieces_level_at_the_deck() {
+        let models = |m: &str| -> anyhow::Result<std::sync::Arc<Flat>> {
+            match m {
+                "start" | "end" => Ok(std::sync::Arc::new(slab(2.0))),
+                "middle" => Ok(std::sync::Arc::new(slab(3.0))),
+                _ => anyhow::bail!("no {m}"),
+            }
+        };
+        let b = Bridge { z: [7.0, 8.0], deck: None, width: kit().width(), ..bridge(BridgeStyle::Kit(std::sync::Arc::new(kit()))) };
+        assert_eq!(b.width, 4.5, "walked as wide as its narrowest piece");
+        assert_eq!(b.height_along(3.0), 8.0, "level with the higher bank");
+        let f = kit_model(&b, &kit(), &models);
+        let (xs, zs): (Vec<f32>, Vec<f32>) = f.mesh.positions.iter().map(|p| (p[0], p[2])).unzip();
+        assert!((xs.iter().fold(f32::MAX, |a, &b| a.min(b)) - 16.0).abs() < 1e-3, "from the start bank");
+        assert!((xs.iter().fold(f32::MIN, |a, &b| a.max(b)) - 44.0).abs() < 1e-3, "to the end bank");
+        assert!((zs.iter().fold(f32::MIN, |a, &b| a.max(b)) - (8.0 + LIFT)).abs() < 1e-4, "its top at the deck");
+        assert!(f.mesh.positions.iter().all(|p| (p[1] - 25.0).abs() <= 1.5 + 1e-4), "as wide as its models");
+        assert_eq!(f.mesh.groups.len(), 10, "start, eight middles and end");
+        assert!(f.mesh.footprint.is_empty(), "nothing blocked under it");
+        // Faces still face out: the top's normals up.
+        let up = f.mesh.positions.as_chunks::<3>().0.iter().filter(|t| t.iter().all(|p| (p[2] - 8.03).abs() < 1e-4));
+        assert!(up.map(|t| normal(*t)).all(|n| n[2] > 0.99));
+        // A model that can't be read: its pieces left out, the rest laid.
+        let none = |m: &str| if m == "middle" { anyhow::bail!("no {m}") } else { models(m) };
+        assert_eq!(kit_model(&b, &kit(), &none).mesh.groups.len(), 2);
+    }
+
+    #[test]
+    fn kits_are_read_from_their_file() {
+        let k = Kit::of(&serde_json::json!({
+            "id": "stand-in", "name": "Stand-in", "axis": "x",
+            "start": { "model": "PLC_X0_BEN", "deck": 0.6, "width": 4 },
+            "middle": { "model": "plc_m05", "deck": 0.9, "width": 5 },
+            "end": { "model": "plc_x0_ben", "deck": 0.6, "width": 4 }
+        }))
+        .unwrap();
+        assert_eq!((k.pieces[0].model.as_str(), k.width(), k.surface, k.along_x), ("plc_x0_ben", 4.0, 5, true));
+        assert!(Kit::of(&serde_json::json!({ "id": "a b" })).is_err());
+        let narrow = serde_json::json!({ "model": "plc_m05", "deck": 0.9, "width": 2 });
+        assert!(Kit::of(&serde_json::json!({ "id": "x", "start": narrow, "middle": narrow, "end": narrow })).is_err(), "under 4 m");
+        assert!(Kit::of(&serde_json::json!({ "id": "x", "start": {}, "middle": {}, "end": {} })).is_err());
     }
 }

@@ -254,6 +254,18 @@ their export draws nothing past the edge.
 - `ls_skies.hak`: the installed sky packs' skies, when there are any.
 - the module, with the area, its doors, its things and the blueprints, conversations and scripts it uses.
 
+### Bridges in the game
+
+A [bridge](draw.md#bridges) over water, a chasm or ground less than 0.5 m under its deck is in its tiles' own walkmesh. Where
+creatures can walk the ground well under the deck, the game can't hold both in one walkmesh: the export stacks those tiles
+for the NWNX WalkLayers plugin. Each stacked tile is placed with both the ground and the deck (what clients draw and click on),
+and the tileset holds two more tiles for it, never placed: one with the ground's walkmesh and one with the deck's. The hak's
+`<area>.jui` tells the plugin which, and the height between them, so it gives each creature the walkmesh of the layer it
+stands on. Without the plugin, creatures walk only the placed tile's walkmesh, the deck over the ground.
+
+The export lists the stacked tiles and whether each bridge is crossed on its deck; **Check paths** says the same, and a
+bridge not crossed is a warning. The bridge's model is baked into the tiles it crosses, casting shadows like a baked object.
+
 ### An imported area's tiles
 
 An imported area's export keeps every tile you left as it was as the original tileset's own tile (its model, walkmesh, path

@@ -43,8 +43,10 @@
 //! Bridges, optional: `"bridges": [{ "from": [16, 25], "to": [44, 25], "width": 4, "deck": 8, "style": "planks", "rails": true }]`,
 //! decks (area metres) a creature walks over while others walk under them, for NWNX WalkLayers (generator/stack.rs). `from` and `to`
 //! are the middles of its ends, on the ground it joins; `deck` its height, the ends ramping to it from the ground they meet
-//! ([`Bridge::height_along`]), else a deck sloping straight from one end's ground to the other's. `style` (`planks` or `arch`) and
-//! `rails` say how bridge.rs models it; planks with rails when not given.
+//! ([`Bridge::height_along`]), else a deck sloping straight from one end's ground to the other's. `style` (`planks`, `arch` or
+//! `kit:<id>`, a kit of the server's) and `rails` say how bridge.rs models it; planks with rails when not given. A kit's deck is
+//! level at `deck` (else the higher end's ground) and as wide as its pieces' walkable width; a kit the server doesn't have is
+//! built as planks.
 //!
 //! Tag prefix, optional: `"tagPrefix": "rivl"`, what the tags the engine gives start with (entrance doors `<prefix>_ent<id>`,
 //! object-mode placeables `<prefix>_p<id>`) in place of the area's name: a canvas's pieces share the canvas's, so a re-cut that moves
@@ -83,22 +85,28 @@ pub struct Entrance {
 }
 
 /// How a bridge is built (bridge.rs): what it is made of and what holds it up.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub enum BridgeStyle {
     /// A plank deck on timber beams, on pairs of posts where the ground is far enough below.
     #[default]
     Planks,
     /// A stone deck on a masonry arch springing from the banks.
     Arch,
+    /// A kit of three game placeables, `kit:<id>` in the area file (bridge.rs [`crate::bridge::Kit`]).
+    Kit(Arc<crate::bridge::Kit>),
 }
 
 impl BridgeStyle {
-    /// The style named `name` in an area file (`planks`, `arch`); None for any other.
+    /// The style named `name` in an area file (`planks`, `arch`, `kit:<id>` of a kit in [`crate::bridge::kits`]); None for any
+    /// other.
     pub fn of(name: &str) -> Option<BridgeStyle> {
         match name {
             "planks" => Some(BridgeStyle::Planks),
             "arch" => Some(BridgeStyle::Arch),
-            _ => None,
+            _ => {
+                let id = name.strip_prefix("kit:")?;
+                crate::bridge::kits().into_iter().find(|k| k.id == id).map(BridgeStyle::Kit)
+            }
         }
     }
 }
@@ -136,6 +144,9 @@ impl Bridge {
         let [a, b] = self.z;
         let s = s.clamp(0.0, len);
         let straight = a + (b - a) * s / len.max(1e-6);
+        if matches!(self.style, BridgeStyle::Kit(_)) {
+            return self.deck.unwrap_or(a.max(b));
+        }
         let Some(d) = self.deck else { return straight };
         let k = BRIDGE_RAMP;
         if d >= a && d >= b {
@@ -184,7 +195,16 @@ pub(crate) fn bridges_of(j: &serde_json::Value, at: impl Fn(f32, f32) -> f32) ->
             let deck = b["deck"].as_f64().map(|d| d as f32);
             let style = match b["style"].as_str() {
                 None => BridgeStyle::Planks,
-                Some(name) => BridgeStyle::of(name).with_context(|| format!("bridge {k}: style {name:?} is not planks or arch"))?,
+                // (The kits are the server's: an area moved to one without this kit still exports, as planks.)
+                Some(name) if name.starts_with("kit:") => BridgeStyle::of(name).unwrap_or_else(|| {
+                    eprintln!("  bridge {k}: no bridge kit {:?} here, so it is built as planks", &name[4..]);
+                    BridgeStyle::Planks
+                }),
+                Some(name) => BridgeStyle::of(name).with_context(|| format!("bridge {k}: style {name:?} is not planks, arch or a kit"))?,
+            };
+            let width = match &style {
+                BridgeStyle::Kit(kit) => kit.width(),
+                _ => width,
             };
             let rails = b["rails"].as_bool().unwrap_or(true);
             Ok(Bridge { from, to, width, z, deck, style, rails })

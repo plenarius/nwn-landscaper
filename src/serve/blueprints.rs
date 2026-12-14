@@ -184,6 +184,8 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                 Err(e) => fail(400, &e),
             }
         }
+        // The server's bridge kits (bridge.rs `kits`), for the editor's Style list.
+        (Method::Get, "/api/bridge-kits") => json_response(200, &crate::bridge::kits_json()),
         (Method::Get, p) if p.starts_with("/api/model/") || p.starts_with("/api/texture/") => {
             let name = percent_decode(p.rsplit('/').next().unwrap_or("")).to_ascii_lowercase();
             // A resref, or an import's standing things (@import:<name>:<xxyy>).

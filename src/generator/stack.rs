@@ -303,7 +303,7 @@ pub(super) fn wooden(mut w: Walk, tx: usize, ty: usize) -> Walk {
         if let Some(k) = on
             && *m != MAT_NONWALK
         {
-            *m = crate::bridge::surface(bridges[k].style);
+            *m = crate::bridge::surface(&bridges[k].style);
         }
     }
     w

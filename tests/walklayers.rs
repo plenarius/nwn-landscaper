@@ -20,7 +20,10 @@ struct Run {
 
 impl Run {
     fn new() -> Run {
-        let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("walklayers-{}", std::process::id()));
+        // (One folder a test: they run at once.)
+        static RUNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let k = RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("walklayers-{}-{k}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         for d in ["home/hak", "home/modules", "xdg", "areas"] {
             std::fs::create_dir_all(root.join(d)).unwrap();
@@ -38,6 +41,7 @@ impl Run {
             .env("HOME", &self.root)
             .env("LS_MINIMAP", "terrain")
             .env_remove("LANDSCAPER_MODULE_REPO")
+            .env_remove("LANDSCAPER_BRIDGE_KITS")
             .output()
             .unwrap();
         let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
@@ -325,4 +329,43 @@ fn a_bridges_tiles_are_stacked_with_a_layer_tile_each_for_the_floor_and_the_deck
         welded(&placed, &name);
         clear(&placed, &name);
     }
+}
+
+/// A bridge built of a kit (bridge.rs `Kit`) from the server's `bridge_kits.json`: a stand-in of stock placeables (benches at the
+/// banks, tables between) baked into the tiles it crosses, its deck stacked and crossed like any bridge's.
+#[test]
+#[ignore = "needs the game's files: NWN_ROOT=<the game> cargo test --test walklayers -- --ignored"]
+fn a_kit_bridge_is_baked_from_its_pieces_and_crossed() {
+    let run = Run::new();
+    let kits = serde_json::json!([{
+        "id": "stand-in", "name": "Stand-in", "axis": "x",
+        "start": { "model": "plc_x0_ben", "deck": 0.5, "width": 4 },
+        "middle": { "model": "plc_m05", "deck": 0.9, "width": 4 },
+        "end": { "model": "plc_x0_ben", "deck": 0.5, "width": 4 }
+    }]);
+    std::fs::create_dir_all(run.root.join("xdg/landscaper")).unwrap();
+    std::fs::write(run.root.join("xdg/landscaper/bridge_kits.json"), kits.to_string()).unwrap();
+    // A gully 4 m deep from x = 14 to 26 m across a 4 by 4 tile area, the bridge over it.
+    let (tiles, dir) = (4, run.root.join("areas"));
+    let n = tiles * 16 + 1;
+    let h = |x: f32| if (14.0..=26.0).contains(&x) { 0.0f32 } else { 4.0 };
+    let data: Vec<u8> = (0..n * n).flat_map(|k| h((k % n) as f32 * 0.625).to_le_bytes()).collect();
+    std::fs::write(dir.join("wlk.f32"), data).unwrap();
+    let header = serde_json::json!({
+        "name": "wlk", "tiles": tiles, "spacing": 0.625, "width": n, "height": n, "data": "wlk.f32",
+        "bridges": [{ "from": [8, 15], "to": [32, 15], "style": "kit:stand-in" }],
+    });
+    let area = dir.join("wlk.json");
+    std::fs::write(&area, header.to_string()).unwrap();
+    let out = run.landscaper(&["export", area.to_str().unwrap()]);
+    assert!(out.contains("bridge 0 crossed"), "{out}");
+    let hak = std::fs::read(run.root.join("home/hak/wlk.hak")).unwrap();
+    let erf = mg_erf::Erf::read(&hak).unwrap();
+    let mdl = |name: &str| {
+        let e = erf.entries.iter().find(|e| e.filename().eq_ignore_ascii_case(name)).unwrap_or_else(|| panic!("no {name}"));
+        String::from_utf8_lossy(&erf.data(e).unwrap()).to_ascii_lowercase()
+    };
+    // (Tile (1, 1) over the gully holds tables.)
+    assert!(mdl("wlk_0101.mdl").contains("plc_wood256"), "the tables are drawn over the gully");
+    assert!(!mdl("wlk_0101.mdl").contains("tin01_plank"), "and no planks");
 }
