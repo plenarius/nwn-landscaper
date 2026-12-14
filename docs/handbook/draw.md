@@ -374,11 +374,12 @@ game's waterfall sound.
 
 - **Wood planks**: a plank deck on two beams, standing on pairs of posts wherever the ground is more than about 0.6 m under it
   (never in a chasm), with rails along both sides. **Stone arch**: a cobbled deck on a masonry arch over the low ground, its
-  feet in the banks, with low parapets. **Rope**: wood slats on two ropes hung from a pair of posts at each bank, with rope
-  handrails; it sags about a twelfth of its length in the middle (2 m over 24 m), less where the ground or water under it is
-  within half a metre of that, or where its ends would be steeper than a ramp, so it stays walkable. Its ends are always at the
-  banks: **Deck** is greyed out. Lay its ends at the edges of the drop: ends set back on flat ground make it sag less, as the
-  slats may sink only a little into the banks. All three use the game's own textures, so they need nothing installed.
+  feet in the banks, with low parapets. **Rope**: wood slats on two ropes hung from a pair of posts at each bank's edge, with
+  rope handrails. Over the banks it lies on the straight line between its ends; between their edges (the last places the
+  ground is within half a metre of that line) it sags about a twelfth of the span in the middle (2 m over 24 m), less where the
+  ground or water under it is within half a metre of that, or where its ends would be steeper than a ramp, so it stays
+  walkable. Its ends are always at the banks: **Deck** is greyed out. All three use the game's own textures, so they need
+  nothing installed.
 - The deck ramps up or down from each bank to its height, so creatures walk on and off it; a deck higher than the bank needs
   room for its ramp. (A rope bridge hangs instead.)
 - Click a bridge to open it: drag either end, or the deck to move it whole; change its fields and they apply at once. **Delete
@@ -395,7 +396,7 @@ What the game makes of it:
 - **Check paths** walks every bridge from bank to bank on its deck; one it can't cross is a warning, with the reason. A deck
   sloping from bank to bank is walked only up to the walkmesh's 50 degrees: steeper, the warning says so. A bridge
   that runs right along the edge between two tiles is not crossed on stacked tiles: move it off the edge.
-- The posts (a rope bridge's beside its ends) and the arch's low ends block walking under them; the rest of the ground under
+- The posts (a rope bridge's beside the banks' edges) and the arch's low ends block walking under them; the rest of the ground under
   the deck stays open.
 
 ### Bridge kits

@@ -93,9 +93,9 @@ pub enum BridgeStyle {
     Planks,
     /// A stone deck on a masonry arch springing from the banks.
     Arch,
-    /// Slats on two ropes hung from posts at the banks, `sag` metres under the straight line between its ends at the middle
-    /// ([`Bridge::fit_rope`] sets it).
-    Rope { sag: f32 },
+    /// Slats on two ropes hung from posts at the banks' edges: on the straight line between its ends, but between `hang` (the
+    /// edges, as fractions of its length) sagging `sag` metres under it at the middle ([`Bridge::fit_rope`] sets both).
+    Rope { sag: f32, hang: [f32; 2] },
     /// A kit of three game placeables, `kit:<id>` in the area file (bridge.rs [`crate::bridge::Kit`]).
     Kit(Arc<crate::bridge::Kit>),
 }
@@ -107,7 +107,7 @@ impl BridgeStyle {
         match name {
             "planks" => Some(BridgeStyle::Planks),
             "arch" => Some(BridgeStyle::Arch),
-            "rope" => Some(BridgeStyle::Rope { sag: 0.0 }),
+            "rope" => Some(BridgeStyle::Rope { sag: 0.0, hang: [0.0, 1.0] }),
             _ => {
                 let id = name.strip_prefix("kit:")?;
                 crate::bridge::kits().into_iter().find(|k| k.id == id).map(BridgeStyle::Kit)
@@ -135,7 +135,8 @@ pub struct Bridge {
 /// How much (m) a bridge's ramp rises a metre from an end to its deck: about 19 degrees, well under the walkmesh's 50.
 pub const BRIDGE_RAMP: f32 = 0.35;
 
-/// A rope bridge sags this much of its length under the straight line between its ends, at most.
+/// A rope bridge sags this much of the span it hangs over (bank edge to bank edge) under the straight line between its ends, at
+/// most.
 pub const ROPE_SAG: f32 = 1.0 / 12.0;
 /// A rope bridge's deck stays this far (m) over the ground or water under it, where the straight line between its ends does;
 /// near the banks it may sink this little into them.
@@ -156,9 +157,9 @@ impl Bridge {
         let [a, b] = self.z;
         let s = s.clamp(0.0, len);
         let straight = a + (b - a) * s / len.max(1e-6);
-        if let BridgeStyle::Rope { sag } = self.style {
-            let u = s / len.max(1e-6);
-            return straight - sag * 4.0 * u * (1.0 - u);
+        if let BridgeStyle::Rope { sag, hang: [h0, h1] } = self.style {
+            let v = (s / len.max(1e-6) - h0) / (h1 - h0).max(1e-6);
+            return if (0.0..=1.0).contains(&v) { straight - sag * 4.0 * v * (1.0 - v) } else { straight };
         }
         let Some(d) = self.deck else { return straight };
         if matches!(self.style, BridgeStyle::Kit(_)) {
@@ -177,27 +178,41 @@ impl Bridge {
         }
     }
 
-    /// Fits a rope bridge's sag: [`ROPE_SAG`] of its length, less where its ends' steeper slope would pass [`BRIDGE_RAMP`] (a
-    /// parabola's ends are 4 sag / length steeper than its chord) or where it would come nearer than [`ROPE_CLEAR`] to what is
-    /// under it: `under` (x, y), the ground or water's top, None where there is nothing (a chasm). No other style changes.
+    /// Fits a rope bridge to what is under it: `under` (x, y), the ground or water's top, None where there is nothing (a chasm).
+    /// It hangs between the banks' edges, the last places from each end where what is under it is within [`ROPE_CLEAR`] of the
+    /// straight line between its ends (its ends when nothing is farther below), and lies on that line over the banks. Between,
+    /// it sags [`ROPE_SAG`] of that span, less where its ends' steeper slope would pass [`BRIDGE_RAMP`] (a parabola's ends are
+    /// 4 sag / span steeper than its chord) or where it would come nearer than [`ROPE_CLEAR`] to what is under it. No other
+    /// style changes.
     pub fn fit_rope(&mut self, under: &dyn Fn(f32, f32) -> Option<f32>) {
         let BridgeStyle::Rope { .. } = self.style else { return };
         let len = self.length();
         let [a, b] = self.z;
-        let mut sag = (ROPE_SAG * len).min(((BRIDGE_RAMP - (b - a).abs() / len.max(1e-6)) * len / 4.0).max(0.0));
         let n = (len / 0.5).ceil().max(1.0) as usize;
         let (dx, dy) = ((self.to[0] - self.from[0]) / len.max(1e-6), (self.to[1] - self.from[1]) / len.max(1e-6));
-        for k in 1..n {
+        // What is under it at step k across its width, against the straight line: `chord - top`, None for nothing.
+        let below = |k: usize| -> Vec<Option<f32>> {
             let u = k as f32 / n as f32;
             let chord = a + (b - a) * u;
-            for t in [-self.width / 2.0, 0.0, self.width / 2.0] {
-                let (x, y) = (self.from[0] + dx * u * len - dy * t, self.from[1] + dy * u * len + dx * t);
-                if let Some(g) = under(x, y) {
-                    sag = sag.min((chord - g - ROPE_CLEAR).max(ROPE_SINK) / (4.0 * u * (1.0 - u)));
-                }
+            [-self.width / 2.0, 0.0, self.width / 2.0]
+                .iter()
+                .map(|&t| under(self.from[0] + dx * u * len - dy * t, self.from[1] + dy * u * len + dx * t).map(|g| chord - g))
+                .collect()
+        };
+        let drops = |k: usize| below(k).iter().any(|d| d.is_none_or(|d| d > ROPE_CLEAR));
+        let (k0, k1) = match ((1..n).find(|&k| drops(k)), (1..n).rev().find(|&k| drops(k))) {
+            (Some(f), Some(l)) => (f - 1, l + 1),
+            _ => (0, n),
+        };
+        let span = len * (k1 - k0) as f32 / n as f32;
+        let mut sag = (ROPE_SAG * span).min(((BRIDGE_RAMP - (b - a).abs() / len.max(1e-6)) * span / 4.0).max(0.0));
+        for k in k0 + 1..k1 {
+            let v = (k - k0) as f32 / (k1 - k0) as f32;
+            for d in below(k).into_iter().flatten() {
+                sag = sag.min((d - ROPE_CLEAR).max(ROPE_SINK) / (4.0 * v * (1.0 - v)));
             }
         }
-        self.style = BridgeStyle::Rope { sag };
+        self.style = BridgeStyle::Rope { sag, hang: [k0 as f32 / n as f32, k1 as f32 / n as f32] };
     }
 
     /// Area point (x, y) in the bridge's frame: metres along it from `from`, and across it (left of the way to `to` positive).
