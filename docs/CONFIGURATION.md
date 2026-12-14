@@ -63,6 +63,9 @@ The Landscaper opens the game once, when the editor first asks for a placeable, 
 opened it with and any it couldn't find in the user folder's `hak/` or the game's `data/hk/`. A team server with a review service
 asks the service for the module's hak list; when the service doesn't answer then, the editor offers the game's own placeables
 and asks again on later requests until it does. A module that adds a hak later is read with it after the Landscaper restarts.
+The haks and talk table it opened are looked at on disk every 30 seconds: when one is replaced (a deployment copying new haks
+over the old), the game is opened again with them at the next request, so their new models, tables and textures are read
+without a restart. One that doesn't open (still being written) leaves the game as it was, and is tried again 30 seconds later.
 
 On your own machine (no `--team`, no review service) the builder sets the list in the editor, **Area > Module haks…**: typed, or
 filled from a module's `Mod_HakList`. It is kept as `LANDSCAPER_HAKS` in [the settings file](#the-settings-file), and the game is
