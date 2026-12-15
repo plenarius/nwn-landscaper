@@ -44,7 +44,8 @@
 //! decks (area metres) a creature walks over while others walk under them, for NWNX WalkLayers (generator/stack.rs). `from` and `to`
 //! are the middles of its ends, on the ground it joins; `deck` its height, the ends ramping to it from the ground they meet
 //! ([`Bridge::height_along`]), else a deck sloping straight from one end's ground to the other's. `style` (`planks`, `arch`, `rope`
-//! or `kit:<id>`, a kit of the server's) and `rails` say how bridge.rs models it; planks with rails when not given. A rope
+//! or `kit:<id>`, a kit of the server's), `rails` and `textures` ([`BridgeTextures`]) say how bridge.rs models it; planks with
+//! rails of the base game's textures when not given. A rope
 //! bridge ignores `deck`: it hangs from one end's ground to the other's ([`Bridge::fit_rope`]). A kit's deck is level at `deck`,
 //! else slopes straight from end to end, and is as wide as its pieces' walkable width; a kit the server doesn't have is built
 //! as planks.
@@ -130,6 +131,52 @@ pub struct Bridge {
     pub style: BridgeStyle,
     /// Whether it has rails (planks) or parapets (arch) along its sides.
     pub rails: bool,
+    /// The textures it is built of in place of its style's.
+    pub textures: BridgeTextures,
+}
+
+/// A bridge's own textures (`"textures": { "deck": "tin01_plank", "wood": ..., "stone": ..., "rope": ... }` in the area file),
+/// each the name of a texture of the game's or a hak's; one not given is its style's (bridge.rs). A kit's pieces keep their own.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BridgeTextures {
+    /// The deck: planks, a rope bridge's slats, or an arch's paving.
+    pub deck: Option<String>,
+    /// The timber of the beams, posts and rails.
+    pub wood: Option<String>,
+    /// An arch's masonry and parapets.
+    pub stone: Option<String>,
+    /// A rope bridge's ropes.
+    pub rope: Option<String>,
+}
+
+impl BridgeTextures {
+    /// Bridge `k`'s `textures` in an area file (null or absent: none of its own).
+    fn of(k: usize, j: &serde_json::Value) -> Result<BridgeTextures> {
+        let mut t = BridgeTextures::default();
+        if j.is_null() {
+            return Ok(t);
+        }
+        let Some(o) = j.as_object() else { bail!("bridge {k}: textures are {{ \"deck\": \"<texture>\", ... }}") };
+        for (key, v) in o {
+            if v.is_null() {
+                continue;
+            }
+            let name = v
+                .as_str()
+                .filter(|n| (1..=16).contains(&n.len()) && n.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'))
+                .with_context(|| format!("bridge {k}: its {key} texture is {v}, not a texture's name (up to 16 letters, digits and _)"))?
+                .to_ascii_lowercase();
+            let slot = match key.as_str() {
+                "deck" => &mut t.deck,
+                "wood" => &mut t.wood,
+                "stone" => &mut t.stone,
+                "rope" => &mut t.rope,
+                _ => bail!("bridge {k}: a bridge's textures are deck, wood, stone and rope, not {key:?}"),
+            };
+            *slot = Some(name);
+        }
+        Ok(t)
+    }
 }
 
 /// How much (m) a bridge's ramp rises a metre from an end to its deck: about 19 degrees, well under the walkmesh's 50.
@@ -263,7 +310,8 @@ pub(crate) fn bridges_of(j: &serde_json::Value, at: impl Fn(f32, f32) -> f32) ->
                 _ => width,
             };
             let rails = b["rails"].as_bool().unwrap_or(true);
-            let mut bridge = Bridge { from, to, width, z, deck, style, rails };
+            let textures = BridgeTextures::of(k, &b["textures"])?;
+            let mut bridge = Bridge { from, to, width, z, deck, style, rails, textures };
             bridge.fit_rope(&|x, y| Some(at(x, y)));
             Ok(bridge)
         })

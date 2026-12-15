@@ -184,6 +184,14 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                 Err(e) => fail(400, &e),
             }
         }
+        // The game's and haks' textures by name, for a bridge's own (`q`: part of a name).
+        (Method::Get, "/api/game-textures") => {
+            let limit = query.number::<usize>("limit").unwrap_or(60).clamp(1, 200);
+            match crate::models::game() {
+                Ok(g) => json_response(200, &serde_json::json!({ "textures": crate::models::search_textures(g, &query.text("q"), limit) })),
+                Err(e) => fail(502, &e),
+            }
+        }
         // The server's bridge kits (bridge.rs `kits`), for the editor's Style list.
         (Method::Get, "/api/bridge-kits") => json_response(200, &crate::bridge::kits_json()),
         (Method::Get, p) if p.starts_with("/api/model/") || p.starts_with("/api/texture/") => {
@@ -200,7 +208,9 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                     Err(e) => fail(404, &e),
                 }
             } else {
-                match crate::models::game().and_then(|g| super::texture::editor_png(g, &name)) {
+                // (`size`: its longest side, for a picker's thumbnails; else as large as the editor takes)
+                let max = query.number::<u32>("size").unwrap_or(super::texture::EDITOR_MAX);
+                match crate::models::game().and_then(|g| super::texture::editor_png(g, &name, max)) {
                     // The game's textures don't change while it runs.
                     Ok(png) => Response::from_data(png.to_vec())
                         .with_header(response_header("Content-Type", "image/png"))

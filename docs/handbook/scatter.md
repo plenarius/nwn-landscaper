@@ -129,8 +129,8 @@ places to stand. Pick what it sounds like underfoot from the list under it (ston
 - **It must join the ground to be reached.** Stairs and ramps climb from the ground. A top that rises more than a step from the
   ground beside it (a rock with a 1 m lip, a block) is ground of its own that nothing reaches.
 - **Make walkways wide.** A railing or an edge takes about half a metre of the top, and the game's pathfinding needs room:
-  keep bridges, stairs and ramps at least 4 m across. The route check (**Check paths**) says when one is too narrow or too
-  winding.
+  keep bridges, stairs and ramps at least 4 m across (a narrow rope bridge of 2 m takes one creature at a time). The route
+  check (**Check paths**) says when one is too narrow or too winding.
 - Only the model's art counts, not its walkmesh, so a top that looks walkable is walked as it looks.
 
 ## Your module's haks

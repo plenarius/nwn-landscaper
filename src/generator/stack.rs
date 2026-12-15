@@ -500,6 +500,7 @@ mod tests {
             deck: None,
             style: heightmap::BridgeStyle::Planks,
             rails: true,
+            textures: Default::default(),
         }
     }
 

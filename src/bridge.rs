@@ -10,7 +10,8 @@
 //! [`POST_MIN`] below (none in a chasm); a stone deck over a masonry arch springing from the banks; and slats on two ropes hung
 //! between posts at the banks, with rope handrails. Textures are the base game's, the ones the starter texture library names
 //! (`floorPlank`, `wallWood`, `floorCobble`, `wallFieldstone`) and the rope of the game's coil of rope placeable, so every
-//! install has them and nothing is shipped.
+//! install has them and nothing is shipped. A bridge may name its own instead ([`crate::heightmap::BridgeTextures`]): the game's
+//! or a hak's, referenced by name like these.
 //!
 //! A server may also have bridge kits ([`Kit`], [`kits`]): three placeable models of the game's or a hak's (a start, a middle and
 //! an end piece), laid end to end along the span, the start at `from`, the end at `to` and as many middles between as fit, these
@@ -75,18 +76,18 @@ const COARSE_M: f32 = 4.0;
 /// Triangles gathered by texture.
 #[derive(Default)]
 struct Mesh {
-    groups: Vec<(&'static str, Vec<[[f32; 3]; 3]>, Vec<[[f32; 2]; 3]>)>,
+    groups: Vec<(String, Vec<[[f32; 3]; 3]>, Vec<[[f32; 2]; 3]>)>,
     footprint: Vec<[[f32; 2]; 3]>,
 }
 
 impl Mesh {
-    fn tri(&mut self, texture: &'static str, t: [[f32; 3]; 3], uv: [[f32; 2]; 3], out: [f32; 3]) {
+    fn tri(&mut self, texture: &str, t: [[f32; 3]; 3], uv: [[f32; 2]; 3], out: [f32; 3]) {
         let n = normal(t);
         let (t, uv) = if dot(n, out) < 0.0 { ([t[0], t[2], t[1]], [uv[0], uv[2], uv[1]]) } else { (t, uv) };
         let k = match self.groups.iter().position(|g| g.0 == texture) {
             Some(k) => k,
             None => {
-                self.groups.push((texture, Vec::new(), Vec::new()));
+                self.groups.push((texture.to_string(), Vec::new(), Vec::new()));
                 self.groups.len() - 1
             }
         };
@@ -95,7 +96,7 @@ impl Mesh {
     }
 
     /// Quad a-b-c-d (in order round it), facing `out`, its texture laid by `uv` (metres to texture coordinates).
-    fn quad(&mut self, texture: &'static str, q: [[f32; 3]; 4], out: [f32; 3], uv: &dyn Fn([f32; 3]) -> [f32; 2]) {
+    fn quad(&mut self, texture: &str, q: [[f32; 3]; 4], out: [f32; 3], uv: &dyn Fn([f32; 3]) -> [f32; 2]) {
         let u = q.map(uv);
         self.tri(texture, [q[0], q[1], q[2]], [u[0], u[1], u[2]], out);
         self.tri(texture, [q[0], q[2], q[3]], [u[0], u[2], u[3]], out);
@@ -104,7 +105,7 @@ impl Mesh {
     fn flat(self) -> Flat {
         let mut f = Flat::default();
         for (texture, tris, uvs) in self.groups {
-            f.mesh.groups.push((texture.to_string(), f.mesh.positions.len() / 3, tris.len()));
+            f.mesh.groups.push((texture, f.mesh.positions.len() / 3, tris.len()));
             f.mesh.transparency.push(0);
             for (t, uv) in tris.into_iter().zip(uvs) {
                 let n = normal(t);
@@ -174,7 +175,7 @@ fn sweep(
     [t0, t1]: [f32; 2],
     top: &dyn Fn(f32) -> f32,
     bottom: &dyn Fn(f32) -> f32,
-    [top_tex, side_tex]: [&'static str; 2],
+    [top_tex, side_tex]: [&str; 2],
     caps: bool,
 ) {
     let n = ((s1 - s0) / STEP).ceil().max(1.0) as usize;
@@ -207,13 +208,13 @@ fn sweep(
 }
 
 /// An upright post centred at (`s`, `t`), `half` metres a side each way, from `z0` up to `z1`.
-fn post(m: &mut Mesh, f: &Frame, s: f32, t: f32, half: f32, [z0, z1]: [f32; 2], texture: &'static str) {
+fn post(m: &mut Mesh, f: &Frame, s: f32, t: f32, half: f32, [z0, z1]: [f32; 2], texture: &str) {
     sweep(m, f, [s - half, s + half], [t - half, t + half], &|_| z1, &|_| z0, [texture, texture], true);
 }
 
 /// A rope of square section, `half` metres from its middle to each side, along `path` (area points), facing out on all four
-/// sides; [`ROPE`]'s strand runs along it.
-fn rope(m: &mut Mesh, path: &[[f32; 3]], half: f32) {
+/// sides; `texture`'s width runs round it and its length along it, as [`ROPE`]'s strand.
+fn rope(m: &mut Mesh, texture: &str, path: &[[f32; 3]], half: f32) {
     let sub = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     let unit = |v: [f32; 3]| {
         let l = dot(v, v).sqrt().max(1e-6);
@@ -243,10 +244,31 @@ fn rope(m: &mut Mesh, path: &[[f32; 3]], half: f32) {
             let (a0, a1) = (corner(p, o, prev), corner(p, o, next));
             let (b0, b1) = (corner(q, o, prev), corner(q, o, next));
             let (u0, u1, v0, v1) = (run / repeat, (run + l) / repeat, k as f32 / 4.0, (k + 1) as f32 / 4.0);
-            m.tri(ROPE, [a0, b0, b1], [[u0, v0], [u1, v0], [u1, v1]], o);
-            m.tri(ROPE, [a0, b1, a1], [[u0, v0], [u1, v1], [u0, v1]], o);
+            m.tri(texture, [a0, b0, b1], [[u0, v0], [u1, v0], [u1, v1]], o);
+            m.tri(texture, [a0, b1, a1], [[u0, v0], [u1, v1], [u0, v1]], o);
         }
         run += l;
+    }
+}
+
+/// The textures bridge `b` is built of: its own ([`crate::heightmap::BridgeTextures`]), else its style's.
+struct Textures<'a> {
+    deck: &'a str,
+    wood: &'a str,
+    stone: &'a str,
+    rope: &'a str,
+}
+
+impl<'a> Textures<'a> {
+    fn of(b: &'a Bridge) -> Textures<'a> {
+        let own = &b.textures;
+        let paving = if matches!(b.style, BridgeStyle::Arch) { COBBLES } else { PLANKS };
+        Textures {
+            deck: own.deck.as_deref().unwrap_or(paving),
+            wood: own.wood.as_deref().unwrap_or(TIMBER),
+            stone: own.stone.as_deref().unwrap_or(MASONRY),
+            rope: own.rope.as_deref().unwrap_or(ROPE),
+        }
     }
 }
 
@@ -261,16 +283,17 @@ pub fn model(b: &Bridge, ground: &dyn Fn(f32, f32) -> Option<f32>) -> Flat {
     let len = b.length();
     let half = b.width / 2.0;
     let deck = |s: f32| b.height_along(s) + LIFT;
+    let tex = Textures::of(b);
     let mut m = Mesh::default();
     match b.style {
         BridgeStyle::Kit(_) => unreachable!("built above"),
         BridgeStyle::Planks => {
             let under = |s: f32| deck(s) - PLANK_THICK;
-            sweep(&mut m, &f, [0.0, len], [-half, half], &deck, &under, [PLANKS, TIMBER], true);
+            sweep(&mut m, &f, [0.0, len], [-half, half], &deck, &under, [tex.deck, tex.wood], true);
             // Two beams under the deck's edges.
             let beam = |s: f32| under(s) - BEAM_DEEP;
             for t in [-half + 0.1, half - 0.35] {
-                sweep(&mut m, &f, [0.0, len], [t, t + 0.25], &under, &beam, [TIMBER, TIMBER], true);
+                sweep(&mut m, &f, [0.0, len], [t, t + 0.25], &under, &beam, [tex.wood, tex.wood], true);
             }
             // Pairs of posts under the beams, where the ground is far enough below, and a cross beam between them.
             let pairs = (len / POST_SPAN).ceil().max(1.0) as usize;
@@ -283,7 +306,7 @@ pub fn model(b: &Bridge, ground: &dyn Fn(f32, f32) -> Option<f32>) -> Flat {
                 let (left, right) = (foot(half - 0.225), foot(-half + 0.225));
                 let (Some(gl), Some(gr)) = (left, right) else { continue };
                 for (t, g) in [(half - 0.225, gl), (-half + 0.225, gr)] {
-                    post(&mut m, &f, s, t, 0.125, [g - 0.3, beam(s)], TIMBER);
+                    post(&mut m, &f, s, t, 0.125, [g - 0.3, beam(s)], tex.wood);
                     let c = [
                         f.at(s - 0.2, t - 0.2, 0.0),
                         f.at(s + 0.2, t - 0.2, 0.0),
@@ -293,7 +316,16 @@ pub fn model(b: &Bridge, ground: &dyn Fn(f32, f32) -> Option<f32>) -> Flat {
                     m.footprint.push([[c[0][0], c[0][1]], [c[1][0], c[1][1]], [c[2][0], c[2][1]]]);
                     m.footprint.push([[c[0][0], c[0][1]], [c[2][0], c[2][1]], [c[3][0], c[3][1]]]);
                 }
-                sweep(&mut m, &f, [s - 0.1, s + 0.1], [-half + 0.1, half - 0.1], &|_| beam(s), &|_| beam(s) - 0.2, [TIMBER, TIMBER], true);
+                sweep(
+                    &mut m,
+                    &f,
+                    [s - 0.1, s + 0.1],
+                    [-half + 0.1, half - 0.1],
+                    &|_| beam(s),
+                    &|_| beam(s) - 0.2,
+                    [tex.wood, tex.wood],
+                    true,
+                );
             }
             if b.rails {
                 let posts = (len / RAIL_SPAN).ceil().max(1.0) as usize;
@@ -301,10 +333,19 @@ pub fn model(b: &Bridge, ground: &dyn Fn(f32, f32) -> Option<f32>) -> Flat {
                     let t = side * (half - 0.08);
                     for k in 0..=posts {
                         let s = (len * k as f32 / posts as f32).clamp(0.08, (len - 0.08).max(0.08));
-                        post(&mut m, &f, s, t, 0.07, [deck(s) - 0.05, deck(s) + RAIL_HIGH], TIMBER);
+                        post(&mut m, &f, s, t, 0.07, [deck(s) - 0.05, deck(s) + RAIL_HIGH], tex.wood);
                     }
                     for (z0, z1) in [(RAIL_HIGH - 0.12, RAIL_HIGH - 0.02), (RAIL_HIGH * 0.5 - 0.05, RAIL_HIGH * 0.5 + 0.04)] {
-                        sweep(&mut m, &f, [0.0, len], [t - 0.05, t + 0.05], &|s| deck(s) + z1, &|s| deck(s) + z0, [TIMBER, TIMBER], true);
+                        sweep(
+                            &mut m,
+                            &f,
+                            [0.0, len],
+                            [t - 0.05, t + 0.05],
+                            &|s| deck(s) + z1,
+                            &|s| deck(s) + z0,
+                            [tex.wood, tex.wood],
+                            true,
+                        );
                     }
                 }
             }
@@ -341,7 +382,7 @@ pub fn model(b: &Bridge, ground: &dyn Fn(f32, f32) -> Option<f32>) -> Flat {
                 };
                 under.min(deck(s) - ARCH_SLAB)
             };
-            sweep(&mut m, &f, [0.0, len], [-half, half], &deck, &arch, [COBBLES, MASONRY], true);
+            sweep(&mut m, &f, [0.0, len], [-half, half], &deck, &arch, [tex.deck, tex.stone], true);
             // Too little room under the arch to walk: its feet, where the ground is.
             for k in 0..n {
                 let (s0, s1) = (len * k as f32 / n as f32, len * (k + 1) as f32 / n as f32);
@@ -355,17 +396,17 @@ pub fn model(b: &Bridge, ground: &dyn Fn(f32, f32) -> Option<f32>) -> Flat {
             }
             if b.rails {
                 for t in [-half, half - 0.3] {
-                    sweep(&mut m, &f, [0.0, len], [t, t + 0.3], &|s| deck(s) + PARAPET_HIGH, &deck, [MASONRY, MASONRY], true);
+                    sweep(&mut m, &f, [0.0, len], [t, t + 0.3], &|s| deck(s) + PARAPET_HIGH, &deck, [tex.stone, tex.stone], true);
                 }
             }
         }
-        BridgeStyle::Rope { .. } => rope_bridge(&mut m, b, &f, &deck),
+        BridgeStyle::Rope { .. } => rope_bridge(&mut m, b, &tex, &f, &deck),
     }
     m.flat()
 }
 
 /// A rope bridge's slats, ropes and posts (see [`model`]): `deck(s)`, its slats' top `s` metres along.
-fn rope_bridge(m: &mut Mesh, b: &Bridge, f: &Frame, deck: &dyn Fn(f32) -> f32) {
+fn rope_bridge(m: &mut Mesh, b: &Bridge, tex: &Textures<'_>, f: &Frame, deck: &dyn Fn(f32) -> f32) {
     let len = b.length();
     let half = b.width / 2.0;
     let n = (len / SLAT_EVERY).floor().max(1.0) as usize;
@@ -373,7 +414,7 @@ fn rope_bridge(m: &mut Mesh, b: &Bridge, f: &Frame, deck: &dyn Fn(f32) -> f32) {
     for k in 0..=n {
         let s0 = (k as f32 * gap).min(len - SLAT_LONG).max(0.0);
         let s1 = (s0 + SLAT_LONG).min(len);
-        sweep(m, f, [s0, s1], [-half, half], deck, &|s| deck(s) - SLAT_THICK, [PLANKS, PLANKS], true);
+        sweep(m, f, [s0, s1], [-half, half], deck, &|s| deck(s) - SLAT_THICK, [tex.deck, tex.deck], true);
     }
     // The ropes follow the deck every half metre.
     let stations: Vec<f32> = {
@@ -383,13 +424,13 @@ fn rope_bridge(m: &mut Mesh, b: &Bridge, f: &Frame, deck: &dyn Fn(f32) -> f32) {
     let along = |t: f32, over: f32| -> Vec<[f32; 3]> { stations.iter().map(|&s| f.at(s, t, deck(s) + over)).collect() };
     let under = -SLAT_THICK - ROPE_HALF;
     for side in [-1.0f32, 1.0] {
-        rope(m, &along(side * (half - 0.2), under), ROPE_HALF);
+        rope(m, tex.rope, &along(side * (half - 0.2), under), ROPE_HALF);
         if b.rails {
-            rope(m, &along(side * half, RAIL_HIGH), RAIL_ROPE_HALF);
+            rope(m, tex.rope, &along(side * half, RAIL_HIGH), RAIL_ROPE_HALF);
             let ties = (len / TIE_EVERY).round().max(1.0) as usize;
             for k in 1..ties {
                 let s = len * k as f32 / ties as f32;
-                rope(m, &[f.at(s, side * (half - 0.2), deck(s) + under), f.at(s, side * half, deck(s) + RAIL_HIGH)], TIE_HALF);
+                rope(m, tex.rope, &[f.at(s, side * (half - 0.2), deck(s) + under), f.at(s, side * half, deck(s) + RAIL_HIGH)], TIE_HALF);
             }
         }
         // A post either side of each bank's edge it hangs from, beside the deck, into the bank; it blocks walking where it stands.
@@ -397,7 +438,7 @@ fn rope_bridge(m: &mut Mesh, b: &Bridge, f: &Frame, deck: &dyn Fn(f32) -> f32) {
         for s in hang.map(|h| h * len) {
             let z = b.height_along(s);
             let t = side * (half + ROPE_POST_HALF - 0.03);
-            post(m, f, s, t, ROPE_POST_HALF, [z - ROPE_POST_FOOT, z + LIFT + RAIL_HIGH + ROPE_POST_OVER], TIMBER);
+            post(m, f, s, t, ROPE_POST_HALF, [z - ROPE_POST_FOOT, z + LIFT + RAIL_HIGH + ROPE_POST_OVER], tex.wood);
             let r = ROPE_POST_HALF + 0.05;
             let c = [f.at(s - r, t - r, 0.0), f.at(s + r, t - r, 0.0), f.at(s + r, t + r, 0.0), f.at(s - r, t + r, 0.0)];
             m.footprint.push([[c[0][0], c[0][1]], [c[1][0], c[1][1]], [c[2][0], c[2][1]]]);
@@ -488,8 +529,8 @@ impl Kit {
             let model = model.with_context(|| format!("kit {id}: {k}.model is a model's resref"))?.to_ascii_lowercase();
             let deck = p["deck"].as_f64().with_context(|| format!("kit {id}: {k}.deck is its walking height (m)"))? as f32;
             // (A narrower deck isn't crossed: the walkmesh cut along its edges leaves too little.)
-            let width = p["width"].as_f64().filter(|w| (4.0..=10.0).contains(w));
-            let width = width.with_context(|| format!("kit {id}: {k}.width is its walkable width, 4 to 10 m"))? as f32;
+            let width = p["width"].as_f64().filter(|w| (2.0..=10.0).contains(w));
+            let width = width.with_context(|| format!("kit {id}: {k}.width is its walkable width, 2 to 10 m"))? as f32;
             Ok(Piece { model, deck, width })
         };
         Ok(Kit {
@@ -615,7 +656,16 @@ mod tests {
     use super::*;
 
     fn bridge(style: BridgeStyle) -> Bridge {
-        Bridge { from: [16.0, 25.0], to: [44.0, 25.0], width: 4.0, z: [8.0, 8.0], deck: Some(8.0), style, rails: true }
+        Bridge {
+            from: [16.0, 25.0],
+            to: [44.0, 25.0],
+            width: 4.0,
+            z: [8.0, 8.0],
+            deck: Some(8.0),
+            style,
+            rails: true,
+            textures: Default::default(),
+        }
     }
 
     #[test]
@@ -727,6 +777,50 @@ mod tests {
         assert!(m.mesh.footprint.iter().flatten().all(|p| (p[0] - 17.5).abs() < 0.5 || (p[0] - 42.0).abs() < 0.5), "posts at the edges");
         // A chasm (nothing under it) leaves the full sag.
         assert!((sag(&rope_over([8.0, 8.0], &|x, _| (!(16.2..43.8).contains(&x)).then_some(8.0))) - 28.0 / 12.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_bridge_is_built_of_its_own_textures_where_it_names_them() {
+        let flat = |x: f32, _: f32| Some(if (20.0..40.0).contains(&x) { 3.0 } else { 8.0 });
+        let names = |b: &Bridge| -> Vec<String> { model(b, &flat).mesh.groups.iter().map(|g| g.0.clone()).collect() };
+        let own = |deck: Option<&str>, wood: Option<&str>, stone: Option<&str>, rope: Option<&str>| crate::heightmap::BridgeTextures {
+            deck: deck.map(str::to_string),
+            wood: wood.map(str::to_string),
+            stone: stone.map(str::to_string),
+            rope: rope.map(str::to_string),
+        };
+        // Planks: its deck and timber; the others it hasn't got change nothing.
+        let b = Bridge { textures: own(Some("tdt01_plank"), Some("ttr01_wood"), Some("unused"), None), ..bridge(BridgeStyle::Planks) };
+        assert_eq!(names(&b), ["tdt01_plank", "ttr01_wood"]);
+        // Only the wood: the deck stays the style's.
+        let b = Bridge { textures: own(None, Some("ttr01_wood"), None, None), ..bridge(BridgeStyle::Planks) };
+        assert_eq!(names(&b), [PLANKS, "ttr01_wood"]);
+        // An arch: its paving and masonry.
+        let b = Bridge { textures: own(Some("tcn01_paving"), None, Some("tcn01_wall"), None), ..bridge(BridgeStyle::Arch) };
+        assert_eq!(names(&b), ["tcn01_paving", "tcn01_wall"]);
+        // A rope bridge: its slats, ropes and posts.
+        let mut b = Bridge {
+            textures: own(Some("light_slat"), Some("pale_post"), None, Some("hemp")),
+            ..bridge(BridgeStyle::Rope { sag: 0.0, hang: [0.0, 1.0] })
+        };
+        b.fit_rope(&flat);
+        assert_eq!(names(&b), ["light_slat", "hemp", "pale_post"]);
+    }
+
+    #[test]
+    fn an_area_file_names_a_bridge_s_textures_by_role() {
+        let of = |t: serde_json::Value| {
+            crate::heightmap::bridges_of(&serde_json::json!([{ "from": [16, 25], "to": [40, 25], "textures": t }]), |_, _| 8.0)
+        };
+        let b = of(serde_json::json!({ "deck": "TDT01_Plank", "rope": null })).unwrap().remove(0);
+        assert_eq!(b.textures.deck.as_deref(), Some("tdt01_plank"), "lower case, as the game names them");
+        assert_eq!(b.textures.rope, None);
+        assert_eq!(of(serde_json::Value::Null).unwrap()[0].textures, Default::default());
+        let err = |t| format!("{:#}", of(t).unwrap_err());
+        assert!(err(serde_json::json!({ "rail": "x" })).contains("deck, wood, stone and rope"));
+        assert!(err(serde_json::json!({ "deck": "far_too_long_a_texture_name" })).contains("not a texture's name"));
+        assert!(err(serde_json::json!({ "deck": "../etc" })).contains("not a texture's name"));
+        assert!(err(serde_json::json!(["deck"])).contains("textures are"));
     }
 
     #[test]
@@ -864,8 +958,8 @@ mod tests {
         .unwrap();
         assert_eq!((k.pieces[0].model.as_str(), k.width(), k.surface, k.along_x), ("plc_x0_ben", 4.0, 5, true));
         assert!(Kit::of(&serde_json::json!({ "id": "a b" })).is_err());
-        let narrow = serde_json::json!({ "model": "plc_m05", "deck": 0.9, "width": 2 });
-        assert!(Kit::of(&serde_json::json!({ "id": "x", "start": narrow, "middle": narrow, "end": narrow })).is_err(), "under 4 m");
+        let narrow = serde_json::json!({ "model": "plc_m05", "deck": 0.9, "width": 1.5 });
+        assert!(Kit::of(&serde_json::json!({ "id": "x", "start": narrow, "middle": narrow, "end": narrow })).is_err(), "under 2 m");
         assert!(Kit::of(&serde_json::json!({ "id": "x", "start": {}, "middle": {}, "end": {} })).is_err());
     }
 }

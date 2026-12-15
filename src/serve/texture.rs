@@ -18,21 +18,22 @@ pub(super) const EDITOR_MAX: u32 = 1024;
 /// What [`editor_png`] keeps of the game's textures, at most: about 40 of the scaled-down ones.
 const KEPT_BYTES: usize = 64 << 20;
 
-/// Texture `name` as PNG for the editor: an import's copy of it, else the image the game means by it, scaled down to
-/// [`EDITOR_MAX`] on its longest side. The game's are kept per opened game (`models::game_key`); an import's are read each
-/// time, as they belong to one workspace.
-pub(super) fn editor_png(game: &GameData, name: &str) -> Result<Arc<Vec<u8>>> {
-    type Kept = VecDeque<((usize, String), Arc<Vec<u8>>)>;
+/// Texture `name` as PNG for the editor: an import's copy of it, else the image the game means by it, scaled down to `max`
+/// (at most [`EDITOR_MAX`]) on its longest side; a picker's thumbnails ask for a small one. The game's are kept per opened game
+/// (`models::game_key`) and size; an import's are read each time, as they belong to one workspace.
+pub(super) fn editor_png(game: &GameData, name: &str, max: u32) -> Result<Arc<Vec<u8>>> {
+    type Kept = VecDeque<((usize, String, u32), Arc<Vec<u8>>)>;
+    let max = max.clamp(16, EDITOR_MAX);
     static KEPT: Mutex<Kept> = Mutex::new(VecDeque::new());
     if let Some(own) = crate::models::import_texture(name) {
-        return Ok(Arc::new(png(own.0, &own.1)?));
+        return Ok(Arc::new(png(own.0, &own.1, max)?));
     }
-    let key = (crate::models::game_key(game), name.to_string());
+    let key = (crate::models::game_key(game), name.to_string(), max);
     if let Some((_, p)) = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().find(|(k, _)| *k == key) {
         return Ok(p.clone());
     }
     let (restype, data) = nwn_bake::texture::image(game, name).with_context(|| format!("no texture {name}"))?;
-    let p = Arc::new(png(restype, &data)?);
+    let p = Arc::new(png(restype, &data, max)?);
     let mut kept = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if !kept.iter().any(|(k, _)| *k == key) {
         kept.push_back((key, p.clone()));
@@ -43,9 +44,9 @@ pub(super) fn editor_png(game: &GameData, name: &str) -> Result<Arc<Vec<u8>>> {
     Ok(p)
 }
 
-/// A DDS or TGA as PNG (rows top first), scaled down to [`EDITOR_MAX`] on its longest side.
-fn png(restype: ResType, data: &[u8]) -> Result<Vec<u8>> {
-    let rgba = shrunk(mg_image::read(restype, data)?.to_rgba(), EDITOR_MAX).top_down();
+/// A DDS or TGA as PNG (rows top first), scaled down to `max` on its longest side.
+fn png(restype: ResType, data: &[u8], max: u32) -> Result<Vec<u8>> {
+    let rgba = shrunk(mg_image::read(restype, data)?.to_rgba(), max).top_down();
     let mut out = Vec::new();
     {
         let mut encoder = png::Encoder::new(&mut out, rgba.width, rgba.height);
@@ -128,8 +129,10 @@ mod tests {
         for px in img.data.as_chunks::<4>().0 {
             tga32.extend([px[2], px[1], px[0], px[3]]);
         }
-        let (pw, ph, data) = decoded(&png(mg_core::ResType::TGA, &tga32).unwrap());
+        let (pw, ph, data) = decoded(&png(mg_core::ResType::TGA, &tga32, EDITOR_MAX).unwrap());
         assert_eq!((pw, ph), (EDITOR_MAX, 256));
+        // A picker's thumbnail is as small as it asks.
+        assert_eq!(decoded(&png(mg_core::ResType::TGA, &tga32, 64).unwrap()).0, 64);
         let at = |x: u32, y: u32| &data[((y * pw + x) * 4) as usize..][..4];
         assert_eq!(at(0, 0), [255, 0, 0, 255]);
         assert_eq!(at(pw - 1, ph - 1), [0, 0, 0, 0]);
