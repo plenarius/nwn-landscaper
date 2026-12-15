@@ -6,6 +6,18 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.20.0
+
+- **A bridge can bend.** Its `via` points (up to 16) bend it in a smooth curve from one end through each to the other, round a
+  rock or along a gorge, and every style follows it: planks and their posts, an arch and its piers, a rope bridge's slats and
+  ropes, a kit's pieces. Its deck, walkmesh, stacked tiles and Check paths go along the curve. A bend tighter than the bridge
+  is wide is refused, saying so ([Bridges](docs/handbook/draw.md#bridges)). A bridge without `via` is straight, as before.
+- **A stone bridge can stand on piers.** Its `arches` (1 to 8) set it on that many arches side by side, for a long bridge
+  over a river: a pier between each two, standing in the ground with a pointed cutwater on each side and blocking walking
+  there, and each arch beside a pier springing from the pier's top, with room to walk under it. A pier over a chasm is left
+  out. One arch, as before, when not given ([Bridges](docs/handbook/draw.md#bridges)).
+- **An arch's underside is textured along its curve**, so its masonry no longer smears into streaks near its feet.
+
 ## 0.19.6
 
 - **No change to the engine.** Released with the editor's 0.19.6, whose export and Live check no longer stop at a bridge the
