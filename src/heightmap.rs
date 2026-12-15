@@ -42,7 +42,8 @@
 //!
 //! Bridges, optional: `"bridges": [{ "from": [16, 25], "to": [44, 25], "width": 4, "deck": 8, "style": "planks", "rails": true }]`,
 //! decks (area metres) a creature walks over while others walk under them, for NWNX WalkLayers (generator/stack.rs). `from` and `to`
-//! are the middles of its ends, on the ground it joins; `deck` its height, the ends ramping to it from the ground they meet
+//! are the middles of its ends, on the ground it joins, and `via` (optional) the points between it bends through ([`Line`]);
+//! `deck` its height, the ends ramping to it from the ground they meet
 //! ([`Bridge::height_along`]), else a deck sloping straight from one end's ground to the other's. `style` (`planks`, `arch`, `rope`
 //! or `kit:<id>`, a kit of the server's), `rails`, `arches` (a stone bridge's, side by side on piers; 1 when not given) and
 //! `textures` ([`BridgeTextures`]) say how bridge.rs models it; planks with rails of the base game's textures when not given. A rope
@@ -117,11 +118,158 @@ impl BridgeStyle {
     }
 }
 
+/// A bridge's middle line: a smooth curve from one end through its bends to the other, as points every [`LINE_STEP`] or less
+/// (only its two ends when it has no bends: straight), with the distance along it to each.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Line {
+    points: Vec<[f32; 2]>,
+    along: Vec<f32>,
+    /// Its bounds, west-south and east-north.
+    lo: [f32; 2],
+    hi: [f32; 2],
+}
+
+/// A bent bridge's middle line has a point at least this often (m).
+const LINE_STEP: f32 = 0.5;
+
+impl Line {
+    /// The line from `from` through `via` to `to`: straight with no bends, else a centripetal Catmull-Rom curve through each
+    /// (it never loops or overshoots between them).
+    pub fn of(from: [f32; 2], via: &[[f32; 2]], to: [f32; 2]) -> Line {
+        let knots: Vec<[f32; 2]> = std::iter::once(from).chain(via.iter().copied()).chain(std::iter::once(to)).collect();
+        let mut points = vec![from];
+        if via.is_empty() {
+            points.push(to);
+        } else {
+            let n = knots.len();
+            // Each end's tangent mirrors its neighbour: a phantom knot beyond it.
+            let mirror = |a: [f32; 2], b: [f32; 2]| [2.0 * a[0] - b[0], 2.0 * a[1] - b[1]];
+            let at = |i: isize| -> [f32; 2] {
+                if i < 0 {
+                    mirror(knots[0], knots[1])
+                } else if i as usize >= n {
+                    mirror(knots[n - 1], knots[n - 2])
+                } else {
+                    knots[i as usize]
+                }
+            };
+            for i in 0..n - 1 {
+                let [p0, p1, p2, p3] = [at(i as isize - 1), at(i as isize), at(i as isize + 1), at(i as isize + 2)];
+                let gap = |a: [f32; 2], b: [f32; 2]| (b[0] - a[0]).hypot(b[1] - a[1]).sqrt().max(1e-4);
+                let (t1, t2, t3) = (gap(p0, p1), gap(p0, p1) + gap(p1, p2), gap(p0, p1) + gap(p1, p2) + gap(p2, p3));
+                let steps = ((p2[0] - p1[0]).hypot(p2[1] - p1[1]) / LINE_STEP).ceil().max(1.0) as usize;
+                for k in 1..=steps {
+                    let t = t1 + (t2 - t1) * k as f32 / steps as f32;
+                    let lerp = |a: [f32; 2], b: [f32; 2], ta: f32, tb: f32| {
+                        let w = (t - ta) / (tb - ta);
+                        [a[0] + (b[0] - a[0]) * w, a[1] + (b[1] - a[1]) * w]
+                    };
+                    let (a1, a2, a3) = (lerp(p0, p1, 0.0, t1), lerp(p1, p2, t1, t2), lerp(p2, p3, t2, t3));
+                    let (b1, b2) = (lerp(a1, a2, 0.0, t2), lerp(a2, a3, t1, t3));
+                    points.push(if k == steps { p2 } else { lerp(b1, b2, t1, t2) });
+                }
+            }
+        }
+        let mut along = vec![0.0];
+        for w in points.windows(2) {
+            along.push(along.last().unwrap() + (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]));
+        }
+        let lo = points.iter().fold([f32::MAX; 2], |m, p| [m[0].min(p[0]), m[1].min(p[1])]);
+        let hi = points.iter().fold([f32::MIN; 2], |m, p| [m[0].max(p[0]), m[1].max(p[1])]);
+        Line { points, along, lo, hi }
+    }
+
+    /// Its length (m).
+    pub fn length(&self) -> f32 {
+        *self.along.last().unwrap()
+    }
+
+    /// The piece `s` metres along that holds it, and how far into that piece (0 to 1; beyond either end, along its last piece).
+    fn piece(&self, s: f32) -> (usize, f32) {
+        let k = self.along.partition_point(|&a| a <= s).clamp(1, self.points.len() - 1) - 1;
+        let len = (self.along[k + 1] - self.along[k]).max(1e-6);
+        (k, (s - self.along[k]) / len)
+    }
+
+    /// The unit direction of piece `k`.
+    fn heading(&self, k: usize) -> [f32; 2] {
+        let (a, b) = (self.points[k], self.points[k + 1]);
+        let l = (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-6);
+        [(b[0] - a[0]) / l, (b[1] - a[1]) / l]
+    }
+
+    /// Its unit direction `s` metres along: turning smoothly from piece to piece (the mean of two pieces' at the point they
+    /// share), so what is built across it has no gaps at the bends.
+    pub fn tangent(&self, s: f32) -> [f32; 2] {
+        let (k, w) = self.piece(s);
+        let at_point = |i: usize| {
+            let (a, b) = (self.heading(i.saturating_sub(1).min(self.points.len() - 2)), self.heading(i.min(self.points.len() - 2)));
+            let m = [a[0] + b[0], a[1] + b[1]];
+            let l = m[0].hypot(m[1]).max(1e-6);
+            [m[0] / l, m[1] / l]
+        };
+        let (a, b) = (at_point(k), at_point(k + 1));
+        let m = [a[0] + (b[0] - a[0]) * w.clamp(0.0, 1.0), a[1] + (b[1] - a[1]) * w.clamp(0.0, 1.0)];
+        let l = m[0].hypot(m[1]).max(1e-6);
+        [m[0] / l, m[1] / l]
+    }
+
+    /// The area point `s` metres along it and `t` across it (left of the way along positive).
+    pub fn at(&self, s: f32, t: f32) -> [f32; 2] {
+        let (k, w) = self.piece(s);
+        let (a, b) = (self.points[k], self.points[k + 1]);
+        let d = self.tangent(s);
+        [a[0] + (b[0] - a[0]) * w - d[1] * t, a[1] + (b[1] - a[1]) * w + d[0] * t]
+    }
+
+    /// Area point (x, y) as metres along it (from its start; below 0 or past its length beyond its ends) and across it: from
+    /// the nearest point of it.
+    pub fn frame(&self, x: f32, y: f32) -> (f32, f32) {
+        let last = self.points.len() - 2;
+        let mut best = (f32::MAX, 0.0, 0.0);
+        for k in 0..=last {
+            let (a, d) = (self.points[k], self.heading(k));
+            let len = self.along[k + 1] - self.along[k];
+            let (px, py) = (x - a[0], y - a[1]);
+            let raw = px * d[0] + py * d[1];
+            let u = raw.clamp(if k == 0 { f32::MIN } else { 0.0 }, if k == last { f32::MAX } else { len });
+            let (cx, cy) = (px - d[0] * u, py - d[1] * u);
+            let dist = cx.hypot(cy);
+            if dist < best.0 {
+                best = (dist, self.along[k] + u, py * d[0] - px * d[1]);
+            }
+        }
+        (best.1, best.2)
+    }
+
+    /// Whether (x, y) may be within `r` metres of it.
+    pub fn near(&self, x: f32, y: f32, r: f32) -> bool {
+        x >= self.lo[0] - r && x <= self.hi[0] + r && y >= self.lo[1] - r && y <= self.hi[1] + r
+    }
+
+    /// The tightest bend's radius (m): how far its middle may be from the inside of a bend before the deck folds. Infinite
+    /// when straight.
+    pub fn tightest(&self) -> f32 {
+        let mut r = f32::INFINITY;
+        for k in 1..self.points.len().saturating_sub(1) {
+            let (a, b) = (self.heading(k - 1), self.heading(k));
+            let turn = (a[0] * b[1] - a[1] * b[0]).abs().atan2(a[0] * b[0] + a[1] * b[1]).max(1e-6);
+            let piece = ((self.along[k + 1] - self.along[k - 1]) / 2.0).max(1e-6);
+            r = r.min(piece / turn);
+        }
+        r
+    }
+}
+
 /// A bridge's deck (see the module comment): the middles of its ends, its width, and its height at each end and between (m).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bridge {
     pub from: [f32; 2],
     pub to: [f32; 2],
+    /// The points it bends through between its ends, in order (none: straight).
+    pub via: Vec<[f32; 2]>,
+    /// Its middle line through them ([`Line::of`]).
+    pub line: Line,
     pub width: f32,
     /// Its height at `from` and at `to`: the ground it meets there.
     pub z: [f32; 2],
@@ -193,9 +341,9 @@ const ROPE_CLEAR: f32 = 0.5;
 const ROPE_SINK: f32 = 0.25;
 
 impl Bridge {
-    /// Its length (m), end to end.
+    /// Its length (m), end to end along its middle line.
     pub fn length(&self) -> f32 {
-        (self.to[0] - self.from[0]).hypot(self.to[1] - self.from[1])
+        self.line.length()
     }
 
     /// The deck's height `s` metres from `from` along it: each end's ground, ramping at [`BRIDGE_RAMP`] to the deck's height and
@@ -238,14 +386,16 @@ impl Bridge {
         let len = self.length();
         let [a, b] = self.z;
         let n = (len / 0.5).ceil().max(1.0) as usize;
-        let (dx, dy) = ((self.to[0] - self.from[0]) / len.max(1e-6), (self.to[1] - self.from[1]) / len.max(1e-6));
         // What is under it at step k across its width, against the straight line: `chord - top`, None for nothing.
         let below = |k: usize| -> Vec<Option<f32>> {
             let u = k as f32 / n as f32;
             let chord = a + (b - a) * u;
             [-self.width / 2.0, 0.0, self.width / 2.0]
                 .iter()
-                .map(|&t| under(self.from[0] + dx * u * len - dy * t, self.from[1] + dy * u * len + dx * t).map(|g| chord - g))
+                .map(|&t| {
+                    let p = self.line.at(u * len, t);
+                    under(p[0], p[1]).map(|g| chord - g)
+                })
                 .collect()
         };
         let drops = |k: usize| below(k).iter().any(|d| d.is_none_or(|d| d > ROPE_CLEAR));
@@ -264,16 +414,24 @@ impl Bridge {
         self.style = BridgeStyle::Rope { sag, hang: [k0 as f32 / n as f32, k1 as f32 / n as f32] };
     }
 
-    /// Area point (x, y) in the bridge's frame: metres along it from `from`, and across it (left of the way to `to` positive).
+    /// Area point (x, y) in the bridge's frame: metres along its middle line from `from`, and across it (left of the way to
+    /// `to` positive).
     pub fn frame(&self, x: f32, y: f32) -> (f32, f32) {
-        let (dx, dy) = (self.to[0] - self.from[0], self.to[1] - self.from[1]);
+        self.line.frame(x, y)
+    }
+
+    /// Where a walk across it starts and ends: on its middle line carried on `beyond` metres past each end, the way it runs there.
+    pub fn walk_ends(&self, beyond: f32) -> ((f32, f32), (f32, f32)) {
         let len = self.length();
-        let (px, py) = (x - self.from[0], y - self.from[1]);
-        ((px * dx + py * dy) / len, (py * dx - px * dy) / len)
+        let (a, z) = (self.line.tangent(0.0), self.line.tangent(len));
+        ((self.from[0] - a[0] * beyond, self.from[1] - a[1] * beyond), (self.to[0] + z[0] * beyond, self.to[1] + z[1] * beyond))
     }
 
     /// The deck's height at area point (x, y), if the deck is over it.
     pub fn deck_at(&self, x: f32, y: f32) -> Option<f32> {
+        if !self.line.near(x, y, self.width) {
+            return None;
+        }
         let (along, across) = self.frame(x, y);
         ((0.0..=self.length()).contains(&along) && across.abs() <= self.width / 2.0).then(|| self.height_along(along))
     }
@@ -282,6 +440,14 @@ impl Bridge {
 /// The area's bridges in `j` (see the module comment), their heights from `at` (the ground) where not given.
 /// The most arches a stone bridge may have.
 pub const MAX_ARCHES: u32 = 8;
+
+/// The most points a bridge may bend through.
+pub const MAX_BENDS: usize = 16;
+
+/// The tightest a bridge `width` metres wide may bend: its middle line's radius (m), so its inner side stays a curve.
+pub fn bend_min(width: f32) -> f32 {
+    width / 2.0 + 1.0
+}
 
 pub(crate) fn bridges_of(j: &serde_json::Value, at: impl Fn(f32, f32) -> f32) -> Result<Vec<Bridge>> {
     let Some(list) = j.as_array() else { return Ok(Vec::new()) };
@@ -295,8 +461,30 @@ pub(crate) fn bridges_of(j: &serde_json::Value, at: impl Fn(f32, f32) -> f32) ->
             let (from, to) = (pt("from"), pt("to"));
             let (Some(from), Some(to)) = (from, to) else { bail!("bridge {k}: from and to are [x, y]") };
             let width = b["width"].as_f64().unwrap_or(4.0) as f32;
-            let len = ((to[0] - from[0]).powi(2) + (to[1] - from[1]).powi(2)).sqrt();
+            let via: Vec<[f32; 2]> = match &b["via"] {
+                serde_json::Value::Null => Vec::new(),
+                v => v
+                    .as_array()
+                    .filter(|a| a.len() <= MAX_BENDS)
+                    .and_then(|a| {
+                        a.iter()
+                            .map(|p| {
+                                let p = p.as_array().filter(|p| p.len() == 2)?;
+                                Some([p[0].as_f64()? as f32, p[1].as_f64()? as f32])
+                            })
+                            .collect()
+                    })
+                    .with_context(|| format!("bridge {k}: via is up to {MAX_BENDS} points [x, y] it bends through"))?,
+            };
+            let line = Line::of(from, &via, to);
+            let len = line.length();
             anyhow::ensure!(len >= 1.0 && (1.5..=10.0).contains(&width), "bridge {k}: at least 1 m long and 1.5 to 10 m wide");
+            anyhow::ensure!(
+                line.tightest() >= bend_min(width),
+                "bridge {k}: a bend is too tight for its width (its middle at least {:.1} m from the inside of each bend): move its \
+                 bend points apart, or make it narrower",
+                bend_min(width)
+            );
             let z = [at(from[0], from[1]), at(to[0], to[1])];
             let deck = b["deck"].as_f64().map(|d| d as f32);
             let style = match b["style"].as_str() {
@@ -324,7 +512,7 @@ pub(crate) fn bridges_of(j: &serde_json::Value, at: impl Fn(f32, f32) -> f32) ->
                     .with_context(|| format!("bridge {k}: arches is {v}, not a whole number from 1 to {MAX_ARCHES}"))?
                     as u32,
             };
-            let mut bridge = Bridge { from, to, width, z, deck, style, rails, arches, textures };
+            let mut bridge = Bridge { from, to, via, line, width, z, deck, style, rails, arches, textures };
             bridge.fit_rope(&|x, y| Some(at(x, y)));
             Ok(bridge)
         })
@@ -1485,6 +1673,55 @@ pub(crate) use tests::plain;
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn a_straight_line_is_measured_as_before_and_a_bent_one_along_its_curve() {
+        // No bends: from (16, 25) to (44, 25), along and across as a straight bridge always was, beyond its ends too.
+        let straight = Line::of([16.0, 25.0], &[], [44.0, 25.0]);
+        assert_eq!(straight.length(), 28.0);
+        assert_eq!(straight.frame(20.0, 26.0), (4.0, 1.0));
+        assert_eq!(straight.frame(10.0, 24.0), (-6.0, -1.0));
+        assert_eq!(straight.at(4.0, 1.0), [20.0, 26.0]);
+        assert_eq!(straight.tightest(), f32::INFINITY);
+        // Bent through (30, 35): longer than its chord, through its bend point, and every point round trips.
+        let bent = Line::of([16.0, 25.0], &[[30.0, 35.0]], [44.0, 25.0]);
+        assert!(bent.length() > 30.0 && bent.length() < 36.0, "{}", bent.length());
+        let (s, t) = bent.frame(30.0, 35.0);
+        assert!(t.abs() < 0.05 && (s - bent.length() / 2.0).abs() < 0.3, "the bend point on it, halfway: {s} {t}");
+        for s in [2.0, 9.0, 17.0, 25.0, 31.0] {
+            for t in [-1.5, 0.0, 1.5] {
+                let p = bent.at(s, t);
+                let (s2, t2) = bent.frame(p[0], p[1]);
+                assert!((s2 - s).abs() < 0.05 && (t2 - t).abs() < 0.05, "({s}, {t}) came back as ({s2}, {t2})");
+            }
+        }
+        // Its direction turns smoothly: no jump between neighbouring stations.
+        let turn = |a: [f32; 2], b: [f32; 2]| (a[0] * b[0] + a[1] * b[1]).clamp(-1.0, 1.0).acos().to_degrees();
+        let mut s = 0.0;
+        while s < bent.length() - 0.25 {
+            assert!(turn(bent.tangent(s), bent.tangent(s + 0.25)) < 5.0, "a jump at {s}");
+            s += 0.25;
+        }
+        assert!(bent.tightest() > bend_min(4.0), "loose enough for a 4 m bridge: {}", bent.tightest());
+    }
+
+    #[test]
+    fn a_bridge_bends_through_its_points_and_refuses_a_bend_too_tight_for_its_width() {
+        let ground = |_: f32, _: f32| 8.0;
+        let j = serde_json::json!([{ "from": [16, 25], "to": [44, 25], "via": [[30, 35]], "width": 4, "deck": 8, "style": "planks" }]);
+        let b = bridges_of(&j, ground).unwrap().remove(0);
+        assert_eq!(b.via, [[30.0, 35.0]]);
+        assert!(b.deck_at(30.0, 35.0).is_some(), "the deck is over its bend point");
+        assert!(b.deck_at(30.0, 25.0).is_none(), "not over the straight line between its ends");
+        let ((x0, y0), (x1, y1)) = b.walk_ends(3.0);
+        assert!(x0 < 16.0 && y0 < 25.0 && x1 > 44.0 && y1 < 25.0, "each walk end carried on the way it runs there");
+        // A hairpin: its middle line turns within 3 m.
+        let hairpin = serde_json::json!([{ "from": [16, 25], "to": [17, 25], "via": [[16.5, 28]], "width": 4, "deck": 8 }]);
+        let err = bridges_of(&hairpin, ground).unwrap_err().to_string();
+        assert!(err.contains("too tight"), "{err}");
+        let many = serde_json::json!([{ "from": [0, 0], "to": [1, 0], "via": vec![[0, 1]; MAX_BENDS + 1] }]);
+        assert!(bridges_of(&many, ground).unwrap_err().to_string().contains("via is up to"));
+    }
 
     impl Body {
         /// A body flooding from sample (`i`, `j`) up to `level`, with no bounds.

@@ -105,6 +105,12 @@ impl Mesh {
         self.groups[k].2.push(uv);
     }
 
+    /// Quad a-b-c-d (in order round it), facing `out`, its corners at texture coordinates `uv`.
+    fn quad_uv(&mut self, texture: &str, q: [[f32; 3]; 4], uv: [[f32; 2]; 4], out: [f32; 3]) {
+        self.tri(texture, [q[0], q[1], q[2]], [uv[0], uv[1], uv[2]], out);
+        self.tri(texture, [q[0], q[2], q[3]], [uv[0], uv[2], uv[3]], out);
+    }
+
     /// Quad a-b-c-d (in order round it), facing `out`, its texture laid by `uv` (metres to texture coordinates).
     fn quad(&mut self, texture: &str, q: [[f32; 3]; 4], out: [f32; 3], uv: &dyn Fn([f32; 3]) -> [f32; 2]) {
         let u = q.map(uv);
@@ -151,28 +157,25 @@ fn normal(t: [[f32; 3]; 3]) -> [f32; 3] {
     if len > 0.0 { n.map(|c| c / len) } else { [0.0, 0.0, 1.0] }
 }
 
-/// The bridge's frame: area points from metres along it, across it (left positive) and up.
-struct Frame {
-    from: [f32; 2],
-    /// Unit vectors along it and to its left.
-    along: [f32; 2],
-    left: [f32; 2],
+/// The bridge's frame: area points from metres along its middle line (bending with it), across it (left positive) and up.
+struct Frame<'a> {
+    line: &'a crate::heightmap::Line,
 }
 
-impl Frame {
-    fn of(b: &Bridge) -> Frame {
-        let len = b.length().max(1e-6);
-        let along = [(b.to[0] - b.from[0]) / len, (b.to[1] - b.from[1]) / len];
-        Frame { from: b.from, along, left: [-along[1], along[0]] }
+impl<'a> Frame<'a> {
+    fn of(b: &'a Bridge) -> Frame<'a> {
+        Frame { line: &b.line }
     }
 
     fn at(&self, s: f32, t: f32, z: f32) -> [f32; 3] {
-        [self.from[0] + self.along[0] * s + self.left[0] * t, self.from[1] + self.along[1] * s + self.left[1] * t, z]
+        let p = self.line.at(s, t);
+        [p[0], p[1], z]
     }
 
-    /// A direction in the frame (along, across, up) in area axes.
-    fn dir(&self, s: f32, t: f32, z: f32) -> [f32; 3] {
-        [self.along[0] * s + self.left[0] * t, self.along[1] * s + self.left[1] * t, z]
+    /// A direction in the frame where it is `at` metres along (`along`, `across`, up) in area axes.
+    fn dir(&self, at: f32, along: f32, across: f32, z: f32) -> [f32; 3] {
+        let d = self.line.tangent(at);
+        [d[0] * along - d[1] * across, d[1] * along + d[0] * across, z]
     }
 }
 
@@ -180,7 +183,7 @@ impl Frame {
 /// `bottom(s)` (heights, m): its top in `top_tex`, its other faces in `side_tex`; `caps` closes its ends.
 fn sweep(
     m: &mut Mesh,
-    f: &Frame,
+    f: &Frame<'_>,
     [s0, s1]: [f32; 2],
     [t0, t1]: [f32; 2],
     top: &dyn Fn(f32) -> f32,
@@ -191,10 +194,8 @@ fn sweep(
     let n = ((s1 - s0) / STEP).ceil().max(1.0) as usize;
     let stations: Vec<f32> = (0..=n).map(|k| s0 + (s1 - s0) * k as f32 / n as f32).collect();
     let fine = |p: [f32; 3]| [p[0] / FINE_M, p[1] / FINE_M];
-    let (sa, ca) = (f.along[1], f.along[0]);
-    // Upright faces take the texture along the bridge and up, so it isn't smeared.
-    let upright = move |p: [f32; 3]| [(p[0] * ca + p[1] * sa) / COARSE_M, -p[2] / COARSE_M];
-    let across = move |p: [f32; 3]| [(-p[0] * sa + p[1] * ca) / COARSE_M, -p[2] / COARSE_M];
+    // Upright faces take the texture along the bridge (round its bends) and up, so it isn't smeared.
+    let up = |s: f32, z: f32| [s / COARSE_M, -z / COARSE_M];
     let level = |p: [f32; 3]| [p[0] / COARSE_M, p[1] / COARSE_M];
     let top_uv: &dyn Fn([f32; 3]) -> [f32; 2] = if top_tex == side_tex { &level } else { &fine };
     // The underside's texture runs along it as it curves (an arch's is near upright at its feet), not as seen from above.
@@ -209,25 +210,25 @@ fn sweep(
             let q = [f.at(a, t0, ba), f.at(b, t0, bb), f.at(b, t1, bb), f.at(a, t1, ba)];
             let u = [curved(t0, run), curved(t0, next), curved(t1, next), curved(t1, run)];
             let down = [0.0, 0.0, -1.0];
-            m.tri(side_tex, [q[0], q[1], q[2]], [u[0], u[1], u[2]], down);
-            m.tri(side_tex, [q[0], q[2], q[3]], [u[0], u[2], u[3]], down);
-            m.quad(side_tex, [f.at(a, t1, ba), f.at(b, t1, bb), f.at(b, t1, tb), f.at(a, t1, ta)], f.dir(0.0, 1.0, 0.0), &upright);
-            m.quad(side_tex, [f.at(a, t0, ba), f.at(b, t0, bb), f.at(b, t0, tb), f.at(a, t0, ta)], f.dir(0.0, -1.0, 0.0), &upright);
+            m.quad_uv(side_tex, q, u, down);
+            let mid = (a + b) / 2.0;
+            for (t, out) in [(t1, 1.0), (t0, -1.0)] {
+                let q = [f.at(a, t, ba), f.at(b, t, bb), f.at(b, t, tb), f.at(a, t, ta)];
+                m.quad_uv(side_tex, q, [up(a, ba), up(b, bb), up(b, tb), up(a, ta)], f.dir(mid, 0.0, out, 0.0));
+            }
         }
         run = next;
     }
     if caps {
         for (s, out) in [(s0, -1.0), (s1, 1.0)] {
             let (zt, zb) = (top(s), bottom(s));
-            if zb < zt - 1e-3 {
-                m.quad(side_tex, [f.at(s, t0, zb), f.at(s, t1, zb), f.at(s, t1, zt), f.at(s, t0, zt)], f.dir(out, 0.0, 0.0), &across);
-            }
+            cap(m, f, s, [t0, t1], [zb, zt], out, side_tex);
         }
     }
 }
 
 /// An upright post centred at (`s`, `t`), `half` metres a side each way, from `z0` up to `z1`.
-fn post(m: &mut Mesh, f: &Frame, s: f32, t: f32, half: f32, [z0, z1]: [f32; 2], texture: &str) {
+fn post(m: &mut Mesh, f: &Frame<'_>, s: f32, t: f32, half: f32, [z0, z1]: [f32; 2], texture: &str) {
     sweep(m, f, [s - half, s + half], [t - half, t + half], &|_| z1, &|_| z0, [texture, texture], true);
 }
 
@@ -376,7 +377,7 @@ pub fn model(b: &Bridge, ground: &dyn Fn(f32, f32) -> Option<f32>) -> Flat {
 }
 
 /// A rope bridge's slats, ropes and posts (see [`model`]): `deck(s)`, its slats' top `s` metres along.
-fn rope_bridge(m: &mut Mesh, b: &Bridge, tex: &Textures<'_>, f: &Frame, deck: &dyn Fn(f32) -> f32) {
+fn rope_bridge(m: &mut Mesh, b: &Bridge, tex: &Textures<'_>, f: &Frame<'_>, deck: &dyn Fn(f32) -> f32) {
     let len = b.length();
     let half = b.width / 2.0;
     let n = (len / SLAT_EVERY).floor().max(1.0) as usize;
@@ -427,7 +428,7 @@ fn arch_bridge(
     m: &mut Mesh,
     b: &Bridge,
     tex: &Textures<'_>,
-    f: &Frame,
+    f: &Frame<'_>,
     deck: &dyn Fn(f32) -> f32,
     ground: &dyn Fn(f32, f32) -> Option<f32>,
 ) {
@@ -550,18 +551,18 @@ fn arch_bridge(
 
 /// An upright face across the bridge `s` metres along, between `t0` and `t1` across it, from `z0` up to `z1`, facing along it
 /// (`out` 1) or back (-1); none if `z1` isn't above `z0`.
-fn cap(m: &mut Mesh, f: &Frame, s: f32, [t0, t1]: [f32; 2], [z0, z1]: [f32; 2], out: f32, texture: &str) {
+fn cap(m: &mut Mesh, f: &Frame<'_>, s: f32, [t0, t1]: [f32; 2], [z0, z1]: [f32; 2], out: f32, texture: &str) {
     if z0 < z1 - 1e-3 {
-        let (sa, ca) = (f.along[1], f.along[0]);
-        let across = move |p: [f32; 3]| [(-p[0] * sa + p[1] * ca) / COARSE_M, -p[2] / COARSE_M];
-        m.quad(texture, [f.at(s, t0, z0), f.at(s, t1, z0), f.at(s, t1, z1), f.at(s, t0, z1)], f.dir(out, 0.0, 0.0), &across);
+        let uv = |t: f32, z: f32| [t / COARSE_M, -z / COARSE_M];
+        let q = [f.at(s, t0, z0), f.at(s, t1, z0), f.at(s, t1, z1), f.at(s, t0, z1)];
+        m.quad_uv(texture, q, [uv(t0, z0), uv(t1, z0), uv(t1, z1), uv(t0, z1)], f.dir(s, out, 0.0, 0.0));
     }
 }
 
 /// The cutwaters of the pier from `p0` to `p1` along the bridge: a pointed nose of masonry on each side, as long as the pier is
 /// thick and [`CUTWATER_REACH`] of it out from the bridge's side, from `foot` up to `top`, its top sloping up to the side. They
 /// block walking where they stand.
-fn cutwaters(m: &mut Mesh, f: &Frame, [p0, p1]: [f32; 2], half: f32, [foot, top]: [f32; 2], deck: &dyn Fn(f32) -> f32, texture: &str) {
+fn cutwaters(m: &mut Mesh, f: &Frame<'_>, [p0, p1]: [f32; 2], half: f32, [foot, top]: [f32; 2], deck: &dyn Fn(f32) -> f32, texture: &str) {
     let mid = (p0 + p1) / 2.0;
     let reach = (p1 - p0) * CUTWATER_REACH;
     // Its top meets the bridge's side this much higher than at its point, and never nearer the deck than the arches.
@@ -575,7 +576,7 @@ fn cutwaters(m: &mut Mesh, f: &Frame, [p0, p1]: [f32; 2], half: f32, [foot, top]
         let (a, z) = (f.at(p0, side * half, 0.0), f.at(p1, side * half, 0.0));
         let up = |p: [f32; 3], h: f32| [p[0], p[1], h];
         let high = top + reach * 0.8;
-        for (corner, out) in [(a, f.dir(-1.0, side, 0.0)), (z, f.dir(1.0, side, 0.0))] {
+        for (corner, out) in [(a, f.dir(p0, -1.0, side, 0.0)), (z, f.dir(p1, 1.0, side, 0.0))] {
             let face = move |p: [f32; 3]| [((p[0] - corner[0]).powi(2) + (p[1] - corner[1]).powi(2)).sqrt() / COARSE_M, -p[2] / COARSE_M];
             m.quad(texture, [up(corner, foot), up(point, foot), up(point, top), up(corner, high)], out, &face);
         }
@@ -752,16 +753,18 @@ fn kit_model(b: &Bridge, kit: &Kit, load: &dyn Fn(&str) -> anyhow::Result<std::s
         // Model (along, across to its right, up) to area metres, turned, never mirrored; the frame's across is to the left.
         let local = |p: &[f32; 3]| if kit.along_x { (p[0], -p[1]) } else { (p[1], p[0]) };
         let first = out.mesh.positions.len() / 3;
+        let mut stations = Vec::with_capacity(m.mesh.positions.len());
         for p in &m.mesh.positions {
             let (a, r) = local(p);
             let s = s0 + (a - ext[k][0]) * stretch;
+            stations.push(s);
             out.mesh.positions.push(f.at(s, -r, deck(s) - kit.pieces[k].deck + p[2]));
         }
         if m.normals.len() == m.mesh.positions.len() {
-            for n in &m.normals {
+            for (n, &s) in m.normals.iter().zip(&stations) {
                 let (a, r) = local(n);
-                // (A normal under the shear z += rise * s.)
-                let d = f.dir(a - rise * n[2], -r, n[2]);
+                // (A normal under the shear z += rise * s, turned with the bridge where it stands.)
+                let d = f.dir(s, a - rise * n[2], -r, n[2]);
                 let l = d.iter().map(|c| c * c).sum::<f32>().sqrt().max(1e-6);
                 out.normals.push(d.map(|c| c / l));
             }
@@ -797,6 +800,8 @@ mod tests {
         Bridge {
             from: [16.0, 25.0],
             to: [44.0, 25.0],
+            via: Vec::new(),
+            line: crate::heightmap::Line::of([16.0, 25.0], &[], [44.0, 25.0]),
             width: 4.0,
             z: [8.0, 8.0],
             deck: Some(8.0),
@@ -816,7 +821,12 @@ mod tests {
         // 2 m at 0.35 a metre: the ramp is about 5.7 m long.
         assert!((b.height_along(28.0 - 2.0) - (6.0 + 0.7)).abs() < 1e-4);
         // A deck over both banks, too short for its ramps: they meet where they cross.
-        let short = Bridge { to: [20.0, 25.0], deck: Some(12.0), ..bridge(BridgeStyle::Planks) };
+        let short = Bridge {
+            to: [20.0, 25.0],
+            line: crate::heightmap::Line::of([16.0, 25.0], &[], [20.0, 25.0]),
+            deck: Some(12.0),
+            ..bridge(BridgeStyle::Planks)
+        };
         assert!((short.height_along(2.0) - 8.7).abs() < 1e-4);
         // None: straight from bank to bank.
         let straight = Bridge { z: [8.0, 4.0], deck: None, ..bridge(BridgeStyle::Planks) };
@@ -876,6 +886,31 @@ mod tests {
         let chasm = |x: f32, _: f32| (!(20.0..40.0).contains(&x)).then_some(8.0);
         let one = model(&bridge(BridgeStyle::Arch), &chasm);
         assert_eq!(model(&b, &chasm).mesh.positions, one.mesh.positions);
+    }
+
+    #[test]
+    fn every_style_bends_with_its_bridge() {
+        let gully = |x: f32, _: f32| Some(if (20.0..40.0).contains(&x) { 3.0 } else { 8.0 });
+        let via = vec![[30.0, 35.0]];
+        let line = crate::heightmap::Line::of([16.0, 25.0], &via, [44.0, 25.0]);
+        for style in [BridgeStyle::Planks, BridgeStyle::Arch, BridgeStyle::Rope { sag: 1.0, hang: [0.2, 0.8] }] {
+            let b = Bridge { via: via.clone(), line: line.clone(), ..bridge(style.clone()) };
+            let f = model(&b, &gully);
+            assert!(f.mesh.positions.iter().flatten().all(|v| v.is_finite()), "{style:?}");
+            // Its deck over its bend point, not over the straight line between its ends.
+            let near = |x: f32, y: f32| f.mesh.positions.iter().any(|p| (p[0] - x).hypot(p[1] - y) < 2.5 && p[2] > 6.0);
+            assert!(near(30.0, 35.0) && !near(30.0, 25.0), "{style:?} follows its bend");
+        }
+        // Its edges both run forward all along it: neither folds back on itself at the bend.
+        let len = line.length();
+        for t in [-2.0, 2.0] {
+            let mut s = 0.0;
+            while s < len - 0.25 {
+                let (p, q, d) = (line.at(s, t), line.at(s + 0.25, t), line.tangent(s + 0.125));
+                assert!((q[0] - p[0]) * d[0] + (q[1] - p[1]) * d[1] > 0.0, "its edge {t} m across folds at {s}");
+                s += 0.25;
+            }
+        }
     }
 
     #[test]
@@ -1030,7 +1065,8 @@ mod tests {
     /// A stand-in piece: a box `len` m along y, 3 m wide, its top 0.5 m over its origin.
     fn slab(len: f32) -> Flat {
         let mut m = Mesh::default();
-        let f = Frame { from: [0.0, -len / 2.0], along: [0.0, 1.0], left: [-1.0, 0.0] };
+        let line = crate::heightmap::Line::of([0.0, -len / 2.0], &[], [0.0, len / 2.0]);
+        let f = Frame { line: &line };
         sweep(&mut m, &f, [0.0, len], [-1.5, 1.5], &|_| 0.5, &|_| 0.0, ["stand_in", "stand_in"], true);
         m.flat()
     }
