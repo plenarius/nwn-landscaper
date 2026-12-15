@@ -410,7 +410,8 @@ fn tiles(name: &str, hak_dir: &Path) -> Result<Arc<Pack>> {
 }
 
 /// The tile file types the review service takes (ops-api services/publish.py `FILE`).
-const TILE_TYPES: [&str; 12] = ["mdl", "wok", "pwk", "dwk", "set", "tga", "dds", "plt", "txi", "shd", "mtr", "2da"];
+/// (`jui`: an area's stacked tiles, which the export writes beside a bridge over walkable ground.)
+const TILE_TYPES: [&str; 13] = ["mdl", "wok", "pwk", "dwk", "set", "tga", "dds", "plt", "txi", "shd", "mtr", "2da", "jui"];
 
 /// Whether the review service takes `stem` as a tile file's name: 1 to 16 lower-case letters, digits and `_`.
 pub(crate) fn publishable_stem(stem: &str) -> bool {
@@ -885,6 +886,7 @@ mod tests {
     #[test]
     fn a_tile_file_is_named_as_the_review_service_takes_it() {
         assert!(publishable_file("spg_docks_s0.mtr") && publishable_file("ls_tr_fs.shd") && publishable_file("abcdefghijklmnop.dds"));
+        assert!(publishable_file("canyon.jui"), "an area's stacked tiles");
         // A hak texture's name with `-` (a tree MTR is named after its texture), too long, upper case, or a type it won't take.
         for f in ["rexvpotted-plant.mtr", "abcdefghijklmnopq.dds", "Tree01.mtr", "area.are", "noext"] {
             assert!(!publishable_file(f), "{f}");
