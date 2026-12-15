@@ -384,6 +384,11 @@ game's waterfall sound.
   room for its ramp. (A rope bridge hangs instead.)
 - Click a bridge to open it: drag either end, or the deck to move it whole; change its fields and they apply at once. **Delete
   bridge** (or Delete) takes it away, **Escape** closes it. Every change is one Ctrl+Z, and is shared in a live session.
+- An open bridge has a placed model's keys and handles ([Place](scatter.md#place)): `G` or the arrows move it, `R` or the ring
+  turns it round its middle, `Q` and `E` turn it 15 degrees, `S` or the corner box sets its width, and `H` or the upward arrow
+  its deck height. Type a number for an exact value: degrees, or metres for the width and the deck. A rope bridge has no deck
+  height, and a kit sets its own width. While you move or turn it, the outline shows where it will be built; the bridge is
+  built there when you let go.
 - A bridge is at least 2 m long, and an area has at most 64.
 - A server can add bridge kits to **Style**, after the three styles: see [Bridge kits](#bridge-kits).
 
