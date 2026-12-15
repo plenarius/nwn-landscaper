@@ -337,7 +337,8 @@ fn height_on(t: &[[f32; 3]; 3], x: f32, y: f32) -> Option<f32> {
     (w0 >= E && w1 >= E && w2 >= E).then(|| w0 * t[0][2] + w1 * t[1][2] + w2 * t[2][2])
 }
 
-fn inside(t: &[[f32; 2]; 3], x: f32, y: f32) -> bool {
+/// Whether (x, y) lies in triangle `t` (either winding), its edges included.
+pub(crate) fn inside(t: &[[f32; 2]; 3], x: f32, y: f32) -> bool {
     let d = |a: [f32; 2], b: [f32; 2]| (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]);
     let (d0, d1, d2) = (d(t[0], t[1]), d(t[1], t[2]), d(t[2], t[0]));
     (d0 >= 0.0 && d1 >= 0.0 && d2 >= 0.0) || (d0 <= 0.0 && d1 <= 0.0 && d2 <= 0.0)

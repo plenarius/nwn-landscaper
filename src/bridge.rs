@@ -54,6 +54,16 @@ const ARCH_FOOT: f32 = 0.4;
 const ARCH_DEPTH: f32 = 12.0;
 /// Under an arch lower than this over the ground (m), creatures can't walk: its feet block it.
 const ARCH_HEADROOM: f32 = 1.8;
+/// A pier between arches is this share of an arch's span thick along the bridge, within these (m).
+const PIER_SHARE: f32 = 0.18;
+const PIER_MIN: f32 = 1.0;
+const PIER_MAX: f32 = 3.0;
+/// A pier's cutwaters reach out from the bridge's sides this share of its thickness, and rise this far (m) above the higher
+/// of the arches' springs beside it.
+const CUTWATER_REACH: f32 = 0.6;
+const CUTWATER_OVER: f32 = 1.0;
+/// An arch beside a pier rises at least this much (m) from where it springs to its crown.
+const PIER_RISE_MIN: f32 = 1.0;
 /// A rope bridge's slats: one every this many metres, this long along it and this thick (m).
 const SLAT_EVERY: f32 = 0.4;
 const SLAT_LONG: f32 = 0.3;
@@ -187,15 +197,24 @@ fn sweep(
     let across = move |p: [f32; 3]| [(-p[0] * sa + p[1] * ca) / COARSE_M, -p[2] / COARSE_M];
     let level = |p: [f32; 3]| [p[0] / COARSE_M, p[1] / COARSE_M];
     let top_uv: &dyn Fn([f32; 3]) -> [f32; 2] = if top_tex == side_tex { &level } else { &fine };
+    // The underside's texture runs along it as it curves (an arch's is near upright at its feet), not as seen from above.
+    let mut run = 0.0;
     for w in stations.windows(2) {
         let (a, b) = (w[0], w[1]);
         let (ta, tb, ba, bb) = (top(a), top(b), bottom(a), bottom(b));
         m.quad(top_tex, [f.at(a, t0, ta), f.at(b, t0, tb), f.at(b, t1, tb), f.at(a, t1, ta)], [0.0, 0.0, 1.0], top_uv);
+        let next = run + ((b - a).powi(2) + (bb - ba).powi(2)).sqrt();
         if ba < ta - 1e-3 || bb < tb - 1e-3 {
-            m.quad(side_tex, [f.at(a, t0, ba), f.at(b, t0, bb), f.at(b, t1, bb), f.at(a, t1, ba)], [0.0, 0.0, -1.0], &level);
+            let curved = |t: f32, v: f32| [t / COARSE_M, v / COARSE_M];
+            let q = [f.at(a, t0, ba), f.at(b, t0, bb), f.at(b, t1, bb), f.at(a, t1, ba)];
+            let u = [curved(t0, run), curved(t0, next), curved(t1, next), curved(t1, run)];
+            let down = [0.0, 0.0, -1.0];
+            m.tri(side_tex, [q[0], q[1], q[2]], [u[0], u[1], u[2]], down);
+            m.tri(side_tex, [q[0], q[2], q[3]], [u[0], u[2], u[3]], down);
             m.quad(side_tex, [f.at(a, t1, ba), f.at(b, t1, bb), f.at(b, t1, tb), f.at(a, t1, ta)], f.dir(0.0, 1.0, 0.0), &upright);
             m.quad(side_tex, [f.at(a, t0, ba), f.at(b, t0, bb), f.at(b, t0, tb), f.at(a, t0, ta)], f.dir(0.0, -1.0, 0.0), &upright);
         }
+        run = next;
     }
     if caps {
         for (s, out) in [(s0, -1.0), (s1, 1.0)] {
@@ -350,56 +369,7 @@ pub fn model(b: &Bridge, ground: &dyn Fn(f32, f32) -> Option<f32>) -> Flat {
                 }
             }
         }
-        BridgeStyle::Arch => {
-            // The arch spans where the ground falls away under the deck (with room for its crown), springing from the lowest
-            // ground there (a little into it, no lower than [`ARCH_DEPTH`] under the deck, over a chasm or a deep gorge) and
-            // rising in a half ellipse to its crown, [`ARCH_CROWN`] under the deck; beyond it the masonry goes down into the
-            // banks. Never nearer the deck than [`ARCH_SLAB`].
-            let n = (len / STEP).ceil().max(1.0) as usize;
-            let at = |s: f32| {
-                let p = f.at(s, 0.0, 0.0);
-                ground(p[0], p[1])
-            };
-            let stations: Vec<f32> = (0..=n).map(|k| len * k as f32 / n as f32).collect();
-            let top = stations.iter().map(|&s| b.height_along(s)).fold(f32::MIN, f32::max);
-            let open: Vec<f32> =
-                stations.iter().copied().filter(|&s| at(s).is_none_or(|g| g < b.height_along(s) - ARCH_CROWN - 0.3)).collect();
-            let span = open.first().zip(open.last()).map(|(&a, &z)| ((a - STEP).max(0.0), (z + STEP).min(len)));
-            let floor = span.map_or(f32::MAX, |(a, z)| {
-                stations.iter().filter(|&&s| (a..=z).contains(&s)).filter_map(|&s| at(s)).fold(f32::MAX, f32::min)
-            });
-            let spring = (floor - ARCH_FOOT).max(top - ARCH_DEPTH);
-            let arch = move |s: f32| {
-                let bank = at(s).map_or(spring, |g| g - ARCH_FOOT);
-                let under = match span {
-                    Some((a, z)) if (a..=z).contains(&s) => {
-                        let (mid, half_span) = ((a + z) / 2.0, ((z - a) / 2.0).max(1e-3));
-                        let rise = (b.height_along(mid) - ARCH_CROWN - spring).max(0.0);
-                        let u = (s - mid) / half_span;
-                        spring + rise * (1.0 - u * u).max(0.0).sqrt()
-                    }
-                    _ => bank,
-                };
-                under.min(deck(s) - ARCH_SLAB)
-            };
-            sweep(&mut m, &f, [0.0, len], [-half, half], &deck, &arch, [tex.deck, tex.stone], true);
-            // Too little room under the arch to walk: its feet, where the ground is.
-            for k in 0..n {
-                let (s0, s1) = (len * k as f32 / n as f32, len * (k + 1) as f32 / n as f32);
-                let mid = f.at((s0 + s1) / 2.0, 0.0, 0.0);
-                let Some(g) = ground(mid[0], mid[1]) else { continue };
-                if arch((s0 + s1) / 2.0) - g < ARCH_HEADROOM && b.height_along((s0 + s1) / 2.0) - g > 0.5 {
-                    let c = [f.at(s0, -half, 0.0), f.at(s1, -half, 0.0), f.at(s1, half, 0.0), f.at(s0, half, 0.0)];
-                    m.footprint.push([[c[0][0], c[0][1]], [c[1][0], c[1][1]], [c[2][0], c[2][1]]]);
-                    m.footprint.push([[c[0][0], c[0][1]], [c[2][0], c[2][1]], [c[3][0], c[3][1]]]);
-                }
-            }
-            if b.rails {
-                for t in [-half, half - 0.3] {
-                    sweep(&mut m, &f, [0.0, len], [t, t + 0.3], &|s| deck(s) + PARAPET_HIGH, &deck, [tex.stone, tex.stone], true);
-                }
-            }
-        }
+        BridgeStyle::Arch => arch_bridge(&mut m, b, &tex, &f, &deck, ground),
         BridgeStyle::Rope { .. } => rope_bridge(&mut m, b, &tex, &f, &deck),
     }
     m.flat()
@@ -444,6 +414,174 @@ fn rope_bridge(m: &mut Mesh, b: &Bridge, tex: &Textures<'_>, f: &Frame, deck: &d
             m.footprint.push([[c[0][0], c[0][1]], [c[1][0], c[1][1]], [c[2][0], c[2][1]]]);
             m.footprint.push([[c[0][0], c[0][1]], [c[2][0], c[2][1]], [c[3][0], c[3][1]]]);
         }
+    }
+}
+
+/// A stone bridge's masonry and parapets (see [`model`]). Its arches span where the ground falls away under the deck (with room
+/// for a crown), `b.arches` of them side by side on piers, each pier where there is ground to stand it on (one over a chasm is
+/// left out, the arches beside it made one). Each arch springs from the lowest ground under it (a little into it, no lower than
+/// [`ARCH_DEPTH`] under the deck, over a chasm or a deep gorge) and rises in a half ellipse to its crown, [`ARCH_CROWN`] under the
+/// deck; beyond them the masonry goes down into the banks, and each pier down into the ground, with a cutwater either side.
+/// Never nearer the deck than [`ARCH_SLAB`].
+fn arch_bridge(
+    m: &mut Mesh,
+    b: &Bridge,
+    tex: &Textures<'_>,
+    f: &Frame,
+    deck: &dyn Fn(f32) -> f32,
+    ground: &dyn Fn(f32, f32) -> Option<f32>,
+) {
+    let len = b.length();
+    let half = b.width / 2.0;
+    let n = (len / STEP).ceil().max(1.0) as usize;
+    let at = |s: f32| {
+        let p = f.at(s, 0.0, 0.0);
+        ground(p[0], p[1])
+    };
+    let stations: Vec<f32> = (0..=n).map(|k| len * k as f32 / n as f32).collect();
+    let top = stations.iter().map(|&s| b.height_along(s)).fold(f32::MIN, f32::max);
+    let open: Vec<f32> = stations.iter().copied().filter(|&s| at(s).is_none_or(|g| g < b.height_along(s) - ARCH_CROWN - 0.3)).collect();
+    let span = open.first().zip(open.last()).map(|(&a, &z)| ((a - STEP).max(0.0), (z + STEP).min(len)));
+    // The piers, [start, end] along the bridge, between equal arches.
+    let mut piers: Vec<[f32; 2]> = Vec::new();
+    if let Some((a, z)) = span
+        && b.arches > 1
+    {
+        let k = b.arches as f32;
+        let thick = (PIER_SHARE * (z - a) / k).clamp(PIER_MIN, PIER_MAX);
+        let clear = ((z - a) - (k - 1.0) * thick) / k;
+        if clear >= PIER_MIN {
+            for i in 1..b.arches {
+                let p0 = a + i as f32 * clear + (i - 1) as f32 * thick;
+                if at(p0 + thick / 2.0).is_some() {
+                    piers.push([p0, p0 + thick]);
+                }
+            }
+        }
+    }
+    // Each pier's foot, in the ground under it.
+    let feet: Vec<f32> =
+        piers.iter().map(|&[p0, p1]| [p0, (p0 + p1) / 2.0, p1].into_iter().filter_map(at).fold(f32::MAX, f32::min) - ARCH_FOOT).collect();
+    // The arches' openings, between the banks and the piers, and the height each springs from.
+    let openings: Vec<(f32, f32)> = span.map_or_else(Vec::new, |(a, z)| {
+        let ends = std::iter::once(a).chain(piers.iter().map(|p| p[1]));
+        ends.zip(piers.iter().map(|p| p[0]).chain(std::iter::once(z))).collect()
+    });
+    let springs: Vec<f32> = openings
+        .iter()
+        .enumerate()
+        .map(|(i, &(a, z))| {
+            let floor = stations.iter().filter(|&&s| (a..=z).contains(&s)).filter_map(|&s| at(s)).fold(f32::MAX, f32::min);
+            let spring = (floor - ARCH_FOOT).max(top - ARCH_DEPTH);
+            // Beside a pier, from its top, with room to walk under it there: only the pier blocks the way, as one obstacle
+            // the game's search goes round (a low arch beside it would make the obstacle larger and ragged). Never so high it
+            // has no rise.
+            let beside = [i.checked_sub(1), (i < piers.len()).then_some(i)];
+            let pier_top = beside.into_iter().flatten().map(|j| feet[j] + ARCH_FOOT + ARCH_HEADROOM + 0.1).fold(f32::MIN, f32::max);
+            let crown = b.height_along((a + z) / 2.0) - ARCH_CROWN;
+            spring.max(pier_top.min(crown - PIER_RISE_MIN)).max(spring)
+        })
+        .collect();
+    // The underside of arch `i` (and the bank beyond it), `s` metres along.
+    let arch = |i: usize, s: f32| {
+        let spring = springs.get(i).copied().unwrap_or(f32::MAX);
+        let under = match openings.get(i) {
+            Some(&(a, z)) if (a..=z).contains(&s) => {
+                let (mid, half_span) = ((a + z) / 2.0, ((z - a) / 2.0).max(1e-3));
+                let rise = (b.height_along(mid) - ARCH_CROWN - spring).max(0.0);
+                let u = (s - mid) / half_span;
+                spring + rise * (1.0 - u * u).max(0.0).sqrt()
+            }
+            _ => at(s).map_or(spring, |g| g - ARCH_FOOT),
+        };
+        under.min(deck(s) - ARCH_SLAB)
+    };
+    let pier = |j: usize, s: f32| feet[j].min(deck(s) - ARCH_SLAB);
+    // The masonry's underside anywhere along it.
+    let under = |s: f32| match piers.iter().position(|p| (p[0]..=p[1]).contains(&s)) {
+        Some(j) => pier(j, s),
+        None => arch(piers.iter().filter(|p| p[1] <= s).count(), s),
+    };
+    if piers.is_empty() {
+        sweep(m, f, [0.0, len], [-half, half], deck, &|s| arch(0, s), [tex.deck, tex.stone], true);
+    } else {
+        let mut from = 0.0;
+        for (j, &[p0, p1]) in piers.iter().enumerate() {
+            sweep(m, f, [from, p0], [-half, half], deck, &|s| arch(j, s), [tex.deck, tex.stone], false);
+            sweep(m, f, [p0, p1], [-half, half], deck, &|s| pier(j, s), [tex.deck, tex.stone], false);
+            // The pier's faces under the arches either side.
+            cap(m, f, p0, [-half, half], [pier(j, p0), arch(j, p0)], -1.0, tex.stone);
+            cap(m, f, p1, [-half, half], [pier(j, p1), arch(j + 1, p1)], 1.0, tex.stone);
+            cutwaters(m, f, [p0, p1], half, [feet[j], springs[j].max(springs[j + 1]) + CUTWATER_OVER], deck, tex.stone);
+            from = p1;
+        }
+        sweep(m, f, [from, len], [-half, half], deck, &|s| arch(piers.len(), s), [tex.deck, tex.stone], false);
+        cap(m, f, 0.0, [-half, half], [under(0.0), deck(0.0)], -1.0, tex.stone);
+        cap(m, f, len, [-half, half], [under(len), deck(len)], 1.0, tex.stone);
+    }
+    // Too little room under the masonry to walk: its feet and piers, where the ground is, each run of them one rectangle (fewer
+    // edges for the game's search to test a walk against).
+    let low = |k: usize| {
+        let (s0, s1) = (len * k as f32 / n as f32, len * (k + 1) as f32 / n as f32);
+        let mid = f.at((s0 + s1) / 2.0, 0.0, 0.0);
+        ground(mid[0], mid[1]).is_some_and(|g| under((s0 + s1) / 2.0) - g < ARCH_HEADROOM && b.height_along((s0 + s1) / 2.0) - g > 0.5)
+    };
+    let mut k = 0;
+    while k < n {
+        if !low(k) {
+            k += 1;
+            continue;
+        }
+        let first = k;
+        while k < n && low(k) {
+            k += 1;
+        }
+        let (s0, s1) = (len * first as f32 / n as f32, len * k as f32 / n as f32);
+        let c = [f.at(s0, -half, 0.0), f.at(s1, -half, 0.0), f.at(s1, half, 0.0), f.at(s0, half, 0.0)];
+        m.footprint.push([[c[0][0], c[0][1]], [c[1][0], c[1][1]], [c[2][0], c[2][1]]]);
+        m.footprint.push([[c[0][0], c[0][1]], [c[2][0], c[2][1]], [c[3][0], c[3][1]]]);
+    }
+    if b.rails {
+        for t in [-half, half - 0.3] {
+            sweep(m, f, [0.0, len], [t, t + 0.3], &|s| deck(s) + PARAPET_HIGH, deck, [tex.stone, tex.stone], true);
+        }
+    }
+}
+
+/// An upright face across the bridge `s` metres along, between `t0` and `t1` across it, from `z0` up to `z1`, facing along it
+/// (`out` 1) or back (-1); none if `z1` isn't above `z0`.
+fn cap(m: &mut Mesh, f: &Frame, s: f32, [t0, t1]: [f32; 2], [z0, z1]: [f32; 2], out: f32, texture: &str) {
+    if z0 < z1 - 1e-3 {
+        let (sa, ca) = (f.along[1], f.along[0]);
+        let across = move |p: [f32; 3]| [(-p[0] * sa + p[1] * ca) / COARSE_M, -p[2] / COARSE_M];
+        m.quad(texture, [f.at(s, t0, z0), f.at(s, t1, z0), f.at(s, t1, z1), f.at(s, t0, z1)], f.dir(out, 0.0, 0.0), &across);
+    }
+}
+
+/// The cutwaters of the pier from `p0` to `p1` along the bridge: a pointed nose of masonry on each side, as long as the pier is
+/// thick and [`CUTWATER_REACH`] of it out from the bridge's side, from `foot` up to `top`, its top sloping up to the side. They
+/// block walking where they stand.
+fn cutwaters(m: &mut Mesh, f: &Frame, [p0, p1]: [f32; 2], half: f32, [foot, top]: [f32; 2], deck: &dyn Fn(f32) -> f32, texture: &str) {
+    let mid = (p0 + p1) / 2.0;
+    let reach = (p1 - p0) * CUTWATER_REACH;
+    // Its top meets the bridge's side this much higher than at its point, and never nearer the deck than the arches.
+    let top = top.min(deck(mid) - ARCH_SLAB - reach * 0.8);
+    if top < foot + 0.5 {
+        return;
+    }
+    let level = |p: [f32; 3]| [p[0] / COARSE_M, p[1] / COARSE_M];
+    for side in [-1.0f32, 1.0] {
+        let point = f.at(mid, side * (half + reach), 0.0);
+        let (a, z) = (f.at(p0, side * half, 0.0), f.at(p1, side * half, 0.0));
+        let up = |p: [f32; 3], h: f32| [p[0], p[1], h];
+        let high = top + reach * 0.8;
+        for (corner, out) in [(a, f.dir(-1.0, side, 0.0)), (z, f.dir(1.0, side, 0.0))] {
+            let face = move |p: [f32; 3]| [((p[0] - corner[0]).powi(2) + (p[1] - corner[1]).powi(2)).sqrt() / COARSE_M, -p[2] / COARSE_M];
+            m.quad(texture, [up(corner, foot), up(point, foot), up(point, top), up(corner, high)], out, &face);
+        }
+        let t = [up(a, high), up(z, high), up(point, top)];
+        m.tri(texture, t, t.map(level), [0.0, 0.0, 1.0]);
+        m.footprint.push([[a[0], a[1]], [z[0], z[1]], [point[0], point[1]]]);
     }
 }
 
@@ -664,6 +802,7 @@ mod tests {
             deck: Some(8.0),
             style,
             rails: true,
+            arches: 1,
             textures: Default::default(),
         }
     }
@@ -710,11 +849,33 @@ mod tests {
         assert!((lowest(29.5, 30.5) - (8.0 - ARCH_CROWN)).abs() < 0.05, "{}", lowest(29.5, 30.5));
         assert!(lowest(15.9, 16.6) < 8.0 - 0.3, "its ends go down into the banks");
         // Walkable under its middle (5 m of room), blocked near its feet, where the gully's sides rise under it.
-        let blocked = |x: f32| f.mesh.footprint.iter().flatten().any(|p| (p[0] - x).abs() < 0.5);
+        let blocked = |x: f32| f.mesh.footprint.iter().any(|t| crate::objects::inside(t, x, 25.0));
         assert!(!blocked(30.0) && blocked(19.0));
         // Every face outward: the top up, the arch's underside down.
         let up = f.normals.iter().zip(&f.mesh.positions).filter(|(n, p)| n[2] > 0.9 && (p[2] - (8.0 + LIFT)).abs() < 1e-3).count();
         assert!(up > 0);
+    }
+
+    #[test]
+    fn a_long_stone_bridge_stands_on_piers_with_cutwaters_between_its_arches() {
+        // A river 20 m wide, its bed 8 m under the banks.
+        let river = |x: f32, _: f32| Some(if (20.0..40.0).contains(&x) { 0.0 } else { 8.0 });
+        let b = Bridge { arches: 3, ..bridge(BridgeStyle::Arch) };
+        let f = model(&b, &river);
+        let blocked = |x: f32, y: f32| f.mesh.footprint.iter().any(|t| crate::objects::inside(t, x, y));
+        // Two piers, a third of the way across and two thirds, standing in the riverbed; walkable under each arch's middle.
+        assert!(blocked(26.3, 25.0) && blocked(33.7, 25.0), "the piers block walking");
+        assert!(!blocked(22.6, 25.0) && !blocked(30.0, 25.0) && !blocked(37.4, 25.0), "the arches don't");
+        // Their cutwaters reach out past the bridge's sides.
+        assert!(blocked(26.3, 27.3) && blocked(33.7, 22.7), "the cutwaters block walking beside the piers");
+        assert!(!blocked(30.0, 27.3), "nothing beside the arches");
+        let lowest = |x0: f32, x1: f32| f.mesh.positions.iter().filter(|p| (x0..x1).contains(&p[0])).map(|p| p[2]).fold(f32::MAX, f32::min);
+        assert!(lowest(26.0, 26.6) < 0.0, "a pier's foot in the riverbed: {}", lowest(26.0, 26.6));
+        assert!((lowest(29.8, 30.2) - (8.0 - ARCH_CROWN)).abs() < 0.3, "the middle arch's crown: {}", lowest(29.8, 30.2));
+        // Over a chasm a pier has nothing to stand on: one arch, as without piers.
+        let chasm = |x: f32, _: f32| (!(20.0..40.0).contains(&x)).then_some(8.0);
+        let one = model(&bridge(BridgeStyle::Arch), &chasm);
+        assert_eq!(model(&b, &chasm).mesh.positions, one.mesh.positions);
     }
 
     #[test]
