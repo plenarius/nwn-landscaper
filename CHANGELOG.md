@@ -6,6 +6,12 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.19.6
+
+- **No change to the engine.** Released with the editor's 0.19.6, whose export and Live check no longer stop at a bridge the
+  path check can't cross, and whose report counts such bridges with the reason; the self-host image builds that editor
+  (`WEB_REF`).
+
 ## 0.19.5
 
 - **A bridge's parts take the textures you pick.** A style you like in a colour you don't, such as the dark rope bridge, can
