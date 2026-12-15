@@ -368,13 +368,16 @@ game's waterfall sound.
 **Bridge** lays a bridge across a stream, a gully or a chasm: a deck you walk over while others walk under it.
 
 1. Set the bridge's **Width** (2 to 10 m; under 4 m creatures can't pass each other on it, and large ones may not fit),
-   **Deck** height (leave it empty for level with the higher bank), **Style** and **Rails**.
+   **Deck** height (leave it empty for level with the higher bank), **Style** and **Rails** (and a stone arch's **Arches**).
 2. Drag from one bank to the other, from the middle of one end to the middle of the other. The bridge is laid as you let go,
    as one step: Ctrl+Z takes it back. The 3D view shows it as the export will build it.
 
 - **Wood planks**: a plank deck on two beams, standing on pairs of posts wherever the ground is more than about 0.6 m under it
   (never in a chasm), with rails along both sides. **Stone arch**: a cobbled deck on a masonry arch over the low ground, its
-  feet in the banks, with low parapets. **Rope**: wood slats on two ropes hung from a pair of posts at each bank's edge, with
+  feet in the banks, with low parapets. **Arches** (1 to 8) sets it on that many arches side by side, for a long bridge over a
+  river: a pier between each two, standing in the ground with a pointed cutwater on each side, and each arch beside a pier
+  springing from the pier's top, with room to walk under it. A pier over a chasm has nothing to stand on: it is left out and
+  the arches beside it are one. **Rope**: wood slats on two ropes hung from a pair of posts at each bank's edge, with
   rope handrails. Over the banks it lies on the straight line between its ends; between their edges (the last places the
   ground is within half a metre of that line) it sags about a twelfth of the span in the middle (2 m over 24 m), less where the
   ground or water under it is within half a metre of that, or where its ends would be steeper than a ramp, so it stays
@@ -406,8 +409,8 @@ What the game makes of it:
 - **Check paths** walks every bridge from bank to bank on its deck; one it can't cross is a warning, with the reason. A deck
   sloping from bank to bank is walked only up to the walkmesh's 50 degrees: steeper, the warning says so. A bridge
   that runs right along the edge between two tiles is not crossed on stacked tiles: move it off the edge.
-- The posts (a rope bridge's beside the banks' edges) and the arch's low ends block walking under them; the rest of the ground under
-  the deck stays open.
+- The posts (a rope bridge's beside the banks' edges), the arch's low ends, and its piers and their cutwaters block walking
+  under them; the rest of the ground under the deck stays open.
 
 ### Bridge kits
 

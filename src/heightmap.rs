@@ -44,8 +44,8 @@
 //! decks (area metres) a creature walks over while others walk under them, for NWNX WalkLayers (generator/stack.rs). `from` and `to`
 //! are the middles of its ends, on the ground it joins; `deck` its height, the ends ramping to it from the ground they meet
 //! ([`Bridge::height_along`]), else a deck sloping straight from one end's ground to the other's. `style` (`planks`, `arch`, `rope`
-//! or `kit:<id>`, a kit of the server's), `rails` and `textures` ([`BridgeTextures`]) say how bridge.rs models it; planks with
-//! rails of the base game's textures when not given. A rope
+//! or `kit:<id>`, a kit of the server's), `rails`, `arches` (a stone bridge's, side by side on piers; 1 when not given) and
+//! `textures` ([`BridgeTextures`]) say how bridge.rs models it; planks with rails of the base game's textures when not given. A rope
 //! bridge ignores `deck`: it hangs from one end's ground to the other's ([`Bridge::fit_rope`]). A kit's deck is level at `deck`,
 //! else slopes straight from end to end, and is as wide as its pieces' walkable width; a kit the server doesn't have is built
 //! as planks.
@@ -131,6 +131,8 @@ pub struct Bridge {
     pub style: BridgeStyle,
     /// Whether it has rails (planks) or parapets (arch) along its sides.
     pub rails: bool,
+    /// How many arches a stone bridge has, side by side on piers between them (1 to [`MAX_ARCHES`]); other styles ignore it.
+    pub arches: u32,
     /// The textures it is built of in place of its style's.
     pub textures: BridgeTextures,
 }
@@ -278,6 +280,9 @@ impl Bridge {
 }
 
 /// The area's bridges in `j` (see the module comment), their heights from `at` (the ground) where not given.
+/// The most arches a stone bridge may have.
+pub const MAX_ARCHES: u32 = 8;
+
 pub(crate) fn bridges_of(j: &serde_json::Value, at: impl Fn(f32, f32) -> f32) -> Result<Vec<Bridge>> {
     let Some(list) = j.as_array() else { return Ok(Vec::new()) };
     list.iter()
@@ -311,7 +316,15 @@ pub(crate) fn bridges_of(j: &serde_json::Value, at: impl Fn(f32, f32) -> f32) ->
             };
             let rails = b["rails"].as_bool().unwrap_or(true);
             let textures = BridgeTextures::of(k, &b["textures"])?;
-            let mut bridge = Bridge { from, to, width, z, deck, style, rails, textures };
+            let arches = match &b["arches"] {
+                serde_json::Value::Null => 1,
+                v => v
+                    .as_u64()
+                    .filter(|n| (1..=u64::from(MAX_ARCHES)).contains(n))
+                    .with_context(|| format!("bridge {k}: arches is {v}, not a whole number from 1 to {MAX_ARCHES}"))?
+                    as u32,
+            };
+            let mut bridge = Bridge { from, to, width, z, deck, style, rails, arches, textures };
             bridge.fit_rope(&|x, y| Some(at(x, y)));
             Ok(bridge)
         })
