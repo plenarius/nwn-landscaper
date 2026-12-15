@@ -92,6 +92,7 @@ part it changed, the objects added).
 | `draw_forest_edge`, `remove_forest_edge` | Placeables planted beside a curve or inside an outline, by spacing, density and seed |
 | `draw_waterfall`, `remove_waterfall` | A waterfall poured over a line on the lip of a drop, to the ground or a height, with or without its sound |
 | `draw_megalith` | A stone circle: a placeable blueprint placed evenly round a centre and a rim, as one group that one `undo` takes back |
+| `draw_bridge`, `remove_bridge`, `find_game_textures` | A bridge from bank to bank (planks, stone arch, rope or a server's kit), changed or removed by its id; its parts in textures of the game's or a hak's, which `find_game_textures` finds by name with each one's colour |
 | `room`, `ramp`, `water_add`, `water_level`, `water_drain` | Rooms in a cave, ramps, and water |
 | `edit_by_rule` | Paint, raise, lower, scatter or replace one texture with another wherever the ground meets conditions (slope, height, distance from water, cliffs, objects or a texture), broken into patches by noise (below) |
 | `rebuild_brief`, `clear_for_rebuild`, `move_originals`, `remove_originals`, `refill_band`, `check_paths` | Rebuild an imported area on a clean slate in its spirit, its transitions kept and joined (below) |

@@ -381,6 +381,49 @@ pub fn placeables(game: &GameData) -> Result<Arc<Vec<Placeable>>> {
     Ok(list)
 }
 
+/// The textures the game and its haks have (TGA and DDS), by name: lower case, each once, in order. Read once for each game.
+pub fn texture_names(game: &GameData) -> Arc<Vec<String>> {
+    static KEPT: Mutex<Vec<(usize, Arc<Vec<String>>)>> = Mutex::new(Vec::new());
+    let key = game_key(game);
+    if let Some((_, l)) = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().find(|(k, _)| *k == key) {
+        return l.clone();
+    }
+    let mut names: Vec<String> =
+        [ResType::TGA, ResType::DDS].iter().flat_map(|&t| game.resman.list(t)).map(|r| r.to_string().to_ascii_lowercase()).collect();
+    names.sort_unstable();
+    names.dedup();
+    let names = Arc::new(names);
+    KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((key, names.clone()));
+    names
+}
+
+/// Whether texture `name` could be a surface's, by the game's naming: portraits (`po_`), icons (`is_`, `ife_`, `iit_`…), the
+/// interface's pictures, effects and a tileset's sky reflections (`_env`, `_ref`) are not, and only clutter a picker of what to
+/// build with.
+pub fn surface_texture(name: &str) -> bool {
+    const NOT: [&str; 14] = ["po_", "is_", "iss_", "ife_", "ir_", "iit_", "gui", "gu_", "ctl_", "pnl_", "fx", "pdag_", "dag_", "c_"];
+    !NOT.iter().any(|p| name.starts_with(p)) && !name.contains("_env") && !name.contains("_ref")
+}
+
+/// The game's and haks' surface textures ([`surface_texture`]) whose names hold `q` (letters, digits and _; case aside), those
+/// starting with it first, at most `limit`: `[{ name, source }]`, `source` the hak's name or `game`.
+pub fn search_textures(game: &GameData, q: &str, limit: usize) -> Vec<serde_json::Value> {
+    let q = q.trim().to_ascii_lowercase();
+    let names = texture_names(game);
+    let (first, rest): (Vec<&String>, Vec<&String>) =
+        names.iter().filter(|n| n.contains(&q) && surface_texture(n)).partition(|n| n.starts_with(&q));
+    first
+        .into_iter()
+        .chain(rest)
+        .take(limit)
+        .map(|n| {
+            let origin = mg_core::ResRef::cut(n)
+                .and_then(|r| [ResType::DDS, ResType::TGA].iter().find_map(|&t| game.resman.origin(&mg_resman::ResKey::new(r, t))));
+            serde_json::json!({ "name": n, "source": origin.map_or_else(|| "game".to_string(), source_name) })
+        })
+        .collect()
+}
+
 /// Where model `model` comes from: the hak's name, `game`, or None when no layer has it.
 fn source_of(game: &GameData, model: &str) -> Option<String> {
     let r = mg_core::ResRef::cut(model)?;
@@ -709,11 +752,23 @@ pub fn door_appearances(game: &GameData) -> Result<Vec<serde_json::Value>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Decal, EditorHaks, Flat, import_file, normals_of};
+    use super::{Decal, EditorHaks, Flat, import_file, normals_of, surface_texture};
     use crate::config::Haks;
 
     /// A hak replaced on disk as a deployment does (written beside it, then renamed over it) is opened again at the first look
     /// after the interval, not before; one that won't open keeps the game as it was and is tried again at the next look.
+    #[test]
+    fn a_texture_picker_offers_surfaces_not_portraits_or_icons() {
+        for n in ["tin01_plank", "plc_rope01", "tcm02_wood01", "my_hak_planks"] {
+            assert!(surface_texture(n), "{n}");
+        }
+        for n in
+            ["po_plc_rope01_m", "is_stoneskn", "ife_woodstride", "c_golstone", "fxpa_rope", "gui_scrollbar", "ttr01__env0", "tm_refl_wood1"]
+        {
+            assert!(!surface_texture(n), "{n}");
+        }
+    }
+
     #[test]
     fn a_hak_replaced_on_disk_is_opened_again_at_the_next_look() {
         use std::time::{Duration, Instant};

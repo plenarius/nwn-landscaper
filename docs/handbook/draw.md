@@ -380,6 +380,11 @@ game's waterfall sound.
   ground or water under it is within half a metre of that, or where its ends would be steeper than a ramp, so it stays
   walkable. Its ends are always at the banks: **Deck** is greyed out. All three use the game's own textures, so they need
   nothing installed.
+- **Textures** below the fields changes the colour of a style you like: each part of it (a plank bridge's **Deck** and **Wood**,
+  an arch's **Paving** and **Stone**, a rope bridge's **Slats**, **Rope** and **Posts**) shows its texture's swatch and name.
+  Click one to pick another from thumbnails of the game's and the haks' textures, those the part is likely made of first
+  (planks and woods for slats, ropes for rope); type in its search box for others. **×** puts the style's own back. The export
+  builds the bridge in those textures, so a hak's needs that hak in the module. A kit's pieces keep their own.
 - The deck ramps up or down from each bank to its height, so creatures walk on and off it; a deck higher than the bank needs
   room for its ramp. (A rope bridge hangs instead.)
 - Click a bridge to open it: drag either end, or the deck to move it whole; change its fields and they apply at once. **Delete
