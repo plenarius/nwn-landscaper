@@ -6,6 +6,16 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.19.5
+
+- **A bridge's parts take the textures you pick.** A style you like in a colour you don't, such as the dark rope bridge, can
+  have its deck, wood, stone or rope in any of the game's or the haks' textures: the area file keeps them as the bridge's
+  `textures`, and the 3D view and the export build it so. The editor picks them from thumbnails, which the engine now sends
+  small (`/api/texture/<name>?size=64`); `/api/game-textures` finds them by name. See
+  [Bridges](docs/handbook/draw.md#bridges).
+- **A bridge can be as narrow as 2 m**, as a kit's pieces can, for a rope bridge that takes one creature at a time. A new one
+  is still 4 m, room for two to pass.
+
 ## 0.19.4
 
 - **No change to the engine.** Released with the editor's 0.19.4, whose open bridge has a placed model's handles and keys to
