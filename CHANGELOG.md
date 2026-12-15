@@ -6,6 +6,15 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.20.1
+
+- **A narrow bridge over a deep drop can be walked across.** Its walkmesh lost a strip along each side of the deck, which on a
+  3 m deck left too little to walk or none, and the tile where it leaves a bank had no exit towards it when the deck met
+  that tile's edge away from the game's fixed exit points. Check paths said such a bridge couldn't be crossed, and in the game
+  it couldn't ([Bridges](docs/handbook/draw.md#bridges)).
+- **An area with a bridge over walkable ground can be published.** Its stacked tiles file (`<area>.jui`) was refused as a tile
+  file the review service doesn't take; it takes it now.
+
 ## 0.20.0
 
 - **A bridge can bend.** Its `via` points (up to 16) bend it in a smooth curve from one end through each to the other, round a
