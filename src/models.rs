@@ -397,11 +397,11 @@ pub fn texture_names(game: &GameData) -> Arc<Vec<String>> {
     names
 }
 
-/// Whether texture `name` could be a surface's, by the game's naming: portraits (`po_`), icons (`is_`, `ife_`, `iit_`…), the
+/// Whether texture `name` could be a surface's, by the game's naming: portraits (`po_`), icons (`is_`, `ife_`…), the
 /// interface's pictures, effects and a tileset's sky reflections (`_env`, `_ref`) are not, and only clutter a picker of what to
 /// build with.
 pub fn surface_texture(name: &str) -> bool {
-    const NOT: [&str; 14] = ["po_", "is_", "iss_", "ife_", "ir_", "iit_", "gui", "gu_", "ctl_", "pnl_", "fx", "pdag_", "dag_", "c_"];
+    const NOT: [&str; 13] = ["po_", "is_", "iss_", "ife_", "ir_", "gui", "gu_", "ctl_", "pnl_", "fx", "pdag_", "dag_", "c_"];
     !NOT.iter().any(|p| name.starts_with(p)) && !name.contains("_env") && !name.contains("_ref")
 }
 
