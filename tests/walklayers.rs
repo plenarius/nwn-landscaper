@@ -85,9 +85,10 @@ fn wok(text: &str) -> Wok {
     (verts, faces)
 }
 
-/// The heights of the walkable faces over tile point (x, y) (tile-centred).
+/// The heights of the walkable faces over tile point (x, y) (tile-centred), each surface once (a point on an edge between two
+/// faces of one is in both).
 fn walkable_at((verts, faces): &Wok, x: f32, y: f32) -> Vec<f32> {
-    faces
+    let mut at: Vec<f32> = faces
         .iter()
         .filter(|(_, m)| *m != NONWALK)
         .filter_map(|(f, _)| {
@@ -98,7 +99,10 @@ fn walkable_at((verts, faces): &Wok, x: f32, y: f32) -> Vec<f32> {
             let l3 = 1.0 - l1 - l2;
             (l1 >= -1e-4 && l2 >= -1e-4 && l3 >= -1e-4).then(|| l1 * a[2] + l2 * b[2] + l3 * c[2])
         })
-        .collect()
+        .collect();
+    at.sort_by(f32::total_cmp);
+    at.dedup_by(|a, b| (*a - *b).abs() < 0.01);
+    at
 }
 
 /// The walkable faces joined (by shared edges) to the walkable face over (x, y), as their vertices' (x, y).
@@ -286,8 +290,7 @@ fn a_bridges_tiles_are_stacked_with_a_layer_tile_each_for_the_floor_and_the_deck
         assert!(f.len() == 1 && f[0] < split && d.len() == 1 && d[0] > split, "tile {x}: floor {f:?}, deck {d:?}, split {split}");
         assert!((d[0] - f[0] - 8.0).abs() < 0.3, "the deck 8 m over the floor: {f:?} {d:?}");
         assert_eq!(walkable_at(&placed, 0.0, 0.0).len(), 2, "the placed tile has both");
-        // The deck runs on, one walkable piece, across the tile's west and east edges; not past its sides: under 3 m from the
-        // middle (4 m wide, its edge samples not walkable).
+        // The deck runs on, one walkable piece, across the tile's west and east edges; not past its sides (4 m wide).
         let piece = region(&deck, 0.0, 0.0);
         assert!(piece.iter().any(|p| p[0] <= -4.99) && piece.iter().any(|p| p[0] >= 4.99), "tile {x}: the deck reaches both edges");
         assert!(piece.iter().all(|p| p[1].abs() <= 2.0), "tile {x}: the deck stays inside its width");

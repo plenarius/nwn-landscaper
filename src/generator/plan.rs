@@ -524,14 +524,19 @@ fn untangle(walks: &mut Vec<Walk>, mut nodes: Vec<(char, u8)>) -> Vec<(char, u8)
 pub(super) fn walkmesh_raw(tx: usize, ty: usize) -> Walk {
     match super::stack::pressed() {
         // Bridges: their decks pressed into the ground where they are not a layer of their own (stack.rs).
-        Some(p) => walkmesh_on(tx, ty, &|x, y, step| p.point(x, y, step)),
-        None => walkmesh_on(tx, ty, &super::terrain::walk_point),
+        Some(p) => walkmesh_on(tx, ty, &|x, y, step| p.point(x, y, step), &|x, y| p.on_deck(x, y)),
+        None => walkmesh_on(tx, ty, &super::terrain::walk_point, &|_, _| false),
     }
 }
 
 /// [`walkmesh_raw`] of other ground: each point's height and whether it is blocked, as [`super::terrain::walk_point`] gives them
-/// (with a bridge's deck, stack.rs).
-pub(super) fn walkmesh_on(tx: usize, ty: usize, point: &(dyn Fn(f32, f32, f32) -> (f32, bool) + Sync)) -> Walk {
+/// (with a bridge's deck, stack.rs), and whether it is on a deck `point` gives (`deck`).
+pub(super) fn walkmesh_on(
+    tx: usize,
+    ty: usize,
+    point: &(dyn Fn(f32, f32, f32) -> (f32, bool) + Sync),
+    deck: &(dyn Fn(f32, f32) -> bool + Sync),
+) -> Walk {
     let n = walk_samples();
     let step = TILE / (n - 1) as f32;
     let (ox, oy) = (tx as f32 * TILE, ty as f32 * TILE);
@@ -548,14 +553,18 @@ pub(super) fn walkmesh_on(tx: usize, ty: usize, point: &(dyn Fn(f32, f32, f32) -
         .collect();
     let at = |i: f32, j: f32| ground[(j as isize + PAD as isize) as usize * m + (i as isize + PAD as isize) as usize];
     let h = |i: f32, j: f32| at(i, j).0;
+    let decks: Vec<bool> =
+        (0..m * m).map(|k| deck(ox + ((k % m) as f32 - PAD as f32) * step, oy + ((k / m) as f32 - PAD as f32) * step)).collect();
+    let on_deck = |i: f32, j: f32| decks[(j as isize + PAD as isize) as usize * m + (i as isize + PAD as isize) as usize];
     let mut heights = Vec::with_capacity(n * n);
     let mut walkable = Vec::with_capacity(n * n);
     let max_rise = step * (1.0 - WALKABLE_NZ * WALKABLE_NZ).sqrt() / WALKABLE_NZ;
     const N4: [(f32, f32); 4] = [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)];
-    // Walkable if no neighbour (one sample away, even across the tile edge) is steeper than the slope limit.
+    // Walkable if no neighbour (one sample away, even across the tile edge) is steeper than the slope limit. A deck's samples
+    // heed only the deck's: the drop at its sides would take a sample off each, and the opening below the rest of a narrow one.
     let raw = |fi: f32, fj: f32| -> bool {
-        let z = h(fi, fj);
-        !N4.iter().any(|(di, dj)| (h(fi + di, fj + dj) - z).abs() > max_rise) && !at(fi, fj).1
+        let (z, d) = (h(fi, fj), on_deck(fi, fj));
+        !N4.iter().any(|(di, dj)| (!d || on_deck(fi + di, fj + dj)) && (h(fi + di, fj + dj) - z).abs() > max_rise) && !at(fi, fj).1
     };
     // Morphological opening (erode, then dilate, by one sample): removes bridges and spurs under ~2 samples wide. A one-sample ledge
     // across a cliff is no use to a creature, and sends the engine's in-tile search exploring for millions of steps. Computed on the
@@ -655,6 +664,10 @@ fn choose_path_nodes_for(walks: &mut [Walk], prune: bool, fixed: &[Option<(char,
             }
         })
         .collect();
+    let decked = super::stack::deck_tiles();
+    for (r, _) in regions.iter_mut().zip(decked.iter()).filter(|(_, d)| **d) {
+        r.cross_to_nearest();
+    }
     for (i, (r, f)) in regions.iter_mut().zip(fixed).enumerate() {
         if let Some((letter, orientation)) = f {
             r.fix(*letter, *orientation);
