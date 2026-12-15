@@ -367,8 +367,8 @@ game's waterfall sound.
 
 **Bridge** lays a bridge across a stream, a gully or a chasm: a deck you walk over while others walk under it.
 
-1. Set the bridge's **Width** (4 to 10 m), **Deck** height (leave it empty for level with the higher bank), **Style** and
-   **Rails**.
+1. Set the bridge's **Width** (2 to 10 m; under 4 m creatures can't pass each other on it, and large ones may not fit),
+   **Deck** height (leave it empty for level with the higher bank), **Style** and **Rails**.
 2. Drag from one bank to the other, from the middle of one end to the middle of the other. The bridge is laid as you let go,
    as one step: Ctrl+Z takes it back. The 3D view shows it as the export will build it.
 
@@ -431,7 +431,7 @@ Kits are a server's: list them in `bridge_kits.json` in the data folder (`~/.loc
 
 - `model`: the piece's model (a resref, from the game or a hak), built running along its y axis from start to end, or its x
   axis with `"axis": "x"`, centred across.
-- `deck`: the height of the piece's walking surface over its model's origin; `width`: how wide it is walked, 4 to 10 m.
+- `deck`: the height of the piece's walking surface over its model's origin; `width`: how wide it is walked, 2 to 10 m.
 - `surface`: the deck's walkmesh surface (a `surfacemat.2da` row), wood (5) when not given.
 - The pieces are baked into the tiles like other baked objects, shadows included, and their own walkmeshes are not used: the
   deck is walked as any bridge's is. An area that names a kit this server hasn't got builds that bridge as wood planks.

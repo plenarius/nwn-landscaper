@@ -529,8 +529,8 @@ impl Kit {
             let model = model.with_context(|| format!("kit {id}: {k}.model is a model's resref"))?.to_ascii_lowercase();
             let deck = p["deck"].as_f64().with_context(|| format!("kit {id}: {k}.deck is its walking height (m)"))? as f32;
             // (A narrower deck isn't crossed: the walkmesh cut along its edges leaves too little.)
-            let width = p["width"].as_f64().filter(|w| (4.0..=10.0).contains(w));
-            let width = width.with_context(|| format!("kit {id}: {k}.width is its walkable width, 4 to 10 m"))? as f32;
+            let width = p["width"].as_f64().filter(|w| (2.0..=10.0).contains(w));
+            let width = width.with_context(|| format!("kit {id}: {k}.width is its walkable width, 2 to 10 m"))? as f32;
             Ok(Piece { model, deck, width })
         };
         Ok(Kit {
@@ -958,8 +958,8 @@ mod tests {
         .unwrap();
         assert_eq!((k.pieces[0].model.as_str(), k.width(), k.surface, k.along_x), ("plc_x0_ben", 4.0, 5, true));
         assert!(Kit::of(&serde_json::json!({ "id": "a b" })).is_err());
-        let narrow = serde_json::json!({ "model": "plc_m05", "deck": 0.9, "width": 2 });
-        assert!(Kit::of(&serde_json::json!({ "id": "x", "start": narrow, "middle": narrow, "end": narrow })).is_err(), "under 4 m");
+        let narrow = serde_json::json!({ "model": "plc_m05", "deck": 0.9, "width": 1.5 });
+        assert!(Kit::of(&serde_json::json!({ "id": "x", "start": narrow, "middle": narrow, "end": narrow })).is_err(), "under 2 m");
         assert!(Kit::of(&serde_json::json!({ "id": "x", "start": {}, "middle": {}, "end": {} })).is_err());
     }
 }
