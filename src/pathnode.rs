@@ -227,6 +227,26 @@ impl Regions {
         self.preferred = Some((letter, orientation));
     }
 
+    /// Gives each edge point on no walkable ground the region the engine would cross into instead: the nearest walkable point 1, 2
+    /// or 4 m along the edge (as [`crossing_candidates`] tries them). For a tile a bridge's deck runs through, whose deck meets
+    /// the edge away from the exits' fixed points: else no layout with an exit there fits it, and the deck leads nowhere.
+    pub fn cross_to_nearest(&mut self) {
+        let keys: Vec<(i32, i32)> = self.at.iter().filter(|(_, r)| r.is_none()).map(|(k, _)| *k).collect();
+        for k in keys {
+            let p: Pt = (k.0 as f32 / 100.0, k.1 as f32 / 100.0);
+            let horizontal = p.1 <= 0.0 || p.1 >= 10.0;
+            let along = if horizontal { p.0 } else { p.1 };
+            let found = [1.0, -1.0, 2.0, -2.0, 4.0, -4.0]
+                .into_iter()
+                .map(|d| along + d)
+                .filter(|v| (0.05..=9.95).contains(v))
+                .find_map(|v| self.region_at(inset(if horizontal { (v, p.1) } else { (p.0, v) }, 0.3)));
+            if found.is_some() {
+                self.at.insert(k, found);
+            }
+        }
+    }
+
     pub fn allows(&self, l: &Layout) -> bool {
         if let Some(lone) = &self.lone {
             return lone.contains(&(l.letter, l.orientation));
