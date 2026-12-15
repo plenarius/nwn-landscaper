@@ -6,6 +6,12 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.19.4
+
+- **No change to the engine.** Released with the editor's 0.19.4, whose open bridge has a placed model's handles and keys to
+  move, turn and widen it and set its deck height ([Bridges](docs/handbook/draw.md#bridges)); the self-host image builds that
+  editor (`WEB_REF`).
+
 ## 0.19.3
 
 - **A rope bridge lies on its banks and hangs from their edges.** It was fitted to keep half a metre over the ground all
