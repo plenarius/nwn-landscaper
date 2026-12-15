@@ -515,15 +515,7 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
     // Each bridge walked end to end, from 3 m before one end to 3 m past the other: on its deck layer where it has stacked tiles
     // (stack.rs), else on the area's own walkmesh, its deck pressed into it.
     let bridges: Vec<serde_json::Value> = {
-        let ends: Vec<((f32, f32), (f32, f32))> = hm
-            .bridges
-            .iter()
-            .map(|b| {
-                let (dx, dy) = (b.to[0] - b.from[0], b.to[1] - b.from[1]);
-                let k = 3.0 / dx.hypot(dy);
-                ((b.from[0] - dx * k, b.from[1] - dy * k), (b.to[0] + dx * k, b.to[1] + dy * k))
-            })
-            .collect();
+        let ends: Vec<((f32, f32), (f32, f32))> = hm.bridges.iter().map(|b| b.walk_ends(3.0)).collect();
         let crossed: Vec<bool> = match super::stack::layers() {
             Some(l) => l.crossed.clone(),
             None => simulate_clicks(&area, digest, &ends)

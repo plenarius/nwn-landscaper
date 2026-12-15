@@ -390,6 +390,11 @@ game's waterfall sound.
   builds the bridge in those textures, so a hak's needs that hak in the module. A kit's pieces keep their own.
 - The deck ramps up or down from each bank to its height, so creatures walk on and off it; a deck higher than the bank needs
   room for its ramp. (A rope bridge hangs instead.)
+- **Bends**: on an open bridge, Shift+click its deck to add a bend point there, and drag it to bend the bridge round a rock or
+  along a gorge; it bends in a smooth curve through each one, its posts, arch, piers, ropes or a kit's pieces following it.
+  Shift+click a bend point to take it away. Up to 16; a bend tighter than the bridge is wide is refused (its middle stays at
+  least half its width and a metre from the inside of each bend). Moving or turning the bridge takes its bends with it;
+  moving an end leaves them where they are.
 - Click a bridge to open it: drag either end, or the deck to move it whole; change its fields and they apply at once. **Delete
   bridge** (or Delete) takes it away, **Escape** closes it. Every change is one Ctrl+Z, and is shared in a live session.
 - An open bridge has a placed model's keys and handles ([Place](scatter.md#place)): `G` or the arrows move it, `R` or the ring
@@ -397,7 +402,7 @@ game's waterfall sound.
   its deck height. Type a number for an exact value: degrees, or metres for the width and the deck. A rope bridge has no deck
   height, and a kit sets its own width. While you move or turn it, the outline shows where it will be built; the bridge is
   built there when you let go.
-- A bridge is at least 2 m long, and an area has at most 64.
+- A bridge is at least 2 m long (along its bends), and an area has at most 64.
 - A server can add bridge kits to **Style**, after the three styles: see [Bridge kits](#bridge-kits).
 
 What the game makes of it:

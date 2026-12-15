@@ -191,16 +191,7 @@ pub(crate) fn layers() -> Option<Arc<Layers>> {
 fn plan_layers(v: &DeckView, floor: &[(char, u8)]) -> Layers {
     let tiles: Vec<usize> = (0..v.pressed.stacked.len()).filter(|&i| v.pressed.stacked[i]).collect();
     // From the ground 3 m beyond each end to 3 m beyond the other, as a creature on the deck layer plans it.
-    let ends: Vec<_> = v
-        .pressed
-        .bridges
-        .iter()
-        .map(|b| {
-            let (dx, dy) = (b.to[0] - b.from[0], b.to[1] - b.from[1]);
-            let k = 3.0 / dx.hypot(dy);
-            ((b.from[0] - dx * k, b.from[1] - dy * k), (b.to[0] + dx * k, b.to[1] + dy * k))
-        })
-        .collect();
+    let ends: Vec<_> = v.pressed.bridges.iter().map(|b| b.walk_ends(3.0)).collect();
     let routes = simulate_all(&sim_area_of(&v.walks, &v.nodes), plan_digest(&v.walks, &v.nodes), &ends, i64::MAX);
     let crossed = ends.iter().zip(&routes).map(|((_, to), r)| (r.end.0 - to.0).hypot(r.end.1 - to.1) < 1.5).collect();
     let deck = tiles.iter().map(|&i| (v.walks[i].clone(), v.nodes[i])).collect();
@@ -495,6 +486,8 @@ mod tests {
         Bridge {
             from: [16.0, 25.0],
             to: [44.0, 25.0],
+            via: Vec::new(),
+            line: heightmap::Line::of([16.0, 25.0], &[], [44.0, 25.0]),
             width: 4.0,
             z: [8.0, 8.0],
             deck: None,
