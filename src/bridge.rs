@@ -160,11 +160,13 @@ fn normal(t: [[f32; 3]; 3]) -> [f32; 3] {
 /// The bridge's frame: area points from metres along its middle line (bending with it), across it (left positive) and up.
 struct Frame<'a> {
     line: &'a crate::heightmap::Line,
+    /// The deck's texture, and whether it is laid with its width across the deck rather than along it ([`deck_turned`]).
+    deck: Option<(&'a str, bool)>,
 }
 
 impl<'a> Frame<'a> {
     fn of(b: &'a Bridge) -> Frame<'a> {
-        Frame { line: &b.line }
+        Frame { line: &b.line, deck: None }
     }
 
     fn at(&self, s: f32, t: f32, z: f32) -> [f32; 3] {
@@ -193,6 +195,11 @@ fn sweep(
 ) {
     let n = ((s1 - s0) / STEP).ceil().max(1.0) as usize;
     let stations: Vec<f32> = (0..=n).map(|k| s0 + (s1 - s0) * k as f32 / n as f32).collect();
+    // The deck's top is laid along the bridge (round its bends), its boards across it.
+    let deck_uv = f.deck.filter(|(t, _)| *t == top_tex).map(|(_, turned)| {
+        let m = if top_tex == side_tex { COARSE_M } else { FINE_M };
+        move |s: f32, t: f32| if turned { [t / m, s / m] } else { [s / m, t / m] }
+    });
     let fine = |p: [f32; 3]| [p[0] / FINE_M, p[1] / FINE_M];
     // Upright faces take the texture along the bridge (round its bends) and up, so it isn't smeared.
     let up = |s: f32, z: f32| [s / COARSE_M, -z / COARSE_M];
@@ -203,7 +210,11 @@ fn sweep(
     for w in stations.windows(2) {
         let (a, b) = (w[0], w[1]);
         let (ta, tb, ba, bb) = (top(a), top(b), bottom(a), bottom(b));
-        m.quad(top_tex, [f.at(a, t0, ta), f.at(b, t0, tb), f.at(b, t1, tb), f.at(a, t1, ta)], [0.0, 0.0, 1.0], top_uv);
+        let q = [f.at(a, t0, ta), f.at(b, t0, tb), f.at(b, t1, tb), f.at(a, t1, ta)];
+        match deck_uv {
+            Some(uv) => m.quad_uv(top_tex, q, [uv(a, t0), uv(b, t0), uv(b, t1), uv(a, t1)], [0.0, 0.0, 1.0]),
+            None => m.quad(top_tex, q, [0.0, 0.0, 1.0], top_uv),
+        }
         let next = run + ((b - a).powi(2) + (bb - ba).powi(2)).sqrt();
         if ba < ta - 1e-3 || bb < tb - 1e-3 {
             let curved = |t: f32, v: f32| [t / COARSE_M, v / COARSE_M];
@@ -299,11 +310,11 @@ pub fn model(b: &Bridge, ground: &dyn Fn(f32, f32) -> Option<f32>) -> Flat {
         let game = crate::models::game();
         return kit_model(b, kit, &|model| game.as_ref().map_err(|e| anyhow::anyhow!("{e:#}")).and_then(|g| crate::models::flat(g, model)));
     }
-    let f = Frame::of(b);
+    let tex = Textures::of(b);
+    let f = Frame { deck: Some((tex.deck, deck_turned(tex.deck) != b.turn)), ..Frame::of(b) };
     let len = b.length();
     let half = b.width / 2.0;
     let deck = |s: f32| b.height_along(s) + LIFT;
-    let tex = Textures::of(b);
     let mut m = Mesh::default();
     match b.style {
         BridgeStyle::Kit(_) => unreachable!("built above"),
@@ -618,14 +629,129 @@ pub fn preview(j: &serde_json::Value) -> anyhow::Result<Flat> {
     Ok(model(&b, &ground))
 }
 
-/// The walkmesh surface (surfacemat.2da row) of a deck of style `style`: wood for planks and rope, stone for an arch, a kit's
-/// own.
-pub fn surface(style: &BridgeStyle) -> u32 {
-    match style {
-        BridgeStyle::Planks => 5,
-        BridgeStyle::Arch => 4,
-        BridgeStyle::Rope { .. } => 5,
-        BridgeStyle::Kit(kit) => kit.surface,
+/// The walkmesh surface (surfacemat.2da row: its footsteps) of bridge `b`'s deck: its own, else its style's ([`style_surface`]).
+/// One the game says isn't walked on is its style's, as a deck nobody could walk on is no bridge.
+pub fn surface(b: &Bridge) -> u32 {
+    match b.surface {
+        Some(m) if walkable(m) != Some(false) => m,
+        _ => style_surface(&b.style),
+    }
+}
+
+/// Whether the game walks on surfacemat.2da row `m`; None without the game.
+fn walkable(m: u32) -> Option<bool> {
+    let table = crate::models::game().ok()?.table("surfacemat").ok()?;
+    Some(table.get(m as usize, "Walk").is_some_and(|v| v.trim() == "1"))
+}
+
+/// The walkmesh surface of a deck of style `style`: the server's for it (`LANDSCAPER_BRIDGE_SURFACES`), else wood for planks
+/// and rope, stone for an arch; a kit's own.
+pub fn style_surface(style: &BridgeStyle) -> u32 {
+    let (name, built_in) = match style {
+        BridgeStyle::Planks => ("planks", 5),
+        BridgeStyle::Arch => ("arch", 4),
+        BridgeStyle::Rope { .. } => ("rope", 5),
+        BridgeStyle::Kit(kit) => return kit.surface,
+    };
+    server_surfaces(crate::config::setting(SURFACES).as_deref()).get(name).copied().unwrap_or(built_in)
+}
+
+/// The setting that gives each style's deck surface, as `planks=5, arch=4, rope=5`.
+pub const SURFACES: &str = "LANDSCAPER_BRIDGE_SURFACES";
+
+/// [`SURFACES`]' surfaces by style; an entry that isn't `<planks|arch|rope>=<row>` is said and left out.
+fn server_surfaces(setting: Option<&str>) -> std::collections::BTreeMap<&'static str, u32> {
+    let mut out = std::collections::BTreeMap::new();
+    for entry in setting.unwrap_or("").split([',', ';', '\n']).filter(|e| !e.trim().is_empty()) {
+        let parsed = entry.split_once('=').and_then(|(k, v)| {
+            let k = ["planks", "arch", "rope"].into_iter().find(|s| s.eq_ignore_ascii_case(k.trim()))?;
+            let v = v.trim().parse::<u32>().ok().filter(|&v| u64::from(v) <= crate::heightmap::MAX_SURFACE)?;
+            Some((k, v))
+        });
+        match parsed {
+            Some((k, v)) => {
+                out.insert(k, v);
+            }
+            None => eprintln!("{SURFACES}: {entry:?} is not planks, arch or rope = a surfacemat.2da row, so it is ignored"),
+        }
+    }
+    out
+}
+
+/// The deck surfaces for the editor's Draw, Bridge (`GET /api/bridge-kits`): each style's, and the game's walkable surfaces
+/// (surfacemat.2da's rows with `Walk` 1) to choose from, by row and label.
+pub fn surfaces_json() -> serde_json::Value {
+    let styles = serde_json::json!({
+        "planks": style_surface(&BridgeStyle::Planks),
+        "arch": style_surface(&BridgeStyle::Arch),
+        "rope": style_surface(&BridgeStyle::Rope { sag: 0.0, hang: [0.0, 1.0] }),
+    });
+    let rows: Vec<serde_json::Value> =
+        walkable_surfaces().into_iter().map(|(row, label)| serde_json::json!({ "row": row, "label": label })).collect();
+    serde_json::json!({ "styles": styles, "rows": rows })
+}
+
+/// surfacemat.2da's walkable rows (`Walk` 1) and their labels; none without the game.
+pub fn walkable_surfaces() -> Vec<(u32, String)> {
+    let Some(table) = crate::models::game().ok().and_then(|g| g.table("surfacemat").ok()) else { return Vec::new() };
+    (0..table.rows.len())
+        .filter(|&r| table.get(r, "Walk").is_some_and(|v| v.trim() == "1"))
+        .map(|r| (r as u32, table.get(r, "Label").map_or_else(|| format!("row {r}"), |l| l.trim().to_string())))
+        .collect()
+}
+
+/// Whether texture `name` is laid on a deck with its width across the deck: its boards run along its width (the game's
+/// textures and a hak's alike, read once). The deck is laid along the bridge with the texture's height across it, which runs
+/// the boards across the deck as a bridge's are when they run up the picture; a texture whose boards run across the picture
+/// is turned. Unknown (no game, a texture it can't read, no grain to tell) is not turned.
+fn deck_turned(name: &str) -> bool {
+    static SEEN: std::sync::Mutex<Option<std::collections::HashMap<String, bool>>> = std::sync::Mutex::new(None);
+    if let Some(&t) = SEEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_or_insert_default().get(name) {
+        return t;
+    }
+    let turned = crate::models::game()
+        .ok()
+        .and_then(|g| nwn_bake::texture::rgba(g, name).ok())
+        .and_then(|img| grain(img.width as usize, img.height as usize, &img.data))
+        == Some(Grain::Across);
+    SEEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_or_insert_default().insert(name.to_string(), turned);
+    turned
+}
+
+/// Which way a picture's boards run.
+#[derive(Debug, PartialEq)]
+enum Grain {
+    /// Up the picture (along its height).
+    Up,
+    /// Across it (along its width).
+    Across,
+}
+
+/// The way the boards of a `w` by `h` RGBA picture run, if it has a grain: the seams and grain of boards running up a picture
+/// change its brightness most from side to side, of boards running across it from top to bottom. None when neither is a fifth
+/// stronger.
+fn grain(w: usize, h: usize, rgba: &[u8]) -> Option<Grain> {
+    if w < 4 || h < 4 || rgba.len() < w * h * 4 {
+        return None;
+    }
+    let lum = |x: usize, y: usize| {
+        let p = &rgba[(y * w + x) * 4..];
+        f64::from(p[0]) * 0.299 + f64::from(p[1]) * 0.587 + f64::from(p[2]) * 0.114
+    };
+    let (mut side, mut up) = (0.0, 0.0);
+    for y in 0..h {
+        for x in 0..w {
+            let l = lum(x, y);
+            side += (lum((x + 1) % w, y) - l).abs();
+            up += (lum(x, (y + 1) % h) - l).abs();
+        }
+    }
+    if side > up * 1.2 {
+        Some(Grain::Up)
+    } else if up > side * 1.2 {
+        Some(Grain::Across)
+    } else {
+        None
     }
 }
 
@@ -703,9 +829,11 @@ pub fn kits() -> Vec<std::sync::Arc<Kit>> {
 
 /// The kits for the editor's Style list (`GET /api/bridge-kits`).
 pub fn kits_json() -> serde_json::Value {
-    let kits: Vec<_> =
-        kits().iter().map(|k| serde_json::json!({ "id": format!("kit:{}", k.id), "name": k.name, "width": k.width() })).collect();
-    serde_json::json!({ "kits": kits })
+    let kits: Vec<_> = kits()
+        .iter()
+        .map(|k| serde_json::json!({ "id": format!("kit:{}", k.id), "name": k.name, "width": k.width(), "surface": k.surface }))
+        .collect();
+    serde_json::json!({ "kits": kits, "surfaces": surfaces_json() })
 }
 
 /// Where a kit's pieces go along a span of `len` m, as (piece: 0 start, 1 middle, 2 end; from, to): the start and end at their
@@ -809,6 +937,8 @@ mod tests {
             rails: true,
             arches: 1,
             textures: Default::default(),
+            turn: false,
+            surface: None,
         }
     }
 
@@ -1038,7 +1168,61 @@ mod tests {
         let without = model(&Bridge { rails: false, ..b.clone() }, &gully);
         assert!(without.mesh.positions.len() < f.mesh.positions.len());
         assert_eq!(without.mesh.footprint.len(), 8);
-        assert_eq!(surface(&b.style), 5);
+        assert_eq!(surface(&b), 5);
+        assert_eq!(surface(&Bridge { surface: Some(4), ..b.clone() }), 4);
+    }
+
+    #[test]
+    fn a_server_sets_each_styles_surface() {
+        let s = server_surfaces(Some("planks=1, Arch = 9\nrope=x, kit=3 tree"));
+        assert_eq!(s.into_iter().collect::<Vec<_>>(), vec![("arch", 9), ("planks", 1)]);
+        assert!(server_surfaces(None).is_empty());
+        assert!(server_surfaces(Some("rope=256")).is_empty(), "past surfacemat's rows");
+    }
+
+    #[test]
+    fn a_textures_boards_are_told_by_their_seams() {
+        // Boards 8 px wide running up a 32 px picture: dark seams every 8 columns.
+        let picture = |up: bool| -> Vec<u8> {
+            (0..32 * 32)
+                .flat_map(|i| {
+                    let (x, y) = (i % 32, i / 32);
+                    let v = if (if up { x } else { y }) % 8 == 0 { 40 } else { 160 + ((x * 7 + y * 3) % 5) as u8 };
+                    [v, v, v, 255]
+                })
+                .collect()
+        };
+        assert_eq!(grain(32, 32, &picture(true)), Some(Grain::Up));
+        assert_eq!(grain(32, 32, &picture(false)), Some(Grain::Across));
+        assert_eq!(grain(32, 32, &[128; 32 * 32 * 4]), None, "a plain picture has no grain");
+        assert_eq!(grain(2, 2, &[0; 16]), None);
+    }
+
+    #[test]
+    fn a_turned_deck_lays_its_texture_the_other_way() {
+        let ground = |x: f32, _: f32| if (16.0..44.0).contains(&x) { 0.0 } else { 8.0 };
+        let gully = |x: f32, y: f32| Some(ground(x, y));
+        let j = serde_json::json!([{ "from": [16, 25], "to": [44, 25], "width": 4 }]);
+        let b = crate::heightmap::bridges_of(&j, ground).unwrap().remove(0);
+        let deck_uvs = |b: &Bridge| {
+            let f = model(b, &gully);
+            let tex = Textures::of(b);
+            let &(_, first, count) = f.mesh.groups.iter().find(|g| g.0 == tex.deck).unwrap();
+            // The UV spread of the deck's upward faces, along the bridge (x) and across it (y).
+            let mut spread = [[f32::MAX, f32::MIN]; 2];
+            for v in first * 3..(first + count) * 3 {
+                if f.normals[v][2] > 0.9 {
+                    for a in 0..2 {
+                        spread[a] = [spread[a][0].min(f.mesh.uvs[v][a]), spread[a][1].max(f.mesh.uvs[v][a])];
+                    }
+                }
+            }
+            spread.map(|[lo, hi]| hi - lo)
+        };
+        let laid = deck_uvs(&b);
+        let turned = deck_uvs(&Bridge { turn: true, ..b.clone() });
+        assert!(laid[0] > laid[1] * 3.0, "along the bridge on u: {laid:?}");
+        assert!(turned[1] > turned[0] * 3.0, "turned, along it on v: {turned:?}");
     }
 
     #[test]
@@ -1066,7 +1250,7 @@ mod tests {
     fn slab(len: f32) -> Flat {
         let mut m = Mesh::default();
         let line = crate::heightmap::Line::of([0.0, -len / 2.0], &[], [0.0, len / 2.0]);
-        let f = Frame { line: &line };
+        let f = Frame { line: &line, deck: None };
         sweep(&mut m, &f, [0.0, len], [-1.5, 1.5], &|_| 0.5, &|_| 0.0, ["stand_in", "stand_in"], true);
         m.flat()
     }

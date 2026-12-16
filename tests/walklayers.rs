@@ -32,6 +32,11 @@ impl Run {
     }
 
     fn landscaper(&self, args: &[&str]) -> String {
+        self.landscaper_with(args, &[])
+    }
+
+    /// As [`Run::landscaper`], with settings `env` too.
+    fn landscaper_with(&self, args: &[&str], env: &[(&str, &str)]) -> String {
         let game = std::env::var_os("NWN_ROOT").expect("NWN_ROOT: this test needs the game's files");
         let out = Command::new(env!("CARGO_BIN_EXE_landscaper"))
             .args(args)
@@ -42,6 +47,8 @@ impl Run {
             .env("LS_MINIMAP", "terrain")
             .env_remove("LANDSCAPER_MODULE_REPO")
             .env_remove("LANDSCAPER_BRIDGE_KITS")
+            .env_remove("LANDSCAPER_BRIDGE_SURFACES")
+            .envs(env.iter().copied())
             .output()
             .unwrap();
         let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
@@ -371,4 +378,50 @@ fn a_kit_bridge_is_baked_from_its_pieces_and_crossed() {
     // (Tile (1, 1) over the gully holds tables.)
     assert!(mdl("wlk_0101.mdl").contains("plc_wood256"), "the tables are drawn over the gully");
     assert!(!mdl("wlk_0101.mdl").contains("tin01_plank"), "and no planks");
+}
+
+/// A bridge's footsteps: its own surface where it has one, else its style's as the server sets it; one the game doesn't walk on
+/// is its style's.
+#[test]
+#[ignore = "needs the game's files: NWN_ROOT=<the game> cargo test --test walklayers -- --ignored"]
+fn a_decks_footsteps_are_its_own_else_its_styles_as_the_server_sets_them() {
+    /// surfacemat.2da: stone and carpet.
+    const STONE: u32 = 4;
+    const CARPET: u32 = 9;
+    // The surfaces of the deck's walkable faces on the west rim's tile, exported with `bridge`'s fields and settings `env`.
+    let deck = |fields: serde_json::Value, env: &[(&str, &str)]| -> std::collections::BTreeSet<u32> {
+        let run = Run::new();
+        let tiles = 6;
+        let n = tiles * 16 + 1;
+        let h = |x: f32| ((if x < 20.0 { 20.0 - x } else { (x - 40.0).max(0.0) }) * 4.0).min(8.0);
+        let dir = run.root.join("areas");
+        let data: Vec<u8> = (0..n * n).flat_map(|k| h((k % n) as f32 * 0.625).to_le_bytes()).collect();
+        std::fs::write(dir.join("wlf.f32"), data).unwrap();
+        let mut bridge = serde_json::json!({ "from": [16, 25], "to": [44, 25], "width": 4 });
+        bridge.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+        let header = serde_json::json!({
+            "name": "wlf", "tiles": tiles, "spacing": 0.625, "width": n, "height": n, "data": "wlf.f32", "bridges": [bridge],
+        });
+        let area = dir.join("wlf.json");
+        std::fs::write(&area, header.to_string()).unwrap();
+        run.landscaper_with(&["export", area.to_str().unwrap()], env);
+        let hak = std::fs::read(run.root.join("home/hak/wlf.hak")).unwrap();
+        let erf = mg_erf::Erf::read(&hak).unwrap();
+        let e = erf.entries.iter().find(|e| e.filename().eq_ignore_ascii_case("wlf_0102.wok")).unwrap();
+        let (verts, faces) = wok(std::str::from_utf8(&erf.data(e).unwrap()).unwrap());
+        // (the deck's surfaces there: the wood, stone or carpet of the faces whose middles are within its width)
+        faces
+            .iter()
+            .filter(|(f, m)| {
+                let mid = f.iter().fold([0.0f32; 2], |a, &v| [a[0] + verts[v][0] / 3.0, a[1] + verts[v][1] / 3.0]);
+                mid[1].abs() <= 1.5 && [WOOD, STONE, CARPET].contains(m)
+            })
+            .map(|(_, m)| *m)
+            .collect()
+    };
+    assert_eq!(deck(serde_json::json!({}), &[]), [WOOD].into());
+    assert_eq!(deck(serde_json::json!({ "surface": STONE }), &[]), [STONE].into());
+    let server = [("LANDSCAPER_BRIDGE_SURFACES", "planks=9")];
+    assert_eq!(deck(serde_json::json!({}), &server), [CARPET].into());
+    assert_eq!(deck(serde_json::json!({ "surface": NONWALK }), &server), [CARPET].into(), "not walked on: the style's");
 }

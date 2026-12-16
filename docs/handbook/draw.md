@@ -388,6 +388,12 @@ game's waterfall sound.
   Click one to pick another from thumbnails of the game's and the haks' textures, those the part is likely made of first
   (planks and woods for slats, ropes for rope); type in its search box for others. **×** puts the style's own back. The export
   builds the bridge in those textures, so a hak's needs that hak in the module. A kit's pieces keep their own.
+- The deck's texture is laid along the bridge, round its bends, with its boards across it whichever way the bridge runs: the
+  Landscaper reads which way a texture's boards run in its picture. **Turn** beside the deck's texture lays it the other way,
+  for a texture it reads wrong or a deck you want with its boards along it.
+- **Footsteps** is the deck's walkmesh surface, which sets the sound of feet on it: the style's (wood for planks and rope,
+  stone for an arch, a kit's own, unless the server sets others with `LANDSCAPER_BRIDGE_SURFACES`; see
+  [Configuration](../CONFIGURATION.md)) or any of the game's walkable surfaces (`surfacemat.2da`, with a hak's rows).
 - The deck ramps up or down from each bank to its height, so creatures walk on and off it; a deck higher than the bank needs
   room for its ramp. (A rope bridge hangs instead.)
 - **Bends**: on an open bridge, Shift+click its deck to add a bend point there, and drag it to bend the bridge round a rock or

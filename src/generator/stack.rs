@@ -338,18 +338,19 @@ fn on_deck(bridges: &[Bridge], w: &Walk, f: [u32; 3], tx: usize, ty: usize) -> (
     (c, k.is_some())
 }
 
-/// Tile (tx, ty)'s walkmesh with its surfaces (`surfaced` before): the walkable faces on a deck its style's, wood or stone.
+/// Tile (tx, ty)'s walkmesh with its surfaces (`surfaced` before): the walkable faces on a deck its bridge's ([`crate::bridge::surface`]).
 pub(super) fn wooden(mut w: Walk, tx: usize, ty: usize) -> Walk {
     let bridges = bridges();
     if bridges.is_empty() {
         return w;
     }
+    let surfaces: Vec<u32> = bridges.iter().map(crate::bridge::surface).collect();
     let on: Vec<Option<usize>> = w.faces.iter().map(|(f, _)| deck_of(&bridges, &w, *f, tx, ty).1).collect();
     for ((_, m), on) in w.faces.iter_mut().zip(on) {
         if let Some(k) = on
             && *m != MAT_NONWALK
         {
-            *m = crate::bridge::surface(&bridges[k].style);
+            *m = surfaces[k];
         }
     }
     w
@@ -550,6 +551,8 @@ mod tests {
             rails: true,
             arches: 1,
             textures: Default::default(),
+            turn: false,
+            surface: None,
         }
     }
 
