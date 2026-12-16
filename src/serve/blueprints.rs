@@ -64,6 +64,19 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
             Ok(g) => json_response(200, &crate::settings::lists(g)),
             Err(e) => fail(500, &e),
         },
+        // A row of the music or ambient sound list, for the editor to preview (`list`: music or ambient).
+        (Method::Get, "/api/area-sound") => match (query.lower("list"), query.number::<usize>("row")) {
+            (list, Some(row)) if list == "music" || list == "ambient" => {
+                match crate::models::game().and_then(|g| crate::settings::sound(g, &list, row)) {
+                    // The game's sounds don't change while it runs.
+                    Ok((bytes, kind)) => Response::from_data(bytes)
+                        .with_header(response_header("Content-Type", kind))
+                        .with_header(response_header("Cache-Control", "max-age=3600")),
+                    Err(e) => fail(404, &e),
+                }
+            }
+            _ => refuse(400, "a list (music or ambient) and a row, please"),
+        },
         // The builder's own new blueprints (a creature or item copied from an existing one, then changed); `/api/blueprints`
         // lists them with the game's.
         (Method::Get, "/api/new-blueprint") => match crate::newbp::get(&query.text("ext"), &query.text("resref")) {
