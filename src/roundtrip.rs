@@ -75,6 +75,19 @@ fn rest_hash(s: &Struct) -> String {
     d.iter().take(12).map(|b| format!("{b:02x}")).collect()
 }
 
+/// The editor's id of an object-mode placeable the export placed (tagged `<prefix>_p<id>`, crate::objects::tag).
+fn object_id(o: &Struct) -> Option<i64> {
+    let tag = String::from_utf8_lossy(o.string("Tag")?).into_owned();
+    let (_, n) = tag.rsplit_once("_p")?;
+    (!n.is_empty() && n.len() <= 9 && n.bytes().all(|b| b.is_ascii_digit())).then(|| n.parse().ok()).flatten()
+}
+
+/// Whether two poses (`{x, y, bearing}`) are apart by more than a rewrite's rounding.
+fn apart(a: &Json, b: &Json) -> bool {
+    let f = |v: &Json, k: &str| v[k].as_f64().unwrap_or(0.0) as f32;
+    ["x", "y", "bearing"].iter().any(|k| (f(a, k) - f(b, k)).abs() > MOVED)
+}
+
 /// A hash of an area's tiles (model, turn, height of each): the export's own, which the toolset leaves as they are.
 fn tiles_hash(are: &Struct) -> Json {
     use sha2::Digest;
@@ -93,9 +106,26 @@ pub fn summary(are: &Struct, git: Option<&Struct>) -> Json {
     let empty = Struct::new(0);
     let git = git.unwrap_or(&empty);
     let mut things = serde_json::Map::new();
+    let (mut objects, mut doors) = (serde_json::Map::new(), serde_json::Map::new());
     let mut others = 0;
+    let pose = |list: &str, o: &Struct| {
+        let ([x, y, z], bearing) = position_of(list, o).unwrap_or(([0.0; 3], 0.0));
+        json!({ "x": x, "y": y, "z": z, "bearing": bearing })
+    };
     for list in LISTS {
         for o in git.list(list).unwrap_or(&[]) {
+            if list == "Placeable List"
+                && let Some(id) = object_id(o)
+            {
+                objects.insert(id.to_string(), pose(list, o));
+                continue;
+            }
+            if list == "Door List"
+                && let Some(id) = crate::generator::door_mark(o)
+            {
+                doors.insert(id.to_string(), pose(list, o));
+                continue;
+            }
             match crate::things::mark_of(o) {
                 Some(id) => {
                     let ([x, y, _], bearing) = position_of(list, o).unwrap_or(([0.0; 3], 0.0));
@@ -110,6 +140,8 @@ pub fn summary(are: &Struct, git: Option<&Struct>) -> Json {
         "settings": settings_of(are, git),
         "atmosphere": crate::atmosphere::read(are),
         "things": things,
+        "objects": objects,
+        "doors": doors,
         "others": others,
         "tiles": tiles_hash(are),
     })
@@ -219,6 +251,65 @@ pub fn merge(ours: &mut Json, base: &Json, exported: &Json, theirs: &Json) -> Me
             ours[part][k] = tv.clone();
         }
     }
+    // The editor's object-mode placeables: moved or turned in the toolset, they stand there (the export places them where the
+    // editor has them); deleted there, they go.
+    if let (Some(was), Some(list)) = (exported["objects"].as_object(), ours["objects"].as_array().cloned()) {
+        let mut kept = Vec::new();
+        for mut o in list {
+            let Some(e) = o["id"].as_i64().and_then(|id| was.get(&id.to_string())) else {
+                kept.push(o);
+                continue;
+            };
+            let id = o["id"].as_i64().unwrap_or(0);
+            let in_base = base["objects"].as_array().and_then(|b| b.iter().find(|b| b["id"].as_i64() == Some(id)));
+            let label = format!("placeable {}", o["name"].as_str().or(o["model"].as_str()).unwrap_or("object"));
+            match theirs["objects"].get(id.to_string()) {
+                None => {
+                    if in_base != Some(&o) {
+                        out.clashes.push(
+                            json!({ "what": format!("{label} was deleted in the toolset"), "kind": "object", "id": id, "editor": o }),
+                        );
+                    } else {
+                        out.changes.push(format!("{label} was deleted in the toolset"));
+                    }
+                }
+                Some(th) => {
+                    if apart(th, e) {
+                        if in_base.is_some_and(|b| apart(b, &o)) {
+                            out.clashes.push(json!({ "what": format!("{label} was moved in the toolset"), "kind": "object", "id": id, "editor": o.clone() }));
+                        } else {
+                            out.changes.push(format!("{label} was moved in the toolset"));
+                        }
+                        for k in ["x", "y", "bearing"] {
+                            o[k] = th[k].clone();
+                        }
+                    }
+                    kept.push(o);
+                }
+            }
+        }
+        ours["objects"] = Json::Array(kept);
+    }
+    // The entrances' doors: moved or turned in the toolset, the entrance keeps the door where the toolset put it.
+    if let (Some(was), Some(list)) = (exported["doors"].as_object(), ours.get_mut("entrances").and_then(Json::as_array_mut)) {
+        for en in list {
+            let Some(id) = en["id"].as_i64() else { continue };
+            let (Some(e), Some(th)) = (was.get(&id.to_string()), theirs["doors"].get(id.to_string())) else { continue };
+            if !apart(th, e) {
+                continue;
+            }
+            let label = format!("the door of entrance {id}");
+            let in_base = base["entrances"].as_array().and_then(|b| b.iter().find(|b| b["id"].as_i64() == Some(id)));
+            if in_base != Some(&*en) {
+                out.clashes.push(
+                    json!({ "what": format!("{label} was moved in the toolset"), "kind": "entrance", "id": id, "editor": en.clone() }),
+                );
+            } else {
+                out.changes.push(format!("{label} was moved in the toolset"));
+            }
+            en["door"] = json!({ "x": th["x"], "y": th["y"], "z": th["z"], "bearing": th["bearing"] });
+        }
+    }
     // The editor's things.
     let base_things: Vec<Json> = base["things"].as_array().cloned().unwrap_or_default();
     let things = ours["things"].as_array().cloned().unwrap_or_default();
@@ -307,6 +398,16 @@ pub fn undo(ours: &mut Json, i: usize) -> Result<()> {
             if let Some(r) = ours["roundTrip"]["released"].as_array_mut() {
                 r.retain(|x| x.as_i64() != Some(id));
             }
+        }
+        Some(list @ ("object" | "entrance")) => {
+            let id = c["id"].as_i64().context("the clash names nothing")?;
+            let key = if list == "object" { "objects" } else { "entrances" };
+            if !ours[key].is_array() {
+                ours[key] = json!([]);
+            }
+            let items = ours[key].as_array_mut().context("list")?;
+            items.retain(|t| t["id"].as_i64() != Some(id));
+            items.push(c["editor"].clone());
         }
         _ => anyhow::bail!("that clash can't be undone"),
     }
@@ -646,5 +747,66 @@ mod tests {
         module(&plain, "Glade", vec![]);
         assert!(crate::import::Source::module(&plain, "glade1").unwrap().companion.is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_placeable_or_an_entrance_door_the_toolset_moved_stays_where_it_put_it() {
+        let object =
+            |id: i64, x: f64| json!({ "id": id, "x": x, "y": 10.0, "bearing": 0.0, "model": "plc_a09", "appearance": 8, "baked": false });
+        let entrance = json!({ "id": 1, "x": 20.0, "y": 30.0, "dir": 0.0, "width": 4.0, "depth": 4.0, "floor": 2.0 });
+        let base = json!({ "objects": [object(5, 10.0), object(6, 20.0)], "entrances": [entrance], "things": [] });
+        let pose = |x: f32, b: f32| json!({ "x": x, "y": 10.0, "z": 0.0, "bearing": b });
+        let summary = |o5: Json, door: Json| {
+            json!({ "format": 1, "settings": {}, "atmosphere": {}, "things": {}, "objects": { "5": o5, "6": pose(20.0, 0.0) },
+                "doors": { "1": door }, "others": 0 })
+        };
+        let exported = summary(pose(10.0, 0.0), json!({ "x": 23.85, "y": 30.0, "z": 2.0, "bearing": 1.5 }));
+        // The toolset: placeable 5 moved east and turned, the door moved and turned; the editor had moved placeable 6 only.
+        let theirs = summary(pose(14.0, 0.5), json!({ "x": 22.0, "y": 31.0, "z": 2.5, "bearing": 0.0 }));
+        let mut ours = base.clone();
+        ours["objects"][1]["x"] = 25.0.into();
+        let m = merge(&mut ours, &base, &exported, &theirs);
+        assert!(m.clashes.is_empty(), "{:?}", m.clashes);
+        assert_eq!(m.changes.len(), 2, "{:?}", m.changes);
+        assert_eq!((ours["objects"][0]["x"].as_f64(), ours["objects"][0]["bearing"].as_f64()), (Some(14.0), Some(0.5)));
+        assert_eq!(ours["objects"][1]["x"].as_f64(), Some(25.0), "the editor's own move stays");
+        // The next export places the door where the toolset put it (the object as any: where the working copy has it).
+        let e = crate::heightmap::entrances_of(&ours["entrances"]).unwrap();
+        assert_eq!(e[0].door(), ([22.0, 31.0, 2.5], 0.0));
+        // Moved on both sides: the toolset's, and Keep mine puts the editor's back (the door where the entrance makes it).
+        let mut ours = base.clone();
+        ours["objects"][0]["x"] = 11.0.into();
+        ours["entrances"][0]["width"] = 5.0.into();
+        let m = merge(&mut ours, &base, &exported, &theirs);
+        assert_eq!(m.clashes.len(), 2, "{:?}", m.clashes);
+        assert_eq!(ours["objects"][0]["x"].as_f64(), Some(14.0));
+        ours["roundTrip"] = json!({ "clashes": m.clashes });
+        undo(&mut ours, 0).unwrap();
+        undo(&mut ours, 1).unwrap();
+        let o5 = ours["objects"].as_array().unwrap().iter().find(|o| o["id"] == 5).unwrap();
+        assert_eq!(o5["x"].as_f64(), Some(11.0));
+        let e = crate::heightmap::entrances_of(&ours["entrances"]).unwrap();
+        assert!(e[0].door.is_none());
+    }
+
+    #[test]
+    fn the_summary_knows_the_editors_placeables_and_entrance_doors() {
+        let mut p = Struct::new(9);
+        p.set("Tag", mg_gff::Value::String(b"glade_p5".to_vec()));
+        for (l, v) in [("X", 14.0), ("Y", 10.0), ("Bearing", 0.5)] {
+            p.set(l, mg_gff::Value::Float(v));
+        }
+        let mut d = Struct::new(8);
+        for (l, v) in [("X", 22.0), ("Y", 31.0), ("Z", 2.5), ("Bearing", 0.0)] {
+            d.set(l, mg_gff::Value::Float(v));
+        }
+        crate::things::add_var(&mut d, crate::generator::DOOR_MARK, &json!({ "type": "int", "value": 1 }));
+        let mut git = Struct::new(0);
+        git.set("Placeable List", mg_gff::Value::List(vec![p]));
+        git.set("Door List", mg_gff::Value::List(vec![d]));
+        let s = summary(&Struct::new(0), Some(&git));
+        assert_eq!((s["objects"]["5"]["x"].as_f64(), s["objects"]["5"]["bearing"].as_f64()), (Some(14.0), Some(0.5)));
+        assert_eq!(s["doors"]["1"]["z"].as_f64(), Some(2.5));
+        assert_eq!(s["others"], 0);
     }
 }

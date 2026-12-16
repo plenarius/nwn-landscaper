@@ -170,8 +170,12 @@ impl Entrance {
         (((self.x / TILE).max(0.0) as usize).min(tiles_x() - 1), ((self.y / TILE).max(0.0) as usize).min(tiles_y() - 1))
     }
 
-    /// Where its door stands (0.15 m in front of the back wall) and its bearing (the door's width across the notch).
+    /// Where its door stands (0.15 m in front of the back wall) and its bearing (the door's width across the notch), or where the
+    /// toolset put it.
     pub fn door(&self) -> ([f32; 3], f32) {
+        if let Some(d) = self.door {
+            return d;
+        }
         let (x, y) = self.at(self.depth - 0.15, 0.0);
         ([x, y, self.floor], self.dir + std::f32::consts::FRAC_PI_2)
     }
@@ -262,7 +266,7 @@ mod tests {
 
     #[test]
     fn frame_round_trips_and_the_door_faces_across() {
-        let e = Entrance { id: 1, x: 20.0, y: 30.0, dir: 0.7, width: 4.0, depth: 4.0, floor: 5.0, rock: None, link: None };
+        let e = Entrance { id: 1, x: 20.0, y: 30.0, dir: 0.7, width: 4.0, depth: 4.0, floor: 5.0, rock: None, link: None, door: None };
         let (x, y) = e.at(2.0, -1.0);
         let (u, v) = e.local(x, y);
         assert!((u - 2.0).abs() < 1e-5 && (v + 1.0).abs() < 1e-5);
@@ -275,7 +279,7 @@ mod tests {
     #[test]
     fn the_roof_follows_the_hill_and_the_editor_agrees() {
         // A hill rising 1 m a metre east of x = 20; a cave facing into it.
-        let e = Entrance { id: 1, x: 20.0, y: 30.0, dir: 0.0, width: 4.0, depth: 4.0, floor: 0.0, rock: None, link: None };
+        let e = Entrance { id: 1, x: 20.0, y: 30.0, dir: 0.0, width: 4.0, depth: 4.0, floor: 0.0, rock: None, link: None, door: None };
         let h = |x: f32, _y: f32| (x - 20.0).max(0.0);
         let (under_mid, top_mid, top_back) = (under(&e, 2.0, 0.0), top(&e, 2.0, 0.0, &h), top(&e, 3.9, 0.0, &h));
         assert!(top_mid > under_mid + 0.69 && top_back > top_mid);

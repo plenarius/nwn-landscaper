@@ -86,6 +86,8 @@ pub struct Entrance {
     pub rock: Option<String>,
     /// The tag of the door it leads to (another entrance's, in the same module); unset: linked in the toolset, if at all.
     pub link: Option<String>,
+    /// Where its door stands and faces when the toolset moved it (`door: {x, y, z, bearing}`, crate::roundtrip): kept there.
+    pub door: Option<([f32; 3], f32)>,
 }
 
 /// How a bridge is built (bridge.rs): what it is made of and what holds it up.
@@ -575,6 +577,11 @@ pub fn entrances_of(list: &serde_json::Value) -> Result<Vec<Entrance>> {
             floor,
             rock: e["rock"].as_str().map(str::to_string),
             link: e["link"].as_str().filter(|l| !l.is_empty()).map(str::to_string),
+            door: (|| {
+                let d = &e["door"];
+                let g = |k: &str| d[k].as_f64().map(|v| v as f32);
+                Some(([g("x")?, g("y")?, g("z")?], g("bearing")?))
+            })(),
         });
     }
     Ok(out)

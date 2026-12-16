@@ -41,6 +41,8 @@ are merged in. With neither, the tile import runs as before.
 - `atmosphere`: light and fog as `atmosphere::read` gives them;
 - `things`: each of the editor's things in the GIT (by its `ls_thing` id): where it stands and faces, and a hash of the rest of
   its GIT entry (the mark taken out);
+- `objects`: the editor's object-mode placeables (tag `<prefix>_p<id>`) and `doors`: its entrances' doors (the door mark, by
+  entrance id), each where it stands and faces;
 - `others`: how many objects the toolset had placed;
 - `tiles`: a hash of the tile list, by which the workspace knows its export again.
 
@@ -52,11 +54,16 @@ and the workspace's working copy (or the companion's, when the workspace has non
 - A thing the toolset changed otherwise (its tag, scripts, inventory): it is handed to the toolset. It leaves the editor's things
   and the next export keeps it as a toolset object (its mark is taken off), so nothing the toolset did is made again over.
 - A thing the toolset deleted leaves the working copy.
+- An object-mode placeable the toolset moved or turned: the working copy's object takes its place and facing, so the next export
+  places it there. One the toolset deleted leaves the working copy.
+- An entrance door the toolset moved or turned: the entrance keeps the toolset's place and facing for its door (`door` on the
+  entrance), which the export uses instead of the place it works out from the entrance. The editor can't move an entrance, only
+  take it out and carve another, which has a new id and no such door.
 - Objects the toolset placed belong to the module, as before: the export's update keeps them.
 
 **Clashes.** Where the working copy also changed the same value or thing since the export, the toolset's still wins, and the clash
 goes in the area's `roundTrip` note with the editor's value, which the editor shows on opening; each can be undone there
-(`/api/round-trip/undo`), which puts the editor's value back.
+(`POST /api/round-trip?name=<area>&undo=<n>`), which puts the editor's value back.
 
 ## The next export
 
@@ -68,8 +75,9 @@ toolset's kept. After a successful export the kept copy goes.
 
 ## Not covered
 
-- The editor's object-mode placeables and entrance doors are still placed where the editor has them (a toolset move of one is
-  undone by the next export, as before).
+- An entrance door the toolset deleted is made again by the next export (the entrance still needs its door).
+- A toolset change to an object-mode placeable or an entrance door other than its place (its scripts, lock, transition) is not
+  compared: the export's update keeps what it always kept of them.
 - An import's original objects (`originals`) keep the rules they had.
 - **Keep mine** on a thing handed to the toolset works until the next export; after it, the toolset's copy stays in the module
   beside the editor's.

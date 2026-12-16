@@ -56,7 +56,8 @@ scripts in the toolset, then come back to reshape the ground:
 3. What you changed in the toolset since that export comes in: the area's name, tag, scripts, flags, light, fog, weather, music,
    load screen and variables, and the things you placed in the Landscaper that you moved, changed or deleted there. A thing you
    changed beyond moving it (its scripts, inventory, tag) becomes the toolset's: it leaves the Landscaper's Things and the next
-   export keeps it as it is. What you placed in the toolset stays in the module, and the next export keeps it.
+   export keeps it as it is. A placeable in object mode or a cave entrance's door that you moved or turned in the toolset stays
+   where you put it there. What you placed in the toolset stays in the module, and the next export keeps it.
 4. **Back from the toolset** lists what came in. Where you also changed the same thing in the Landscaper since the export, the
    toolset's version is used, and the box lists each with **Keep mine**, which puts yours back.
 
