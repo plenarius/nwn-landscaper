@@ -83,6 +83,72 @@ pub fn lists(game: &mg_rules::GameData) -> Json {
     })
 }
 
+/// Row `row` of the area's music (`list` "music") or ambient sound ("ambient") table as a browser plays it, and its content type.
+pub fn sound(game: &mg_rules::GameData, list: &str, row: usize) -> Result<(Vec<u8>, &'static str)> {
+    use mg_core::ResType;
+    let (table, types) = match list {
+        "music" => ("ambientmusic", [ResType::BMU, ResType::WAV]),
+        "ambient" => ("ambientsound", [ResType::WAV, ResType::BMU]),
+        _ => anyhow::bail!("music or ambient, please"),
+    };
+    let t = game.table(table)?;
+    let name = t
+        .get(row, "Resource")
+        .map(str::trim)
+        .filter(|v| !v.is_empty() && *v != "****")
+        .with_context(|| format!("{table}.2da row {row} names no sound"))?;
+    let data =
+        types.iter().find_map(|&ty| game.resman.get_named(name, ty).ok()).with_context(|| format!("the game has no sound {name}"))?;
+    playable(&data).with_context(|| format!("sound {name}"))
+}
+
+/// A game sound as browsers play it: an MP3 without the game's BMU header, or a PCM WAVE. Most of the game's WAVEs are IMA ADPCM,
+/// which no browser decodes, so those are decoded here.
+pub fn playable(data: &[u8]) -> Result<(Vec<u8>, &'static str)> {
+    match mg_audio::container(data) {
+        Some((mg_audio::Container::Mp3, start)) => Ok((data[start..].to_vec(), "audio/mpeg")),
+        Some((mg_audio::Container::Wave, _)) if wave_format(data) == Some(1) => Ok((data.to_vec(), "audio/wav")),
+        Some((mg_audio::Container::Wave, _)) => Ok((pcm_wave(&mg_audio::decode(data)?), "audio/wav")),
+        None => anyhow::bail!("not a sound the game plays"),
+    }
+}
+
+/// A RIFF WAVE's format tag (1: PCM), from its `fmt ` chunk.
+fn wave_format(data: &[u8]) -> Option<u16> {
+    let mut at = 12;
+    while at + 8 <= data.len() {
+        let size = u32::from_le_bytes(data[at + 4..at + 8].try_into().ok()?) as usize;
+        if &data[at..at + 4] == b"fmt " {
+            return data.get(at + 8..at + 10).map(|b| u16::from_le_bytes([b[0], b[1]]));
+        }
+        at = at.checked_add(8 + size + size % 2)?;
+    }
+    None
+}
+
+/// `pcm` as a 16-bit PCM WAVE.
+fn pcm_wave(pcm: &mg_audio::Pcm) -> Vec<u8> {
+    let channels = pcm.channels.max(1);
+    let bytes = (pcm.samples.len() * 2) as u32;
+    let mut out = Vec::with_capacity(44 + bytes as usize);
+    out.extend(b"RIFF");
+    out.extend((36 + bytes).to_le_bytes());
+    out.extend(b"WAVEfmt ");
+    out.extend(16u32.to_le_bytes());
+    out.extend(1u16.to_le_bytes());
+    out.extend(channels.to_le_bytes());
+    out.extend(pcm.rate.to_le_bytes());
+    out.extend((pcm.rate * u32::from(channels) * 2).to_le_bytes());
+    out.extend((channels * 2).to_le_bytes());
+    out.extend(16u16.to_le_bytes());
+    out.extend(b"data");
+    out.extend(bytes.to_le_bytes());
+    for s in &pcm.samples {
+        out.extend(((s.clamp(-1.0, 1.0) * 32767.0).round() as i16).to_le_bytes());
+    }
+    out
+}
+
 /// Local variables (`[{name, type: int|float|string, value}]`) as a GFF `VarTable`.
 pub fn var_table(vars: &[Json]) -> Option<Value> {
     let list: Vec<Struct> = vars
@@ -235,6 +301,37 @@ pub fn read(are: &Struct, git: &Struct, name_text: Option<String>) -> Json {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn game_sounds_are_given_as_browsers_play_them() {
+        // Music: the MP3 behind the BMU header.
+        let (mp3, kind) = playable(b"BMU V1.0ID3\x03rest").unwrap();
+        assert_eq!((&mp3[..], kind), (&b"ID3\x03rest"[..], "audio/mpeg"));
+        // An IMA ADPCM WAVE (one silent mono block of 65 samples) becomes 16-bit PCM; a PCM one is given as it is.
+        let mut adpcm = b"RIFF".to_vec();
+        adpcm.extend(88u32.to_le_bytes());
+        adpcm.extend(b"WAVEfmt ");
+        for v in [20u32.to_le_bytes().to_vec(), 0x11u16.to_le_bytes().to_vec(), 1u16.to_le_bytes().to_vec()] {
+            adpcm.extend(v);
+        }
+        adpcm.extend(22050u32.to_le_bytes());
+        adpcm.extend(11025u32.to_le_bytes());
+        for v in [36u16, 4, 2, 65] {
+            adpcm.extend(v.to_le_bytes());
+        }
+        adpcm.extend(b"fact");
+        adpcm.extend(4u32.to_le_bytes());
+        adpcm.extend(65u32.to_le_bytes());
+        adpcm.extend(b"data");
+        adpcm.extend(36u32.to_le_bytes());
+        adpcm.extend([0u8; 36]);
+        assert_eq!(wave_format(&adpcm), Some(0x11));
+        let (pcm, kind) = playable(&adpcm).unwrap();
+        assert_eq!((kind, wave_format(&pcm), pcm.len()), ("audio/wav", Some(1), 44 + 65 * 2));
+        assert_eq!(u32::from_le_bytes(pcm[24..28].try_into().unwrap()), 22050);
+        assert_eq!(playable(&pcm).unwrap().0, pcm);
+        assert!(playable(b"nothing").is_err());
+    }
 
     #[test]
     fn settings_go_into_the_area_and_come_back() {

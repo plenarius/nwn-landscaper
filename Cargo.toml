@@ -85,6 +85,8 @@ mg-rules = { git = "https://github.com/jadzziaa/moonglow-toolset", rev = "ac17ad
 mg-module = { git = "https://github.com/jadzziaa/moonglow-toolset", rev = "ac17ade3292c9e9a81ac72efbd75411899cf4583" }
 mg-tiles = { git = "https://github.com/jadzziaa/moonglow-toolset", rev = "ac17ade3292c9e9a81ac72efbd75411899cf4583" }
 mg-script = { git = "https://github.com/jadzziaa/moonglow-toolset", rev = "ac17ade3292c9e9a81ac72efbd75411899cf4583" }
+# The area music and ambient sound previews: the game's IMA ADPCM sounds decoded, as browsers play only PCM WAVE.
+mg-audio = { git = "https://github.com/jadzziaa/moonglow-toolset", rev = "ac17ade3292c9e9a81ac72efbd75411899cf4583" }
 fastrand = "2"
 anyhow = "1"
 # The command line, as nwn-bake-cli parses its own (the same features).

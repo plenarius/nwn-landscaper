@@ -68,3 +68,9 @@ the area looks. An area set before keeps its choice.
 
 Rain, snow and wind, like the toolset's Area Properties, are in **Area > Area settings**, with the area's name, tag, scripts,
 music and ambient sound.
+
+## Music and ambient sound
+
+**Play** beside each music and ambient sound choice in **Area > Area settings** plays that choice as the game plays it, on a
+loop, until you press **Stop**, pick another or close the dialog. One plays at a time. **Sound** in the **Show** menu turns
+the editor's sound off or on, with its volume beside it; this browser remembers both.
