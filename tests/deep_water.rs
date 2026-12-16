@@ -185,6 +185,8 @@ fn walkable_deep_water_keeps_its_surface_and_closed_changes_nothing() {
     assert_eq!(said.len(), 1, "{said:?}");
     assert_eq!(said[0]["surface"], DEEP_WATER);
     assert!((12.0..28.0).contains(&said[0]["at"][0].as_f64().unwrap()), "{said:?}");
+    // (the stock table's water row the game walks is offered as the fix)
+    assert_eq!(said[0]["suggest"], WATER, "{said:?}");
     assert!(unwalked(&plain, &plain_area).is_empty());
     let wading = Run::new("wading");
     let wading_area = wading.area(Some(serde_json::json!({ "deep_water": "walkable", "deep_water_surface": WATER })));
