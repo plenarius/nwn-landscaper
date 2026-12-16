@@ -263,7 +263,7 @@ their export draws nothing past the edge.
 ### Bridges in the game
 
 A [bridge](draw.md#bridges) over water, a chasm or ground less than 0.5 m under its deck is in its tiles' own walkmesh. Where
-creatures can walk the ground well under the deck, the game can't hold both in one walkmesh: the export stacks those tiles
+creatures can walk the ground 2.5 m or more under the deck, the game can't hold both in one walkmesh: the export stacks those tiles
 for the NWNX WalkLayers plugin. Each stacked tile is placed with both the ground and the deck (what clients draw and click on),
 and the tileset holds two more tiles for it, never placed: one with the ground's walkmesh and one with the deck's. The hak's
 `<area>.jui` tells the plugin which, and the height between them, so it gives each creature the walkmesh of the layer it

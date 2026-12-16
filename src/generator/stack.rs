@@ -22,7 +22,8 @@ use crate::heightmap::{self, Bridge};
 
 /// A deck this far (m) over the ground under it is a layer of its own; nearer, it rests on the ground.
 const OVER: f32 = 0.5;
-/// Less room (m) than this under a deck and creatures under it would stand in it: said in the export.
+/// Less room (m) than this under a deck and creatures under it would stand in it: a tile is stacked, and its split set, only by
+/// ground with this much room. (By any ground over [`OVER`], the bank past a deck's end lay under the split, shut from the deck.)
 const HEADROOM: f32 = 2.5;
 
 /// The resource type of [`config`] in the hak, `<area>.jui`: the game has no JSON type, and nothing else opens a JUI by an area's
@@ -123,6 +124,11 @@ impl Pressed {
         deck_at(&self.bridges, x, y).filter(|&d| d - walk_ground(x, y) > OVER && level(x, y))
     }
 
+    /// Whether a creature fits under the deck over (x, y).
+    fn roomy(&self, x: f32, y: f32) -> bool {
+        self.over_ground(x, y).is_some_and(|d| d - walk_ground(x, y) >= HEADROOM)
+    }
+
     /// [`Pressed::over_ground`], but not where the deck is under its tile's split: there the plugin gives the floor layer, so
     /// the deck rests on the ground in both (a ramp down to a bank lower than the ground under the deck's middle).
     fn over(&self, x: f32, y: f32) -> Option<f32> {
@@ -169,7 +175,7 @@ pub(super) fn pressed() -> Option<Arc<Pressed>> {
     let bridges = bridges();
     let p = (!bridges.is_empty()).then(|| Pressed { stacked: Vec::new(), split: Vec::new(), bridges }).and_then(|mut p| {
         let w = tiles_x();
-        p.stacked = (0..w * tiles_y()).map(|i| points(i % w, i / w).any(|(x, y)| p.over_ground(x, y).is_some())).collect();
+        p.stacked = (0..w * tiles_y()).map(|i| points(i % w, i / w).any(|(x, y)| p.roomy(x, y))).collect();
         if let Some(i) = (0..p.stacked.len()).find(|&i| p.stacked[i] && crate::keep::kept(i % w, i / w).is_some()) {
             eprintln!("  bridge: tile ({}, {}) is an original tile kept as it was: no stacked tiles", i % w, i / w);
             return None;
@@ -324,16 +330,19 @@ pub(super) fn joined_node(a: (char, u8), b: (char, u8)) -> Option<(char, u8)> {
 }
 
 /// The z between stacked tile (tx, ty)'s layers, over its base: halfway between the highest ground a creature stands on under its
-/// deck and the deck's lowest over it.
+/// deck, with room, and the deck's lowest over that ground.
 fn split_of(p: &Pressed, tx: usize, ty: usize) -> f32 {
     let base = tile_level(tx, ty) as f32 * transition();
     let (mut floor, mut deck, mut cramped) = (f32::MIN, f32::MAX, false);
     for (x, y) in points(tx, ty) {
         if let Some(d) = p.over_ground(x, y) {
             let g = walk_ground(x, y);
-            floor = floor.max(g);
-            deck = deck.min(d);
-            cramped |= d - g < HEADROOM;
+            if d - g >= HEADROOM {
+                floor = floor.max(g);
+                deck = deck.min(d);
+            } else {
+                cramped = true;
+            }
         }
     }
     if cramped {

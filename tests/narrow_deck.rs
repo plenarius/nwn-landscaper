@@ -83,3 +83,11 @@ fn a_deck_ramping_down_to_a_lower_bank_is_crossed() {
     let bridge = serde_json::json!({ "from": [42.4, 22.0], "to": [42.4, 70.0], "width": 4, "style": "planks", "deck": 27.0 });
     assert!(crossed("ramp-deck", z, bridge));
 }
+
+/// A deck over a deep canyon whose ends lie a metre over flat banks, inside their tiles: too low to walk under, yet over the
+/// ground enough that those tiles were stacked, and the bank past each end, under their split, was shut from the deck.
+#[test]
+fn a_deck_a_metre_over_its_banks_is_crossed() {
+    let bridge = serde_json::json!({ "from": [45.0, 24.0], "to": [45.0, 56.0], "width": 4, "style": "planks", "deck": 27.0 });
+    assert!(crossed("low-ends", canyon(26.0, 26.0), bridge));
+}
