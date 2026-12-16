@@ -46,7 +46,8 @@
 //! `deck` its height, the ends ramping to it from the ground they meet
 //! ([`Bridge::height_along`]), else a deck sloping straight from one end's ground to the other's. `style` (`planks`, `arch`, `rope`
 //! or `kit:<id>`, a kit of the server's), `rails`, `arches` (a stone bridge's, side by side on piers; 1 when not given) and
-//! `textures` ([`BridgeTextures`]) say how bridge.rs models it; planks with rails of the base game's textures when not given. A rope
+//! `textures` ([`BridgeTextures`]), `turn` (its deck's texture laid the other way) and `surface` (its deck's surfacemat.2da row) say
+//! how bridge.rs models it; planks with rails of the base game's textures when not given. A rope
 //! bridge ignores `deck`: it hangs from one end's ground to the other's ([`Bridge::fit_rope`]). A kit's deck is level at `deck`,
 //! else slopes straight from end to end, and is as wide as its pieces' walkable width; a kit the server doesn't have is built
 //! as planks.
@@ -283,6 +284,10 @@ pub struct Bridge {
     pub arches: u32,
     /// The textures it is built of in place of its style's.
     pub textures: BridgeTextures,
+    /// Its deck's texture a quarter turn from the way the engine lays it (its boards across the deck: bridge.rs).
+    pub turn: bool,
+    /// Its deck's walkmesh surface (a surfacemat.2da row: its footsteps); None: its style's ([`crate::bridge::style_surface`]).
+    pub surface: Option<u32>,
 }
 
 /// A bridge's own textures (`"textures": { "deck": "tin01_plank", "wood": ..., "stone": ..., "rope": ... }` in the area file),
@@ -328,6 +333,9 @@ impl BridgeTextures {
         Ok(t)
     }
 }
+
+/// The highest surfacemat.2da row a bridge's `surface` may name.
+pub const MAX_SURFACE: u64 = 255;
 
 /// How much (m) a bridge's ramp rises a metre from an end to its deck: about 19 degrees, well under the walkmesh's 50.
 pub const BRIDGE_RAMP: f32 = 0.35;
@@ -512,7 +520,20 @@ pub(crate) fn bridges_of(j: &serde_json::Value, at: impl Fn(f32, f32) -> f32) ->
                     .with_context(|| format!("bridge {k}: arches is {v}, not a whole number from 1 to {MAX_ARCHES}"))?
                     as u32,
             };
-            let mut bridge = Bridge { from, to, via, line, width, z, deck, style, rails, arches, textures };
+            let turn = match &b["turn"] {
+                serde_json::Value::Null => false,
+                v => v.as_bool().with_context(|| format!("bridge {k}: turn is {v}, not true or false"))?,
+            };
+            let surface = match &b["surface"] {
+                serde_json::Value::Null => None,
+                v => Some(
+                    v.as_u64()
+                        .filter(|&n| n <= MAX_SURFACE)
+                        .with_context(|| format!("bridge {k}: surface is {v}, not a surfacemat.2da row (0 to {MAX_SURFACE})"))?
+                        as u32,
+                ),
+            };
+            let mut bridge = Bridge { from, to, via, line, width, z, deck, style, rails, arches, textures, turn, surface };
             bridge.fit_rope(&|x, y| Some(at(x, y)));
             Ok(bridge)
         })
