@@ -388,6 +388,8 @@ const FIELDS: &[(&str, &str, char)] = &[
     ("item", "Plot", 'b'),
     ("item", "Cursed", 'b'),
     ("item", "Stolen", 'b'),
+    // creature: its look (a search's creature look sets it)
+    ("creature", "Appearance_Type", 'w'),
     // creature: flags
     ("creature", "Plot", 'b'),
     ("creature", "IsImmortal", 'b'),

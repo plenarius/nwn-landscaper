@@ -28,6 +28,17 @@ type Index = std::sync::Arc<Vec<Entry>>;
 const MODULE_SECS: u64 = 600;
 static MODULE: Mutex<Option<HashMap<String, (std::time::Instant, Index)>>> = Mutex::new(None);
 static GAME: Mutex<Option<HashMap<String, Index>>> = Mutex::new(None);
+static LOOKS: Mutex<Option<HashMap<usize, std::sync::Arc<Vec<Look>>>>> = Mutex::new(None);
+
+/// The stock creature a creature look stands on: a harmless animal every game has, which the builder renames or changes after.
+pub const LOOK_BASE: &str = "nw_raven";
+
+/// A creature look (an `appearance.2da` row with a model): a world's own animals often have one and no blueprint.
+#[derive(Clone, Debug, PartialEq)]
+struct Look {
+    row: usize,
+    name: String,
+}
 
 /// A localized string from a blueprint's JSON (`{"0": "text"}` and/or `{"id": strref}`).
 fn json_name(game: &GameData, v: &Json) -> String {
@@ -109,12 +120,57 @@ fn game_index(game: &GameData, kind: ObjectKind) -> Index {
     out
 }
 
+/// A look's name: its talk table string, else its label without the quotes, marks and underscores 2DA editors leave in it.
+fn look_name(tlk: impl Fn(u32) -> Option<String>, strref: Option<&str>, label: &str) -> String {
+    strref
+        .and_then(|s| s.trim().parse::<u32>().ok())
+        .and_then(tlk)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| label.trim().trim_matches('"').trim_end_matches('*').replace('_', " ").trim().to_string())
+}
+
+/// The creature looks of `appearance.2da` (read once a game): rows with a model and a name.
+fn creature_looks(game: &GameData) -> std::sync::Arc<Vec<Look>> {
+    let key = crate::models::game_key(game);
+    if let Some(l) = LOOKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().and_then(|m| m.get(&key)) {
+        return l.clone();
+    }
+    let mut out = Vec::new();
+    if let Ok(t) = game.table("appearance") {
+        for row in 0..t.len() {
+            if t.get(row, "RACE").map(str::trim).is_none_or(|m| m.is_empty() || m == "****") {
+                continue;
+            }
+            let name = look_name(|s| game.string(StrRef(s)), t.get(row, "STRING_REF"), t.get(row, "LABEL").unwrap_or(""));
+            if !name.is_empty() && name != "****" {
+                out.push(Look { row, name });
+            }
+        }
+    }
+    let out = std::sync::Arc::new(out);
+    LOOKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get_or_insert_with(HashMap::new).insert(key, out.clone());
+    out
+}
+
+/// A creature look as a search result: the stock [`LOOK_BASE`] wearing it, named after it.
+fn look_entry(l: &Look) -> Json {
+    json!({
+        "resref": LOOK_BASE,
+        "name": l.name,
+        "source": "look",
+        "look": l.row,
+        "thing": { "name": l.name, "fields": { "Appearance_Type": l.row } },
+    })
+}
+
 fn matches(e: &Entry, q: &str) -> bool {
     q.is_empty() || e.resref.contains(q) || e.name.to_lowercase().contains(q)
 }
 
 /// Blueprints of `kind` whose name or resref has `q` (names first that start with it), at most `limit`:
-/// `[{ resref, name, source }]`.
+/// `[{ resref, name, source }]`. Creatures also list the looks that match (`source: "look"`, with the `thing` settings that give
+/// one): a world's birds and beasts can have a look and no blueprint, and would be found nowhere else.
 pub fn search(game: &GameData, kind: ObjectKind, q: &str, limit: usize) -> Result<Vec<Json>> {
     let q = q.trim().to_lowercase();
     let mut out: Vec<(bool, Json)> = Vec::new();
@@ -149,6 +205,11 @@ pub fn search(game: &GameData, kind: ObjectKind, q: &str, limit: usize) -> Resul
     for e in game_index(game, kind).iter().filter(|e| matches(e, &q)) {
         push(e, "game", &mut out);
     }
+    if kind == ObjectKind::Creature && !q.is_empty() {
+        for l in creature_looks(game).iter().filter(|l| l.name.to_lowercase().contains(&q)) {
+            out.push((l.name.to_lowercase().starts_with(&q), look_entry(l)));
+        }
+    }
     out.sort_by_key(|(starts, _)| !*starts);
     Ok(out.into_iter().take(limit).map(|(_, j)| j).collect())
 }
@@ -168,4 +229,49 @@ pub fn meta() -> Json {
         })
         .collect();
     json!({ "kinds": kinds, "template": crate::settings::template() })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_look_is_named_by_its_talk_table_string_else_its_label_cleaned() {
+        let tlk = |s: u32| (s == 5051).then(|| "Falcon".to_string());
+        assert_eq!(look_name(tlk, Some("5051"), "Falcon_A"), "Falcon");
+        assert_eq!(look_name(tlk, Some("****"), "\"Bird: Test Finch**\""), "Bird: Test Finch");
+        assert_eq!(look_name(tlk, Some("17"), "Macaw_Red"), "Macaw Red");
+        assert_eq!(look_name(tlk, None, "****"), "");
+    }
+
+    #[test]
+    fn a_look_places_the_stock_base_wearing_it_under_its_name() {
+        let e = look_entry(&Look { row: 291, name: "Seagull, flying".into() });
+        let t = crate::things::Thing::parse(&json!({
+            "id": 1, "kind": "creature", "blueprint": e["resref"], "x": 0, "y": 0,
+            "name": e["thing"]["name"], "fields": e["thing"]["fields"],
+        }))
+        .unwrap();
+        assert_eq!((t.blueprint.as_str(), t.name.as_deref()), (LOOK_BASE, Some("Seagull, flying")));
+        assert_eq!(t.fields, [("Appearance_Type".to_string(), json!(291))]);
+        assert!(crate::things::fields_of(ObjectKind::Creature).contains(&("Appearance_Type", 'w')), "an instance may take a look");
+    }
+
+    #[test]
+    #[ignore = "needs the game's files: NWN_ROOT=<the game> cargo test -- --ignored"]
+    fn a_creature_look_is_found_and_placed_wearing_it() {
+        let game = crate::models::game().expect("this test needs the game's files (NWN_ROOT)");
+        let found = search(game, ObjectKind::Creature, "seagull", 200).unwrap();
+        let look = found.iter().find(|b| b["source"] == "look").unwrap_or_else(|| panic!("no look in {found:?}"));
+        let row = look["look"].as_u64().unwrap();
+        let t = crate::things::Thing::parse(&json!({
+            "id": 9, "kind": "creature", "blueprint": look["resref"], "x": 5, "y": 5,
+            "name": look["thing"]["name"], "fields": look["thing"]["fields"],
+        }))
+        .unwrap();
+        let (list, s) = crate::things::place(game, &t, &|_, _| 0.0).unwrap();
+        assert_eq!(list, "Creature List");
+        assert_eq!(s.integer("Appearance_Type"), Some(i64::try_from(row).unwrap()));
+        assert_eq!(struct_name(game, &s, "FirstName"), look["name"].as_str().unwrap());
+    }
 }
