@@ -149,11 +149,13 @@ the game's deep-water surface (row 17 of `surfacemat.2da`), but the Landscaper t
 keep it as ground creatures stand on, the path nodes and the path check route through it, and a canvas's crossings may cross
 it. The water looks the same.
 
-The game itself walks a surface only where `surfacemat.2da` says so, and its own table says deep water isn't walkable. The
-module must change that: in its own `surfacemat.2da`, set row 17's `Walk` to `1`. The Landscaper never writes a
-`surfacemat.2da`, as one in its hak would override the module's. If the module doesn't, creatures still won't enter the deep
-water, but the path nodes say they can, so the game may plan a route across the water that a creature then can't follow. Tiles an import
-keeps as the original tileset's walk as that tileset made them.
+The game itself walks a surface only where `surfacemat.2da` says so, and its own table says deep water isn't walkable. The module
+must change that: in its own `surfacemat.2da`, set row 17's `Walk` to `1`. The Landscaper never writes a `surfacemat.2da`, as one
+in its hak would override the module's. If the module doesn't, creatures still won't enter the deep water, but the path nodes say
+they can, so the game may plan a route across the water that a creature then can't follow. **Check paths** reads the module's
+`surfacemat.2da` from its haks: when the row isn't walked there, it says so (a marker on the water, with how much of it creatures
+can't enter), its routes stop at the water as they would in the game, and the **Walkable** overlay shows that water red. Tiles an
+import keeps as the original tileset's walk as that tileset made them.
 
 **Surface row** (beside the choice, for Walkable and Swim depth): the `surfacemat.2da` row walked deep water is written with,
 17 (deep water) unless you set another, a whole number from 0 to 255. A team server may set its module's own row

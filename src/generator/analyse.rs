@@ -16,19 +16,24 @@ pub(crate) fn sim_area() -> sim::Area {
     checked_area().0
 }
 
-/// [`sim_area`], and the digest its simulated routes are kept by.
-fn checked_area() -> (sim::Area, [u8; 20]) {
+/// [`sim_area`], the digest its simulated routes are kept by, and the ground the game won't walk for its surface ([`Unwalked`]).
+fn checked_area() -> (sim::Area, [u8; 20], Unwalked) {
     let plan = area_plan();
-    let walks = carried_walks(&plan.0);
-    (sim_area_of(&walks, &plan.1), plan_digest(&walks, &plan.1))
+    let (walks, unwalked) = carried_walks(&plan.0);
+    (sim_area_of(&walks, &plan.1), plan_digest(&walks, &plan.1), unwalked)
 }
 
+/// Ground the plan walks but written with a surfacemat.2da row the game doesn't walk: by row, its area (m²) and the middle of its
+/// largest face (area metres).
+pub(super) type Unwalked = std::collections::BTreeMap<u32, (f32, f32, (f32, f32))>;
+
 /// Each tile's walkmesh as the export writes it (`generate`: the game's surfaces, deck wood, then simplified where it is plain), the
-/// walkable faces as the plan has them. The game searches these, and a simplified tile's larger faces change where its search goes,
-/// what it costs and where a line starting on one of their edges stops (`LS_SIM_PLAN_WALKMESH`: the plan's, as before 0.15).
-pub(super) fn carried_walks(walks: &[super::Walk]) -> Vec<super::Walk> {
+/// walkable faces as the plan has them unless the game's surfacemat.2da doesn't walk their row. The game searches these, and a
+/// simplified tile's larger faces change where its search goes, what it costs and where a line starting on one of their edges
+/// stops (`LS_SIM_PLAN_WALKMESH`: the plan's, as before 0.15).
+pub(super) fn carried_walks(walks: &[super::Walk]) -> (Vec<super::Walk>, Unwalked) {
     if std::env::var_os("LS_SIM_PLAN_WALKMESH").is_some() || std::env::var_os("LS_FULL_WALKMESH").is_some() {
-        return walks.to_vec();
+        return (walks.to_vec(), Unwalked::new());
     }
     let no_surfaces = std::env::var_os("LS_NO_SURFACES").is_some();
     let hm = heightmap::current();
@@ -38,11 +43,13 @@ pub(super) fn carried_walks(walks: &[super::Walk]) -> Vec<super::Walk> {
             .as_ref()
             .map_or(super::MAT_GRASS, |(h, s)| s[h.material((x / h.spacing).round() as i64, (y / h.spacing).round() as i64) as usize])
     };
+    // The game walks a face only where surfacemat.2da says so: deep water left on row 17 in a module that doesn't walk it blocks.
+    let unwalked = unwalked_rows();
     let tiles: Vec<usize> = (0..walks.len()).collect();
-    in_parallel(&tiles, |i| {
+    let out = in_parallel(&tiles, |i| {
         let (tx, ty) = (i % tiles_x(), i / tiles_x());
         if crate::keep::kept(tx, ty).is_some() {
-            return walks[i].clone();
+            return (walks[i].clone(), Unwalked::new());
         }
         let mut w = if no_surfaces {
             walks[i].clone()
@@ -59,11 +66,91 @@ pub(super) fn carried_walks(walks: &[super::Walk]) -> Vec<super::Walk> {
             }) as u32;
         }
         let mut s = w.simplified();
-        for (_, m) in &mut s.faces {
-            *m = if keys[*m as usize].1 { keys[*m as usize].0 } else { MAT_NONWALK };
+        let origin = (tx as f32 * TILE + TILE / 2.0, ty as f32 * TILE + TILE / 2.0);
+        let lost = as_game_walks(&mut s, &keys, &unwalked, origin);
+        (s, lost)
+    });
+    let mut all = Unwalked::new();
+    let walks = out
+        .into_iter()
+        .map(|(w, lost)| {
+            for (row, (size, largest, at)) in lost {
+                add_unwalked(&mut all, row, size, largest, at);
+            }
+            w
+        })
+        .collect();
+    (walks, all)
+}
+
+/// Gives simplified walkmesh `s` its faces' rows back from `keys` (row, walkable in the plan), each walkable one made
+/// non-walkable where the game's surfacemat.2da doesn't walk its row (`unwalked`); those, by row ([`Unwalked`]; `origin`: the
+/// tile's middle, area metres).
+fn as_game_walks(
+    s: &mut super::Walk,
+    keys: &[(u32, bool)],
+    unwalked: &std::collections::HashMap<u32, String>,
+    origin: (f32, f32),
+) -> Unwalked {
+    let mut lost = Unwalked::new();
+    for (f, m) in &mut s.faces {
+        let (row, walked) = keys[*m as usize];
+        let blocked = walked && unwalked.contains_key(&row);
+        *m = if walked && !blocked { row } else { MAT_NONWALK };
+        if blocked {
+            let c = f.map(|v| s.verts[v as usize]);
+            let size = ((c[1][0] - c[0][0]) * (c[2][1] - c[0][1]) - (c[2][0] - c[0][0]) * (c[1][1] - c[0][1])).abs() / 2.0;
+            let mid = ((c[0][0] + c[1][0] + c[2][0]) / 3.0 + origin.0, (c[0][1] + c[1][1] + c[2][1]) / 3.0 + origin.1);
+            add_unwalked(&mut lost, row, size, size, mid);
         }
-        s
-    })
+    }
+    lost
+}
+
+/// Adds `size` m² of row `row` to `to`, its largest face (`largest` m², its middle `at`) kept as the place to show.
+fn add_unwalked(to: &mut Unwalked, row: u32, size: f32, largest: f32, at: (f32, f32)) {
+    let e = to.entry(row).or_insert((0.0, 0.0, at));
+    e.0 += size;
+    if largest > e.1 {
+        (e.1, e.2) = (largest, at);
+    }
+}
+
+/// One warning per surfacemat.2da row the plan walks but the game doesn't: the routes over it fail, and this says why.
+fn unwalked_warnings(hm: &heightmap::Heightmap, unwalked: &Unwalked) -> Vec<serde_json::Value> {
+    let labels = unwalked_rows();
+    let deep_row = heightmap::walks_deep_water().then(|| hm.export_settings().deep_water_surface);
+    unwalked
+        .iter()
+        .filter(|(_, (size, _, _))| *size >= 1.0)
+        .map(|(&row, &(size, _, at))| {
+            let label = labels.get(&row).map_or_else(|| format!("row {row}"), Clone::clone);
+            let why = if deep_row == Some(row) {
+                format!(
+                    "deep water is exported as walked ground on surfacemat.2da row {row} ({label}), but the module's surfacemat.2da \
+                     doesn't walk that row (Walk 0): creatures can't enter about {size:.0} m² of water, and routes the path nodes \
+                     send across it stop. Set Walk to 1 on row {row} in the module's surfacemat.2da, give Export's Surface row a \
+                     row the module walks, or set Deep water to Blocked"
+                )
+            } else {
+                format!(
+                    "about {size:.0} m² of walkable ground is written with surfacemat.2da row {row} ({label}), which the game \
+                     doesn't walk (Walk 0): creatures can't stand there. Paint it with a texture whose surface the game walks"
+                )
+            };
+            serde_json::json!({ "kind": "unwalked_surface", "surface": row, "label": label, "area": size, "at": [at.0, at.1], "why": why })
+        })
+        .collect()
+}
+
+/// The surfacemat.2da rows the game doesn't walk (`Walk` not 1) and their labels, from the module's haks or the game's own table;
+/// none without the game.
+pub(crate) fn unwalked_rows() -> std::collections::HashMap<u32, String> {
+    let Some(table) = crate::models::game().ok().and_then(|g| g.table("surfacemat").ok()) else { return Default::default() };
+    (0..table.rows.len())
+        .filter(|&r| table.get(r, "Walk").is_none_or(|v| v.trim() != "1"))
+        .map(|r| (r as u32, table.get(r, "Label").map_or_else(|| format!("row {r}"), |l| l.trim().to_string())))
+        .collect()
 }
 
 /// A simulated route's outcome in a few words, for the route check's report and `sim-check`.
@@ -360,7 +447,7 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
         super::progress::step("routes")?;
     }
     let (aw, ah) = (tiles_x() as f32 * TILE, tiles_y() as f32 * TILE);
-    let (area, digest) = checked_area();
+    let (area, digest, unwalked) = checked_area();
     lap("setup");
     if let Some(clicks) = std::env::var_os("LS_SIM_CLICKS") {
         crate::research::sim_clicks(&area, std::path::Path::new(&clicks))?;
@@ -398,7 +485,7 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
         }
     }
     lap("reach");
-    let mut warnings = Vec::new();
+    let mut warnings = unwalked_warnings(&hm, &unwalked);
     let (mut ok, mut total) = (0, 0);
     let pairs_n = (tiles_x() * tiles_y() * 4).clamp(40, 400);
     let wide = reach.wide(1);
@@ -743,7 +830,7 @@ fn fixed_routes(
 
 #[cfg(test)]
 mod tests {
-    use super::{Work, crossing_why, routes_work, thousands};
+    use super::{MAT_NONWALK, Work, as_game_walks, crossing_why, routes_work, thousands};
 
     #[test]
     fn two_exports_of_one_area_build_in_folders_of_their_own_removed_after() {
@@ -777,5 +864,26 @@ mod tests {
         assert_eq!(r(serde_json::json!({ "ok": 332, "total": 400, "long": 68 })), "400 of 400 routes work (68 of them in shorter clicks)");
         assert_eq!(r(serde_json::json!({ "ok": 390, "total": 400, "long": 0 })), "390 of 400 routes work");
         assert_eq!(r(serde_json::json!({ "ok": 40, "total": 40 })), "40 of 40 routes work");
+    }
+    #[test]
+    fn ground_on_a_row_the_game_does_not_walk_is_not_walked() {
+        // Three faces of a tile centred on (15, 25): the plan walks deep water (row 17) and wading water (row 6), and has a
+        // steep bank on 17 that it doesn't walk. The module's surfacemat.2da walks 6, not 17.
+        let mut w = super::super::Walk::new(
+            vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0], [2.0, 2.0, 0.0], [-1.0, 0.0, 0.0]],
+            vec![([0, 1, 2], 0), ([1, 3, 2], 1), ([4, 0, 2], 2)],
+        );
+        let keys = [(17, true), (6, true), (17, false)];
+        let unwalked = std::collections::HashMap::from([(17, "DeepWater".to_string()), (7, "Nonwalk".to_string())]);
+        let lost = as_game_walks(&mut w, &keys, &unwalked, (15.0, 25.0));
+        assert_eq!(w.faces.iter().map(|f| f.1).collect::<Vec<_>>(), [MAT_NONWALK, 6, MAT_NONWALK]);
+        // Only the walked face counts: 2 m², shown at its middle.
+        let (size, _, at) = lost[&17];
+        assert!((size - 2.0).abs() < 1e-5 && (at.0 - (15.0 + 2.0 / 3.0)).abs() < 1e-5 && (at.1 - (25.0 + 2.0 / 3.0)).abs() < 1e-5);
+        assert_eq!(lost.len(), 1);
+        // Without the game's table every row the plan walks stays walked.
+        let mut w = super::super::Walk::new(vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]], vec![([0, 1, 2], 0)]);
+        assert!(as_game_walks(&mut w, &keys, &Default::default(), (0.0, 0.0)).is_empty());
+        assert_eq!(w.faces[0].1, 17);
     }
 }
