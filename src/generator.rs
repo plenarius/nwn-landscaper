@@ -97,6 +97,8 @@ pub(crate) fn hak_name() -> String {
 }
 
 const MAT_GRASS: u32 = 3;
+/// surfacemat.2da's dirt: walkable, and the game grows no grass on it.
+const MAT_DIRT: u32 = 1;
 /// surfacemat.2da's non-walkable row: cliffs and other blocked ground.
 pub(crate) const MAT_NONWALK: u32 = 7;
 /// surfacemat.2da: wading water (walkable, splashes) and deep water.

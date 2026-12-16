@@ -408,6 +408,10 @@ game's waterfall sound.
   its deck height. Type a number for an exact value: degrees, or metres for the width and the deck. A rope bridge has no deck
   height, and a kit sets its own width. While you move or turn it, the outline shows where it will be built; the bridge is
   built there when you let go.
+- Laying or moving a bridge takes away what is in its way: small plants, stones and other objects under 1.5 m tall on its
+  deck's way (and half a metre beside it) where the deck is less than 2.5 m over them, and larger ones whose foot is under the
+  deck and that reach into it. A tree beside it, or a rock well under a high deck, stays, as does what you set on the deck.
+  Ctrl+Z puts them back with the bridge.
 - A bridge is at least 2 m long (along its bends), and an area has at most 64.
 - A server can add bridge kits to **Style**, after the three styles: see [Bridge kits](#bridge-kits).
 
@@ -422,6 +426,8 @@ What the game makes of it:
   that runs right along the edge between two tiles is not crossed on stacked tiles: move it off the edge.
 - The posts (a rope bridge's beside the banks' edges), the arch's low ends, and its piers and their cutwaters block walking
   under them; the rest of the ground under the deck stays open.
+- With the game's grass on, none grows where the deck is too low over the ground for its blades (or half a metre beside it),
+  so it doesn't come up through the deck.
 
 ### Bridge kits
 

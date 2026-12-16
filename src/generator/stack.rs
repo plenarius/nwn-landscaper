@@ -72,6 +72,26 @@ fn deck_at(bridges: &[Bridge], x: f32, y: f32) -> Option<f32> {
     bridges.iter().filter_map(|b| b.deck_at(x, y)).reduce(f32::max)
 }
 
+/// Room (m) over the game's grass a deck needs, past its blades' height: less and they show through the deck.
+const GRASS_ROOM: f32 = 0.3;
+/// How far past a deck's sides and ends (m) the grass is kept off too, so blades beside it don't lean through its edge.
+const GRASS_BESIDE: f32 = 0.5;
+
+/// Whether ground at height `z` at area point (x, y) is under (or beside) a deck too low over it for the game's grass `height`
+/// tall to grow there.
+pub(super) fn grass_under_deck(bridges: &[Bridge], x: f32, y: f32, z: f32, height: f32) -> bool {
+    bridges.iter().any(|b| {
+        if !b.line.near(x, y, b.width / 2.0 + GRASS_BESIDE) {
+            return false;
+        }
+        let (along, across) = b.frame(x, y);
+        let len = b.length();
+        (-GRASS_BESIDE..=len + GRASS_BESIDE).contains(&along)
+            && across.abs() <= b.width / 2.0 + GRASS_BESIDE
+            && b.height_along(along.clamp(0.0, len)) - z < height + GRASS_ROOM
+    })
+}
+
 /// Whether a creature stands on the ground at (x, y): no steeper than the walkmesh's slope limit (a cliff under a deck's end is not).
 fn level(x: f32, y: f32) -> bool {
     let s = 0.3125;
@@ -565,6 +585,20 @@ mod tests {
         assert_eq!(b.deck_at(15.0, 25.0), None);
         let sloped = Bridge { z: [8.0, 4.0], ..bridge() };
         assert!((sloped.deck_at(30.0, 25.0).unwrap() - 6.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn no_grass_grows_where_its_blades_would_come_through_a_deck() {
+        let b = [bridge()];
+        // The deck at 8 m: ground at 7.5 m under it, 0.5 m beside it and past its end grows none; 3 m under it, grass 0.9 m
+        // tall grows; 1 m beside it, it grows.
+        assert!(grass_under_deck(&b, 30.0, 25.0, 7.5, 0.9));
+        assert!(grass_under_deck(&b, 30.0, 27.4, 7.5, 0.9));
+        assert!(grass_under_deck(&b, 15.6, 25.0, 7.5, 0.9));
+        assert!(!grass_under_deck(&b, 30.0, 25.0, 5.0, 0.9));
+        assert!(!grass_under_deck(&b, 30.0, 28.0, 7.5, 0.9));
+        assert!(!grass_under_deck(&b, 15.0, 25.0, 7.5, 0.9));
+        assert!(!grass_under_deck(&[], 30.0, 25.0, 7.5, 0.9));
     }
 
     #[test]

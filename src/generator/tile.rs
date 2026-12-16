@@ -8,10 +8,10 @@ use std::fmt::Write as _;
 use mg_mdl::{Face, Mesh};
 
 use super::{
-    ENTRANCE_DARK, Grid, MAT_DEEP_WATER, MAT_GRASS, MAT_NONWALK, MAT_WATER, Mapping, Painter, RENDER_STEP, SHALLOW, TILE, VOID_BELOW,
-    WALKABLE_NZ, WATER_METRES, Walk, aabb_body, baked_name, edge, entrance, entrance_rock, face_normal, grid, ground_blend, ground_normal,
-    height, minimap_name, mtr_name, normal_z, num, render_point, shadow_name, split, terrain_mesh, tile_level, tile_mtr, tile_name,
-    tiles_x, tiles_y, tileset_name, transition, trimesh, trimesh_full, trimesh_with,
+    ENTRANCE_DARK, Grid, MAT_DEEP_WATER, MAT_DIRT, MAT_GRASS, MAT_NONWALK, MAT_WATER, Mapping, Painter, RENDER_STEP, SHALLOW, TILE,
+    VOID_BELOW, WALKABLE_NZ, WATER_METRES, Walk, aabb_body, baked_name, edge, entrance, entrance_rock, face_normal, grid, ground_blend,
+    ground_normal, height, minimap_name, mtr_name, normal_z, num, render_point, shadow_name, split, terrain_mesh, tile_level, tile_mtr,
+    tile_name, tiles_x, tiles_y, tileset_name, transition, trimesh, trimesh_full, trimesh_with,
 };
 use super::{mdl, object_shade, overhang, simplify};
 use crate::{ambience, heightmap, objects, paint, shared, triplanar};
@@ -141,11 +141,17 @@ pub(super) fn tile_model(
     // A baked picture's: the square inside its margin (painter.rs, `BAKE_MARGIN`).
     let on_picture = |v: [f32; 3]| super::painter::picture_uv(square(v));
     // With the game's grass on, each walkable face's surface as its material: the client grows grass on the grass ones.
-    let grass = grass().is_some();
+    let grass_height = grass().map(|g| g.height);
+    let grass = grass_height.is_some();
+    let decks = hm.as_ref().map_or(&[][..], |h| h.bridges.as_slice());
     let surface = |c: [[f32; 3]; 3]| -> u32 {
         let (x, y) = ((c[0][0] + c[1][0] + c[2][0]) / 3.0 + ox, (c[0][1] + c[1][1] + c[2][1]) / 3.0 + oy);
+        let top = c.iter().map(|v| v[2]).fold(f32::MIN, f32::max) + base;
         if hm.as_ref().is_some_and(|h| h.water_at(x, y).is_some()) {
             MAT_WATER
+        } else if grass_height.is_some_and(|h| super::stack::grass_under_deck(decks, x, y, top, h)) {
+            // (no grass where its blades would come up through a deck)
+            MAT_DIRT
         } else {
             painter.map_or(MAT_GRASS, |p| p.textures[p.nearest(x, y) as usize].surface)
         }
