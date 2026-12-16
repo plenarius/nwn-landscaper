@@ -215,6 +215,8 @@ struct Packed {
     blueprints: Vec<(String, Vec<u8>)>,
     /// Whether its sky is a Landscaper sky: it needs the skies' hak.
     sky: bool,
+    /// Its editable area as the export left it in the module (`<target>.lsarea`, crate::roundtrip), when there is one.
+    source: Option<(String, Vec<u8>)>,
 }
 
 /// Whether an area whose `SkyBox` is `row` needs the skies' hak: the row is an installed sky's (`ours`), or, a sky pack removed
@@ -392,7 +394,11 @@ fn pack_area(name: &str) -> Result<Packed> {
     let (module_files, blueprints) = area_files(&e)?;
     let target = e.target.clone();
     let tiles = tiles(name, &e.hak_dir)?;
-    Ok(Packed { name: name.to_string(), target, rework: e.rework, module_files, tiles, blueprints, sky: has_sky(&e) })
+    let source = e
+        .module
+        .get(&ResKey { resref: e.res, restype: crate::roundtrip::RESTYPE })
+        .map(|b| (format!("{target}.{}", crate::roundtrip::EXT), b.to_vec()));
+    Ok(Packed { name: name.to_string(), target, rework: e.rework, module_files, tiles, blueprints, sky: has_sky(&e), source })
 }
 
 /// `name`'s tile files a publish sends: its hak's, less the textures an import copied.
@@ -601,6 +607,10 @@ pub fn publish(name: &str, note: &str, dry_run: bool) -> Result<Value> {
         if !a.blueprints.is_empty() {
             files.push(part("blueprint_files", "blueprints.zip", zip_of(&a.blueprints)?));
         }
+        // (A part of its own: a review service that doesn't know it yet takes the rest as before.)
+        if let Some((file, b)) = &a.source {
+            files.push(part_of("area_source", file, Arc::new(b.clone())));
+        }
         Ok((fields.clone(), files))
     };
     let path = "/api/v1/areas/publish";
@@ -648,6 +658,9 @@ fn module_form_of(names: &[String], note: &str, listed: bool) -> Result<(Form, V
         entry["export"] = crate::export_id::export_id(n)?.into();
         meta.push(entry);
         files.push(part(&format!("module_{}", a.name), "module.zip", zip_of(&a.module_files)?));
+        if let Some((file, b)) = &a.source {
+            files.push(part_of(&format!("source_{}", a.name), file, Arc::new(b.clone())));
+        }
         files.push(tiles_part(&format!("hak_{}", a.name), &format!("hakmanifest_{}", a.name), "tiles", &a.tiles, listed)?);
         packs.push(a.tiles.clone());
     }
@@ -713,7 +726,7 @@ pub fn package(names: &[String]) -> Result<(Vec<(String, Vec<u8>)>, Value)> {
             with_sky.push(a.name.clone());
         }
         let folder = area_folder(&a.target);
-        for (f, b) in &a.module_files {
+        for (f, b) in a.module_files.iter().chain(&a.source) {
             files.insert(crate::config::rel(&[&layout.areas, &folder, f]), b.clone());
         }
         for (f, b) in &a.tiles.files {
@@ -861,6 +874,7 @@ mod tests {
             tiles: Arc::new(Pack::new(Vec::new())),
             blueprints: Vec::new(),
             sky: false,
+            source: None,
         };
         let kind = |l: &crate::config::Layout, target: &str| area_folder_in(l, &areas, target);
         // nasher's layout (the default): new areas in no group.

@@ -48,9 +48,25 @@ pub(crate) fn install(json: &Path, before: &Before, report: &mut serde_json::Val
                     .is_some_and(|t| t.to_string().eq_ignore_ascii_case(&name))
             })
         });
-    let existed = dest.exists();
+    // The module's area as a round trip brought it back (crate::roundtrip): the area the update starts from, its things handed
+    // to the toolset unmarked.
+    let staged = crate::roundtrip::staged_dir(&name).join("area.are").is_file();
+    let released: Vec<i64> = crate::atomic::read(&crate::workspace::areas_dir().join(format!("{name}.json")))
+        .ok()
+        .and_then(|d| serde_json::from_slice::<serde_json::Value>(&d).ok())
+        .and_then(|v| v["roundTrip"]["released"].as_array().map(|r| r.iter().filter_map(serde_json::Value::as_i64).collect()))
+        .unwrap_or_default();
+    let existed = dest.exists() || staged;
+    let has_area = has_area || (staged && !dest.exists());
     // Every change is made to a copy, which replaces the module in one step once all of them worked (see `replace_module`).
     replace_module(&dest, |work| {
+        if staged {
+            if dest.exists() && !has_area {
+                crate::update::add_area(work, &fresh, &name)?;
+            }
+            crate::roundtrip::apply_staged(&name, work, &fresh, &released)?;
+            report["brought_back"] = true.into();
+        }
         if existed && !has_area {
             let added = crate::update::add_area(work, &fresh, &name)?;
             report["added_to_module"] = serde_json::json!({ "module": module, "area": added });
@@ -69,7 +85,7 @@ pub(crate) fn install(json: &Path, before: &Before, report: &mut serde_json::Val
                 things: before.things,
             };
             let u = crate::update::update_installed(work, &fresh, &name, &name, before.heights.as_ref(), &new, &changes)?;
-            if before.just_imported {
+            if before.just_imported && !staged {
                 crate::update::adopt_import(work, &fresh, &name)?;
             }
             report["updated"] = serde_json::json!({
@@ -98,8 +114,13 @@ pub(crate) fn install(json: &Path, before: &Before, report: &mut serde_json::Val
             }
             crate::audit::log("marker", Some(&name), true, &id);
         }
+        // The editable area, beside the area's files: what brings it back from the module (docs/DESIGN-round-trip.md).
+        crate::roundtrip::write_companion(&name, work)?;
         Ok(())
     })?;
+    if staged {
+        let _ = std::fs::remove_dir_all(crate::roundtrip::staged_dir(&name));
+    }
     report["installed_module"] = serde_json::json!(dest);
     Ok(())
 }

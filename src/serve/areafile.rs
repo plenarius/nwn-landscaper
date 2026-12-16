@@ -151,7 +151,7 @@ fn renamed_import(id: &str, from: &str, to: &str) -> Option<String> {
 /// Opens area file `file` into the workspace as area `target` (its own name, or the one the builder chose), over an area of that
 /// name only with `replace`. See the module comment for the order of things. Returns what it did: `notes`, sentences for the
 /// builder on what didn't come along or changed, and `log`, the same in short for the activity log.
-fn open(file: AreaFile, target: &str, replace: bool) -> Result<Value> {
+pub(super) fn open(file: AreaFile, target: &str, replace: bool) -> Result<Value> {
     let mut v: Value = serde_json::from_slice(&file.area).context("the file's area isn't JSON")?;
     let own = v["name"].as_str().context("the file's area has no name")?.to_string();
     anyhow::ensure!(v["tiles"].as_u64().is_some() && v["heights"].is_string(), "the file's area has no ground (tiles and heights)");
