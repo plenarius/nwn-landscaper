@@ -17,6 +17,11 @@ upper floors** hides what is above a height, so you can see inside.
 
 An imported area's own objects show greyed. Click one to move it, turn it, take it out or change its properties.
 
+A creature's list also finds **looks**: the game's and the haks' creature looks, a world's birds and beasts among them, even
+those no blueprint uses. A look places a stock raven wearing that look and named after it; change its name, scripts and look
+(**Appearance_Type**) in **Properties**, or make it [your own blueprint](#your-own-blueprints-conversations-and-scripts) to place
+many alike.
+
 To move, turn or delete several things at once, use [Select](scatter.md#select-several).
 
 ## What you can set
