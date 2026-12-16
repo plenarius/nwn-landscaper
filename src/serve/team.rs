@@ -33,6 +33,8 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                 // (Report a problem sends to the team's reports hub: src/report.rs.)
                 "reports": crate::workspace::team() && crate::report::config().is_some(),
                 "project": crate::config::setting("LANDSCAPER_PROJECT"),
+                // (the Export dialog's surface row for walked deep water where an area hasn't chosen one; null: deep water's own)
+                "deep_water_surface": crate::config::deep_water_surface(),
             }),
         ),
         (Method::Get, "/api/users") if me.admin => json_response(
