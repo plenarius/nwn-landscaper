@@ -41,8 +41,8 @@ are merged in. With neither, the tile import runs as before.
 - `atmosphere`: light and fog as `atmosphere::read` gives them;
 - `things`: each of the editor's things in the GIT (by its `ls_thing` id): where it stands and faces, and a hash of the rest of
   its GIT entry (the mark taken out);
-- `objects`: the editor's object-mode placeables (tag `<prefix>_p<id>`) and `doors`: its entrances' doors (the door mark, by
-  entrance id), each where it stands and faces;
+- `objects`: the editor's object-mode placeables (their mark `ls_object`, else their tag `<prefix>_p<id>`) and `doors`: its
+  entrances' doors (their mark `ls_entrance`, by entrance id), each where it stands and faces, and a door's transition;
 - `others`: how many objects the toolset had placed;
 - `tiles`: a hash of the tile list, by which the workspace knows its export again.
 
@@ -59,7 +59,15 @@ and the workspace's working copy (or the companion's, when the workspace has non
 - An entrance door the toolset moved or turned: the entrance keeps the toolset's place and facing for its door (`door` on the
   entrance), which the export uses instead of the place it works out from the entrance. The editor can't move an entrance, only
   take it out and carve another, which has a new id and no such door.
+- An entrance door the toolset linked elsewhere: the entrance takes that link.
+- An entrance door the toolset deleted: the entrance stays, marked `door: false`, and the export makes no door for it. The note
+  always lists it with Keep mine (`both: false` when the editor hadn't touched the entrance), which brings the door back.
 - Objects the toolset placed belong to the module, as before: the export's update keeps them.
+
+**What the export owns.** Of an object-mode placeable the export writes only its place, facing, appearance and scale; of an
+entrance door only its place and facing, and its transition when the editor sets another. Everything else (tag, name, scripts,
+lock and key, trap, plot, inventory, variables, a transition to a waypoint) stays as the toolset left it, at every later export.
+Each carries its mark, so the export finds it again under a tag the toolset gave it rather than making a second one.
 
 **Clashes.** Where the working copy also changed the same value or thing since the export, the toolset's still wins, and the clash
 goes in the area's `roundTrip` note with the editor's value, which the editor shows on opening; each can be undone there
@@ -75,9 +83,10 @@ toolset's kept. After a successful export the kept copy goes.
 
 ## Not covered
 
-- An entrance door the toolset deleted is made again by the next export (the entrance still needs its door).
-- A toolset change to an object-mode placeable or an entrance door other than its place (its scripts, lock, transition) is not
-  compared: the export's update keeps what it always kept of them.
+- An object-mode placeable from an export before its mark, renamed in the toolset, reads as deleted there: it leaves the editor
+  and stays in the module as the toolset's.
+- The door of an entrance taken out in the editor goes at the next export only while it has the tag the engine gave it; one the
+  toolset renamed stays, as a builder's door.
 - An import's original objects (`originals`) keep the rules they had.
 - **Keep mine** on a thing handed to the toolset works until the next export; after it, the toolset's copy stays in the module
   beside the editor's.

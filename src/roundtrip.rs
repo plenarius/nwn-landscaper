@@ -77,6 +77,9 @@ fn rest_hash(s: &Struct) -> String {
 
 /// The editor's id of an object-mode placeable the export placed (tagged `<prefix>_p<id>`, crate::objects::tag).
 fn object_id(o: &Struct) -> Option<i64> {
+    if let Some(id) = crate::objects::object_mark(o) {
+        return Some(id);
+    }
     let tag = String::from_utf8_lossy(o.string("Tag")?).into_owned();
     let (_, n) = tag.rsplit_once("_p")?;
     (!n.is_empty() && n.len() <= 9 && n.bytes().all(|b| b.is_ascii_digit())).then(|| n.parse().ok()).flatten()
@@ -123,7 +126,9 @@ pub fn summary(are: &Struct, git: Option<&Struct>) -> Json {
             if list == "Door List"
                 && let Some(id) = crate::generator::door_mark(o)
             {
-                doors.insert(id.to_string(), pose(list, o));
+                let mut d = pose(list, o);
+                d["link"] = String::from_utf8_lossy(o.string("LinkedTo").unwrap_or_default()).into_owned().into();
+                doors.insert(id.to_string(), d);
                 continue;
             }
             match crate::things::mark_of(o) {
@@ -290,24 +295,50 @@ pub fn merge(ours: &mut Json, base: &Json, exported: &Json, theirs: &Json) -> Me
         }
         ours["objects"] = Json::Array(kept);
     }
-    // The entrances' doors: moved or turned in the toolset, the entrance keeps the door where the toolset put it.
+    // The entrances' doors: moved or turned in the toolset, the entrance keeps the door where the toolset put it; its
+    // transition set there, the entrance links there; deleted there, the entrance stays and the export makes no door.
     if let (Some(was), Some(list)) = (exported["doors"].as_object(), ours.get_mut("entrances").and_then(Json::as_array_mut)) {
         for en in list {
             let Some(id) = en["id"].as_i64() else { continue };
-            let (Some(e), Some(th)) = (was.get(&id.to_string()), theirs["doors"].get(id.to_string())) else { continue };
-            if !apart(th, e) {
-                continue;
-            }
+            let Some(e) = was.get(&id.to_string()) else { continue };
             let label = format!("the door of entrance {id}");
             let in_base = base["entrances"].as_array().and_then(|b| b.iter().find(|b| b["id"].as_i64() == Some(id)));
-            if in_base != Some(&*en) {
-                out.clashes.push(
-                    json!({ "what": format!("{label} was moved in the toolset"), "kind": "entrance", "id": id, "editor": en.clone() }),
-                );
-            } else {
-                out.changes.push(format!("{label} was moved in the toolset"));
+            let mine = in_base != Some(&*en);
+            let Some(th) = theirs["doors"].get(id.to_string()) else {
+                if en["door"] == false {
+                    continue;
+                }
+                // (Always undoable: Keep mine brings the door back.)
+                out.clashes.push(json!({ "what": format!("{label} was deleted in the toolset"), "kind": "entrance", "id": id,
+                    "editor": en.clone(), "both": mine }));
+                en["door"] = false.into();
+                continue;
+            };
+            let (moved, linked) = (apart(th, e), th["link"] != e["link"]);
+            if !moved && !linked {
+                continue;
             }
-            en["door"] = json!({ "x": th["x"], "y": th["y"], "z": th["z"], "bearing": th["bearing"] });
+            let said = match (moved, linked) {
+                (true, true) => "was moved and its transition changed in the toolset",
+                (true, false) => "was moved in the toolset",
+                _ => "had its transition changed in the toolset",
+            };
+            if mine {
+                out.clashes.push(json!({ "what": format!("{label} {said}"), "kind": "entrance", "id": id, "editor": en.clone() }));
+            } else {
+                out.changes.push(format!("{label} {said}"));
+            }
+            if moved {
+                en["door"] = json!({ "x": th["x"], "y": th["y"], "z": th["z"], "bearing": th["bearing"] });
+            }
+            if linked {
+                match th["link"].as_str().filter(|l| !l.is_empty()) {
+                    Some(l) => en["link"] = l.into(),
+                    None => {
+                        en.as_object_mut().map(|o| o.remove("link"));
+                    }
+                }
+            }
         }
     }
     // The editor's things.
@@ -790,6 +821,35 @@ mod tests {
     }
 
     #[test]
+    fn a_door_deleted_in_the_toolset_stays_deleted_until_keep_mine_and_its_transition_comes_in() {
+        let entrance =
+            |id: i64| json!({ "id": id, "x": 20.0, "y": 10.0 * id as f64, "dir": 0.0, "width": 4.0, "depth": 4.0, "floor": 0.0 });
+        let base = json!({ "entrances": [entrance(1), entrance(2)], "things": [] });
+        let door = |link: &str| json!({ "x": 23.85, "y": 10.0, "z": 0.0, "bearing": 1.5, "link": link });
+        let summary = |doors: Json| json!({ "format": 1, "settings": {}, "atmosphere": {}, "things": {}, "objects": {}, "doors": doors, "others": 0 });
+        let exported = summary(json!({ "1": door(""), "2": door("") }));
+        // The toolset: door 1 deleted, door 2 linked to a waypoint.
+        let theirs = summary(json!({ "2": door("wp_far") }));
+        let mut ours = base.clone();
+        let m = merge(&mut ours, &base, &exported, &theirs);
+        assert_eq!(ours["entrances"][0]["door"], false, "the entrance stays, without its door");
+        assert_eq!(ours["entrances"][1]["link"], "wp_far");
+        assert_eq!(m.changes, ["the door of entrance 2 had its transition changed in the toolset"]);
+        assert_eq!((m.clashes.len(), &m.clashes[0]["both"]), (1, &json!(false)), "listed with Keep mine");
+        let e = crate::heightmap::entrances_of(&ours["entrances"]).unwrap();
+        assert!(e[0].no_door && !e[1].no_door);
+        // The next trip, the door still deleted: nothing new.
+        let again = summary(json!({ "2": door("wp_far") }));
+        let mut next = ours.clone();
+        assert!(merge(&mut next, &ours, &again, &again).clashes.is_empty());
+        // Keep mine: the door comes back.
+        ours["roundTrip"] = json!({ "clashes": m.clashes });
+        undo(&mut ours, 0).unwrap();
+        let e = crate::heightmap::entrances_of(&ours["entrances"]).unwrap();
+        assert!(e.iter().all(|e| !e.no_door));
+    }
+
+    #[test]
     fn the_summary_knows_the_editors_placeables_and_entrance_doors() {
         let mut p = Struct::new(9);
         p.set("Tag", mg_gff::Value::String(b"glade_p5".to_vec()));
@@ -802,11 +862,16 @@ mod tests {
         }
         crate::things::add_var(&mut d, crate::generator::DOOR_MARK, &json!({ "type": "int", "value": 1 }));
         let mut git = Struct::new(0);
-        git.set("Placeable List", mg_gff::Value::List(vec![p]));
+        // (and one the toolset gave its own tag: known by its mark)
+        let mut renamed = Struct::new(9);
+        renamed.set("Tag", mg_gff::Value::String(b"ToolChest".to_vec()));
+        crate::things::add_var(&mut renamed, crate::objects::OBJECT_MARK, &json!({ "type": "int", "value": 7 }));
+        git.set("Placeable List", mg_gff::Value::List(vec![p, renamed]));
         git.set("Door List", mg_gff::Value::List(vec![d]));
         let s = summary(&Struct::new(0), Some(&git));
         assert_eq!((s["objects"]["5"]["x"].as_f64(), s["objects"]["5"]["bearing"].as_f64()), (Some(14.0), Some(0.5)));
         assert_eq!(s["doors"]["1"]["z"].as_f64(), Some(2.5));
+        assert!(s["objects"]["7"].is_object());
         assert_eq!(s["others"], 0);
     }
 }
