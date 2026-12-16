@@ -6,6 +6,13 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.20.2
+
+- **A bridge that ramps down to a bank lower than the ground under it can be walked across.** Where the deck's end sank under
+  the height that parts a stacked tile's deck from the ground below, that end and the ground past it were cut from the deck,
+  and Check paths said the bridge couldn't be crossed; and a creature walking down it would have dropped to the ground under
+  the deck. That end now rests on the ground in both layers ([Bridges](docs/handbook/draw.md#bridges)).
+
 ## 0.20.1
 
 - **A narrow bridge over a deep drop can be walked across.** Its walkmesh lost a strip along each side of the deck, which on a
