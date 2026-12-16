@@ -1,9 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! A 3 m rope bridge over a deep canyon, off its tiles' middle lines, is crossed by the path check. Its deck's sides drop 19 m,
-//! which once took a walkmesh sample off each side and left too little for a tile's path node, and the bank tile it leaves
-//! had no exit towards it: the game's exits are at fixed points, and the deck met the bank's edge between them.
+//! Bridges over a deep canyon that the path check once couldn't cross, and the game neither.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -20,26 +18,18 @@ impl Drop for Run {
     }
 }
 
-#[test]
-fn a_narrow_rope_bridge_off_its_tiles_middle_is_crossed() {
-    let run = Run { root: Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("narrow-deck-{}", std::process::id())) };
+/// An 8 by 8 tile area of heights `z` (by y, metres) with `bridge` over it, through `landscaper check`: whether the bridge is crossed.
+fn crossed(tag: &str, z: impl Fn(f32) -> f32, bridge: serde_json::Value) -> bool {
+    let run = Run { root: Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{tag}-{}", std::process::id())) };
     let _ = std::fs::remove_dir_all(&run.root);
     std::fs::create_dir_all(run.root.join("xdg")).unwrap();
-    // 8 by 8 tiles: banks at 25 m, a canyon floor at 6 m from y 32 to 48, its walls 4 m across.
     let (tiles, n) = (8, 8 * 16 + 1);
-    let z = |y: f32| match y {
-        y if (32.0..=48.0).contains(&y) => 6.0,
-        y if !(28.0..=52.0).contains(&y) => 25.0,
-        y => 6.0 + 19.0 * if y < 32.0 { 32.0 - y } else { y - 48.0 } / 4.0,
-    };
     let heights: Vec<u8> = (0..n * n).flat_map(|k| z((k / n) as f32 * 0.625).to_le_bytes()).collect();
     std::fs::write(run.root.join("cny.f32"), heights).unwrap();
     std::fs::write(run.root.join("cny.materials"), vec![0u8; n * n]).unwrap();
-    // Its middle 2.4 m into its tiles: the north-south exits are at 5 m (or 2.5 and 7.5 m together).
     let area = serde_json::json!({
         "name": "cny", "tiles": tiles, "tilesY": tiles, "spacing": 0.625, "width": n, "height": n, "data": "cny.f32",
-        "materials": "cny.materials", "palette": ["grassMedium"],
-        "bridges": [{ "from": [42.4, 22.0], "to": [42.4, 58.0], "width": 3, "style": "rope" }],
+        "materials": "cny.materials", "palette": ["grassMedium"], "bridges": [bridge],
     });
     let file = run.root.join("cny.json");
     std::fs::write(&file, area.to_string()).unwrap();
@@ -58,5 +48,38 @@ fn a_narrow_rope_bridge_off_its_tiles_middle_is_crossed() {
         .next()
         .and_then(Result::ok)
         .unwrap_or_else(|| panic!("no report in: {said}"));
-    assert_eq!(report["bridges"][0]["crossed"], true, "{}", report["warnings"]);
+    eprintln!("{tag}: {}", report["warnings"]);
+    report["bridges"][0]["crossed"] == true
+}
+
+/// A canyon floor at 6 m from y 32 to 48 between a bank at `south` m and one at `north` m, its walls 4 m across.
+fn canyon(south: f32, north: f32) -> impl Fn(f32) -> f32 {
+    move |y| match y {
+        y if (32.0..=48.0).contains(&y) => 6.0,
+        y if y < 28.0 => south,
+        y if y < 32.0 => 6.0 + (south - 6.0) * (32.0 - y) / 4.0,
+        y if y <= 52.0 => 6.0 + (north - 6.0) * (y - 48.0) / 4.0,
+        _ => north,
+    }
+}
+
+/// A 3 m rope bridge, off its tiles' middle lines. Its deck's sides drop 19 m, which once took a walkmesh sample off each side
+/// and left too little for a tile's path node, and the bank tile it leaves had no exit towards it: the game's exits are at fixed
+/// points, and the deck met the bank's edge between them.
+#[test]
+fn a_narrow_rope_bridge_off_its_tiles_middle_is_crossed() {
+    // Its middle 2.4 m into its tiles: the north-south exits are at 5 m (or 2.5 and 7.5 m together).
+    let bridge = serde_json::json!({ "from": [42.4, 22.0], "to": [42.4, 58.0], "width": 3, "style": "rope" });
+    assert!(crossed("narrow-deck", canyon(25.0, 25.0), bridge));
+}
+
+/// A deck whose far end ramps down to a bank lower than the rim it passes over: the ramp's end, and the ground beyond it, were
+/// under its tiles' split between the deck and the ground under it, and shut, so the deck led nowhere.
+#[test]
+fn a_deck_ramping_down_to_a_lower_bank_is_crossed() {
+    // The north rim 0.5 m under the deck, falling from y 56 to 62 to a bank 3 m under it.
+    let rim = canyon(26.8, 26.5);
+    let z = move |y: f32| if y <= 56.0 { rim(y) } else { 26.5 - 2.5 * ((y - 56.0) / 6.0).min(1.0) };
+    let bridge = serde_json::json!({ "from": [42.4, 22.0], "to": [42.4, 70.0], "width": 4, "style": "planks", "deck": 27.0 });
+    assert!(crossed("ramp-deck", z, bridge));
 }
