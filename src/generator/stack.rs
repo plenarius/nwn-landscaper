@@ -22,8 +22,8 @@ use crate::heightmap::{self, Bridge};
 
 /// A deck this far (m) over the ground under it is a layer of its own; nearer, it rests on the ground.
 const OVER: f32 = 0.5;
-/// Less room (m) than this under a deck and creatures under it would stand in it: a tile is stacked, and its split set, only by
-/// ground with this much room. (By any ground over [`OVER`], the bank past a deck's end lay under the split, shut from the deck.)
+/// Less room (m) than this under a deck and creatures under it would stand in it: said in the export. A tile with ground this far
+/// under its deck sets its split by that ground alone.
 const HEADROOM: f32 = 2.5;
 
 /// The resource type of [`config`] in the hak, `<area>.jui`: the game has no JSON type, and nothing else opens a JUI by an area's
@@ -66,6 +66,16 @@ pub(super) fn deck_tiles() -> Arc<Vec<bool>> {
     );
     *cache = Some((serial, d.clone()));
     d
+}
+
+/// Whether area point (x, y) is ground straight past a deck's end, within its width and a tile of it, and less than [`HEADROOM`]
+/// under that end: what a creature steps onto off the deck.
+fn ahead(bridges: &[Bridge], x: f32, y: f32) -> bool {
+    bridges.iter().any(|b| {
+        let (along, across) = b.frame(x, y);
+        let past = if along < 0.0 { Some((-along, b.z[0])) } else { (along > b.length()).then(|| (along - b.length(), b.z[1])) };
+        past.is_some_and(|(by, end)| by <= TILE && across.abs() <= b.width / 2.0 && end - walk_ground(x, y) < HEADROOM)
+    })
 }
 
 /// The highest deck over area point (x, y), if any.
@@ -124,15 +134,17 @@ impl Pressed {
         deck_at(&self.bridges, x, y).filter(|&d| d - walk_ground(x, y) > OVER && level(x, y))
     }
 
-    /// Whether a creature fits under the deck over (x, y).
-    fn roomy(&self, x: f32, y: f32) -> bool {
-        self.over_ground(x, y).is_some_and(|d| d - walk_ground(x, y) >= HEADROOM)
-    }
-
     /// [`Pressed::over_ground`], but not where the deck is under its tile's split: there the plugin gives the floor layer, so
-    /// the deck rests on the ground in both (a ramp down to a bank lower than the ground under the deck's middle).
+    /// the deck rests on the ground in both (a ramp down to a bank lower than the ground under the deck's middle). Over the split,
+    /// over any ground under it: the floor layer has that ground, not a piece of deck walled in by it.
     fn over(&self, x: f32, y: f32) -> Option<f32> {
-        self.over_ground(x, y).filter(|&d| self.split_at(x, y).is_none_or(|(s, base)| d - base >= s))
+        match self.split_at(x, y) {
+            Some((s, base)) => deck_at(&self.bridges, x, y).filter(|&d| {
+                let g = walk_ground(x, y);
+                d - base >= s && (d - g > OVER && level(x, y) || d > g && g - base < s)
+            }),
+            None => self.over_ground(x, y),
+        }
     }
 
     /// The split of the stacked tile (x, y) lies in, and that tile's base; None in a tile not stacked, or before the splits are
@@ -175,7 +187,7 @@ pub(super) fn pressed() -> Option<Arc<Pressed>> {
     let bridges = bridges();
     let p = (!bridges.is_empty()).then(|| Pressed { stacked: Vec::new(), split: Vec::new(), bridges }).and_then(|mut p| {
         let w = tiles_x();
-        p.stacked = (0..w * tiles_y()).map(|i| points(i % w, i / w).any(|(x, y)| p.roomy(x, y))).collect();
+        p.stacked = (0..w * tiles_y()).map(|i| points(i % w, i / w).any(|(x, y)| p.over_ground(x, y).is_some())).collect();
         if let Some(i) = (0..p.stacked.len()).find(|&i| p.stacked[i] && crate::keep::kept(i % w, i / w).is_some()) {
             eprintln!("  bridge: tile ({}, {}) is an original tile kept as it was: no stacked tiles", i % w, i / w);
             return None;
@@ -230,10 +242,11 @@ pub(super) fn deck_view(kept: &[Option<(Walk, char, u8)>]) -> Option<DeckView> {
     let mut walks: Vec<Walk> = (0..stacked.len())
         .map(|i| {
             // The deck where it rests on the ground stays, though under the split (a ramp down to a bank lower than the
-            // ground under the deck): there the plugin gives the floor layer, which has it too, and the deck layer goes on.
+            // ground under the deck), and the ground past its end: there the plugin gives the floor layer, which has them too,
+            // and the deck layer goes on.
             let rests = |walk: &Walk, f: [u32; 3]| {
                 let ([x, y, _], b) = deck_of(bridges, walk, f, i % w, i / w);
-                b.is_some() && pressed.over(x, y).is_none()
+                if b.is_some() { pressed.over(x, y).is_none() } else { ahead(bridges, x, y) }
             };
             held[i].as_ref().map_or_else(|| on_deck(i).shut_below(split[i], rests), |k| k.0.clone())
         })
@@ -330,24 +343,23 @@ pub(super) fn joined_node(a: (char, u8), b: (char, u8)) -> Option<(char, u8)> {
 }
 
 /// The z between stacked tile (tx, ty)'s layers, over its base: halfway between the highest ground a creature stands on under its
-/// deck, with room, and the deck's lowest over that ground.
+/// deck and the deck's lowest over it, by the ground with room under the deck where the tile has any (a deck's end low over
+/// its bank would set it over the deck's higher middle).
 fn split_of(p: &Pressed, tx: usize, ty: usize) -> f32 {
     let base = tile_level(tx, ty) as f32 * transition();
-    let (mut floor, mut deck, mut cramped) = (f32::MIN, f32::MAX, false);
+    // (highest ground, lowest deck over it): with room, and without.
+    let (mut roomy, mut cramped) = ((f32::MIN, f32::MAX), (f32::MIN, f32::MAX));
     for (x, y) in points(tx, ty) {
         if let Some(d) = p.over_ground(x, y) {
             let g = walk_ground(x, y);
-            if d - g >= HEADROOM {
-                floor = floor.max(g);
-                deck = deck.min(d);
-            } else {
-                cramped = true;
-            }
+            let r = if d - g >= HEADROOM { &mut roomy } else { &mut cramped };
+            *r = (r.0.max(g), r.1.min(d));
         }
     }
-    if cramped {
+    if cramped.0 > f32::MIN {
         eprintln!("  bridge over tile ({tx}, {ty}): less than {HEADROOM} m under the deck in places");
     }
+    let (floor, deck) = if roomy.0 > f32::MIN { roomy } else { cramped };
     (floor + deck) / 2.0 - base
 }
 

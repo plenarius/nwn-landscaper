@@ -20,6 +20,11 @@ impl Drop for Run {
 
 /// An 8 by 8 tile area of heights `z` (by y, metres) with `bridge` over it, through `landscaper check`: whether the bridge is crossed.
 fn crossed(tag: &str, z: impl Fn(f32) -> f32, bridge: serde_json::Value) -> bool {
+    check(tag, z, bridge)["bridges"][0]["crossed"] == true
+}
+
+/// [`crossed`]'s area through `landscaper check`: its report.
+fn check(tag: &str, z: impl Fn(f32) -> f32, bridge: serde_json::Value) -> serde_json::Value {
     let run = Run { root: Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{tag}-{}", std::process::id())) };
     let _ = std::fs::remove_dir_all(&run.root);
     std::fs::create_dir_all(run.root.join("xdg")).unwrap();
@@ -49,7 +54,7 @@ fn crossed(tag: &str, z: impl Fn(f32) -> f32, bridge: serde_json::Value) -> bool
         .and_then(Result::ok)
         .unwrap_or_else(|| panic!("no report in: {said}"));
     eprintln!("{tag}: {}", report["warnings"]);
-    report["bridges"][0]["crossed"] == true
+    report
 }
 
 /// A canyon floor at 6 m from y 32 to 48 between a bank at `south` m and one at `north` m, its walls 4 m across.
@@ -90,4 +95,15 @@ fn a_deck_ramping_down_to_a_lower_bank_is_crossed() {
 fn a_deck_a_metre_over_its_banks_is_crossed() {
     let bridge = serde_json::json!({ "from": [45.0, 24.0], "to": [45.0, 56.0], "width": 4, "style": "planks", "deck": 27.0 });
     assert!(crossed("low-ends", canyon(26.0, 26.0), bridge));
+}
+
+/// A deck whose end lies a metre over its bank, with the canyon's rim in the end's tile: the deck's sides walled the bank beside it
+/// into pockets the tile joined only round the deck's end, too winding for the game's in-tile search.
+#[test]
+fn a_deck_end_low_over_a_bank_by_the_rim_leaves_no_winding_tile() {
+    let bridge = serde_json::json!({ "from": [45.0, 21.5], "to": [45.0, 56.0], "width": 4, "style": "planks", "deck": 27.0 });
+    let report = check("low-end-rim", canyon(26.0, 26.0), bridge);
+    assert_eq!(report["bridges"][0]["crossed"], true);
+    let winding: Vec<_> = report["warnings"].as_array().unwrap().iter().filter(|w| w["kind"] == "expensive_crossing").collect();
+    assert!(winding.is_empty(), "{winding:?}");
 }
