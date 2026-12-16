@@ -67,6 +67,16 @@ pub(super) fn deck_tiles() -> Arc<Vec<bool>> {
     d
 }
 
+/// Whether area point (x, y) is ground straight past a deck's end, within its width and a tile of it, and less than [`HEADROOM`]
+/// under that end: what a creature steps onto off the deck.
+fn ahead(bridges: &[Bridge], x: f32, y: f32) -> bool {
+    bridges.iter().any(|b| {
+        let (along, across) = b.frame(x, y);
+        let past = if along < 0.0 { Some((-along, b.z[0])) } else { (along > b.length()).then(|| (along - b.length(), b.z[1])) };
+        past.is_some_and(|(by, end)| by <= TILE && across.abs() <= b.width / 2.0 && end - walk_ground(x, y) < HEADROOM)
+    })
+}
+
 /// The highest deck over area point (x, y), if any.
 fn deck_at(bridges: &[Bridge], x: f32, y: f32) -> Option<f32> {
     bridges.iter().filter_map(|b| b.deck_at(x, y)).reduce(f32::max)
@@ -224,10 +234,11 @@ pub(super) fn deck_view(kept: &[Option<(Walk, char, u8)>]) -> Option<DeckView> {
     let mut walks: Vec<Walk> = (0..stacked.len())
         .map(|i| {
             // The deck where it rests on the ground stays, though under the split (a ramp down to a bank lower than the
-            // ground under the deck): there the plugin gives the floor layer, which has it too, and the deck layer goes on.
+            // ground under the deck), and the ground past its end (a bank under the split by its end): there the plugin gives
+            // the floor layer, which has them too, and the deck layer goes on.
             let rests = |walk: &Walk, f: [u32; 3]| {
                 let ([x, y, _], b) = deck_of(bridges, walk, f, i % w, i / w);
-                b.is_some() && pressed.over(x, y).is_none()
+                if b.is_some() { pressed.over(x, y).is_none() } else { ahead(bridges, x, y) }
             };
             held[i].as_ref().map_or_else(|| on_deck(i).shut_below(split[i], rests), |k| k.0.clone())
         })
