@@ -6,6 +6,24 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.20.4
+
+- **Check paths and the export's route check follow the module's `surfacemat.2da`.** Ground written with a surface row the game
+  doesn't walk (walked deep water left on row 17 where the module's table has `Walk 0`) now blocks the simulated routes as it
+  blocks creatures in the game. The check gives one warning for each connected stretch of it, with how many routes it stops,
+  and for deep water names the module's walkable water rows, the likeliest first (`rows`, `suggest`); each route it stops
+  carries `cause: "unwalked_surface"` and its `stretch` ([Walkable deep water](docs/handbook/export.md#walkable-deep-water)).
+- **Hear an area's music and ambient sound before you choose them.** `/api/area-sound` gives a row of the game's music or
+  ambient sound table as a browser plays it: MP3 without the game's BMU header (a WAVE holding MP3 gives its MP3), and any
+  other WAVE as 16-bit PCM, since browsers play none of the game's IMA ADPCM sounds
+  ([Music and ambient sound](docs/handbook/atmosphere.md#music-and-ambient-sound)).
+- A bridge no longer has plants coming up through its deck: laying or moving one takes away the small plants and objects in
+  its way and anything that reaches into its deck (Ctrl+Z puts them back), and the game's grass doesn't grow under a deck too
+  low for it ([Bridges](docs/handbook/draw.md#bridges)).
+- Things, Creature: the search also finds creature looks (the game's and the haks' `appearance.2da` rows), so a world's birds
+  and beasts that have a look but no blueprint can be placed: a stock raven wearing the look and named after it, its look
+  (**Appearance_Type**) changeable on any placed creature.
+
 ## 0.20.3
 
 - A bridge's deck lays its planks across the bridge whichever way it runs, round its bends too: the Landscaper reads which way
