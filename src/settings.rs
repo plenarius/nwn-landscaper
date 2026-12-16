@@ -103,27 +103,39 @@ pub fn sound(game: &mg_rules::GameData, list: &str, row: usize) -> Result<(Vec<u
 }
 
 /// A game sound as browsers play it: an MP3 without the game's BMU header, or a PCM WAVE. Most of the game's WAVEs are IMA ADPCM,
-/// which no browser decodes, so those are decoded here.
+/// which no browser decodes, so those are decoded here; a WAVE holding MP3 is given as its MP3.
 pub fn playable(data: &[u8]) -> Result<(Vec<u8>, &'static str)> {
+    // (a BMU header over a WAVE, which haks can carry: the WAVE)
+    if let Some(rest) = data.strip_prefix(mg_audio::BMU_HEADER).filter(|r| r.starts_with(b"RIFF")) {
+        return playable(rest);
+    }
     match mg_audio::container(data) {
         Some((mg_audio::Container::Mp3, start)) => Ok((data[start..].to_vec(), "audio/mpeg")),
-        Some((mg_audio::Container::Wave, _)) if wave_format(data) == Some(1) => Ok((data.to_vec(), "audio/wav")),
-        Some((mg_audio::Container::Wave, _)) => Ok((pcm_wave(&mg_audio::decode(data)?), "audio/wav")),
+        Some((mg_audio::Container::Wave, _)) => match wave_format(data) {
+            Some(1) => Ok((data.to_vec(), "audio/wav")),
+            Some(0x55) => Ok((wave_chunk(data, b"data").context("a WAVE of MP3 with no data")?.to_vec(), "audio/mpeg")),
+            _ => Ok((pcm_wave(&mg_audio::decode(data)?), "audio/wav")),
+        },
         None => anyhow::bail!("not a sound the game plays"),
     }
 }
 
-/// A RIFF WAVE's format tag (1: PCM), from its `fmt ` chunk.
-fn wave_format(data: &[u8]) -> Option<u16> {
+/// A RIFF WAVE's chunk `id` (its bytes, cut to the file's end).
+fn wave_chunk<'a>(data: &'a [u8], id: &[u8; 4]) -> Option<&'a [u8]> {
     let mut at = 12;
     while at + 8 <= data.len() {
         let size = u32::from_le_bytes(data[at + 4..at + 8].try_into().ok()?) as usize;
-        if &data[at..at + 4] == b"fmt " {
-            return data.get(at + 8..at + 10).map(|b| u16::from_le_bytes([b[0], b[1]]));
+        if &data[at..at + 4] == id {
+            return Some(&data[at + 8..data.len().min(at + 8 + size)]);
         }
         at = at.checked_add(8 + size + size % 2)?;
     }
     None
+}
+
+/// A RIFF WAVE's format tag (1: PCM, 0x55: MP3).
+fn wave_format(data: &[u8]) -> Option<u16> {
+    wave_chunk(data, b"fmt ").and_then(|f| f.get(..2)).map(|f| u16::from_le_bytes([f[0], f[1]]))
 }
 
 /// `pcm` as a 16-bit PCM WAVE.
@@ -331,6 +343,56 @@ mod tests {
         assert_eq!(u32::from_le_bytes(pcm[24..28].try_into().unwrap()), 22050);
         assert_eq!(playable(&pcm).unwrap().0, pcm);
         assert!(playable(b"nothing").is_err());
+    }
+
+    /// A RIFF WAVE of format `tag` with `fmt` after the tag and `data`.
+    fn riff(tag: u16, fmt: &[u8], data: &[u8]) -> Vec<u8> {
+        let mut out = b"RIFF".to_vec();
+        out.extend((4 + 8 + 2 + fmt.len() as u32 + 8 + data.len() as u32).to_le_bytes());
+        out.extend(b"WAVEfmt ");
+        out.extend((2 + fmt.len() as u32).to_le_bytes());
+        out.extend(tag.to_le_bytes());
+        out.extend(fmt);
+        out.extend(b"data");
+        out.extend((data.len() as u32).to_le_bytes());
+        out.extend(data);
+        out
+    }
+
+    /// The fmt fields after the tag: channels, rate, bytes a second, block align, bits.
+    fn fmt(channels: u16, rate: u32, bits: u16) -> Vec<u8> {
+        let align = channels * bits / 8;
+        [
+            &channels.to_le_bytes()[..],
+            &rate.to_le_bytes(),
+            &(rate * u32::from(align)).to_le_bytes(),
+            &align.to_le_bytes(),
+            &bits.to_le_bytes(),
+        ]
+        .concat()
+    }
+
+    #[test]
+    fn sounds_in_haks_other_shapes_are_given_as_browsers_play_them() {
+        // A WAVE of MP3 (format 0x55): its MP3 (here one silent MPEG-1 layer III frame, 128 kb/s at 44.1 kHz).
+        let mut frame = vec![0u8; 417];
+        frame[..4].copy_from_slice(&[0xff, 0xfb, 0x90, 0x00]);
+        let (mp3, kind) = playable(&riff(0x55, &fmt(2, 44100, 0), &frame)).unwrap();
+        assert_eq!((kind, mp3), ("audio/mpeg", frame.clone()));
+        // A BMU header over a PCM WAVE: the WAVE, as WAVE.
+        let pcm = riff(1, &fmt(1, 11025, 16), &[0, 0, 0x10, 0, 0, 0xf0]);
+        let (back, kind) = playable(&[&mg_audio::BMU_HEADER[..], &pcm].concat()).unwrap();
+        assert_eq!((kind, back), ("audio/wav", pcm.clone()));
+        // Float samples (format 3), mono at 48 kHz: 16-bit PCM at the same rate.
+        let float = riff(3, &fmt(1, 48000, 32), &[0.5f32, -0.5].iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>());
+        let (out, kind) = playable(&float).unwrap();
+        assert_eq!((kind, wave_format(&out), out.len()), ("audio/wav", Some(1), 44 + 4));
+        assert_eq!(u32::from_le_bytes(out[24..28].try_into().unwrap()), 48000);
+        assert_eq!(i16::from_le_bytes([out[44], out[45]]), 16384);
+        // A data chunk that claims more than the file has is cut to the file.
+        let mut short = riff(0x55, &fmt(1, 22050, 0), &frame[..100]);
+        short.truncate(short.len() - 40);
+        assert_eq!(playable(&short).unwrap().0.len(), 60);
     }
 
     #[test]
