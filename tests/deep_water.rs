@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Walkable deep water exported against a real game install: closed (the default, or said), the export is the same to the byte;
-//! walkable, the deep water keeps the deep-water surface but is walked ground in the walkmesh, its tiles' path nodes cross it and
-//! the path check routes across it, and nothing but the walkmeshes, tile models and tileset changes. At swim depth, the walkmesh
+//! walkable, the deep water keeps the deep-water surface but is walked ground in the walkmesh, its tiles' path nodes cross it, the
+//! path check routes across it where the game's surfacemat.2da walks its row (and says so where it doesn't), and nothing but the walkmeshes, tile models and tileset changes. At swim depth, the walkmesh
 //! over it lies [`SWIM_DEPTH`] under the surface, on the bed where that is higher, with no step between. Ignored by default, because
 //! it needs the game's files: `NWN_ROOT=<the game> cargo test --test deep_water -- --ignored`. It works in scratch folders.
 
@@ -137,6 +137,14 @@ fn crossing(run: &Run, area: &Path) -> (f32, f32) {
     (x.parse().unwrap(), rest.split(')').next().unwrap().parse().unwrap())
 }
 
+/// `landscaper check` of area `area`: its warnings of ground on a surface row the game doesn't walk.
+fn unwalked(run: &Run, area: &Path) -> Vec<serde_json::Value> {
+    let said = run.landscaper(&["check", "--json", area.to_str().unwrap()], &[]);
+    let json = &said[said.find("\n{").map_or(0, |i| i + 1)..];
+    let report: serde_json::Value = serde_json::Deserializer::from_str(json).into_iter().next().unwrap().unwrap();
+    report["warnings"].as_array().unwrap().iter().filter(|w| w["kind"] == "unwalked_surface").cloned().collect()
+}
+
 #[test]
 #[ignore = "needs the game's files: NWN_ROOT=<the game> cargo test --test deep_water -- --ignored"]
 fn walkable_deep_water_keeps_its_surface_and_closed_changes_nothing() {
@@ -168,10 +176,23 @@ fn walkable_deep_water_keeps_its_surface_and_closed_changes_nothing() {
     }
     let set = |f: &BTreeMap<String, Vec<u8>>| set_node(&f["dwl.set"], 5);
     assert_ne!(set(&a), set(&c), "the channel's tile has the same path node walkable as closed");
-    // The path check: closed, a route from bank to bank stops at the water; walkable, it crosses.
+    // The path check: closed, a route from bank to bank stops at the water. Walkable on row 17, which the game's own
+    // surfacemat.2da doesn't walk, it stops too, as in the game, and the check says why; on a row the game walks, it crosses.
     let (closed_end, walked_end) = (crossing(&plain, &plain_area), crossing(&walked, &walked_area));
     assert!(closed_end.0 < 15.0, "closed: the route ended at {closed_end:?}");
-    assert!((walked_end.0 - 35.0).abs() < 1.5 && (walked_end.1 - 20.0).abs() < 1.5, "walkable: the route ended at {walked_end:?}");
+    assert!(walked_end.0 < 15.0, "walkable on row 17: the route ended at {walked_end:?}");
+    let said = unwalked(&walked, &walked_area);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!(said[0]["surface"], DEEP_WATER);
+    assert!((12.0..28.0).contains(&said[0]["at"][0].as_f64().unwrap()), "{said:?}");
+    // (the stock table's water row the game walks is offered as the fix)
+    assert_eq!(said[0]["suggest"], WATER, "{said:?}");
+    assert!(unwalked(&plain, &plain_area).is_empty());
+    let wading = Run::new("wading");
+    let wading_area = wading.area(Some(serde_json::json!({ "deep_water": "walkable", "deep_water_surface": WATER })));
+    let end = crossing(&wading, &wading_area);
+    assert!((end.0 - 35.0).abs() < 1.5 && (end.1 - 20.0).abs() < 1.5, "walkable on row 6: the route ended at {end:?}");
+    assert!(unwalked(&wading, &wading_area).is_empty());
     // A surface row of the area's own: the walked faces take it, and nothing else changes (the path nodes neither).
     let row = Run::new("row");
     let row_area = row.area(Some(serde_json::json!({ "deep_water": "walkable", "deep_water_surface": 24 })));
@@ -227,7 +248,12 @@ fn walkable_deep_water_keeps_its_surface_and_closed_changes_nothing() {
         if want == DEEP_WATER { deep += 1 } else { strip += 1 }
     }
     assert!(deep > 0 && strip > 0, "{deep} faces at swim depth, {strip} in the strip");
-    // The path check crosses it.
+    // The path check doesn't cross it on row 17, which the game doesn't walk; on a row the game walks, it does.
     let end = crossing(&swim, &swim_area);
-    assert!((end.0 - 35.0).abs() < 1.5 && (end.1 - 20.0).abs() < 1.5, "swim: the route ended at {end:?}");
+    assert!(end.0 < 15.0, "swim on row 17: the route ended at {end:?}");
+    assert_eq!(unwalked(&swim, &swim_area).len(), 1);
+    let swum = Run::new("swum");
+    let swum_area = swum.area(Some(serde_json::json!({ "deep_water": "swim", "deep_water_surface": WATER })));
+    let end = crossing(&swum, &swum_area);
+    assert!((end.0 - 35.0).abs() < 1.5 && (end.1 - 20.0).abs() < 1.5, "swim on row 6: the route ended at {end:?}");
 }
