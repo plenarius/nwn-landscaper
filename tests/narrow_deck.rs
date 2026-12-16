@@ -107,3 +107,23 @@ fn a_deck_end_low_over_a_bank_by_the_rim_leaves_no_winding_tile() {
     let winding: Vec<_> = report["warnings"].as_array().unwrap().iter().filter(|w| w["kind"] == "expensive_crossing").collect();
     assert!(winding.is_empty(), "{winding:?}");
 }
+
+/// A deck whose end lies under a metre over a bank that falls away toward the rim in the end's tile, so there is room under the
+/// deck by the rim: that room set the height between the layers, over the bank by the end, which was then shut under the deck
+/// in both layers and left a block the tile's routes wound round.
+#[test]
+fn a_deck_end_over_a_bank_falling_to_the_rim_leaves_no_winding_tile() {
+    // Level with the deck less 0.6 m at y 20, sinking 0.1 m a metre to y 26 and 0.7 m a metre from there to the rim at y 30.
+    let bank = |y: f32| 26.4 - 0.1 * (y.min(26.0) - 20.0) - 0.7 * (y - 26.0).max(0.0);
+    let z = move |y: f32| match y {
+        y if y < 20.0 => 26.4,
+        y if y < 30.0 => bank(y),
+        y if y < 32.0 => bank(30.0) + (6.0 - bank(30.0)) * (y - 30.0) / 2.0,
+        y => canyon(26.0, 26.0)(y),
+    };
+    let bridge = serde_json::json!({ "from": [46.0, 20.5], "to": [46.0, 56.0], "width": 4.2, "style": "planks", "deck": 27.0 });
+    let report = check("falling-bank", z, bridge);
+    assert_eq!(report["bridges"][0]["crossed"], true);
+    let winding: Vec<_> = report["warnings"].as_array().unwrap().iter().filter(|w| w["kind"] == "expensive_crossing").collect();
+    assert!(winding.is_empty(), "{winding:?}");
+}

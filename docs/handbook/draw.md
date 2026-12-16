@@ -419,9 +419,8 @@ What the game makes of it:
 
 - Over water or a chasm, or where the ground is less than 0.5 m under it, the deck is part of the tile's own walkmesh.
 - Over ground creatures can walk, more than 0.5 m below, its tiles are stacked for the NWNX WalkLayers plugin: a creature on
-  the deck walks the deck and one under it walks the ground. Where a tile has 2.5 m of room under the deck somewhere, only
-  that ground sets the height between the layers, and the ground up to a tile past the deck's end goes with the deck. The
-  export says so, and where there is less than 2.5 m of room under the deck. See
+  the deck walks the deck and one under it walks the ground, and the bank up to a tile past the deck's end goes with both.
+  The export says so, and where there is less than 2.5 m of room under the deck. See
   [Bridges in the game](export.md#bridges-in-the-game).
 - **Check paths** walks every bridge from bank to bank on its deck; one it can't cross is a warning, with the reason. A deck
   sloping from bank to bank is walked only up to the walkmesh's 50 degrees: steeper, the warning says so. A bridge

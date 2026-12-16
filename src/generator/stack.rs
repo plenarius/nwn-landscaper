@@ -22,8 +22,7 @@ use crate::heightmap::{self, Bridge};
 
 /// A deck this far (m) over the ground under it is a layer of its own; nearer, it rests on the ground.
 const OVER: f32 = 0.5;
-/// Less room (m) than this under a deck and creatures under it would stand in it: said in the export. A tile with ground this far
-/// under its deck sets its split by that ground alone.
+/// Less room (m) than this under a deck and creatures under it would stand in it: said in the export.
 const HEADROOM: f32 = 2.5;
 
 /// The resource type of [`config`] in the hak, `<area>.jui`: the game has no JSON type, and nothing else opens a JUI by an area's
@@ -135,16 +134,9 @@ impl Pressed {
     }
 
     /// [`Pressed::over_ground`], but not where the deck is under its tile's split: there the plugin gives the floor layer, so
-    /// the deck rests on the ground in both (a ramp down to a bank lower than the ground under the deck's middle). Over the split,
-    /// over any ground under it: the floor layer has that ground, not a piece of deck walled in by it.
+    /// the deck rests on the ground in both (a ramp down to a bank lower than the ground under the deck's middle).
     fn over(&self, x: f32, y: f32) -> Option<f32> {
-        match self.split_at(x, y) {
-            Some((s, base)) => deck_at(&self.bridges, x, y).filter(|&d| {
-                let g = walk_ground(x, y);
-                d - base >= s && (d - g > OVER && level(x, y) || d > g && g - base < s)
-            }),
-            None => self.over_ground(x, y),
-        }
+        self.over_ground(x, y).filter(|&d| self.split_at(x, y).is_none_or(|(s, base)| d - base >= s))
     }
 
     /// The split of the stacked tile (x, y) lies in, and that tile's base; None in a tile not stacked, or before the splits are
@@ -242,8 +234,8 @@ pub(super) fn deck_view(kept: &[Option<(Walk, char, u8)>]) -> Option<DeckView> {
     let mut walks: Vec<Walk> = (0..stacked.len())
         .map(|i| {
             // The deck where it rests on the ground stays, though under the split (a ramp down to a bank lower than the
-            // ground under the deck), and the ground past its end: there the plugin gives the floor layer, which has them too,
-            // and the deck layer goes on.
+            // ground under the deck), and the ground past its end (a bank under the split by its end): there the plugin gives
+            // the floor layer, which has them too, and the deck layer goes on.
             let rests = |walk: &Walk, f: [u32; 3]| {
                 let ([x, y, _], b) = deck_of(bridges, walk, f, i % w, i / w);
                 if b.is_some() { pressed.over(x, y).is_none() } else { ahead(bridges, x, y) }
@@ -343,23 +335,21 @@ pub(super) fn joined_node(a: (char, u8), b: (char, u8)) -> Option<(char, u8)> {
 }
 
 /// The z between stacked tile (tx, ty)'s layers, over its base: halfway between the highest ground a creature stands on under its
-/// deck and the deck's lowest over it, by the ground with room under the deck where the tile has any (a deck's end low over
-/// its bank would set it over the deck's higher middle).
+/// deck and the deck's lowest over it.
 fn split_of(p: &Pressed, tx: usize, ty: usize) -> f32 {
     let base = tile_level(tx, ty) as f32 * transition();
-    // (highest ground, lowest deck over it): with room, and without.
-    let (mut roomy, mut cramped) = ((f32::MIN, f32::MAX), (f32::MIN, f32::MAX));
+    let (mut floor, mut deck, mut cramped) = (f32::MIN, f32::MAX, false);
     for (x, y) in points(tx, ty) {
         if let Some(d) = p.over_ground(x, y) {
             let g = walk_ground(x, y);
-            let r = if d - g >= HEADROOM { &mut roomy } else { &mut cramped };
-            *r = (r.0.max(g), r.1.min(d));
+            floor = floor.max(g);
+            deck = deck.min(d);
+            cramped |= d - g < HEADROOM;
         }
     }
-    if cramped.0 > f32::MIN {
+    if cramped {
         eprintln!("  bridge over tile ({tx}, {ty}): less than {HEADROOM} m under the deck in places");
     }
-    let (floor, deck) = if roomy.0 > f32::MIN { roomy } else { cramped };
     (floor + deck) / 2.0 - base
 }
 
