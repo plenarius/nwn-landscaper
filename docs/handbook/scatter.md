@@ -18,6 +18,9 @@ but Place, Scatter and Things still show it, and the area and its export keep it
 4. Drag over the ground to scatter. Shift-drag erases.
 
 - **Blocks walking:** creatures walk round what you scatter.
+  What blocks is the model's own walkmesh, laid at its foot. A model sunk into the ground (a tree on a slope stands at the low
+  side) blocks only within its outline where it comes out of the ground, as its walkmesh, wide enough for roots flaring at its
+  base, would block buried roots no one can see. One wholly under the ground blocks nothing.
 - **Not on steep ground or water:** keeps trees off cliffs and out of lakes.
 
 ![Trees scattered round a lake](../assets/handbook/scatter.webp)

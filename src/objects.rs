@@ -155,7 +155,8 @@ pub fn scene() -> Option<Arc<Scene>> {
     if let Some(s) = SCENE.read().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().filter(|s| s.serial == hm.serial) {
         return Some(s.clone());
     }
-    let mut built = build(&hm.objects, hm.serial, area_of(&hm), hm.halo.is_some(), hm.export_settings().tree_placeables);
+    let ground = |x: f32, y: f32| (!hm.in_chasm(x, y)).then(|| hm.at(x, y));
+    let mut built = build(&hm.objects, hm.serial, area_of(&hm), hm.halo.is_some(), hm.export_settings().tree_placeables, &ground);
     if !hm.bridges.is_empty() {
         add_bridges(&mut built, &hm.bridges, &|x, y| (!hm.in_chasm(x, y)).then(|| hm.at(x, y)), area_of(&hm));
     }
@@ -185,11 +186,103 @@ fn cells_between(lo: f32, hi: f32, cell: f32, size: f32) -> std::ops::RangeInclu
 /// `halo`: the area has one, so an object standing beyond its edge is the halo's ([`Placed::halo`]). `trees`: Trees as placeables.
 /// An object whose model can't be read stays in the list as one with no triangles (the generator matches objects to the area's by
 /// index), and its model is named in [`Scene::missing`].
-fn build(list: &[Object], serial: u64, area: [f32; 2], halo: bool, trees: bool) -> Scene {
+/// `ground`: the area's height at a point, for objects sunk into it ([`sunk_footprint`]).
+fn build(list: &[Object], serial: u64, area: [f32; 2], halo: bool, trees: bool, ground: &Ground<'_>) -> Scene {
     let game = models::game();
-    build_with(list, serial, area, halo, trees, &|model| {
+    build_with(list, serial, area, halo, trees, ground, &|model| {
         game.as_ref().map_err(|e| anyhow::anyhow!("{e:#}")).and_then(|g| models::flat(g, model))
     })
+}
+
+/// The ground's height at area point (x, y); None where there is none (a chasm).
+type Ground<'a> = dyn Fn(f32, f32) -> Option<f32> + 'a;
+
+/// An object sunk deeper than this (m) into the ground at its origin blocks only where its model shows above it.
+const SUNK: f32 = 0.1;
+
+/// The footprint of object `o` (placed as `p`, of model `f`) sunk `sink` m into the ground at its origin: its walkmesh's,
+/// which lies at the model's base, cut to the outline (convex) of the model where the ground meets it. Buried, a tree's walkmesh
+/// still covers its roots' flare a metre down, far wider than its trunk where it comes out of the ground. Wholly buried, nothing.
+/// None: as placed (no part of the model where the ground is, as a model floating over it).
+fn sunk_footprint(o: &Object, p: &Placed, f: &Flat, sink: f32) -> Option<Vec<[[f32; 2]; 3]>> {
+    let z = sink / o.scale.max(1e-3);
+    if f.positions.is_empty() {
+        return None;
+    }
+    if z > f.max[2] {
+        return Some(Vec::new());
+    }
+    let (s, c) = o.bearing.sin_cos();
+    let hull: Vec<[f32; 2]> = section(&f.positions, z)
+        .into_iter()
+        .map(|[x, y]| [o.x + c * x * o.scale - s * y * o.scale, o.y + s * x * o.scale + c * y * o.scale])
+        .collect();
+    let hull = convex_hull(hull);
+    (hull.len() >= 3).then(|| p.footprint.iter().flat_map(|t| clip_to(t, &hull)).collect())
+}
+
+/// Where triangles `positions` (three a triangle) cross height `z`: the points of their edges there (x, y).
+fn section(positions: &[[f32; 3]], z: f32) -> Vec<[f32; 2]> {
+    let mut out = Vec::new();
+    for t in positions.as_chunks::<3>().0 {
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            if (a[2] - z) * (b[2] - z) > 0.0 || a[2] == b[2] {
+                continue;
+            }
+            let k = (z - a[2]) / (b[2] - a[2]);
+            out.push([a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k]);
+        }
+    }
+    out
+}
+
+/// The convex hull of `points`, anticlockwise (Andrew's monotone chain).
+fn convex_hull(mut points: Vec<[f32; 2]>) -> Vec<[f32; 2]> {
+    points.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    points.dedup();
+    if points.len() < 3 {
+        return points;
+    }
+    let cross = |o: [f32; 2], a: [f32; 2], b: [f32; 2]| (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    let mut hull: Vec<[f32; 2]> = Vec::with_capacity(points.len() * 2);
+    for pass in [false, true] {
+        let start = hull.len();
+        let it: Box<dyn Iterator<Item = &[f32; 2]>> = if pass { Box::new(points.iter().rev()) } else { Box::new(points.iter()) };
+        for &q in it {
+            while hull.len() >= start + 2 && cross(hull[hull.len() - 2], hull[hull.len() - 1], q) <= 0.0 {
+                hull.pop();
+            }
+            hull.push(q);
+        }
+        hull.pop();
+    }
+    hull
+}
+
+/// Triangle `t`'s part inside convex polygon `hull` (anticlockwise), as triangles.
+fn clip_to(t: &[[f32; 2]; 3], hull: &[[f32; 2]]) -> Vec<[[f32; 2]; 3]> {
+    let mut poly = t.to_vec();
+    for k in 0..hull.len() {
+        let (a, b) = (hull[k], hull[(k + 1) % hull.len()]);
+        let side = |p: [f32; 2]| (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+        let mut next = Vec::with_capacity(poly.len() + 1);
+        for i in 0..poly.len() {
+            let (p, q) = (poly[i], poly[(i + 1) % poly.len()]);
+            let (sp, sq) = (side(p), side(q));
+            if sp >= 0.0 {
+                next.push(p);
+            }
+            if (sp >= 0.0) != (sq >= 0.0) {
+                let k = sp / (sp - sq);
+                next.push([p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k]);
+            }
+        }
+        poly = next;
+        if poly.len() < 3 {
+            return Vec::new();
+        }
+    }
+    (1..poly.len() - 1).map(|i| [poly[0], poly[i], poly[i + 1]]).collect()
 }
 
 /// [`build`] with models from `load`.
@@ -199,6 +292,7 @@ fn build_with(
     [aw, ah]: [f32; 2],
     halo: bool,
     trees: bool,
+    ground: &Ground<'_>,
     load: &dyn Fn(&str) -> Result<Arc<Flat>>,
 ) -> Scene {
     let mut objects = Vec::new();
@@ -227,6 +321,11 @@ fn build_with(
             (p.min, p.max) = ([o.x, o.y, o.z], [o.x, o.y, o.z]);
         }
         p.halo = halo && !((0.0..=aw).contains(&o.x) && (0.0..=ah).contains(&o.y));
+        if let Some(sink) = ground(o.x, o.y).map(|g| g - o.z).filter(|&d| d > SUNK && !p.footprint.is_empty())
+            && let Some(cut) = sunk_footprint(o, &p, &flat, sink)
+        {
+            p.footprint = cut;
+        }
         // (A placeable can't stand past the edge, and needs a placeables.2da row and a tag.)
         p.placeable |= trees && o.baked && !p.halo && o.top.is_none() && o.appearance.is_some() && o.id.is_some() && is_tree(&p);
         if p.placeable && !p.halo {
@@ -558,7 +657,7 @@ mod tests {
             top: None,
         };
         let list = [o("ls_no_such_mdl", 5.0), o("ls_no_such_mdl", 15.0), o("ls_nor_this_one", 25.0)];
-        let scene = build(&list, 0, [30.0, 10.0], false, false);
+        let scene = build(&list, 0, [30.0, 10.0], false, false, &|_, _| None);
         // (Kept in the list: the generator matches objects to the area's by index.)
         assert_eq!(scene.objects.len(), 3);
         assert!(scene.objects.iter().all(|p| p.positions.is_empty() && p.footprint.is_empty()));
@@ -590,7 +689,7 @@ mod tests {
             top,
         };
         let list = [o(5.0, Some(5), true), o(15.0, None, true), o(25.0, Some(5), false)];
-        let scene = build_with(&list, 0, [30.0, 10.0], false, false, &|_| Ok(f.clone()));
+        let scene = build_with(&list, 0, [30.0, 10.0], false, false, &|_, _| None, &|_| Ok(f.clone()));
         // The highest face, whichever way it winds; nothing off the top.
         assert_eq!(scene.top_at(5.5, 5.5), Some((1.5, 5)));
         assert_eq!(scene.top_at(6.2, 5.0), None);
@@ -625,12 +724,13 @@ mod tests {
         };
         let list = [o("tree", 5.0, Some(1)), o("bush", 15.0, Some(2)), o("tree", 35.0, Some(1)), o("tree", 25.0, None)];
         let load = |m: &str| Ok(if m == "tree" { tree.clone() } else { bush.clone() });
-        let placeable =
-            |trees| build_with(&list, 0, [30.0, 10.0], true, trees, &load).objects.iter().map(|p| p.placeable).collect::<Vec<_>>();
+        let placeable = |trees| {
+            build_with(&list, 0, [30.0, 10.0], true, trees, &|_, _| None, &load).objects.iter().map(|p| p.placeable).collect::<Vec<_>>()
+        };
         assert_eq!(placeable(false), [false; 4], "off: all baked, as before");
         // The bush stays baked, the halo's tree too (a placeable can't stand past the edge), and one with no placeables.2da row.
         assert_eq!(placeable(true), [true, false, false, false]);
-        let scene = build_with(&list, 0, [30.0, 10.0], true, true, &load);
+        let scene = build_with(&list, 0, [30.0, 10.0], true, true, &|_, _| None, &load);
         assert!(scene.objects[0].baked, "it is still baked for shadows (occluders.rs takes the baked ones)");
         assert!(scene.blocks(5.0, 4.5), "and blocks walking");
     }
@@ -664,5 +764,59 @@ mod tests {
         let far = right.iter().flat_map(|(t, _, n)| t.iter().zip(n)).find(|(p, _)| (p[1] - 4.0).abs() < 1e-5).unwrap().1;
         let h = std::f32::consts::FRAC_1_SQRT_2;
         assert!((far[0] - h).abs() < 1e-5 && far[1].abs() < 1e-6 && (far[2] - h).abs() < 1e-5, "{far:?}");
+    }
+
+    /// A tree whose trunk tapers from 2 m across at its base to 1 m at 2 m up, and whose walkmesh is a 5 m plate at its base:
+    /// stood on the ground it blocks its whole plate; sunk a metre, only its trunk where it leaves the ground; buried, nothing.
+    #[test]
+    fn an_object_sunk_into_the_ground_blocks_only_where_it_shows_above_it() {
+        // (an eight-sided trunk, `r` m round at z 0 and `r / 2` at z 2)
+        let ring = |r: f32, z: f32| {
+            (0..8).map(move |k| {
+                let a = k as f32 * std::f32::consts::FRAC_PI_4;
+                [r * a.cos(), r * a.sin(), z]
+            })
+        };
+        let (low, high): (Vec<_>, Vec<_>) = (ring(1.0, 0.0).collect(), ring(0.5, 2.0).collect());
+        let mut positions = Vec::new();
+        for k in 0..8 {
+            let j = (k + 1) % 8;
+            positions.extend([low[k], low[j], high[j], low[k], high[j], high[k]]);
+        }
+        let mut f = Flat::default();
+        f.mesh.positions = positions;
+        f.mesh.uvs = vec![[0.0; 2]; f.mesh.positions.len()];
+        f.mesh.groups = vec![("bark".into(), 0, 16)];
+        f.mesh.transparency = vec![0];
+        (f.mesh.min, f.mesh.max) = ([-1.0, -1.0, 0.0], [1.0, 1.0, 2.0]);
+        f.mesh.footprint = vec![[[-2.5, -2.5], [2.5, -2.5], [2.5, 2.5]], [[-2.5, -2.5], [2.5, 2.5], [-2.5, 2.5]]];
+        let f = Arc::new(f);
+        let tree = |z: f32| Object {
+            model: "tree".into(),
+            x: 5.0,
+            y: 5.0,
+            z,
+            bearing: 0.3,
+            scale: 1.0,
+            solid: true,
+            baked: true,
+            appearance: None,
+            id: None,
+            top: None,
+        };
+        let ground = |_: f32, _: f32| Some(3.0);
+        let scene = |z: f32| build_with(&[tree(z)], 0, [10.0, 10.0], false, false, &ground, &|_| Ok(f.clone()));
+        let on = scene(3.0);
+        assert!(on.blocks(7.2, 5.0) && on.blocks(5.0, 2.8), "on the ground: its whole plate");
+        let sunk = scene(2.0);
+        // (its trunk 1.5 m across where the ground meets it, a metre up)
+        assert!(sunk.blocks(5.0, 5.0) && sunk.blocks(5.6, 5.0) && sunk.blocks(5.0, 4.4), "its trunk");
+        assert!(!sunk.blocks(6.0, 5.0) && !sunk.blocks(7.2, 5.0) && !sunk.blocks(5.0, 2.8), "not its buried roots' plate");
+        let area: f32 = sunk.objects[0].footprint.iter().map(|t| area_2d(&t.map(|q| [q[0], q[1], 0.0])).abs() / 2.0).sum();
+        assert!((1.4..1.7).contains(&area), "about an octagon 0.75 m round: {area}");
+        let buried = scene(0.5);
+        assert!(buried.objects[0].footprint.is_empty() && !buried.blocks(5.0, 5.0), "wholly buried: nothing");
+        // A hair under the ground (as any object on a slope): as placed.
+        assert_eq!(scene(2.95).objects[0].footprint, on.objects[0].footprint);
     }
 }
