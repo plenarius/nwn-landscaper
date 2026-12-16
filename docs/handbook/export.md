@@ -156,7 +156,9 @@ water, but the path nodes say they can, so the game may plan a route across the 
 keeps as the original tileset's walk as that tileset made them.
 
 **Surface row** (beside the choice, for Walkable and Swim depth): the `surfacemat.2da` row walked deep water is written with,
-17 (deep water) unless you set another, a whole number from 0 to 255. Many modules use row 17 for chasms, pits or lava too, so
+17 (deep water) unless you set another, a whole number from 0 to 255. A team server may set its module's own row
+(`LANDSCAPER_DEEP_WATER_SURFACE`, [Configuration](../CONFIGURATION.md)): the box then starts from that one, for an area whose
+deep water was closed until now. Many modules use row 17 for chasms, pits or lava too, so
 they can't make it walkable; give walked deep water a row of the module's own instead (`"deep_water_surface": 24` in the
 area's `export`), and make that row walkable. Its swimming scripts then look for that row. Steep ground under the water, which
 nothing walks, stays row 17.

@@ -41,8 +41,14 @@ impl DeepWater {
     }
 }
 
-/// surfacemat.2da's deep water: walked deep water's surface when the area doesn't choose one.
+/// surfacemat.2da's deep water: walked deep water's surface when neither the area nor the project
+/// (`LANDSCAPER_DEEP_WATER_SURFACE`) chooses one.
 pub const DEEP_WATER_SURFACE: u32 = 17;
+
+/// A surfacemat.2da row written as text: a whole number from 0 to 255, else None.
+pub fn surface_row(text: Option<&str>) -> Option<u32> {
+    text.and_then(|t| t.trim().parse::<u32>().ok()).filter(|r| *r <= 255)
+}
 
 /// The ground picture size when the area doesn't choose one (pixels a side).
 pub const PICTURE: u32 = 512;
@@ -80,7 +86,8 @@ pub struct Settings {
 impl Settings {
     /// The settings in an area's `export` and `atmosphere`, with the debugging switches set in this process.
     pub fn of(export: Option<&Json>, atmosphere: Option<&Json>) -> Settings {
-        choose(export, atmosphere, &|k| std::env::var(k).ok())
+        // (the project's settings may also be in the settings file; the debugging switches are in the environment only)
+        choose(export, atmosphere, &|k| if k.starts_with("LANDSCAPER_") { crate::config::setting(k) } else { std::env::var(k).ok() })
     }
 
     /// What the export's report says of them.
@@ -171,6 +178,7 @@ fn choose(export: Option<&Json>, atmosphere: Option<&Json>, env: &dyn Fn(&str) -
         .and_then(|e| e["deep_water_surface"].as_u64())
         .and_then(|r| u32::try_from(r).ok())
         .filter(|r| *r <= 255)
+        .or_else(|| surface_row(env("LANDSCAPER_DEEP_WATER_SURFACE").as_deref()))
         .unwrap_or(DEEP_WATER_SURFACE);
     let fall_sounds = export.and_then(|e| e["fall_sounds"].as_bool()).unwrap_or(true);
     Settings {
@@ -249,6 +257,19 @@ mod tests {
         let row = |v: Json| choose(Some(&json!({ "deep_water_surface": v })), None, &none).deep_water_surface;
         assert_eq!((row(json!(24)), row(json!(0)), row(json!(255))), (24, 0, 255));
         assert_eq!((row(json!(256)), row(json!(-1)), row(json!(2.5)), row(json!("24"))), (17, 17, 17, 17));
+    }
+
+    #[test]
+    fn the_project_chooses_walked_deep_waters_row_where_the_area_does_not() {
+        let project = |k: &str| (k == "LANDSCAPER_DEEP_WATER_SURFACE").then(|| " 24 ".to_string());
+        let s = choose(None, None, &project);
+        assert_eq!((s.deep_water_surface, s.switched.len()), (24, 0));
+        assert_eq!(choose(Some(&json!({ "deep_water_surface": 30 })), None, &project).deep_water_surface, 30);
+        assert_eq!(choose(Some(&json!({ "deep_water_surface": 17 })), None, &project).deep_water_surface, 17);
+        let bad = |k: &str| (k == "LANDSCAPER_DEEP_WATER_SURFACE").then(|| "256".to_string());
+        assert_eq!(choose(None, None, &bad).deep_water_surface, 17);
+        let rows = [Some("0"), Some("-1"), Some("x"), None].map(surface_row);
+        assert_eq!(rows, [Some(0), None, None, None]);
     }
 
     #[test]
