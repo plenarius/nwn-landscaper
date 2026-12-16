@@ -6,6 +6,20 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.20.3
+
+- A bridge's deck lays its planks across the bridge whichever way it runs, round its bends too: the Landscaper reads which way
+  a texture's boards run. **Turn** lays them the other way. **Footsteps** picks the sound of feet on the deck (its walkmesh
+  surface), and a server can set each style's with `LANDSCAPER_BRIDGE_SURFACES`
+  ([Bridges](docs/handbook/draw.md#bridges)).
+- **A project's own row for walked deep water.** `LANDSCAPER_DEEP_WATER_SURFACE` (0 to 255) is the `surfacemat.2da` row
+  walked deep water takes where an area hasn't chosen one, in place of 17, and the Export dialog's surface row starts from it
+  (`/api/me`'s `deep_water_surface`): a module whose swimming walks a row of its own sets it once for every builder
+  ([Configuration](docs/CONFIGURATION.md), [Walkable deep water](docs/handbook/export.md#walkable-deep-water)).
+- A tree, rock or other model sunk into the ground blocks walking only within its outline where it comes out of the ground,
+  not the whole of its walkmesh at its buried foot: a tree a metre down on a slope no longer blocks a wide patch round its
+  trunk for its unseen roots ([Scatter](docs/handbook/scatter.md)).
+
 ## 0.20.2
 
 - **A bridge that ramps down to a bank lower than the ground under it can be walked across.** Where the deck's end sank under

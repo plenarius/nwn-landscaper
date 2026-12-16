@@ -7,7 +7,7 @@ node: 31825
 version: "{{app}}"
 description: description.html
 notes: notes.html
-notes_for: "0.20.2"
+notes_for: "0.20.3"
 releases:
   app: plenarius/nwn-landscaper
 checksums:
