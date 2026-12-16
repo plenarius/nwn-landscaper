@@ -7,11 +7,13 @@
 //! - A module whose area carries the editable area an export left (`<resref>.dat`) opens that area, not a tile import, with the
 //!   toolset's changes since the export merged in (a new tag, a deleted thing), and a note saying so.
 //! - The same module without it is imported as any area (here, with no game, the import fails as it always has).
+//! - On a team server, an area the review service sends with its editable area (`source`) opens that area the same way; one
+//!   sent without it is imported as before.
 
 mod common;
 
-use std::io::{BufRead, BufReader, Write};
-use std::net::TcpStream;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -25,6 +27,7 @@ struct Server {
     child: Child,
     port: u16,
     root: PathBuf,
+    team: bool,
 }
 
 impl Drop for Server {
@@ -39,6 +42,12 @@ impl Drop for Server {
 
 impl Server {
     fn start(tag: &str) -> Server {
+        Server::start_with(tag, &[])
+    }
+
+    /// A team server (signed in through headers, `root` its admin) with `env` too, when `env` isn't empty.
+    fn start_with(tag: &str, env: &[(&str, &str)]) -> Server {
+        let team = !env.is_empty();
         let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("round_trip-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let tex = root.join("xdg/landscaper/textures");
@@ -58,8 +67,12 @@ impl Server {
             .env("XDG_DATA_HOME", root.join("xdg"))
             .env("NWN_ROOT", root.join("nogame"))
             .env("NWN_HOME", root.join("nogame"))
+            .envs(env.iter().copied())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
+        if team {
+            cmd.arg("--team");
+        }
         for (k, v) in std::env::vars_os() {
             if cfg!(windows) && ["SystemRoot", "SystemDrive", "TEMP", "TMP"].iter().any(|w| k.eq_ignore_ascii_case(w)) {
                 cmd.env(k, v);
@@ -83,13 +96,18 @@ impl Server {
             assert!(started.elapsed() < Duration::from_secs(60), "the server didn't start");
             std::thread::sleep(Duration::from_millis(50));
         }
-        Server { child, port, root }
+        Server { child, port, root, team }
     }
 
     fn json(&self, method: &str, target: &str, body: &[u8]) -> (u16, Json) {
+        // (on a team server, as `root` through the sign-in proxy)
+        let (host, who) = if self.team {
+            ("landscaper.test".to_string(), "X-Forwarded-User: root\r\n")
+        } else {
+            (format!("127.0.0.1:{}", self.port), "")
+        };
         let head = format!(
-            "{method} {target} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nX-Landscaper: 1\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
-            self.port,
+            "{method} {target} HTTP/1.1\r\nHost: {host}\r\nX-Landscaper: 1\r\n{who}Connection: close\r\nContent-Length: {}\r\n\r\n",
             body.len()
         );
         let out = common::exchange(self.port, &head, body, Duration::from_secs(60));
@@ -161,13 +179,23 @@ fn module(with: bool) -> Vec<u8> {
     entry.set("Area_Name", Value::resref(r));
     info.root.set("Mod_Area_list", Value::List(vec![entry]));
     m.set_info(&info).unwrap();
+    let (are, git) = toolset_area();
+    m.set_gff(ResKey { resref: r, restype: ResType::ARE }, &are).unwrap();
+    m.set_gff(ResKey { resref: r, restype: ResType::GIT }, &git).unwrap();
+    if with {
+        m.set(ResKey { resref: r, restype: ResType::DAT }, companion());
+    }
+    m.to_archive_bytes().unwrap()
+}
+
+/// The area's ARE and GIT as the toolset saved them (see [`module`]).
+fn toolset_area() -> (Gff, Gff) {
     let mut are = Gff::new(*b"ARE ");
     are.root.set("Tileset", Value::resref(ResRef::from_str("glade").unwrap()));
     are.root.set("Tag", Value::String(b"Toolset".to_vec()));
     for (k, v) in [("Width", 3), ("Height", 3)] {
         are.root.set(k, Value::Int(v));
     }
-    m.set_gff(ResKey { resref: r, restype: ResType::ARE }, &are).unwrap();
     let mut p1 = Struct::new(9);
     for (l, v) in [("X", 10.0), ("Y", 10.0), ("Z", 0.0), ("Bearing", 0.0)] {
         p1.set(l, Value::Float(v));
@@ -182,11 +210,47 @@ fn module(with: bool) -> Vec<u8> {
     let mut git = Gff::new(*b"GIT ");
     git.root.set("Placeable List", Value::List(vec![p1]));
     git.root.set("WaypointList", Value::List(vec![wp]));
-    m.set_gff(ResKey { resref: r, restype: ResType::GIT }, &git).unwrap();
-    if with {
-        m.set(ResKey { resref: r, restype: ResType::DAT }, companion());
-    }
-    m.to_archive_bytes().unwrap()
+    (are, git)
+}
+
+/// A review service stand-in whose module has the area `glade1`, sent with its editable area, and `glade2`, the same without it.
+fn review() -> String {
+    use base64::Engine;
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let (are, git) = toolset_area();
+    let text = |g: &Gff| mg_gff::to_json(g, mg_core::Codepage::default()).unwrap().to_string();
+    let area = json!({ "are": text(&are), "git": text(&git), "haks": [] });
+    let mut with = area.clone();
+    with["source"] = base64::engine::general_purpose::STANDARD.encode(companion()).into();
+    std::thread::spawn(move || {
+        for mut c in listener.incoming().flatten() {
+            let (area, with) = (area.clone(), with.clone());
+            std::thread::spawn(move || {
+                let mut head = Vec::new();
+                let mut byte = [0u8];
+                while !head.ends_with(b"\r\n\r\n") && c.read(&mut byte).is_ok_and(|n| n == 1) {
+                    head.push(byte[0]);
+                }
+                let head = String::from_utf8_lossy(&head);
+                let path = head.split(' ').nth(1).unwrap_or_default().split('?').next().unwrap_or_default().to_string();
+                let (status, body) = match path.as_str() {
+                    "/api/v1/areas/index" => {
+                        ("200 OK", r#"{"areas":[{"area":"glade1","tag":"Toolset"},{"area":"glade2","tag":"Toolset"}]}"#.to_string())
+                    }
+                    "/api/v1/areas/glade1" => ("200 OK", with.to_string()),
+                    "/api/v1/areas/glade2" => ("200 OK", area.to_string()),
+                    _ => ("404 Not Found", "{}".to_string()),
+                };
+                let _ = write!(
+                    c,
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            });
+        }
+    });
+    url
 }
 
 #[test]
@@ -216,6 +280,32 @@ fn a_module_with_the_editable_area_opens_it_with_the_toolsets_changes_and_one_wi
     // Without the editable area beside it, and no area of the workspace's: the tile import (which needs the game's files).
     assert_eq!(s.json("POST", "/api/upload?file=plain.mod", &module(false)).0, 200);
     let (st, v) = s.json("POST", "/api/import?area=glade1&name=plain&upload=plain.mod", b"");
+    assert_ne!(v["broughtBack"].as_bool(), Some(true), "{v}");
+    assert_ne!(st, 200, "{v}");
+}
+
+#[test]
+fn an_area_from_the_review_service_with_its_editable_area_opens_it_and_one_without_is_imported() {
+    let url = review();
+    let env = [
+        ("LANDSCAPER_AUTH", "headers"),
+        ("LANDSCAPER_ALLOWED_GROUPS", "*"),
+        ("LANDSCAPER_ADMIN_USERS", "root"),
+        ("LANDSCAPER_INSECURE", "1"),
+        ("LANDSCAPER_REVIEW_URL", url.as_str()),
+        ("LANDSCAPER_REVIEW_KEY", "k"),
+    ];
+    let s = Server::start_with("review", &env);
+    let (st, v) = s.json("POST", "/api/import?area=glade1&name=other", b"");
+    assert_eq!(st, 200, "{v}");
+    assert_eq!((v["broughtBack"].as_bool(), v["name"].as_str()), (Some(true), Some("glade")), "{v}");
+    let (st, a) = s.json("GET", "/api/area?name=glade", b"");
+    assert_eq!(st, 200, "{a}");
+    assert_eq!((a["curves"][0]["kind"].as_str(), a["settings"]["tag"].as_str()), (Some("road"), Some("Toolset")), "{a}");
+    assert_eq!(a["roundTrip"]["from"], "module:glade1");
+
+    // Sent without it (a service that keeps none), and no area of the workspace's: the tile import, as before.
+    let (st, v) = s.json("POST", "/api/import?area=glade2&name=plain", b"");
     assert_ne!(v["broughtBack"].as_bool(), Some(true), "{v}");
     assert_ne!(st, 200, "{v}");
 }

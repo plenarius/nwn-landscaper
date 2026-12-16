@@ -6,3 +6,6 @@
 - **What the toolset set on the editor's placeables and entrance doors stays.** A re-export writes only their place, facing
   and look; their tag, scripts, lock, trap, inventory, variables and transition stay as the toolset left them, and one the
   toolset gave another tag is found again by a hidden mark rather than made twice.
+- **The review service can send an area's editable area with it.** An optional `source` in its area download (the `.lsarea`
+  a publish sends, in base64) opens that area from the module with the toolset's changes merged in, even where the
+  workspace has no copy; without it the area imports as before.

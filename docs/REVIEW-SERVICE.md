@@ -61,11 +61,14 @@ after a daily number, say).
 
 ```json
 { "area": "elmwood", "kind": "core", "are": "<the .are as nwn_gff JSON>", "git": "<the .git, or null>",
-  "haks": ["my_tiles1", "my_tiles2"], "tlk": "mymodule" }
+  "haks": ["my_tiles1", "my_tiles2"], "tlk": "mymodule", "source": "<the .lsarea beside it, in base64, or null>" }
 ```
 
-`are` is required; `git`, `haks` (the module's hak list, in its order) and `tlk` (its custom talk table, without `.tlk`) may be
-`null` or missing.
+`are` is required; `git`, `haks` (the module's hak list, in its order), `tlk` (its custom talk table, without `.tlk`) and
+`source` may be `null` or missing. `source` is the editable area the last export left beside the area (`<resref>.lsarea`, which a
+publish sends as `area_source`; TEAM-SERVER.md "Round trips with the toolset"): with it, an import opens that area with the
+toolset's changes merged in, even for a builder whose workspace has no copy. Without it (or not base64), the area imports as
+before.
 
 ### `GET /api/v1/areas/module`
 

@@ -24,7 +24,8 @@ comes back without its companion (a toolset or a build that drops the resource).
 
 An import of an area (from an uploaded module, the module checkout, or the review service) first looks for the area's source:
 
-1. its companion in the module (the resource, or the `.lsarea` beside the area's file);
+1. its companion in the module (the resource, or the `.lsarea` beside the area's file; from the review service, the area
+   download's `source`);
 2. else a workspace area the export came from: the area's tileset is the export's own (`<name>`, the generated tileset) and its
    tiles are the ones that export laid (a hash in the workspace's copy), or its hidden mark (`ls_ref` or `ref:<id>`) names this
    builder's area.

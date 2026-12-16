@@ -204,6 +204,9 @@ pub struct Fetched {
     pub haks: Vec<String>,
     /// The module's custom talk table.
     pub tlk: Option<String>,
+    /// The editable area the last export left beside it (`source`, an area file in base64; crate::roundtrip), when the service
+    /// keeps one. One that isn't base64 counts as none: the area imports as before.
+    pub source: Option<Vec<u8>>,
 }
 
 /// Downloads `resref` for `user` (who has been checked against the assignments).
@@ -216,6 +219,10 @@ pub fn fetch(user: &str, resref: &str) -> Result<Fetched> {
         git: v["git"].as_str().map(str::to_string),
         haks: v["haks"].as_array().into_iter().flatten().filter_map(|h| h.as_str().map(str::to_string)).collect(),
         tlk: v["tlk"].as_str().filter(|t| !t.is_empty()).map(str::to_string),
+        source: v["source"].as_str().filter(|s| !s.is_empty()).and_then(|s| {
+            use base64::Engine;
+            base64::engine::general_purpose::STANDARD.decode(s.trim()).ok()
+        }),
     })
 }
 

@@ -80,7 +80,7 @@ impl Source {
             tlk: f.tlk.clone(),
             label: format!("module:{area}"),
             area,
-            companion: None,
+            companion: f.source,
         })
     }
 
