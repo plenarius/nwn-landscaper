@@ -93,24 +93,44 @@ pub(crate) struct Pressed {
     bridges: Vec<Bridge>,
     /// By tile: stacked.
     stacked: Vec<bool>,
+    /// By stacked tile: the z between its layers, over its base ([`split_of`]).
+    split: Vec<f32>,
 }
 
 impl Pressed {
     /// The deck over (x, y) when it is over walkable ground more than [`OVER`] under it.
-    fn over(&self, x: f32, y: f32) -> Option<f32> {
+    fn over_ground(&self, x: f32, y: f32) -> Option<f32> {
         deck_at(&self.bridges, x, y).filter(|&d| d - walk_ground(x, y) > OVER && level(x, y))
     }
 
-    /// A stacked tile's floor layer at (x, y) (height, blocked; `step` apart): a deck where it is not [`Pressed::over`] the
-    /// ground, else the ground's ([`super::terrain::walk_point`]).
+    /// [`Pressed::over_ground`], but not where the deck is under its tile's split: there the plugin gives the floor layer, so
+    /// the deck rests on the ground in both (a ramp down to a bank lower than the ground under the deck's middle).
+    fn over(&self, x: f32, y: f32) -> Option<f32> {
+        self.over_ground(x, y).filter(|&d| self.split_at(x, y).is_none_or(|(s, base)| d - base >= s))
+    }
+
+    /// The split of the stacked tile (x, y) lies in, and that tile's base; None in a tile not stacked, or before the splits are
+    /// known.
+    fn split_at(&self, x: f32, y: f32) -> Option<(f32, f32)> {
+        let (tx, ty) = (((x / TILE) as usize).min(tiles_x() - 1), ((y / TILE) as usize).min(tiles_y() - 1));
+        let i = ty * tiles_x() + tx;
+        self.split.get(i).filter(|_| self.stacked[i]).map(|&s| (s, tile_level(tx, ty) as f32 * transition()))
+    }
+
     /// Whether [`Pressed::point`] gives a deck at (x, y).
     pub(super) fn on_deck(&self, x: f32, y: f32) -> bool {
         deck_at(&self.bridges, x, y).is_some() && self.over(x, y).is_none()
     }
 
+    /// A stacked tile's floor layer at (x, y) (height, blocked; `step` apart): a deck where it is not [`Pressed::over`] the
+    /// ground, else the ground's ([`super::terrain::walk_point`]).
     pub(super) fn point(&self, x: f32, y: f32, step: f32) -> (f32, bool) {
         match deck_at(&self.bridges, x, y) {
             Some(d) if self.over(x, y).is_none() => (d, false),
+            // Ground under the deck above the split: a creature there would be given the deck layer, which has the deck there.
+            Some(_) if self.split_at(x, y).is_some_and(|(s, base)| walk_ground(x, y) - base >= s) => {
+                (super::terrain::walk_point(x, y, step).0, true)
+            }
             _ => super::terrain::walk_point(x, y, step),
         }
     }
@@ -127,13 +147,15 @@ pub(super) fn pressed() -> Option<Arc<Pressed>> {
         return p.clone();
     }
     let bridges = bridges();
-    let p = (!bridges.is_empty()).then(|| Pressed { stacked: Vec::new(), bridges }).and_then(|mut p| {
+    let p = (!bridges.is_empty()).then(|| Pressed { stacked: Vec::new(), split: Vec::new(), bridges }).and_then(|mut p| {
         let w = tiles_x();
-        p.stacked = (0..w * tiles_y()).map(|i| points(i % w, i / w).any(|(x, y)| p.over(x, y).is_some())).collect();
+        p.stacked = (0..w * tiles_y()).map(|i| points(i % w, i / w).any(|(x, y)| p.over_ground(x, y).is_some())).collect();
         if let Some(i) = (0..p.stacked.len()).find(|&i| p.stacked[i] && crate::keep::kept(i % w, i / w).is_some()) {
             eprintln!("  bridge: tile ({}, {}) is an original tile kept as it was: no stacked tiles", i % w, i / w);
             return None;
         }
+        let split = (0..p.stacked.len()).map(|i| if p.stacked[i] { split_of(&p, i % w, i / w) } else { 0.0 }).collect();
+        p.split = split;
         p.stacked.contains(&true).then(|| Arc::new(p))
     });
     *cache = Some((serial, p.clone()));
@@ -178,9 +200,18 @@ pub(super) fn deck_view(kept: &[Option<(Walk, char, u8)>]) -> Option<DeckView> {
         (0..stacked.len()).map(|i| if stacked[i] { kept[i].clone() } else { Some((walks[i].clone(), nodes[i].0, nodes[i].1)) }).collect();
     // Then the deck layer of the stacked tiles, fitted to them. (Nothing walkable of the floor layer: the ground under the split
     // is shut, the canyon floor beside the deck too.)
-    let split: Vec<f32> = (0..stacked.len()).map(|i| if stacked[i] { split_of(&pressed, i % w, i / w) } else { 0.0 }).collect();
-    let mut walks: Vec<Walk> =
-        (0..stacked.len()).map(|i| held[i].as_ref().map_or_else(|| on_deck(i).shut_below(split[i]), |k| k.0.clone())).collect();
+    let split = pressed.split.clone();
+    let mut walks: Vec<Walk> = (0..stacked.len())
+        .map(|i| {
+            // The deck where it rests on the ground stays, though under the split (a ramp down to a bank lower than the
+            // ground under the deck): there the plugin gives the floor layer, which has it too, and the deck layer goes on.
+            let rests = |walk: &Walk, f: [u32; 3]| {
+                let ([x, y, _], b) = deck_of(bridges, walk, f, i % w, i / w);
+                b.is_some() && pressed.over(x, y).is_none()
+            };
+            held[i].as_ref().map_or_else(|| on_deck(i).shut_below(split[i], rests), |k| k.0.clone())
+        })
+        .collect();
     let nodes = plan_rounds_with(&mut walks, &held);
     Some(DeckView { pressed, held, walks, nodes, split })
 }
@@ -278,7 +309,7 @@ fn split_of(p: &Pressed, tx: usize, ty: usize) -> f32 {
     let base = tile_level(tx, ty) as f32 * transition();
     let (mut floor, mut deck, mut cramped) = (f32::MIN, f32::MAX, false);
     for (x, y) in points(tx, ty) {
-        if let Some(d) = p.over(x, y) {
+        if let Some(d) = p.over_ground(x, y) {
             let g = walk_ground(x, y);
             floor = floor.max(g);
             deck = deck.min(d);

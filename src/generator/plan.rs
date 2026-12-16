@@ -22,9 +22,13 @@ pub(crate) struct Walk {
 }
 
 impl Walk {
-    /// This walkmesh with its faces under `z` made non-walkable, and kept so.
-    pub(super) fn shut_below(mut self, z: f32) -> Walk {
-        let low: Vec<bool> = self.faces.iter().map(|(f, _)| f.iter().map(|&v| self.verts[v as usize][2]).sum::<f32>() / 3.0 < z).collect();
+    /// This walkmesh with its faces under `z` made non-walkable, and kept so, but those `keep` takes (by face).
+    pub(super) fn shut_below(mut self, z: f32, keep: impl Fn(&Walk, [u32; 3]) -> bool) -> Walk {
+        let low: Vec<bool> = self
+            .faces
+            .iter()
+            .map(|(f, _)| f.iter().map(|&v| self.verts[v as usize][2]).sum::<f32>() / 3.0 < z && !keep(&self, *f))
+            .collect();
         for ((_, m), &low) in self.faces.iter_mut().zip(&low) {
             if low {
                 *m = MAT_NONWALK;
