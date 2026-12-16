@@ -829,8 +829,10 @@ pub fn kits() -> Vec<std::sync::Arc<Kit>> {
 
 /// The kits for the editor's Style list (`GET /api/bridge-kits`).
 pub fn kits_json() -> serde_json::Value {
-    let kits: Vec<_> =
-        kits().iter().map(|k| serde_json::json!({ "id": format!("kit:{}", k.id), "name": k.name, "width": k.width(), "surface": k.surface })).collect();
+    let kits: Vec<_> = kits()
+        .iter()
+        .map(|k| serde_json::json!({ "id": format!("kit:{}", k.id), "name": k.name, "width": k.width(), "surface": k.surface }))
+        .collect();
     serde_json::json!({ "kits": kits, "surfaces": surfaces_json() })
 }
 

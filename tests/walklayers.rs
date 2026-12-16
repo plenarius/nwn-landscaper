@@ -408,7 +408,7 @@ fn a_decks_footsteps_are_its_own_else_its_styles_as_the_server_sets_them() {
         let hak = std::fs::read(run.root.join("home/hak/wlf.hak")).unwrap();
         let erf = mg_erf::Erf::read(&hak).unwrap();
         let e = erf.entries.iter().find(|e| e.filename().eq_ignore_ascii_case("wlf_0102.wok")).unwrap();
-        let (verts, faces) = wok(&String::from_utf8(erf.data(e).unwrap().into_owned()).unwrap());
+        let (verts, faces) = wok(std::str::from_utf8(&erf.data(e).unwrap()).unwrap());
         // (the deck's surfaces there: the wood, stone or carpet of the faces whose middles are within its width)
         faces
             .iter()
