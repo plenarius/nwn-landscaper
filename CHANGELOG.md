@@ -6,6 +6,12 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.20.5
+
+- A high bridge whose ends lie a metre or so over their banks is crossed again: the bank under a deck's end set the height
+  between the stacked tiles' layers, so the ground past the end fell to the lower layer and the deck led nowhere. The deck's
+  layer now keeps the bank up to a tile past each end ([Bridges](docs/handbook/draw.md#bridges)).
+
 ## 0.20.4
 
 - **Check paths and the export's route check follow the module's `surfacemat.2da`.** Ground written with a surface row the game
