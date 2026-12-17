@@ -126,18 +126,22 @@ pub struct Unread {
     pub tiles: usize,
     /// The import's module haks the editor doesn't open (not in its list, or not found on disk); empty when it opens them all.
     pub haks: Vec<String>,
+    /// The review service hasn't given the module's haks yet: the editor's game has none of them meanwhile.
+    pub waiting: bool,
 }
 
 impl Unread {
     /// The line the check's and the export's summaries say it in.
     pub fn line(&self, tileset: &str) -> String {
-        let why = if self.haks.is_empty() {
-            "aren't in the editor's haks".to_string()
+        let why = if self.waiting {
+            " (the review service hasn't given the module's haks yet)".to_string()
+        } else if self.haks.is_empty() {
+            " in the editor's haks".to_string()
         } else {
-            format!("weren't found (missing haks: {})", self.haks.join(", "))
+            format!("; haks not loaded: {}", self.haks.join(", "))
         };
         let s = if self.tiles == 1 { "" } else { "s" };
-        format!("{} original tile{s} rebuilt: the {tileset} tileset's files {why}", self.tiles)
+        format!("{} original tile{s} rebuilt: the {tileset} tileset's walkmeshes weren't found{why}", self.tiles)
     }
 }
 
@@ -304,10 +308,18 @@ pub fn plan_of(rec: &Record, now: &(String, Vec<String>)) -> Plan {
         return plan;
     }
     let mut keep: Vec<bool> = rec.tiles.iter().zip(&now.1).map(|(t, f)| t.as_ref().is_some_and(|t| t.fingerprint == *f)).collect();
-    // Joined tiles: rebuilt if any of them is.
+    rebuild_joined(&mut keep, &rec.joins);
+    plan.originals.clone_from(&rec.tiles);
+    plan.edge_rows.clone_from(&rec.edge_rows);
+    plan.tiles = rec.tiles.iter().zip(&keep).map(|(t, k)| if *k { t.clone() } else { None }).collect();
+    plan
+}
+
+/// Joined tiles (`joins`): rebuilt if any of them is.
+fn rebuild_joined(keep: &mut [bool], joins: &[(usize, usize)]) {
     loop {
         let mut changed = false;
-        for &(a, b) in &rec.joins {
+        for &(a, b) in joins {
             if a < keep.len() && b < keep.len() && keep[a] != keep[b] {
                 keep[a] = false;
                 keep[b] = false;
@@ -318,10 +330,25 @@ pub fn plan_of(rec: &Record, now: &(String, Vec<String>)) -> Plan {
             break;
         }
     }
-    plan.originals.clone_from(&rec.tiles);
-    plan.edge_rows.clone_from(&rec.edge_rows);
-    plan.tiles = rec.tiles.iter().zip(&keep).map(|(t, k)| if *k { t.clone() } else { None }).collect();
-    plan
+}
+
+/// Rebuilds the kept tiles of `p` whose walkmesh `readable` says the editor's game can't read, and the tiles joined to them
+/// (`joins`). Returns how many tiles that rebuilt, and the models not read.
+fn rebuild_unread(p: &mut Plan, joins: &[(usize, usize)], readable: impl Fn(&str) -> bool) -> (usize, std::collections::BTreeSet<String>) {
+    let missing: std::collections::BTreeSet<String> =
+        p.tiles.iter().flatten().filter(|k| !readable(&k.model)).map(|k| k.model.clone()).collect();
+    if missing.is_empty() {
+        return (0, missing);
+    }
+    let mut keep: Vec<bool> = p.tiles.iter().map(|t| t.as_ref().is_some_and(|k| !missing.contains(&k.model))).collect();
+    rebuild_joined(&mut keep, joins);
+    let mut tiles = 0;
+    for (t, k) in p.tiles.iter_mut().zip(&keep) {
+        if !k && t.take().is_some() {
+            tiles += 1;
+        }
+    }
+    (tiles, missing)
 }
 
 /// keep.json of the import called `name`, if it has one that reads.
@@ -367,21 +394,16 @@ fn compute(hm: &Heightmap) -> Option<Plan> {
     p.rims = rims(hm);
     // The plan reads a kept tile's walkmesh from the editor's game: one it can't find is rebuilt (its tileset's hak isn't among the
     // editor's haks), rather than planned around nothing.
-    if let Ok(game) = crate::models::game() {
-        let (mut missing, mut tiles) = (std::collections::BTreeSet::new(), 0);
-        for t in &mut p.tiles {
-            if t.as_ref().is_some_and(|k| game.resman.get_named(&k.model, mg_core::ResType::WOK).is_err()) {
-                missing.insert(t.take().map_or_default(|k| k.model));
-                tiles += 1;
-            }
-        }
-        if !missing.is_empty() {
+    if let Ok(game) = crate::models::opened() {
+        let (tiles, missing) = rebuild_unread(&mut p, &rec.joins, |m| game.data.resman.get_named(m, mg_core::ResType::WOK).is_ok());
+        if tiles > 0 {
             let import: Vec<String> = std::fs::read(crate::paint::import_dir(&name).join("haks.json"))
                 .ok()
                 .and_then(|d| serde_json::from_slice(&d).ok())
                 .unwrap_or_default();
-            let open = crate::models::editor_haks().list;
-            let u = Unread { tiles, haks: haks_lacking(&import, &open, &crate::haks::missing(&open)) };
+            let waiting = !crate::models::editor_haks().settled;
+            let haks = if waiting { Vec::new() } else { haks_lacking(&import, game.haks(), game.missing_haks()) };
+            let u = Unread { tiles, haks, waiting };
             p.notes.push(format!(
                 "{} ({}...; set the module's haks)",
                 u.line(&rec.tileset),
@@ -728,19 +750,40 @@ mod tests {
             v(&["Lay_Tiles", "cep2_top"])
         );
         assert!(haks_lacking(&v(&["a"]), &v(&["a"]), &[]).is_empty());
-        let u = Unread { tiles: 37, haks: v(&["lay_tiles", "cep2_top"]) };
+        let u = Unread { tiles: 37, haks: v(&["lay_tiles", "cep2_top"]), waiting: false };
         assert_eq!(
             u.line("tdc01"),
-            "37 original tiles rebuilt: the tdc01 tileset's files weren't found (missing haks: lay_tiles, cep2_top)"
+            "37 original tiles rebuilt: the tdc01 tileset's walkmeshes weren't found; haks not loaded: lay_tiles, cep2_top"
         );
         assert_eq!(
-            Unread { tiles: 1, haks: Vec::new() }.line("tdc01"),
-            "1 original tile rebuilt: the tdc01 tileset's files aren't in the editor's haks"
+            Unread { tiles: 1, haks: Vec::new(), waiting: false }.line("tdc01"),
+            "1 original tile rebuilt: the tdc01 tileset's walkmeshes weren't found in the editor's haks"
+        );
+        // (the review service's list not come yet: that, rather than every hak)
+        assert_eq!(
+            Unread { tiles: 2, haks: Vec::new(), waiting: true }.line("tdc01"),
+            "2 original tiles rebuilt: the tdc01 tileset's walkmeshes weren't found (the review service hasn't given the module's \
+             haks yet)"
         );
         // The check's and the export's summaries read it from the report; an area that rebuilt none says nothing.
         let report = serde_json::json!({ "original": { "unread": { "tiles": 37, "line": u.line("tdc01") } } });
         assert_eq!(unread_line(&report), Some(u.line("tdc01").as_str()));
         assert_eq!(unread_line(&serde_json::json!({ "original": { "kept": 4, "unread": null } })), None);
         assert_eq!(unread_line(&serde_json::json!({ "original": null })), None);
+    }
+
+    #[test]
+    fn a_tile_rebuilt_for_a_walkmesh_not_found_takes_the_tiles_joined_to_it() {
+        // Three tiles in a row kept; the first and second joined (a 2 x 1 model); the second's walkmesh not found.
+        let rec = Record { version: VERSION, area: "a".into(), tiles: vec![tile("0"); 3], joins: vec![(0, 1)], ..Record::default() };
+        let mut p = plan_of(&rec, &("a".to_string(), vec!["0".to_string(); 3]));
+        p.tiles[1].as_mut().unwrap().model = "lost_a01".into();
+        let (n, missing) = rebuild_unread(&mut p, &rec.joins, |m| m != "lost_a01");
+        assert_eq!((n, missing.into_iter().collect::<Vec<_>>()), (2, vec!["lost_a01".to_string()]));
+        assert_eq!(p.tiles.iter().map(Option::is_some).collect::<Vec<_>>(), [false, false, true]);
+        // Every walkmesh read: nothing changes.
+        let mut q = plan_of(&rec, &("a".to_string(), vec!["0".to_string(); 3]));
+        assert_eq!(rebuild_unread(&mut q, &rec.joins, |_| true).0, 0);
+        assert_eq!(q.count(), 3);
     }
 }
