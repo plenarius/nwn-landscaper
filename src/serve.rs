@@ -664,6 +664,17 @@ impl Large {
         &NOW
     }
 
+    /// Heavy job turn `turn` (true once the job may run, [`job_as`]) giving back `large` when it is asked: a queued job's large
+    /// body counts against [`Large::MOST`] until the job runs, when the heavy jobs' own turn holds them to one at a time.
+    pub(super) fn until(large: Option<Large>, turn: &dyn Fn() -> bool) -> impl Fn() -> bool + '_ {
+        let held = std::cell::Cell::new(large);
+        move || {
+            let ok = turn();
+            drop(held.take());
+            ok
+        }
+    }
+
     /// A turn, once fewer than [`Large::MOST`] are taken, within `wait`.
     fn begin(wait: std::time::Duration) -> Option<Large> {
         let (lock, turned) = Large::now();
@@ -1308,8 +1319,24 @@ mod tests {
 
     const EDITOR: [(&str, &str); 3] = [("Host", "127.0.0.1:8765"), ("X-Landscaper", "1"), ("Origin", "http://127.0.0.1:8765")];
 
+    /// The tests that count [`Large`] turns, one at a time: they share the server's count.
+    static LARGE_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn a_queued_jobs_large_body_keeps_its_turn_until_the_job_runs() {
+        let _one = LARGE_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let taken = || *Large::now().0.lock().unwrap();
+        let turn = Large::until(Large::begin(std::time::Duration::ZERO), &|| true);
+        assert_eq!(taken(), 1, "held while it waits");
+        assert!(turn());
+        assert_eq!(taken(), 0, "given back once it runs");
+        assert!(turn(), "asked again: nothing more to give back");
+        assert_eq!(taken(), 0);
+    }
+
     #[test]
     fn large_bodies_take_turns_server_wide() {
+        let _one = LARGE_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let wait = std::time::Duration::from_millis(20);
         let turns: Vec<Large> = (0..Large::MOST).map(|_| Large::begin(wait).expect("a turn")).collect();
         assert!(Large::begin(wait).is_none(), "every turn is taken: none within the wait");
