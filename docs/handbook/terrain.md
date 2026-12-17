@@ -14,7 +14,10 @@ Pick a tool, set **Brush size** (0.5 to 50 m; `[` `]` or Alt+wheel) and **Streng
 
 Trees, rocks and placeables standing on the ground move up or down with it as you brush, so none end up buried or floating; so
 do they under a ramp, a room, a descent, a cave mouth or an imported heightmap. One above the ground (on a bridge, hung on a
-wall) keeps its height above it. Ctrl+Z puts them back with the ground.
+wall) keeps its height above it. A wide one, such as a rock formation an import keeps, follows the ground under its whole
+foot: raised unevenly under it, it rises by as little as the ground under it did, so none of it hangs and the side where the
+ground rose more sinks into it; lowered under one side, it goes down no further than the ground under its middle did, so it
+isn't buried, and that side stands over the lowered ground. Ctrl+Z puts them back with the ground.
 
 Each tool remembers its own size and strength, so going from Raise to Smooth and back doesn't reset either. They are kept in your
 browser (on the Forge, one set for each person). Under the sliders, **Save…** names the current size and strength as a preset for
