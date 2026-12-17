@@ -1,2 +1,3 @@
-- **A big lake or coast saves.** An area may be up to 32 MB when saved, not 8: a lake or a coast keeps every sample it cuts,
-  and one across a whole 32 by 32 area, or two along its sides, took an area past 8 MB.
+- **A big lake or coast saves.** An area may be up to 32 MB when saved, not 8, and a canvas save up to 72 MB, not 48: a
+  lake or a coast keeps every sample it cuts, and one across a whole 32 by 32 area, or a coast's sea over half of a 128 by
+  128 canvas, took them past those limits.

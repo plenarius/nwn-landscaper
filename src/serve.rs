@@ -602,8 +602,8 @@ mod body_max {
     pub const AREA: usize = 32 << 20;
     /// A canvas save (`/api/canvas-save`): every block of a 128 by 128 tile canvas in one request, since a stroke that changes a
     /// row two blocks share has to save both at once (64 blocks of 257 by 257 samples with a chasm mask, 0.53 MB each as
-    /// base64: 34 MB), and a header as large as an area's whole body.
-    pub const CANVAS: usize = 48 << 20;
+    /// base64: 34 MB), and a header as large as an area's whole body (a coast's sea over half that canvas keeps 22 MB in it).
+    pub const CANVAS: usize = 72 << 20;
     /// A conversation's JSON (`/api/dialog-save`).
     pub const DIALOG: usize = 4 << 20;
     /// A script's source (`/api/script-save`); the game's own `nwscript.nss` is under 0.3 MB.

@@ -239,9 +239,9 @@ next to their areas: `workspaces/<user>/canvases/<name>/`, a header (`canvas.jso
   replace that area.
 - **Make a canvas from this area** names the first piece as the area, so a canvas made from an assigned area needs that
   assignment to stand, as the area does; the area's working copy is not changed.
-- **Saves** send the header and only the blocks that changed, each with the version it started from, up to 48 MB a save (a
-  whole 128 by 128 canvas). A save is refused whole (409) when another tab saved any of them since. A block file that is
-  damaged stops whatever needs it, names the file, and is never written over.
+- **Saves** send the header and only the blocks that changed, each with the version it started from, up to 72 MB a save (a
+  whole 128 by 128 canvas, and a header holding a sea as large). A save is refused whole (409) when another tab saved any
+  of them since. A block file that is damaged stops whatever needs it, names the file, and is never written over.
 - **Export and check** (`POST /api/canvas-export`, `POST /api/canvas-check`) build each piece into one module named after the
   canvas, in the builder's `nwn/`, as an area's export does, and take turns with the other heavy jobs.
 - **Publish, Package and Try on dev** (`/api/canvas-publish`, `/api/canvas-package`, `/api/canvas-trial`) send the pieces
