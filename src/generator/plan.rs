@@ -204,33 +204,18 @@ pub(crate) fn original_walks() -> std::sync::Arc<Vec<Option<(Walk, char, u8)>>> 
                         p.on_deck(ox - TILE / 2.0 + (k % (n + 1)) as f32 * AS_STEP, oy - TILE / 2.0 + (k / (n + 1)) as f32 * AS_STEP)
                     })
                 });
-                let here = changes.as_ref().map(|c| c.on(tx, ty));
-                let verdict = match &here {
-                    _ if decked => Verdict::Rebuilt("a bridge's deck"),
-                    None => Verdict::Rebuilt("no record of the import"),
-                    Some(c) => verdict(&point, &Original::new(&walk), c),
-                };
+                let here =
+                    if decked { Err("a bridge's deck") } else { changes.as_ref().map(|c| c.on(tx, ty)).ok_or("no record of the import") };
+                let reused = here.and_then(|c| {
+                    reuse(&walk, &point, &c, layout, &|w| super::tile::split_by_surface(w, tx, ty), &|w| costliest_crossing(i, w, layout))
+                });
                 if std::env::var_os("LS_DEBUG_ORIGINAL").is_some() {
-                    eprintln!("original walkmesh: tile {tx:02}{ty:02}: {verdict:?}");
+                    eprintln!(
+                        "original walkmesh: tile {tx:02}{ty:02}: {}",
+                        reused.as_ref().map_or_else(|why| format!("rebuilt: {why}"), |r| r.1.to_string())
+                    );
                 }
-                let walk = match (verdict, here) {
-                    (Verdict::Held, _) => walk,
-                    (Verdict::Mixed(_), Some(c)) => {
-                        // (Changed so much the original's path node makes the game's search through it wind past its limit: fitted
-                        // as any rebuilt tile.)
-                        let m = mixed(&walk, &point, &c);
-                        let worst = costliest_crossing(i, &m, layout);
-                        if worst > CROSSING_LIMIT {
-                            if std::env::var_os("LS_DEBUG_ORIGINAL").is_some() {
-                                eprintln!("original walkmesh: tile {tx:02}{ty:02}: rebuilt, its path node's crossings cost {worst}");
-                            }
-                            return None;
-                        }
-                        m
-                    }
-                    _ => return None,
-                };
-                Some((super::tile::split_by_surface(&walk, tx, ty), layout.0, layout.1))
+                reused.ok().map(|(w, _)| (w, layout.0, layout.1))
             })
         }
         _ => vec![None; n],
@@ -240,6 +225,100 @@ pub(crate) fn original_walks() -> std::sync::Arc<Vec<Option<(Walk, char, u8)>>> 
     walks
 }
 
+/// What a rebuilt tile with original walkmesh `original`, ground `point` (as [`verdict`]), `changes` since import and the original's
+/// path node `layout` is planned on, and how: the original's walkmesh where [`verdict`] holds it all, else merged with the tile's
+/// own ground where that changed ([`mixed`]). The merge must walk as the ground does everywhere ([`walks_as`]; ground too steep
+/// to walk blocks, and blocking where the original blocks too is no worse), and the layout serve it as it did the original
+/// ([`keeps_regions`]). Then split where the surface changes (`split`), unless that costs the game's in-tile search past its
+/// limit (`cost`). Else (Err, why) it is built as any rebuilt tile; but a tile nothing changed on stays the tileset's own,
+/// whatever its search costs.
+fn reuse(
+    original: &Walk,
+    point: &dyn Fn(f32, f32) -> (f32, bool),
+    changes: &Changes,
+    layout: (char, u8),
+    split: &dyn Fn(&Walk) -> Walk,
+    cost: &dyn Fn(&Walk) -> i64,
+) -> Result<(Walk, &'static str), &'static str> {
+    let (walk, how) = match verdict(point, &Original::new(original), changes) {
+        Verdict::Held => (original.clone(), "the original's"),
+        Verdict::Mixed(_) => {
+            let (m, changed) = mixed(original, point, changes);
+            // (Where a face of its own ground is too steep to walk, the ground blocks, as on any tile built: the ground's own
+            // sampling can't see a slope that short.)
+            let steep: Vec<([u32; 3], u32)> = m
+                .faces
+                .iter()
+                .zip(&changed)
+                .filter(|((f, _), c)| **c && too_steep(normal_z(&m.verts, *f)))
+                .map(|((f, _), _)| (*f, MAT_GRASS))
+                .collect();
+            let steep = Walk { faces: steep, ..m.clone() };
+            let steep = Original::new(&steep);
+            let ground = |x: f32, y: f32| {
+                let (z, blocked) = point(x, y);
+                (z, blocked || steep.at(x, y, z).0.is_some())
+            };
+            let point = &ground;
+            // (Blocked where the original blocks too: no worse than the original.)
+            let (merged, oo) = (Original::new(&m), Original::new(original));
+            let as_original = |x: f32, y: f32| {
+                let z = point(x, y).0;
+                merged.at(x, y, z).0.is_none() && oo.at(x, y, z).0.is_none()
+            };
+            if !walks_as(point, &merged, &as_original) {
+                return Err("merged with its changes, it doesn't walk as its ground");
+            }
+            if !keeps_regions(original, &m, layout) {
+                return Err("merged with its changes, the original's path node doesn't serve it as it did");
+            }
+            (m, "the original's where unchanged")
+        }
+        Verdict::Rebuilt(why) => return Err(why),
+    };
+    let held = how == "the original's";
+    let split = split(&walk);
+    if cost(&split) <= CROSSING_LIMIT {
+        return Ok((split, how));
+    }
+    if held || cost(&walk) <= CROSSING_LIMIT {
+        return Ok((walk, how));
+    }
+    Err("its path node's crossings cost the game's search past its limit")
+}
+
+/// Whether walkmesh `merged` groups path node `layout`'s exits into walkable regions as `original` does
+/// ([`pathnode::Regions::strict`]: each the same as another, or apart, or on no walkable ground, alike), and each node stands as
+/// it did or in its own exits' region. So the layout serves it as it did the original: a node's exits split apart strand
+/// creatures, two nodes in one region crash the game. (The original may fail the plan's own test of a layout,
+/// [`pathnode::Regions::allows`], and serve in the game.)
+fn keeps_regions(original: &Walk, merged: &Walk, layout: (char, u8)) -> bool {
+    let layouts = pathnode::layouts();
+    let Some(l) = layouts.iter().find(|l| (l.letter, l.orientation) == layout) else { return false };
+    let edge = pathnode::edge_points(layouts);
+    // (Each exit's region and each node's, by the first exit in that region: the same grouping, the same lists.)
+    let grouping = |w: &Walk| -> (Vec<Option<usize>>, Vec<Option<Option<usize>>>) {
+        let verts: Vec<[f32; 3]> = w.verts.iter().map(|v| [v[0] + TILE / 2.0, v[1] + TILE / 2.0, v[2]]).collect();
+        let faces: Vec<([u32; 3], bool)> = w.faces.iter().map(|(f, m)| (*f, *m != MAT_NONWALK)).collect();
+        let r = pathnode::Regions::strict(&verts, &faces, &edge);
+        let exits: Vec<Option<usize>> = l.nodes.iter().flatten().map(|&p| r.region(p)).collect();
+        let first = |q: Option<usize>| q.map(|q| exits.iter().position(|x| *x == Some(q)));
+        let nodes = l.positions.iter().map(|&p| first(r.region_at(p))).collect();
+        (exits.iter().map(|&q| first(q).flatten()).collect(), nodes)
+    };
+    let ((exits, was), (now_exits, now)) = (grouping(original), grouping(merged));
+    let mut k = 0;
+    let own: Vec<Option<usize>> = l
+        .nodes
+        .iter()
+        .map(|n| {
+            k += n.len();
+            exits[k - n.len()]
+        })
+        .collect();
+    exits == now_exits && was.iter().zip(&now).zip(&own).all(|((was, now), own)| now == was || (own.is_some() && *now == Some(*own)))
+}
+
 /// A tile's original walkmesh `faces` (tile-centred, each with its surfacemat.2da row) as the plan holds it: walkable where
 /// `walkable` says, `shift` metres up (a rebuilt tile's level, not the original's; 0 for a tile kept).
 fn original_walk(faces: &[([glam::Vec3; 3], u32)], walkable: &dyn Fn(u32) -> bool, shift: f32) -> Walk {
@@ -247,12 +326,23 @@ fn original_walk(faces: &[([glam::Vec3; 3], u32)], walkable: &dyn Fn(u32) -> boo
     placed_walk(&faces, shift)
 }
 
-/// The most the game's in-tile search spends on one crossing of tile `i` with walkmesh `w` and path node `layout`, on its own.
+/// The most the game's in-tile search spends on one crossing of tile `i` with walkmesh `w` and path node `layout`, on its own (up
+/// to a little past [`CROSSING_LIMIT`]). On this thread, its routes not kept: the plan's own are ([`simulate_all`]).
 fn costliest_crossing(i: usize, w: &Walk, layout: (char, u8)) -> i64 {
     let n = tiles_x() * tiles_y();
     let mut walks = vec![Walk { verts: Vec::new(), faces: Vec::new(), locked: Vec::new() }; n];
     walks[i] = w.clone();
-    tile_crossings_for(&walks, &vec![layout; n], &[i], CROSSING_LIMIT).first().map_or(0, |r| r.0)
+    let nodes = vec![layout; n];
+    let area = sim_area_of(&walks, &nodes);
+    let mut worst = 0;
+    for (_, from, to) in crossings_of(&area, &nodes, &[i]) {
+        let q = sim::Query { intra_cap: CROSSING_LIMIT, ..sim::Query::new(from, to) };
+        worst = worst.max(sim::area::simulate(&area, &q, false).stats.intra_used);
+        if worst > CROSSING_LIMIT {
+            break;
+        }
+    }
+    worst
 }
 
 /// Walkmesh faces `faces` (tile-centred, each with its surface) as a [`Walk`], `dz` metres up.
@@ -285,8 +375,8 @@ struct Changes {
     other: bool,
 }
 
-/// What has changed since import `name`, every tile's ([`AreaChanges::on`]). None when the import can't be found again, or the
-/// area's size has changed since.
+/// What has changed since import `name`, every tile's ([`AreaChanges::on`]). None when the import can't be found again, the
+/// area's size has changed since, or more than [`AS_DRIFTED`] of its heights have.
 fn changes_since_import(game: &mg_rules::GameData, name: &str) -> Option<AreaChanges> {
     let hm = heightmap::current()?;
     let then = crate::import::as_imported(name)?;
@@ -328,7 +418,15 @@ fn changes_since_import(game: &mg_rules::GameData, name: &str) -> Option<AreaCha
             Err(_) => tops.push([[at[0] - TILE, at[1] - TILE], [at[0] + TILE, at[1] + TILE]]),
         }
     }
-    let changed = (0..then.heights.len()).map(|k| (hm.data[k] - then.heights[k]).abs() > AS_GROUND).collect();
+    let changed: Vec<bool> = (0..then.heights.len()).map(|k| (hm.data[k] - then.heights[k]).abs() > AS_GROUND).collect();
+    let off = changed.iter().filter(|c| **c).count();
+    if std::env::var_os("LS_DEBUG_ORIGINAL").is_some() {
+        eprintln!("original walkmesh: {off} of {} heights changed since import", changed.len());
+    }
+    // (Nearly every height off: an import re-read by code that has changed since reads its ground differently, no record.)
+    if off as f32 > AS_DRIFTED * changed.len() as f32 {
+        return None;
+    }
     Some(AreaChanges { width: then.width, spacing: hm.spacing, changed, blockers, unblocked, other: tops })
 }
 
@@ -434,33 +532,130 @@ fn verdict(point: &dyn Fn(f32, f32) -> (f32, bool), original: &Original<'_>, cha
     Verdict::Held
 }
 
-/// Original walkmesh `original` (split small: [`REFINED`]) with the tile's own ground where it changed since import
-/// ([`Changes::at`]): there each corner at the ground's height (in a cell whose ground changed) and each face walkable as the
-/// ground is ([`point`]: blocked under any of its middle and corners drawn in, or too steep); elsewhere as the original.
-fn mixed(original: &Walk, point: &dyn Fn(f32, f32) -> (f32, bool), changes: &Changes) -> Walk {
+/// Original walkmesh `original` with the tile's own ground where walking on it may have changed since import: the cells whose
+/// ground changed where either walks, the new blockers' outlines where the original walks, the outlines of imported objects moved
+/// or gone where the ground walks now, and beside them where the ground doesn't walk as the original. Each face over any of them
+/// is split to the ground's own sampling ([`REFINED`], half that where the ground blocks under part of it), its corners set at
+/// the ground's height (but where a face kept shares them), and it walks as the ground does (blocked under any point of it
+/// [`AS_FINE`] apart, or too steep); elsewhere as the original. With it, which of its faces are the ground's.
+fn mixed(original: &Walk, point: &dyn Fn(f32, f32) -> (f32, bool), changes: &Changes) -> (Walk, Vec<bool>) {
     let o = Original::new(original);
-    let touched = |c: &[[f32; 3]; 3]| face_samples(c).iter().any(|q| changes.at(q[0], q[1], &o, point));
-    // (Split small where it changed: the ground's own sampling there.)
-    let mut w = refined_where(original, REFINED, &touched);
+    let half = TILE / 2.0;
+    let on_tile = |p: &[f32; 2]| p[0].abs() <= half && p[1].abs() <= half;
+    let k = (changes.spacing / AS_FINE).ceil() as usize;
+    let s = changes.spacing;
+    let cells: Vec<Vec<[f32; 2]>> = changes
+        .cells
+        .iter()
+        .filter(|&&[x0, y0]| {
+            (0..=k).any(|b| {
+                (0..=k).any(|a| {
+                    let (x, y) = (x0 + a as f32 * s / k as f32, y0 + b as f32 * s / k as f32);
+                    o.at(x, y, 0.0).0.is_some() || !point(x, y).1
+                })
+            })
+        })
+        .map(|&[x0, y0]| vec![[x0, y0], [x0 + s, y0], [x0 + s, y0 + s], [x0, y0 + s]])
+        .collect();
+    let outlines: Vec<Vec<[f32; 2]>> = changes
+        .blockers
+        .iter()
+        .filter(|t| lattice(t, AS_FINE).filter(on_tile).any(|[x, y]| !o.blocked_near(x, y, AS_SNUG)))
+        .chain(changes.unblocked.iter().filter(|t| lattice(t, AS_FINE).filter(on_tile).any(|[x, y]| !point(x, y).1)))
+        .map(|t| t.to_vec())
+        .collect();
+    let over = |shapes: &[Vec<[f32; 2]>], c: &[[f32; 3]; 3]| {
+        let t = c.map(|p| [p[0], p[1]]);
+        shapes.iter().any(|q| overlaps(&t, q))
+    };
+    // (And where the ground doesn't walk as the original beside a change, as [`verdict`] lets it.)
+    let at = |x: f32, y: f32| changes.at(x, y, &o, point);
+    let near = |x: f32, y: f32| at(x, y) || around(AS_NEAR).iter().any(|(dx, dy)| at(x + dx, y + dy));
+    let differs = |c: &[[f32; 3]; 3]| {
+        let t = c.map(|p| [p[0], p[1]]);
+        lattice(&t, AS_STEP).chain(samples_in(&t)).any(|[x, y]| near(x, y) && !walks_as_at(point, &o, x, y))
+    };
+    let touched = |c: &[[f32; 3]; 3]| over(&cells, c) || over(&outlines, c) || differs(c);
+    // (Finer where it is blocked in part: such a face blocks all over, no further from where the ground blocks than walking
+    // takes as beside it.)
+    let straddles = |c: &[[f32; 3]; 3]| {
+        let t = c.map(|p| [p[0], p[1]]);
+        let mut blocked = lattice(&t, AS_FINE).map(|[x, y]| point(x, y).1);
+        let first = blocked.next();
+        blocked.any(|b| Some(b) != first)
+    };
+    let w = refined_where(original, REFINED, &touched);
+    let mut w = refined_where(&w, REFINED / 2.0, &|c| touched(c) && straddles(c));
     let changed: Vec<bool> = w.faces.iter().map(|(f, _)| touched(&f.map(|k| w.verts[k as usize]))).collect();
-    for v in &mut w.verts {
-        if changes.in_cell(v[0], v[1]) {
-            v[2] = point(v[0], v[1]).0;
+    // (A corner an unchanged face shares keeps the original's height where the ground is near it: moved, it would tilt that face
+    // off the original's ground.)
+    let mut moved = vec![false; w.verts.len()];
+    for ((f, _), _) in w.faces.iter().zip(&changed).filter(|(_, c)| **c) {
+        for &k in f {
+            moved[k as usize] = true;
         }
     }
-    for ((f, m), _) in w.faces.iter_mut().zip(&changed).filter(|(_, c)| **c) {
-        let c = f.map(|k| w.verts[k as usize]);
-        let blocked = face_samples(&c).iter().any(|q| point(q[0], q[1]).1) || normal_z(&w.verts, *f) < WALKABLE_NZ;
-        *m = if blocked { MAT_NONWALK } else { MAT_GRASS };
+    for ((f, _), _) in w.faces.iter().zip(&changed).filter(|(_, c)| !**c) {
+        for &k in f {
+            let v = w.verts[k as usize];
+            moved[k as usize] &= (point(v[0], v[1]).0 - v[2]).abs() > AS_HIGH;
+        }
     }
-    w
+    for (v, _) in w.verts.iter_mut().zip(&moved).filter(|(_, m)| **m) {
+        v[2] = point(v[0], v[1]).0;
+    }
+    let (mut faces, mut mine) = (Vec::with_capacity(w.faces.len()), Vec::with_capacity(w.faces.len()));
+    for (&(f, m), &c) in w.faces.iter().zip(&changed) {
+        if !c {
+            faces.push((f, m));
+            mine.push(false);
+            continue;
+        }
+        let corners = f.map(|k| w.verts[k as usize]);
+        // (An upright face of the original, flattened: nothing to walk.)
+        let flat = corners.map(|p| [p[0], p[1]]);
+        if area_2d(&flat).abs() < 1e-6 {
+            continue;
+        }
+        // (Its inside, drawn in a little from its edges, which the faces beside it test too.)
+        let mid = [(flat[0][0] + flat[1][0] + flat[2][0]) / 3.0, (flat[0][1] + flat[1][1] + flat[2][1]) / 3.0];
+        let inner = flat.map(|p| [mid[0] + (p[0] - mid[0]) * 0.9, mid[1] + (p[1] - mid[1]) * 0.9]);
+        let blocked = std::iter::once(mid).chain(lattice(&inner, AS_FINE)).any(|[x, y]| point(x, y).1) || too_steep(normal_z(&w.verts, f));
+        faces.push((f, if blocked { MAT_NONWALK } else { MAT_GRASS }));
+        mine.push(true);
+    }
+    w.faces = faces;
+    (w, mine)
 }
 
-/// Where [`mixed`] tests a face (corners `c`): its middle, and its corners drawn a quarter of the way in.
-fn face_samples(c: &[[f32; 3]; 3]) -> [[f32; 2]; 4] {
-    let mid = [(c[0][0] + c[1][0] + c[2][0]) / 3.0, (c[0][1] + c[1][1] + c[2][1]) / 3.0];
-    let i = |p: [f32; 3]| [mid[0] + (p[0] - mid[0]) * 0.75, mid[1] + (p[1] - mid[1]) * 0.75];
-    [mid, i(c[0]), i(c[1]), i(c[2])]
+/// Whether a face whose normal's upward part is `nz` is too steep to walk; so is one with no normal.
+fn too_steep(nz: f32) -> bool {
+    nz.is_nan() || nz < WALKABLE_NZ
+}
+
+/// The signed area of triangle `t` seen from above.
+fn area_2d(t: &[[f32; 2]; 3]) -> f32 {
+    ((t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[2][0] - t[0][0]) * (t[1][1] - t[0][1])) / 2.0
+}
+
+/// Whether convex polygons `a` and `b` overlap (more than touch), seen from above.
+fn overlaps(a: &[[f32; 2]], b: &[[f32; 2]]) -> bool {
+    let apart = |p: &[[f32; 2]], q: &[[f32; 2]]| {
+        (0..p.len()).any(|i| {
+            let (u, v) = (p[i], p[(i + 1) % p.len()]);
+            let n = [v[1] - u[1], u[0] - v[0]];
+            if n == [0.0, 0.0] {
+                return false;
+            }
+            let proj = |r: &[[f32; 2]]| {
+                r.iter().map(|z| z[0] * n[0] + z[1] * n[1]).fold((f32::MAX, f32::MIN), |(lo, hi), d| (lo.min(d), hi.max(d)))
+            };
+            let ((a0, a1), (b0, b1)) = (proj(p), proj(q));
+            let slack = 1e-5 * n[0].hypot(n[1]);
+            a1 <= b0 + slack || b1 <= a0 + slack
+        })
+    };
+    !apart(a, b) && !apart(b, a)
 }
 
 impl Changes {
@@ -569,22 +764,37 @@ fn walks_as(point: &dyn Fn(f32, f32) -> (f32, bool), original: &Original<'_>, sk
         (0..=n).all(|i| {
             let (x, y) =
                 ((i as f32 * AS_STEP).clamp(0.05, TILE - 0.05) - TILE / 2.0, (j as f32 * AS_STEP).clamp(0.05, TILE - 0.05) - TILE / 2.0);
-            if skip(x, y) {
-                return true;
-            }
-            let (z, blocked) = point(x, y);
-            let (walk, its_blocked) = original.at(x, y, z);
-            if blocked {
-                // (Blocked where the original walks: only beside where it stops.)
-                return its_blocked || original.blocked_near(x, y, AS_NEAR);
-            }
-            match walk {
-                Some(w) => (w - z).abs() <= AS_HIGH,
-                // (Walkable where the original isn't: only beside where it walks, at the height.)
-                None => around(AS_NEAR).iter().any(|(dx, dy)| original.at(x + dx, y + dy, z).0.is_some_and(|w| (w - z).abs() <= AS_HIGH)),
-            }
+            skip(x, y) || walks_as_at(point, original, x, y)
         })
     })
+}
+
+/// The points [`walks_as`] samples in triangle `t` (tile-centred), its edges included.
+fn samples_in(t: &[[f32; 2]; 3]) -> impl Iterator<Item = [f32; 2]> + '_ {
+    let n = (TILE / AS_STEP).round() as i64;
+    let at = |i: i64| (i as f32 * AS_STEP).clamp(0.05, TILE - 0.05) - TILE / 2.0;
+    let index = |v: f32| ((v + TILE / 2.0) / AS_STEP).floor() as i64;
+    let (lo, hi) =
+        t.iter().fold(([f32::MAX; 2], [f32::MIN; 2]), |(a, b), q| ([a[0].min(q[0]), a[1].min(q[1])], [b[0].max(q[0]), b[1].max(q[1])]));
+    let (i0, i1) = ((index(lo[0]) - 1).max(0), (index(hi[0]) + 1).min(n));
+    let (j0, j1) = ((index(lo[1]) - 1).max(0), (index(hi[1]) + 1).min(n));
+    let flat = t.map(|p| [p[0], p[1], 0.0]);
+    (j0..=j1).flat_map(move |j| (i0..=i1).map(move |i| [at(i), at(j)])).filter(move |p| height_in(&flat, p[0], p[1]).is_some())
+}
+
+/// [`walks_as`] at (x, y).
+fn walks_as_at(point: &dyn Fn(f32, f32) -> (f32, bool), original: &Original<'_>, x: f32, y: f32) -> bool {
+    let (z, blocked) = point(x, y);
+    let (walk, its_blocked) = original.at(x, y, z);
+    if blocked {
+        // (Blocked where the original walks: only beside where it stops.)
+        return its_blocked || original.blocked_near(x, y, AS_NEAR);
+    }
+    match walk {
+        Some(w) => (w - z).abs() <= AS_HIGH,
+        // (Walkable where the original isn't: only beside where it walks, at the height.)
+        None => around(AS_NEAR).iter().any(|(dx, dy)| original.at(x + dx, y + dy, z).0.is_some_and(|w| (w - z).abs() <= AS_HIGH)),
+    }
 }
 
 /// How far apart (m) [`walks_as`] samples a tile.
@@ -601,6 +811,8 @@ const AS_SNUG: f32 = 0.02;
 const AS_PLACED: f32 = 0.002;
 /// How far (m) a height sample may lie from the import's and be its ground still: the editor keeps millimetres.
 const AS_GROUND: f32 = 0.005;
+/// The share of an area's heights changed since its import past which [`changes_since_import`] holds no record of it.
+const AS_DRIFTED: f32 = 0.9;
 /// The longest edge (m) of a face of an original walkmesh where the tile's own ground has changed ([`mixed`]), or the surface
 /// painted on it does ([`super::tile::surfaced_with`]): the ground's own sampling.
 pub(super) const REFINED: f32 = 0.625;
@@ -894,10 +1106,20 @@ pub(super) fn tile_crossings_for(
     cap: i64,
 ) -> Vec<(i64, usize, (f32, f32), (f32, f32))> {
     let area = sim_area_of(walks, nodes);
+    // Every crossing on its own, spread over the cores (a few tiles hold most of the work).
+    let crossings = crossings_of(&area, nodes, tiles);
+    let pairs: Vec<_> = crossings.iter().map(|&(_, from, to)| (from, to)).collect();
+    let routes = simulate_all(&area, plan_digest(walks, nodes), &pairs, cap);
+    let mut rows: Vec<_> = crossings.into_iter().zip(routes).map(|((t, from, to), r)| (r.stats.intra_used, t, from, to)).collect();
+    rows.sort_by_key(|r| std::cmp::Reverse(r.0));
+    rows
+}
+
+/// The in-tile crossings of `tiles` in `area` with layouts `nodes`: (tile, from, to), area coordinates.
+fn crossings_of(area: &sim::Area, nodes: &[(char, u8)], tiles: &[usize]) -> Vec<(usize, (f32, f32), (f32, f32))> {
     let layouts = pathnode::layouts();
     let n = tiles_x();
     let old = std::env::var_os("LS_OLD_CROSSINGS").is_some();
-    // Every crossing on its own, spread over the cores (a few tiles hold most of the work).
     let mut crossings: Vec<(usize, (f32, f32), (f32, f32))> = Vec::new();
     for &t in tiles {
         let (tx, ty) = ((t % n) as f32 * TILE, (t / n) as f32 * TILE);
@@ -906,7 +1128,7 @@ pub(super) fn tile_crossings_for(
         for node in &l.nodes {
             // Each exit's end, where a creature can stand (crossing_end).
             let ends: Vec<_> =
-                node.iter().map(|&a| crossing_end(&area, (a.0.clamp(0.4, 9.6) + tx, a.1.clamp(0.4, 9.6) + ty), bounds, old)).collect();
+                node.iter().map(|&a| crossing_end(area, (a.0.clamp(0.4, 9.6) + tx, a.1.clamp(0.4, 9.6) + ty), bounds, old)).collect();
             for &from in &ends {
                 for &to in &ends {
                     if from != to && area.on_walkmesh(from.0, from.1) && area.on_walkmesh(to.0, to.1) {
@@ -916,11 +1138,7 @@ pub(super) fn tile_crossings_for(
             }
         }
     }
-    let pairs: Vec<_> = crossings.iter().map(|&(_, from, to)| (from, to)).collect();
-    let routes = simulate_all(&area, plan_digest(walks, nodes), &pairs, cap);
-    let mut rows: Vec<_> = crossings.into_iter().zip(routes).map(|((t, from, to), r)| (r.stats.intra_used, t, from, to)).collect();
-    rows.sort_by_key(|r| std::cmp::Reverse(r.0));
-    rows
+    crossings
 }
 
 /// A crossing's end at exit point `p` (0.4 m inside the tile): the nearest spot within 2 m, inside `bounds`, where a creature has room
@@ -1232,7 +1450,7 @@ fn choose_path_nodes_for(walks: &mut [Walk], prune: bool, fixed: &[Option<(char,
 mod tests {
     use super::{
         AreaChanges, Changes, EXPORTING, MAT_GRASS, MAT_NONWALK, Original, TILE, Verdict, Walk, as_export, mixed, original_walk,
-        refined_where, simulate_all, verdict, walks_as,
+        refined_where, reuse, simulate_all, verdict, walks_as,
     };
 
     /// Two pillars 1 m apart in the middle of a flat tile (tile-centred): x 0.5 to 1.5 m either side, y -1 to 1.
@@ -1316,7 +1534,7 @@ mod tests {
     }
 
     /// A tile changed in places takes its own ground there and the original's elsewhere: a fence blocks, a cell raised over the
-    /// pillar walks at its new height, the gap between the pillars stays the original's.
+    /// pillar walks at its new height inside, the gap between the pillars stays the original's.
     #[test]
     fn a_tile_changed_in_places_is_the_original_elsewhere() {
         let w = original();
@@ -1324,16 +1542,137 @@ mod tests {
         let cell = |x: f32, y: f32| (0.625..=1.25).contains(&x) && (-0.625..=0.0).contains(&y);
         let point = |x: f32, y: f32| (if cell(x, y) { 0.5 } else { 0.0 }, (pillar(x, y) && !cell(x, y)) || fence(x, y));
         let c = Changes { cells: vec![[0.625, -0.625]], spacing: 0.625, blockers: boxed(2.55, 2.7, -1.0, 1.0), ..Changes::default() };
-        let m = mixed(&w, &point, &c);
+        let (m, _) = mixed(&w, &point, &c);
         let face_at = |x: f32, y: f32| {
             m.faces.iter().find(|(f, _)| super::height_in(&f.map(|k| m.verts[k as usize]), x, y).is_some()).map(|(_, mat)| *mat)
         };
         assert_eq!(face_at(2.6, 0.1), Some(MAT_NONWALK), "the fence");
         assert_eq!(face_at(2.6, 1.5), Some(MAT_GRASS), "past its end");
         assert_eq!(face_at(0.9, -0.3), Some(MAT_GRASS), "the raised cell");
-        assert!(m.verts.iter().filter(|v| cell(v[0], v[1])).all(|v| (v[2] - 0.5).abs() < 1e-6), "at its height");
+        // (Its edge's corners are the faces' beside it too, the original's.)
+        let inside = |v: &&[f32; 3]| (0.63..1.24).contains(&v[0]) && (-0.62..-0.01).contains(&v[1]);
+        assert!(
+            m.verts.iter().filter(inside).count() > 0 && m.verts.iter().filter(inside).all(|v| (v[2] - 0.5).abs() < 1e-6),
+            "at its height"
+        );
         assert_eq!(face_at(1.4, 0.5), Some(MAT_NONWALK), "the pillar beyond it");
         assert_eq!(face_at(0.0, 0.0), Some(MAT_GRASS), "the gap");
+    }
+
+    /// A flat original walkmesh of squares `size` metres a side, cut also at `cuts` (either way), each square blocked where
+    /// `blocked` holds at its middle.
+    fn slab(size: f32, cuts: &[f32], blocked: &dyn Fn(f32, f32) -> bool) -> Walk {
+        let mut xs: Vec<f32> =
+            (0..=(TILE / size).round() as usize).map(|i| i as f32 * size - TILE / 2.0).chain(cuts.iter().copied()).collect();
+        xs.sort_by(f32::total_cmp);
+        xs.dedup();
+        let verts: Vec<[f32; 3]> = xs.iter().flat_map(|&y| xs.iter().map(move |&x| [x, y, 0.0])).collect();
+        let mut faces = Vec::new();
+        for j in 0..xs.len() - 1 {
+            for i in 0..xs.len() - 1 {
+                let k = |a: usize, b: usize| ((j + b) * xs.len() + i + a) as u32;
+                let m = if blocked((xs[i] + xs[i + 1]) / 2.0, (xs[j] + xs[j + 1]) / 2.0) { MAT_NONWALK } else { MAT_GRASS };
+                faces.push(([k(0, 0), k(1, 0), k(1, 1)], m));
+                faces.push(([k(0, 0), k(1, 1), k(0, 1)], m));
+            }
+        }
+        Walk { verts, faces, locked: Vec::new() }
+    }
+
+    /// Whether walkmesh `w` walks at (x, y), and at what height.
+    fn walks_at(w: &Walk, x: f32, y: f32) -> Option<f32> {
+        let o = Original::new(w);
+        let (z, blocked) = o.at(x, y, 0.0);
+        z.filter(|_| !blocked)
+    }
+
+    /// [`reuse`] with the plan's other steps left out: no split, no search cost.
+    fn reused(original: &Walk, point: &dyn Fn(f32, f32) -> (f32, bool), c: &Changes, layout: (char, u8)) -> Result<Walk, &'static str> {
+        reuse(original, point, c, layout, &|w| w.clone(), &|_| 0).map(|(w, _)| w)
+    }
+
+    /// On an original of big faces (5 m and 10 m), what changed since import is the tile's own, however small against its faces:
+    /// a thin fence blocks all along, a small rock blocks its middle, a raised cell walks at its height; the rest walks as before.
+    #[test]
+    fn a_big_faced_original_takes_small_changes() {
+        for size in [5.0, 10.0] {
+            let w = slab(size, &[], &|_, _| false);
+            // An 8 m fence 0.15 m thick.
+            let fence = |x: f32, y: f32| x.abs() < 4.0 && (2.5..2.65).contains(&y);
+            let c = Changes { blockers: boxed(-4.0, 4.0, 2.5, 2.65), spacing: 0.625, ..Changes::default() };
+            let m = reused(&w, &|x, y| (0.0, fence(x, y)), &c, ('A', 0)).unwrap_or_else(|e| panic!("{size} m faces, a fence: {e}"));
+            let along: Vec<f32> = (0..79).map(|i| -3.9 + i as f32 * 0.1).filter(|&x| walks_at(&m, x, 2.575).is_some()).collect();
+            assert!(along.is_empty(), "{size} m faces: the fence walks at x {along:?}");
+            assert!(walks_at(&m, 4.4, 2.575).is_some() && walks_at(&m, 0.0, 0.0).is_some(), "{size} m faces: past its end, away from it");
+            // A rock 1 m across.
+            let rock = |x: f32, y: f32| (1.0..2.0).contains(&x) && (-2.0..-1.0).contains(&y);
+            let c = Changes { blockers: boxed(1.0, 2.0, -2.0, -1.0), spacing: 0.625, ..Changes::default() };
+            let m = reused(&w, &|x, y| (0.0, rock(x, y)), &c, ('A', 0)).unwrap_or_else(|e| panic!("{size} m faces, a rock: {e}"));
+            assert!(walks_at(&m, 1.5, -1.5).is_none(), "{size} m faces: the rock's middle");
+            assert!(walks_at(&m, -2.0, 2.0).is_some(), "{size} m faces: away from it");
+            // A cell raised 2 m, its sides too steep to walk.
+            let raised = |x: f32, y: f32| {
+                let d = ((x - 0.9375).abs() - 0.3125).max((y - 0.9375).abs() - 0.3125).max(0.0);
+                ((2.0 - d * 4.0).max(0.0), d > 0.0 && d < 0.5)
+            };
+            let cells = (0..36).map(|k| [(k % 6) as f32 * 0.625 - 0.625, (k / 6) as f32 * 0.625 - 0.625]).collect();
+            let c = Changes { cells, spacing: 0.625, ..Changes::default() };
+            let m = reused(&w, &raised, &c, ('A', 0)).unwrap_or_else(|e| panic!("{size} m faces, a raised cell: {e}"));
+            assert!(walks_at(&m, 0.9375, 0.9375).is_some_and(|z| (z - 2.0).abs() < 0.05), "{size} m faces: the cell's middle");
+            assert!(walks_at(&m, -3.0, -3.0).is_some_and(|z| z.abs() < 1e-6), "{size} m faces: away from it");
+        }
+    }
+
+    /// On an original of big faces, a change that leaves the original's path node misplaced builds the tile anew: a rock
+    /// imported between two nodes' sides gone, so both lie in one region (the game crashes); a fence across one node's region,
+    /// so its exits lie apart (creatures are stranded). A node off its ground brought onto it is merged.
+    #[test]
+    fn a_big_faced_original_its_path_node_no_longer_fits_is_built_anew() {
+        for size in [5.0, 10.0] {
+            // (Path node M: one node west of the middle, one east; the rock between them, 1 m wide.)
+            let wall = |x: f32| x.abs() < 0.5;
+            let w = slab(size, &[-0.5, 0.5], &|x, _| wall(x));
+            let as_was = |x: f32, _: f32| (0.0, wall(x));
+            let none = Changes { spacing: 0.625, ..Changes::default() };
+            assert!(reused(&w, &as_was, &none, ('M', 0)).is_ok(), "{size} m faces: as imported");
+            let gone = Changes { unblocked: boxed(-0.5, 0.5, -5.0, 5.0), spacing: 0.625, ..Changes::default() };
+            assert_eq!(
+                reused(&w, &|_, _| (0.0, false), &gone, ('M', 0)).err(),
+                Some("merged with its changes, the original's path node doesn't serve it as it did"),
+                "{size} m faces: the rock gone"
+            );
+            // A rock gone from under the west node, that stood off its ground: now on it, as the game would have it.
+            let under = |x: f32, y: f32| (-3.0..-2.0).contains(&x) && y.abs() < 0.5;
+            let w = slab(size, &[-3.0, -2.0, -0.5, 0.5], &|x, y| wall(x) || under(x, y));
+            let gone = Changes { unblocked: boxed(-3.0, -2.0, -0.5, 0.5), spacing: 0.625, ..Changes::default() };
+            assert!(reused(&w, &as_was, &gone, ('M', 0)).is_ok(), "{size} m faces: the rock under a node gone");
+            // (Path node A: one node, its exits on all four sides; the fence right across it.)
+            let w = slab(size, &[], &|_, _| false);
+            let fence = |_: f32, y: f32| (2.5..2.65).contains(&y);
+            let c = Changes { blockers: boxed(-5.0, 5.0, 2.5, 2.65), spacing: 0.625, ..Changes::default() };
+            assert_eq!(
+                reused(&w, &|x, y| (0.0, fence(x, y)), &c, ('A', 0)).err(),
+                Some("merged with its changes, the original's path node doesn't serve it as it did"),
+                "{size} m faces: a fence across"
+            );
+        }
+    }
+
+    /// A face of the original standing upright, flattened by a change: nothing to walk on, so gone; and seen from above, shapes
+    /// meeting edge to edge don't overlap.
+    #[test]
+    fn a_flattened_upright_face_is_dropped() {
+        let mut w = slab(10.0, &[], &|_, _| false);
+        // (An upright face 0.5 m long and 1 m high, in the cell changed.)
+        let k = w.verts.len() as u32;
+        w.verts.extend([[0.7, -4.7, 0.0], [1.2, -4.7, 0.0], [1.2, -4.7, 1.0]]);
+        w.faces.push(([k, k + 1, k + 2], MAT_GRASS));
+        let c = Changes { cells: vec![[0.625, -5.0]], spacing: 0.625, ..Changes::default() };
+        let (m, _) = mixed(&w, &|_, _| (0.5, false), &c);
+        let flat = |f: &[u32; 3]| super::area_2d(&f.map(|k| [m.verts[k as usize][0], m.verts[k as usize][1]])).abs() < 1e-6;
+        assert!(!m.faces.iter().any(|(f, _)| flat(f)), "no face of no area");
+        assert!(!super::overlaps(&[[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]], &[[1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]), "edge to edge");
+        assert!(super::overlaps(&[[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]], &[[0.2, 0.2], [3.0, 0.2], [0.2, 3.0]]), "over");
     }
 
     /// An area's changes go to the tiles they touch, tile-centred: a changed height to the four cells round it.
