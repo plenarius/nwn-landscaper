@@ -292,6 +292,9 @@ Sculpt or paint the band, or place something on it, and the export builds the sc
 edge draw, so those are built again (unless **Scenery past the edge** is **None**). An import made before this version keeps
 nothing: import it again to keep its tiles.
 
+A changed tile's rocks and rims along its cliffs keep their heights when you raise the ground round them, and block walking as
+the original tile did until you bury them: where the ground covers them all over, they block nothing.
+
 Some original tiles are always built again: one with no model, one whose path node the game has no layout for (the rural
 tileset's stream tiles, `T`), and the tiles of a group drawn by one model (a two by two tower), when any of them changes. The
 module lists the original area's haks, which hold the kept tiles; the editor needs them too (its hak list, or the module's), or

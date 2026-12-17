@@ -221,6 +221,68 @@ fn sunk_footprint(o: &Object, p: &Placed, f: &Flat, sink: f32) -> Option<Vec<[[f
     (hull.len() >= 3).then(|| p.footprint.iter().flat_map(|t| clip_to(t, &hull)).collect())
 }
 
+/// The footprint of placed imported fixed part `p` (a tile's cliffs and rocks, heights their own about an origin at the tile's
+/// middle, not on the ground): each footprint triangle the part lies deeper than [`SUNK`] under the ground all over (a builder
+/// raised the ground over its rock) left out, the rest as placed. Its origin says nothing of how deep any one rock sits, and its
+/// cliffs reach deep under the ground as imported, so only a part wholly under the ground counts.
+fn sunk_fixed_footprint(p: &Placed, ground: &Ground<'_>) -> Vec<[[f32; 2]; 3]> {
+    // (Each model triangle's corners: where they are and their height over the ground, no ground (a chasm) as shown; and its box.)
+    let tris: Vec<([[f32; 3]; 3], [f32; 4])> = p
+        .positions
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|t| (t.map(|q| [q[0], q[1], ground(q[0], q[1]).map_or(f32::MAX, |g| q[2] - g)]), box_2d(t.iter().map(|q| [q[0], q[1]]))))
+        .collect();
+    p.footprint
+        .iter()
+        .filter(|t| {
+            let hull = if area_2d(&t.map(|q| [q[0], q[1], 0.0])) < 0.0 { [t[0], t[2], t[1]] } else { **t };
+            let b = box_2d(t.iter().copied());
+            let mut over = tris
+                .iter()
+                .filter(|(_, m)| m[0] <= b[2] && m[2] >= b[0] && m[1] <= b[3] && m[3] >= b[1])
+                .map(|(m, _)| clip_heights(m, &hull))
+                .filter(|c| !c.is_empty())
+                .peekable();
+            // (Nothing of it over the triangle: blocked ground as imported.)
+            over.peek().is_none() || over.any(|c| c.iter().any(|q| q[2] >= -SUNK))
+        })
+        .copied()
+        .collect()
+}
+
+/// The box round `points`: x0, y0, x1, y1.
+fn box_2d(points: impl Iterator<Item = [f32; 2]>) -> [f32; 4] {
+    points.fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |b, q| [b[0].min(q[0]), b[1].min(q[1]), b[2].max(q[0]), b[3].max(q[1])])
+}
+
+/// Polygon `m` (x, y and a value) cut to convex polygon `hull` (anticlockwise), the value carried along.
+fn clip_heights(m: &[[f32; 3]], hull: &[[f32; 2]]) -> Vec<[f32; 3]> {
+    let mut poly = m.to_vec();
+    for k in 0..hull.len() {
+        let (a, b) = (hull[k], hull[(k + 1) % hull.len()]);
+        let side = |p: [f32; 3]| (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+        let mut next = Vec::with_capacity(poly.len() + 1);
+        for i in 0..poly.len() {
+            let (p, q) = (poly[i], poly[(i + 1) % poly.len()]);
+            let (sp, sq) = (side(p), side(q));
+            if sp >= 0.0 {
+                next.push(p);
+            }
+            if (sp >= 0.0) != (sq >= 0.0) {
+                let k = sp / (sp - sq);
+                next.push([p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k, p[2] + (q[2] - p[2]) * k]);
+            }
+        }
+        poly = next;
+        if poly.is_empty() {
+            break;
+        }
+    }
+    poly
+}
+
 /// Where triangles `positions` (three a triangle) cross height `z`: the points of their edges there (x, y).
 fn section(positions: &[[f32; 3]], z: f32) -> Vec<[f32; 2]> {
     let mut out = Vec::new();
@@ -321,7 +383,9 @@ fn build_with(
             (p.min, p.max) = ([o.x, o.y, o.z], [o.x, o.y, o.z]);
         }
         p.halo = halo && !((0.0..=aw).contains(&o.x) && (0.0..=ah).contains(&o.y));
-        if let Some(sink) = ground(o.x, o.y).map(|g| g - o.z).filter(|&d| d > SUNK && !p.footprint.is_empty())
+        if flat.fixed {
+            p.footprint = sunk_fixed_footprint(&p, ground);
+        } else if let Some(sink) = ground(o.x, o.y).map(|g| g - o.z).filter(|&d| d > SUNK && !p.footprint.is_empty())
             && let Some(cut) = sunk_footprint(o, &p, &flat, sink)
         {
             p.footprint = cut;
@@ -828,5 +892,62 @@ mod tests {
         assert!(buried.objects[0].footprint.is_empty() && !buried.blocks(5.0, 5.0), "wholly buried: nothing");
         // A hair under the ground (as any object on a slope): as placed.
         assert_eq!(scene(2.95).objects[0].footprint, on.objects[0].footprint);
+    }
+
+    /// An import's fixed part (a tile's rocks along its cliffs, heights their own about the tile's middle at height 0) with three
+    /// rocks on 3 m plates, 2 m out of the ground as imported (the first reaching a metre under it, as cliffs do): one as imported,
+    /// one a builder raised the ground a metre around, one buried. Only the buried one stops blocking, whatever the ground at
+    /// the tile's middle.
+    #[test]
+    fn an_imported_tiles_rocks_block_by_the_ground_under_each() {
+        let ring = |cx: f32, r: f32, z: f32| {
+            (0..8).map(move |k| {
+                let a = k as f32 * std::f32::consts::FRAC_PI_4;
+                [cx + r * a.cos(), r * a.sin(), z]
+            })
+        };
+        let mut f = Flat::default();
+        for (cx, foot) in [(-3.0, 0.0), (0.5, 1.0), (4.0, 1.0)] {
+            let (low, high): (Vec<_>, Vec<_>) = (ring(cx, 1.0, foot).collect(), ring(cx, 0.5, 3.0).collect());
+            for k in 0..8 {
+                let j = (k + 1) % 8;
+                f.mesh.positions.extend([low[k], low[j], high[j], low[k], high[j], high[k]]);
+            }
+            f.mesh.footprint.push([[cx - 1.5, -1.5], [cx + 1.5, -1.5], [cx + 1.5, 1.5]]);
+            f.mesh.footprint.push([[cx - 1.5, -1.5], [cx + 1.5, 1.5], [cx - 1.5, 1.5]]);
+        }
+        f.mesh.uvs = vec![[0.0; 2]; f.mesh.positions.len()];
+        f.mesh.groups = vec![("rock".into(), 0, f.mesh.positions.len() / 3)];
+        f.mesh.transparency = vec![0];
+        (f.mesh.min, f.mesh.max) = ([-4.0, -1.0, 0.0], [5.0, 1.0, 3.0]);
+        f.fixed = true;
+        let f = Arc::new(f);
+        let part = Object {
+            model: "@import:t:0000".into(),
+            x: 5.0,
+            y: 5.0,
+            z: 0.0,
+            bearing: 0.0,
+            scale: 1.0,
+            solid: true,
+            baked: true,
+            appearance: None,
+            id: None,
+            top: None,
+        };
+        // (as imported west of x 3.75, a metre over the second rock's foot to x 7.25, over the third's top past it)
+        let ground = |x: f32, _: f32| {
+            Some(if x < 3.75 {
+                1.0
+            } else if x < 7.25 {
+                2.0
+            } else {
+                3.5
+            })
+        };
+        let scene = build_with(&[part], 0, [12.0, 10.0], false, false, &ground, &|_| Ok(f.clone()));
+        assert!(scene.blocks(2.0, 5.0) && scene.blocks(0.7, 3.7) && scene.blocks(3.3, 6.3), "as imported: its whole plate");
+        assert!(scene.blocks(5.5, 5.0) && scene.blocks(4.3, 3.8) && scene.blocks(6.8, 6.2), "showing a metre: its whole plate");
+        assert!(!scene.blocks(9.0, 5.0) && !scene.blocks(8.0, 4.0), "buried: nothing");
     }
 }
