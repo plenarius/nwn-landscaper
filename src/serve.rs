@@ -597,11 +597,11 @@ fn guarded<R: Into<Reply>>(mut req: tiny_http::Request, make: impl FnOnce(&mut t
 /// body, 1.75 MB as the base64 of a save), plus the JSON of its objects. A body over its route's limit is refused with 413
 /// before it is read, or as soon as it passes the limit when it doesn't say its length.
 mod body_max {
-    /// An area, on a route that doesn't keep its Draw curves' beds: `/api/canvas-new`, `/api/geomorph-save`, a look
-    /// (`/api/session/look`). Every route not named below an area's size takes this.
+    /// An area, on a route that doesn't keep its Draw curves' beds: `/api/canvas-new`, `/api/geomorph-save`. Every route not
+    /// named below an area's size takes this.
     pub const AREA: usize = 8 << 20;
-    /// An area with its Draw curves, on the routes that keep or export them: `/api/save`, `/api/export` (and its job),
-    /// `/api/check`, a live session's saved copy (`/api/session/snapshot`). A lake or a coast keeps each sample it cut (a lake
+    /// An area with its Draw curves, on the routes that keep, export or show them: `/api/save`, `/api/export` (and its job),
+    /// `/api/check`, a live session's saved copy (`/api/session/snapshot`) and a look (`/api/session/look`). A lake or a coast keeps each sample it cut (a lake
     /// over most of the area is 3.5 MB of it, its samples packed), so an area with several is past [`AREA`]. One over that
     /// takes a [`Large`] turn.
     pub const BEDS: usize = 32 << 20;

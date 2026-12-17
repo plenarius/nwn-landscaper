@@ -517,7 +517,13 @@ fn looking_in_game_needs_a_participant_the_games_files_and_a_bounded_area() {
     assert!(v["error"].as_str().unwrap().contains("game"), "{v}");
     // A view there isn't, an area bigger than a save may be.
     assert_eq!(s.send("POST", &format!("/api/session/look?area=cave&pid={pc}&view=up"), area).0, 400);
-    assert_eq!(s.send("POST", &format!("/api/session/look?area=cave&pid={pc}&view=top"), &vec![b' '; 9 << 20]).0, 413);
+    assert_eq!(s.send("POST", &format!("/api/session/look?area=cave&pid={pc}&view=top"), &vec![b' '; 33 << 20]).0, 413);
+    // One as big as a save may be is read (past 8 MB, as an area with big lakes is): here refused only for the game.
+    let mut big = area.to_vec();
+    big.resize(9 << 20, b' ');
+    let (st, _, body) = s.send("POST", &format!("/api/session/look?area=cave&pid={pc}&view=top"), &big);
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!((st, v["no_game"].as_bool()), (503, Some(true)), "{v}");
     // A job that isn't there.
     assert_eq!(s.send("GET", "/api/session/look?area=cave&job=7", b"").0, 404);
 }
