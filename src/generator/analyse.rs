@@ -7,7 +7,7 @@ use anyhow::Result;
 
 use super::{
     CROSSING_LIMIT, MAT_NONWALK, TILE, WALKABLE_NZ, area_plan, generate, hak_name, in_parallel, plan_digest, sim_area_of, simulate_clicks,
-    tile_crossings_for, tile_mesh, tiles_x, tiles_y, walkmesh_raw,
+    tile_crossings_in, tile_mesh, tiles_x, tiles_y, walkmesh_raw,
 };
 use crate::{heightmap, objects, oracle, seams, sim};
 
@@ -850,7 +850,8 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
     // One warning per tile with crossings over the limit: its worst, how many, and what that one costs the server in full.
     let all: Vec<usize> = (0..tiles_x() * tiles_y()).collect();
     let mut per_tile: std::collections::BTreeMap<usize, ((f32, f32), (f32, f32), usize)> = Default::default();
-    for (units, t, from, to) in tile_crossings_for(&plan.0, &plan.1, &all, CROSSING_LIMIT) {
+    // (On the walkmeshes the game searches, as the full cost below is.)
+    for (units, t, from, to) in tile_crossings_in(&area, digest, &plan.1, &all, CROSSING_LIMIT) {
         if units > CROSSING_LIMIT {
             per_tile.entry(t).or_insert((from, to, 0)).2 += 1;
         }

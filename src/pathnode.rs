@@ -204,6 +204,11 @@ impl Regions {
             .collect()
     }
 
+    /// Face `i`'s region; None when it isn't walkable.
+    pub fn face_region(&self, i: usize) -> Option<usize> {
+        self.face_region[i]
+    }
+
     /// The region of the walkable face under a point, as the engine's FindTriangle finds it (walkable faces only).
     pub fn region_at(&self, p: Pt) -> Option<usize> {
         self.faces.iter().enumerate().find(|(_, (f, w))| *w && contains(&self.verts, f, p)).and_then(|(i, _)| self.face_region[i])

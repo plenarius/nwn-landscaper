@@ -3,6 +3,7 @@
   narrow gaps between rocks that the original lets a creature through, and a passage along a tile edge the original's path nodes
   served. Your change counts however small it is against the original's faces: a thin fence or a single rock across a wide
   face blocks all along, and a raised cell walks at its new height. A tile whose change would leave the original's path node
-  wrong, such as a fence cutting one node's ground in two or a rock removed between two nodes' ground, is built as any other
-  tile. A painted path or a shore across one of its faces splits it, so each part takes its own sound
-  ([Export](../docs/handbook/export.md#an-imported-areas-tiles)).
+  wrong, such as a fence cutting one node's ground in two or a rock removed between two nodes' ground, or whose merge would cost
+  the game's path search past its limit, is built as any other tile. Ground at the tile's edge that a change cuts off from every
+  way out, such as a fence across a corner, is closed. A painted path or a shore across one of its faces splits it, so each
+  part takes its own sound ([Export](../docs/handbook/export.md#an-imported-areas-tiles)).
