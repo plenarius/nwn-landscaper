@@ -395,8 +395,8 @@ re-import) take turns, one at a time; everything else carries on. On your own ma
   it is answered 408 and an upload gives back its turn. One person's requests may be sending at most 8 bodies at once (429).
   An area's body is at most 8 MB, but 32 MB on the routes that keep or show its Draw curves (a save, an export or check, a
   live session's saved copy, a look in game) and 72 MB for a canvas save; a body over 8 MB there waits for one of 3 turns
-  server-wide, held while it is read and parsed (503 after 30 s without one), so a team's large saves can't each take half
-  a gigabyte at once.
+  server-wide, held while it is read and parsed, and by an export job or a look until it runs (503 after 30 s without
+  one), so a team's large saves and queued jobs can't each take half a gigabyte at once.
   A body a request is refused without (413, 429, 403) is thrown away by its connection, never by an answer thread. A
   connection idle for 30 s between requests is closed. At most 512 connections are read at once and 512 more wait; past that a
   new connection is closed at once. A request whose body is framed two ways (a `Transfer-Encoding` other than `chunked` alone, or

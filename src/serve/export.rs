@@ -49,7 +49,7 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
             if cfg!(target_family = "wasm") {
                 return Some(refuse(501, "the browser's engine exports with /api/export; its progress comes in its LS_PROGRESS lines"));
             }
-            let (body, _turn) = match super::read_large_body(cx.req, super::body_max::BEDS) {
+            let (body, large) = match super::read_large_body(cx.req, super::body_max::BEDS) {
                 Ok(b) => b,
                 Err(refused) => return Some(refused),
             };
@@ -58,7 +58,8 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                 return Some(refuse(413, &full.to_string()));
             }
             let query = query.as_str().to_string();
-            start_job(cx, &area.clone(), move |turn| export_answer(&query, &body, false, &area, turn))
+            // (A large body waiting for the export's turn still counts against the large ones: given back once it runs, one at a time.)
+            start_job(cx, &area.clone(), move |turn| export_answer(&query, &body, false, &area, &super::Large::until(large, turn)))
         }
         (Method::Get, "/api/export/job") => {
             let jobs = export_jobs();

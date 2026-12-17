@@ -182,7 +182,7 @@ fn start(cx: &mut Ask<'_>, who: Who) -> Answer {
         _ => return refuse(400, "view is one of top, sw, se, ne or nw"),
     };
     // (Bounded as a save is, so a look never refuses an area the editor can save.)
-    let (body, _turn) = match super::read_large_body(cx.req, super::body_max::BEDS) {
+    let (body, large) = match super::read_large_body(cx.req, super::body_max::BEDS) {
         Ok(b) => b,
         Err(refused) => return refused,
     };
@@ -226,6 +226,8 @@ fn start(cx: &mut Ask<'_>, who: Who) -> Answer {
         let t = Instant::now();
         let done = {
             let _turn = super::job_as("a look in the game");
+            // (A large area waiting for its turn counted against the large ones: given back once it runs, one at a time.)
+            drop(large);
             set_step(&who, id, "exporting the area");
             draw(&text, &name, view, &scratch_dir(&who), |s| set_step(&who, id, s))
         };
