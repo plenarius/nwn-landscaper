@@ -635,7 +635,8 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
     // Truth: the walkmesh's own connectivity (what a creature could walk).
     let meshes: Vec<seams::TileMesh> = plan.0.iter().enumerate().map(|(i, w)| tile_mesh(i, w)).collect();
     // (An import's original tiles kept as they were: their own walkmeshes, before and after.)
-    let kept: Vec<bool> = (0..tiles_x() * tiles_y()).map(|i| crate::keep::kept(i % tiles_x(), i / tiles_x()).is_some()).collect();
+    // (And a rebuilt tile walking as its original does, on the original's walkmesh: `plan::original_walks`.)
+    let kept: Vec<bool> = super::plan::original_walks().iter().map(Option::is_some).collect();
     let conn = seams::Connectivity::with_loose(&meshes, TILE, &kept);
     // And before path nodes were fitted: what the builder drew.
     let raw: Vec<seams::TileMesh> = (0..tiles_x() * tiles_y())

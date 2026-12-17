@@ -297,6 +297,10 @@ the original tile did wherever you haven't raised the ground. Where you have, th
 blocked ground with nothing over it (a pit's floor) blocks nothing once you raise the ground over it. An import made before this
 version works this out from the original area it keeps.
 
+A rebuilt tile whose ground still walks as the original tile's (you painted it, or placed grass or a rock with no walkmesh near
+it, but raised no ground and put nothing that blocks on it) is drawn as the Landscaper's own, over the original tile's
+walkmesh and path node: creatures walk it as they did in the original area, through every gap the original lets them.
+
 Some original tiles are always built again: one with no model, one whose path node the game has no layout for (the rural
 tileset's stream tiles, `T`), and the tiles of a group drawn by one model (a two by two tower), when any of them changes. The
 module lists the original area's haks, which hold the kept tiles; the editor needs them too (its hak list, or the module's), or

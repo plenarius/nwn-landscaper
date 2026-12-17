@@ -158,32 +158,132 @@ pub(super) fn tile_mesh(i: usize, w: &Walk) -> seams::TileMesh {
     }
 }
 
-/// Each tile an import keeps as the original tileset's ([`crate::keep`]): its walkmesh as placed (walkable as surfacemat.2da
-/// says) and its path node in the area's frame. The plan fits the other tiles to these; they never change.
-fn kept_tiles() -> Vec<Option<(Walk, char, u8)>> {
+/// Each tile planned as the original tileset's (its walkmesh as placed, walkable as surfacemat.2da says, and its path node in the
+/// area's frame): those an import keeps, and the rebuilt ones whose ground walks as the original's ([`walks_as`]), whose own model
+/// is drawn over the original's walkmesh. The plan fits the other tiles to these; they never change. So a passage the original
+/// tile lets a creature through stays open, however the Landscaper's own sampling would close it.
+pub(crate) fn original_walks() -> std::sync::Arc<Vec<Option<(Walk, char, u8)>>> {
+    type Walks = std::sync::Arc<Vec<Option<(Walk, char, u8)>>>;
+    static CACHE: std::sync::Mutex<Option<(u64, Walks)>> = std::sync::Mutex::new(None);
+    let serial = heightmap::current().map_or(0, |h| h.serial);
+    if let Some((s, w)) = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref()
+        && *s == serial
+    {
+        return w.clone();
+    }
     let n = tiles_x() * tiles_y();
-    let Some(plan) = crate::keep::plan().filter(|p| p.count() > 0) else { return vec![None; n] };
-    let game = crate::models::game().ok();
-    let surfacemat = game.and_then(|g| g.table("surfacemat").ok());
-    let walkable = |m: u32| surfacemat.as_ref().and_then(|t| t.get(m as usize, "Walk")).is_some_and(|v| v.trim() == "1");
-    (0..n)
-        .map(|i| {
-            let t = plan.tiles.get(i)?.as_ref()?;
-            let faces = game.and_then(|g| crate::keep::walkmesh(g, &t.model, t.orientation).ok()).unwrap_or_default();
-            let mut verts: Vec<[f32; 3]> = Vec::new();
-            let mut at: std::collections::HashMap<[u32; 3], u32> = Default::default();
-            let mut index = |p: glam::Vec3| {
-                let v = [p.x, p.y, p.z];
-                *at.entry(v.map(f32::to_bits)).or_insert_with(|| {
-                    verts.push(v);
-                    verts.len() as u32 - 1
-                })
-            };
-            let faces: Vec<([u32; 3], u32)> =
-                faces.iter().map(|(p, m)| (p.map(&mut index), if walkable(*m) { MAT_GRASS } else { MAT_NONWALK })).collect();
-            Some((Walk { verts, faces, locked: Vec::new() }, t.path_node, crate::keep::area_path_orientation(t)))
+    let walks: Walks = std::sync::Arc::new(match crate::keep::original_tiles() {
+        Some(originals) if originals.tiles.len() == n => {
+            let game = crate::models::game().ok();
+            let surfacemat = game.and_then(|g| g.table("surfacemat").ok());
+            let walkable = |m: u32| surfacemat.as_ref().and_then(|t| t.get(m as usize, "Walk")).is_some_and(|v| v.trim() == "1");
+            let tiles: Vec<usize> = (0..n).collect();
+            in_parallel(&tiles, |i| {
+                let t = originals.tiles[i].as_ref()?;
+                let (tx, ty) = (i % tiles_x(), i / tiles_x());
+                let kept = crate::keep::kept(tx, ty).is_some();
+                // (A rebuilt tile stands at its own level: the original's walkmesh is moved to it.)
+                let dz = if kept { 0.0 } else { t.height as f32 * originals.transition - tile_level(tx, ty) as f32 * transition() };
+                let faces = game.and_then(|g| crate::keep::walkmesh(g, &t.model, t.orientation).ok())?;
+                let mut verts: Vec<[f32; 3]> = Vec::new();
+                let mut at: std::collections::HashMap<[u32; 3], u32> = Default::default();
+                let mut index = |p: glam::Vec3| {
+                    let v = [p.x, p.y, p.z + dz];
+                    *at.entry(v.map(f32::to_bits)).or_insert_with(|| {
+                        verts.push(v);
+                        verts.len() as u32 - 1
+                    })
+                };
+                let faces: Vec<([u32; 3], u32)> =
+                    faces.iter().map(|(p, m)| (p.map(&mut index), if walkable(*m) { MAT_GRASS } else { MAT_NONWALK })).collect();
+                let walk = Walk { verts, faces, locked: Vec::new() };
+                let (ox, oy, base) = ((tx as f32 + 0.5) * TILE, (ty as f32 + 0.5) * TILE, tile_level(tx, ty) as f32 * transition());
+                let point = |x: f32, y: f32| {
+                    let (z, blocked) = super::terrain::walk_point(ox + x, oy + y, AS_STEP);
+                    (z - base, blocked)
+                };
+                // (A bridge's deck over it is the Landscaper's own: such a tile is built as ever.)
+                let n = (TILE / AS_STEP).round() as usize;
+                let decked = super::stack::pressed().is_some_and(|p| {
+                    (0..=n * n + 2 * n).any(|k| {
+                        p.on_deck(ox - TILE / 2.0 + (k % (n + 1)) as f32 * AS_STEP, oy - TILE / 2.0 + (k / (n + 1)) as f32 * AS_STEP)
+                    })
+                });
+                (kept || (!decked && walks_as(&point, &walk))).then(|| (walk, t.path_node, crate::keep::area_path_orientation(t)))
+            })
+        }
+        _ => vec![None; n],
+    });
+    *CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((serial, walks.clone()));
+    walks
+}
+
+/// Whether the ground `point` gives (tile-centred: its height over the tile's base and whether it is blocked, as
+/// [`super::terrain::walk_point`]) walks as walkmesh `original` does, every [`AS_STEP`] over the tile: walkable or not alike, but
+/// within [`AS_NEAR`] of where the original's changes, and the same height (within [`AS_HIGH`]) where both are walkable.
+fn walks_as(point: &dyn Fn(f32, f32) -> (f32, bool), original: &Walk) -> bool {
+    // (The original at (x, y): the height of its walkable face there nearest `near`, if any, and whether a blocked face is there
+    // too. On an edge between them, both.)
+    let at = |x: f32, y: f32, near: f32| -> (Option<f32>, bool) {
+        let (mut walk, mut blocked): (Option<f32>, bool) = (None, false);
+        for (f, m) in &original.faces {
+            let Some(z) = height_in(&f.map(|k| original.verts[k as usize]), x, y) else { continue };
+            if *m == MAT_NONWALK {
+                blocked = true;
+            } else if walk.is_none_or(|w| (z - near).abs() < (w - near).abs()) {
+                walk = Some(z);
+            }
+        }
+        (walk, blocked || walk.is_none())
+    };
+    let n = (TILE / AS_STEP).round() as usize;
+    let d = AS_NEAR / std::f32::consts::SQRT_2;
+    (0..=n).all(|j| {
+        (0..=n).all(|i| {
+            let (x, y) =
+                ((i as f32 * AS_STEP).clamp(0.05, TILE - 0.05) - TILE / 2.0, (j as f32 * AS_STEP).clamp(0.05, TILE - 0.05) - TILE / 2.0);
+            let (z, blocked) = point(x, y);
+            let (walk, its_blocked) = at(x, y, z);
+            if blocked {
+                // (Blocked where the original walks: only beside where it stops.)
+                return its_blocked
+                    || [(AS_NEAR, 0.0), (-AS_NEAR, 0.0), (0.0, AS_NEAR), (0.0, -AS_NEAR), (d, d), (d, -d), (-d, d), (-d, -d)]
+                        .iter()
+                        .any(|(dx, dy)| at(x + dx, y + dy, z).1);
+            }
+            match walk {
+                Some(w) => (w - z).abs() <= AS_HIGH,
+                // (Walkable where the original isn't: only beside where it walks, at the height.)
+                None => [(AS_NEAR, 0.0), (-AS_NEAR, 0.0), (0.0, AS_NEAR), (0.0, -AS_NEAR), (d, d), (d, -d), (-d, d), (-d, -d)]
+                    .iter()
+                    .any(|(dx, dy)| at(x + dx, y + dy, z).0.is_some_and(|w| (w - z).abs() <= AS_HIGH)),
+            }
         })
-        .collect()
+    })
+}
+
+/// How far apart (m) [`walks_as`] samples a tile.
+const AS_STEP: f32 = 0.25;
+/// How far (m) heights may differ where a rebuilt tile walks as its original ([`walks_as`]).
+const AS_HIGH: f32 = 0.5;
+/// How near (m) to where the original's walkable ground ends a point walkable in only one of them may lie ([`walks_as`]).
+const AS_NEAR: f32 = 0.3;
+
+/// The height of triangle `t` straight over (x, y), if it covers that point seen from above.
+fn height_in(t: &[[f32; 3]; 3], x: f32, y: f32) -> Option<f32> {
+    let d = (t[1][1] - t[2][1]) * (t[0][0] - t[2][0]) + (t[2][0] - t[1][0]) * (t[0][1] - t[2][1]);
+    if d.abs() < 1e-9 {
+        return None;
+    }
+    let a = ((t[1][1] - t[2][1]) * (x - t[2][0]) + (t[2][0] - t[1][0]) * (y - t[2][1])) / d;
+    let b = ((t[2][1] - t[0][1]) * (x - t[2][0]) + (t[0][0] - t[2][0]) * (y - t[2][1])) / d;
+    let c = 1.0 - a - b;
+    (a >= -1e-4 && b >= -1e-4 && c >= -1e-4).then(|| a * t[0][2] + b * t[1][2] + c * t[2][2])
+}
+
+/// [`original_walks`] as the plan holds them.
+fn kept_tiles() -> Vec<Option<(Walk, char, u8)>> {
+    original_walks().as_ref().clone()
 }
 
 /// Steps 2-4 of `area_plan` until stable; returns the layouts.
@@ -672,11 +772,12 @@ fn choose_path_nodes_for(walks: &mut [Walk], prune: bool, fixed: &[Option<(char,
     for (r, _) in regions.iter_mut().zip(decked.iter()).filter(|(_, d)| **d) {
         r.cross_to_nearest();
     }
+    let originals = crate::keep::original_tiles();
     for (i, (r, f)) in regions.iter_mut().zip(fixed).enumerate() {
         if let Some((letter, orientation)) = f {
             r.fix(*letter, *orientation);
-        } else if let Some(o) = crate::keep::original(i % tiles_x(), i / tiles_x()) {
-            r.prefer(o.path_node, crate::keep::area_path_orientation(&o));
+        } else if let Some(Some(o)) = originals.as_ref().and_then(|o| o.tiles.get(i)) {
+            r.prefer(o.path_node, crate::keep::area_path_orientation(o));
         }
     }
     let lone = std::env::var_os("LS_NO_LONE").is_none();
@@ -727,7 +828,41 @@ fn choose_path_nodes_for(walks: &mut [Walk], prune: bool, fixed: &[Option<(char,
 
 #[cfg(test)]
 mod tests {
-    use super::{EXPORTING, as_export, simulate_all};
+    use super::{EXPORTING, MAT_GRASS, MAT_NONWALK, TILE, Walk, as_export, simulate_all, walks_as};
+
+    /// Two pillars 1 m apart in the middle of a flat tile (tile-centred): x 0.5 to 1.5 m either side, y -1 to 1.
+    fn pillar(x: f32, y: f32) -> bool {
+        (0.5..1.5).contains(&x.abs()) && (-1.0..1.0).contains(&y)
+    }
+
+    /// A tile's original walkmesh: squares 0.25 m a side, blocked where `pillar` holds at their middles.
+    fn original() -> Walk {
+        let (n, s) = (40, 0.25);
+        let verts: Vec<[f32; 3]> =
+            (0..=n).flat_map(|j| (0..=n).map(move |i| [i as f32 * s - TILE / 2.0, j as f32 * s - TILE / 2.0, 0.0])).collect();
+        let mut faces = Vec::new();
+        for j in 0..n {
+            for i in 0..n {
+                let k = |a: usize, b: usize| ((j + b) * (n + 1) + i + a) as u32;
+                let m = if pillar((i as f32 + 0.5) * s - TILE / 2.0, (j as f32 + 0.5) * s - TILE / 2.0) { MAT_NONWALK } else { MAT_GRASS };
+                faces.push(([k(0, 0), k(1, 0), k(1, 1)], m));
+                faces.push(([k(0, 0), k(1, 1), k(0, 1)], m));
+            }
+        }
+        Walk { verts, faces, locked: Vec::new() }
+    }
+
+    /// A rebuilt tile walks as its original where its ground is the original's, pillar edges a little off included; not where
+    /// something new closes the gap between the pillars, one is buried, or the ground is raised.
+    #[test]
+    fn a_rebuilt_tile_walks_as_its_original_only_where_its_ground_is_the_originals() {
+        let w = original();
+        assert!(walks_as(&|x, y| (0.0, pillar(x, y)), &w), "the same ground");
+        assert!(walks_as(&|x, y| (0.05, pillar(x * 1.1, y)), &w), "its edges a little off, a little higher");
+        assert!(!walks_as(&|x, y| (0.0, pillar(x, y) || (x.abs() < 0.5 && y.abs() < 1.0)), &w), "the gap closed");
+        assert!(!walks_as(&|x, y| (0.0, pillar(x, y) && x > 0.0), &w), "the west pillar buried");
+        assert!(!walks_as(&|x, y| (if x > 3.0 { 1.0 } else { 0.0 }, pillar(x, y)), &w), "the east side raised a metre");
+    }
 
     #[test]
     fn an_export_is_marked_only_while_it_runs() {
