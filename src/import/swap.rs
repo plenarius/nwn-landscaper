@@ -13,6 +13,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use base64::Engine as _;
@@ -191,6 +192,47 @@ fn window(area: &mg_gff::Struct, x: usize, y: usize) -> (mg_gff::Struct, usize, 
 /// Swaps the tile at (x, y) of the import in `dir` for `to` (one of [`fitting`]'s). `before`: the area as the editor last saved
 /// it, which `keep.json`'s fingerprints are checked against. Returns what the editor applies: `rect` (its samples), `heights`
 /// (base64 of their f32 bytes, rows from the south), `objects` and `water` (as the import's header lists them), `tile`.
+/// Each fixed part's footprint corners' ground as imported, by tile key (`<xx><yy>`) and footprint triangle ([`tri_key`]): for an
+/// import made before its parts kept them ([`crate::models::Flat::footprint_ground`]), found by importing its kept original (with
+/// its swaps) again, once a version of it. None when the original can't be read (an import that kept none, its tileset missing).
+pub fn fixed_ground(name: &str) -> Option<Arc<FixedGround>> {
+    static DONE: std::sync::Mutex<BTreeMap<std::path::PathBuf, (Vec<std::time::SystemTime>, Option<Arc<FixedGround>>)>> =
+        std::sync::Mutex::new(BTreeMap::new());
+    let dir = paint::import_dir(name);
+    let when = |f: &str| std::fs::metadata(dir.join(f)).and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
+    let version = vec![when("area.are"), when(SWAPS)];
+    // (held while one imports: the scene and a check can ask at once, and an import is seconds)
+    let mut done = DONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((v, g)) = done.get(&dir)
+        && *v == version
+    {
+        return g.clone();
+    }
+    let found = (|| -> Result<FixedGround> {
+        let game = game_for(&dir)?;
+        let imp = import(&game.data, &read_are(&dir)?.root)?;
+        Ok(imp
+            .objects
+            .iter()
+            .filter(|o| o.flat.fixed)
+            .map(|o| (o.key.clone(), o.flat.footprint.iter().map(tri_key).zip(o.flat.footprint_ground.iter().copied()).collect()))
+            .collect())
+    })();
+    let found =
+        found.map_err(|e| eprintln!("{name}: the imported tiles' ground as imported can't be found again ({e:#})")).ok().map(Arc::new);
+    done.insert(dir, (version, found.clone()));
+    found
+}
+
+/// A fixed part's footprint corners' ground as imported: by tile key, then by footprint triangle ([`tri_key`]).
+pub type FixedGround = BTreeMap<String, std::collections::HashMap<[i32; 6], [f32; 3]>>;
+
+/// Footprint triangle `t`, to the millimetre: how [`FixedGround`] finds a triangle again.
+pub fn tri_key(t: &[[f32; 2]; 3]) -> [i32; 6] {
+    let m = |v: f32| (v * 1000.0).round() as i32;
+    [m(t[0][0]), m(t[0][1]), m(t[1][0]), m(t[1][1]), m(t[2][0]), m(t[2][1])]
+}
+
 pub fn swap(game: &GameData, dir: &Path, x: usize, y: usize, to: Choice, before: Option<&Heightmap>) -> Result<serde_json::Value> {
     let mut are = read_are(dir)?;
     let (w, h) = size_of(&are.root);
@@ -495,7 +537,7 @@ mod tests {
 
     /// The import's header with tile `key`'s heights and objects replaced by a swap's answer, saved in `to`, read back: what the
     /// editor saves after applying it.
-    fn saved_with(from: &Path, to: &Path, key: &str, answer: Option<&serde_json::Value>) -> std::sync::Arc<Heightmap> {
+    fn saved_with(from: &Path, to: &Path, key: &str, answer: Option<&serde_json::Value>) -> Arc<Heightmap> {
         std::fs::create_dir_all(to).unwrap();
         for ext in ["f32", "materials"] {
             std::fs::copy(from.join(format!("swp.{ext}")), to.join(format!("swp.{ext}"))).unwrap();

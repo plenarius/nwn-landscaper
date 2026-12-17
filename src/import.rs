@@ -38,7 +38,7 @@ pub use self::files::{ground_surfaces, pick_at};
 pub use self::original::{KEPT, adopt, legacy_tiles, original, production_name, recorded, remove_imports_of};
 use self::picture::{fill_gaps, fill_holes, inpaint, load_texture, patch, pick_blocks, raster, sample};
 pub use self::source::{Source, import_to, reimport_to, run, sources};
-pub use self::swap::{Choice, fits, game_for, refresh_keep, swap};
+pub use self::swap::{Choice, fits, fixed_ground, game_for, refresh_keep, swap, tri_key};
 use self::tile::{bounds, cluster, flat_of, tile_parts};
 use crate::models;
 
@@ -448,6 +448,15 @@ fn import_native(game: &GameData, are: &mg_gff::Struct) -> Result<Imported> {
     let ids_of: HashMap<&str, u8> = pick.names.iter().enumerate().map(|(at, n)| (n.as_str(), at as u8 + 1)).collect();
     // Then the tiles, each on its own (on the import's threads), put together in their order.
     let t_tiles = times::begin("  tiles");
+    // The ground's height at area point (x, y) as imported, between the samples: what a fixed part's footprint keeps, so an export
+    // can tell where the ground was raised over it since.
+    let ground_then = |x: f32, y: f32| {
+        let (fx, fy) = ((x / SPACING).clamp(0.0, (nw - 1) as f32), (y / SPACING).clamp(0.0, (nh - 1) as f32));
+        let (i, j) = ((fx as usize).min(nw - 2), (fy as usize).min(nh - 2));
+        let (u, v) = (fx - i as f32, fy - j as f32);
+        let at = |i: usize, j: usize| heights[j * nw + i];
+        (at(i, j) * (1.0 - u) + at(i + 1, j) * u) * (1.0 - v) + (at(i, j + 1) * (1.0 - u) + at(i + 1, j + 1) * u) * v
+    };
     let made: Vec<TileMade> = crate::generator::in_parallel_on(threads(), &tiles, |t| {
         let (p, ground, (ground_faces, standing)) = (&placed[t], &grounds[t], &split[t]);
         let mut used: std::collections::BTreeSet<String> = Default::default();
@@ -513,8 +522,8 @@ fn import_native(game: &GameData, are: &mg_gff::Struct) -> Result<Imported> {
             n.length() < 1e-6 || (n.z / n.length()).abs() >= STEEP_NZ
         };
         let blocked: Vec<&WalkFace> = p.walk.iter().filter(|f| f.material != DEEP_WATER && !walkable(f.material)).collect();
-        let footprint: Vec<[[f32; 2]; 3]> = blocked.iter().filter(|f| flat_walk(f)).map(|f| f.p.map(|v| [v.x, v.y])).collect();
-        let cliff_footprint: Vec<[[f32; 2]; 3]> = blocked.iter().filter(|f| !flat_walk(f)).map(|f| f.p.map(|v| [v.x, v.y])).collect();
+        let footprint: Vec<&WalkFace> = blocked.iter().copied().filter(|f| flat_walk(f)).collect();
+        let cliff_footprint: Vec<&WalkFace> = blocked.iter().copied().filter(|f| !flat_walk(f)).collect();
         let (cliff_faces, things): (Vec<&Face>, Vec<&Face>) = standing.iter().copied().partition(|f| steep(f) && on_ground(ground, f));
         let ground_at = |x: f32, y: f32| {
             let (i, j) = ((px(x) as usize).min(s - 1), (px(y) as usize).min(s - 1));
@@ -525,7 +534,8 @@ fn import_native(game: &GameData, are: &mg_gff::Struct) -> Result<Imported> {
         let boxes: Vec<[f32; 4]> = clusters.iter().map(|c| bounds(c.iter().map(|f| f.p))).collect();
         let mut owned: Vec<Vec<[[f32; 2]; 3]>> = vec![Vec::new(); clusters.len()];
         let mut fixed_footprint = cliff_footprint;
-        for tri in footprint {
+        for f in footprint {
+            let tri = f.p.map(|v| [v.x, v.y]);
             let (cx, cy) = ((tri[0][0] + tri[1][0] + tri[2][0]) / 3.0, (tri[0][1] + tri[1][1] + tri[2][1]) / 3.0);
             let owner = boxes
                 .iter()
@@ -535,7 +545,7 @@ fn import_native(game: &GameData, are: &mg_gff::Struct) -> Result<Imported> {
                 .map(|(k, _)| k);
             match owner {
                 Some(k) => owned[k].push(tri),
-                None => fixed_footprint.push(tri),
+                None => fixed_footprint.push(f),
             }
         }
         let (tx, ty) = (t % w as usize, t / w as usize);
@@ -553,7 +563,9 @@ fn import_native(game: &GameData, are: &mg_gff::Struct) -> Result<Imported> {
         // The fixed object: at the tile's middle, heights its own.
         if !fixed_faces.is_empty() || !fixed_footprint.is_empty() {
             let mut flat = flat_of(&fixed_faces, [0.0, 0.0, 0.0], &mut used);
-            flat.footprint = fixed_footprint;
+            flat.footprint = fixed_footprint.iter().map(|f| f.p.map(|v| [v.x, v.y])).collect();
+            let (cx, cy) = (tx as f32 * TILE + TILE / 2.0, ty as f32 * TILE + TILE / 2.0);
+            flat.footprint_ground = fixed_footprint.iter().map(|f| f.p.map(|v| ground_then(cx + v.x, cy + v.y))).collect();
             flat.fixed = true;
             objects.push(ImportedObject {
                 key: format!("{tx:02}{ty:02}"),
