@@ -490,6 +490,9 @@ fn print_check(r: &serde_json::Value) {
         100.0 * r["coverage"].as_f64().unwrap_or(0.0),
         warnings.len()
     );
+    if let Some(line) = keep::unread_line(r) {
+        println!("  {line}");
+    }
     for w in warnings {
         let place = if w["at"].is_array() {
             format!("at {}", point(&w["at"]))
