@@ -84,6 +84,10 @@ history.
 | Brush size | Alt+wheel | `[` `]` |
 | Undo, redo | | Ctrl+Z, Ctrl+Y |
 
+The view turns round, zooms toward and moves by the ground at its middle: point the middle of the view at what you want to
+work on, and the wheel takes you there. After **Focus**, it turns round and zooms toward what it focused on until you move the
+view.
+
 Each tool has a key, shown under its button. The status bar shows the position, height and tile under the cursor, and whether
 creatures can walk there. **Walkable** (`W`), in the top bar beside the path check, tints ground too steep to walk in red, by
 the rule the export uses.
