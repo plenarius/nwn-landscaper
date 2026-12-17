@@ -26,7 +26,7 @@ use base64::Engine;
 use nwn_bake::iso::{Background, Format, IsoOptions, View};
 use tiny_http::Method;
 
-use super::{Answer, Ask, json_response, read_body, refuse};
+use super::{Answer, Ask, json_response, refuse};
 
 /// The longest side of a picture, pixels: what an AI's client takes in without scaling it down.
 const LONG_SIDE: f32 = 1536.0;
@@ -181,8 +181,8 @@ fn start(cx: &mut Ask<'_>, who: Who) -> Answer {
         Ok(v) if v.len() == 1 => v[0],
         _ => return refuse(400, "view is one of top, sw, se, ne or nw"),
     };
-    // (Bounded as a save is.)
-    let body = match read_body(cx.req, super::body_max::AREA) {
+    // (Bounded as a save is, so a look never refuses an area the editor can save.)
+    let (body, _turn) = match super::read_large_body(cx.req, super::body_max::BEDS) {
         Ok(b) => b,
         Err(refused) => return refused,
     };

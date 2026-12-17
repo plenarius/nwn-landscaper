@@ -11,7 +11,7 @@ use anyhow::{Context, Result};
 use tiny_http::Method;
 
 use super::query::{area_name_ok, area_name_why};
-use super::{Answer, Ask, fail, json_response, read_body, refuse, response_header};
+use super::{Answer, Ask, fail, json_response, refuse, response_header};
 use crate::workspace::{areas_dir, exports_dir};
 
 /// Answers the routes of the editor's areas; `None` for any other request.
@@ -22,7 +22,7 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
         (Method::Get, "/api/areas") => json_response(200, &list_areas()),
         (Method::Post, "/api/save") | (Method::Put, "/api/save") => {
             let name = query.text("name");
-            let body = match read_body(cx.req, super::body_max::AREA) {
+            let (body, _turn) = match super::read_large_body(cx.req, super::body_max::BEDS) {
                 Ok(b) => b,
                 Err(refused) => return Some(refused),
             };

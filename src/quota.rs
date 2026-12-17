@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 /// The most areas a workspace may have (its working copies, exports and imports, by name).
 pub const MAX_AREAS: usize = 100;
 
-/// The most bytes a workspace may take, its uploads aside: about 50 MB for each of [`MAX_AREAS`] areas (an 8 MB working copy,
+/// The most bytes a workspace may take, its uploads aside: about 50 MB for each of [`MAX_AREAS`] areas (a working copy of a few MB, 32 at most,
 /// its export's heights, paint, module and hak).
 pub const MAX_BYTES: u64 = 5 << 30;
 

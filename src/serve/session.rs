@@ -799,8 +799,8 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
         (Method::Put, "/api/session/snapshot") => {
             let seq = cx.query.number::<u64>("seq").unwrap_or(0);
             let fingerprint = cx.query.text("fingerprint");
-            match read_body(cx.req, super::body_max::AREA) {
-                Ok(body) => answer(snapshot_put(&name, &pid, &user, seq, &fingerprint, &body)),
+            match super::read_large_body(cx.req, super::body_max::BEDS) {
+                Ok((body, _turn)) => answer(snapshot_put(&name, &pid, &user, seq, &fingerprint, &body)),
                 Err(refused) => refused,
             }
         }

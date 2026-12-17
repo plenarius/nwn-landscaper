@@ -20,7 +20,7 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
     Some(match (&cx.method, cx.path) {
         (Method::Post, p @ ("/api/export" | "/api/check")) => {
             let check = p == "/api/check";
-            let body = match read_body(cx.req, super::body_max::AREA) {
+            let (body, _turn) = match super::read_large_body(cx.req, super::body_max::BEDS) {
                 Ok(b) => b,
                 Err(refused) => return Some(refused),
             };
@@ -49,7 +49,7 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
             if cfg!(target_family = "wasm") {
                 return Some(refuse(501, "the browser's engine exports with /api/export; its progress comes in its LS_PROGRESS lines"));
             }
-            let body = match read_body(cx.req, super::body_max::AREA) {
+            let (body, _turn) = match super::read_large_body(cx.req, super::body_max::BEDS) {
                 Ok(b) => b,
                 Err(refused) => return Some(refused),
             };

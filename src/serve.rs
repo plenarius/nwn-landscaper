@@ -597,12 +597,18 @@ fn guarded<R: Into<Reply>>(mut req: tiny_http::Request, make: impl FnOnce(&mut t
 /// body, 1.75 MB as the base64 of a save), plus the JSON of its objects. A body over its route's limit is refused with 413
 /// before it is read, or as soon as it passes the limit when it doesn't say its length.
 mod body_max {
-    /// An area: `/api/save`, `/api/export`, `/api/check`.
+    /// An area, on a route that doesn't keep its Draw curves' beds: `/api/canvas-new`, `/api/geomorph-save`. Every route not
+    /// named below an area's size takes this.
     pub const AREA: usize = 8 << 20;
-    /// A canvas save (`/api/canvas-save`): every block of a 128 by 128 tile canvas in one request, since a stroke that changes a
+    /// An area with its Draw curves, on the routes that keep, export or show them: `/api/save`, `/api/export` (and its job),
+    /// `/api/check`, a live session's saved copy (`/api/session/snapshot`) and a look (`/api/session/look`). A lake or a coast keeps each sample it cut (a lake
+    /// over most of the area is 3.5 MB of it, its samples packed), so an area with several is past [`AREA`]. One over that
+    /// takes a [`Large`] turn.
+    pub const BEDS: usize = 32 << 20;
+    /// A canvas save (`/api/canvas-save`), which takes a [`Large`] turn too: every block of a 128 by 128 tile canvas in one request, since a stroke that changes a
     /// row two blocks share has to save both at once (64 blocks of 257 by 257 samples with a chasm mask, 0.53 MB each as
-    /// base64: 34 MB), and a header as large as an area's whole body.
-    pub const CANVAS: usize = 48 << 20;
+    /// base64: 34 MB), and a header as large as an area's whole body (a coast's sea over half that canvas keeps 22 MB in it).
+    pub const CANVAS: usize = 72 << 20;
     /// A conversation's JSON (`/api/dialog-save`).
     pub const DIALOG: usize = 4 << 20;
     /// A script's source (`/api/script-save`); the game's own `nwscript.nss` is under 0.3 MB.
@@ -623,6 +629,62 @@ fn read_body(req: &mut tiny_http::Request, max: usize) -> std::result::Result<Ve
         return Err(refuse(429, "other requests of yours are still sending: try again once they are done"));
     };
     read_body_from(req.body_length(), &mut Paced::new(req.as_reader()), max)
+}
+
+/// [`read_body`] on a route that may carry more than [`body_max::AREA`] (up to `max`): a body over that, or one that doesn't say
+/// its length, waits for a [`Large`] turn first, and the turn comes back with it, held until the answer is made (so its
+/// parsing is in the turn too). 503 when none comes within [`Large::WAIT`].
+fn read_large_body(req: &mut tiny_http::Request, max: usize) -> std::result::Result<(Vec<u8>, Option<Large>), Answer> {
+    let length = req.body_length();
+    let turn = match length {
+        // (too big for the route: refused at once, below, without a turn)
+        Some(n) if n > max => None,
+        Some(n) if n <= body_max::AREA => None,
+        _ => Some(Large::begin(Large::WAIT).ok_or_else(|| {
+            refuse(503, "the server is busy reading other large areas: try again in a moment")
+                .with_header(response_header("Retry-After", "5"))
+        })?),
+    };
+    read_body(req, max).map(|body| (body, turn))
+}
+
+/// One body over [`body_max::AREA`] being read and answered, server-wide; counted until dropped. An area of 32 MB takes about
+/// half a gigabyte of memory as it is read and parsed: without a limit, the team server's [`TEAM_THREADS`] each reading one
+/// would take 16 GB.
+pub(super) struct Large(());
+
+impl Large {
+    /// The most at once: a team's saves and exports of large areas take turns, a few seconds each.
+    const MOST: usize = 3;
+    /// How long a body waits for its turn before it is answered 503.
+    const WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+    fn now() -> &'static (std::sync::Mutex<usize>, std::sync::Condvar) {
+        static NOW: (std::sync::Mutex<usize>, std::sync::Condvar) = (std::sync::Mutex::new(0), std::sync::Condvar::new());
+        &NOW
+    }
+
+    /// A turn, once fewer than [`Large::MOST`] are taken, within `wait`.
+    fn begin(wait: std::time::Duration) -> Option<Large> {
+        let (lock, turned) = Large::now();
+        let taken = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (mut taken, _) =
+            turned.wait_timeout_while(taken, wait, |n| *n >= Self::MOST).unwrap_or_else(std::sync::PoisonError::into_inner);
+        if *taken >= Self::MOST {
+            return None;
+        }
+        *taken += 1;
+        Some(Large(()))
+    }
+}
+
+impl Drop for Large {
+    fn drop(&mut self) {
+        let (lock, turned) = Large::now();
+        let mut taken = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        *taken = taken.saturating_sub(1);
+        turned.notify_one();
+    }
 }
 
 /// One person's request body being read (see [`read_body`]); counted until dropped. A body that stalls holds its answer
@@ -1245,6 +1307,18 @@ mod tests {
     }
 
     const EDITOR: [(&str, &str); 3] = [("Host", "127.0.0.1:8765"), ("X-Landscaper", "1"), ("Origin", "http://127.0.0.1:8765")];
+
+    #[test]
+    fn large_bodies_take_turns_server_wide() {
+        let wait = std::time::Duration::from_millis(20);
+        let turns: Vec<Large> = (0..Large::MOST).map(|_| Large::begin(wait).expect("a turn")).collect();
+        assert!(Large::begin(wait).is_none(), "every turn is taken: none within the wait");
+        // One given back: the next waiting has it.
+        let waiting = std::thread::spawn(move || Large::begin(std::time::Duration::from_secs(10)).is_some());
+        std::thread::sleep(wait);
+        drop(turns.into_iter().next());
+        assert!(waiting.join().unwrap());
+    }
 
     #[test]
     fn the_pages_policy_is_read_from_its_meta_tag_and_frames_are_refused() {
