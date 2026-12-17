@@ -454,7 +454,7 @@ pub struct Flat {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fixed: bool,
     /// A fixed part's footprint triangles' corners' ground heights as imported, one a triangle: an export blocks less where the
-    /// ground has been raised over them since. Empty in an import made before it was kept ([`crate::import::fixed_ground`]).
+    /// ground has been raised over them since. Empty in an import made before it was kept ([`crate::import::as_imported`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub footprint_ground: Vec<[f32; 3]>,
     /// Each group's self-illumination colour (the model's `selfillumcolor`), so a glowing mesh still glows when baked; empty
@@ -468,7 +468,7 @@ pub struct Flat {
     pub normals: Vec<[f32; 3]>,
 }
 
-/// An `obj_*.json` file as read: every field of `nwn_bake::Flat` and the three of [`Flat`]. (A field added to `nwn_bake::Flat` stops
+/// An `obj_*.json` file as read: every field of `nwn_bake::Flat` and the four of [`Flat`] it keeps. (A field added to `nwn_bake::Flat` stops
 /// the conversion below from compiling, so it cannot be left out here.)
 #[derive(serde::Deserialize)]
 struct FlatFile {

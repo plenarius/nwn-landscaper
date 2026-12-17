@@ -17,6 +17,7 @@
 
 mod files;
 // (not in the browser build: no threads there, and nothing to upload a model to)
+mod as_imported;
 #[cfg(not(target_family = "wasm"))]
 pub mod glb;
 #[cfg(not(target_family = "wasm"))]
@@ -34,11 +35,12 @@ use glam::{Mat4, Vec3};
 use mg_image::Rgba;
 use mg_rules::GameData;
 
+pub use self::as_imported::{FixedGround, as_imported, tri_key};
 pub use self::files::{ground_surfaces, pick_at};
 pub use self::original::{KEPT, adopt, legacy_tiles, original, production_name, recorded, remove_imports_of};
 use self::picture::{fill_gaps, fill_holes, inpaint, load_texture, patch, pick_blocks, raster, sample};
 pub use self::source::{Source, import_to, reimport_to, run, sources};
-pub use self::swap::{Choice, fits, fixed_ground, game_for, refresh_keep, swap, tri_key};
+pub use self::swap::{Choice, fits, game_for, refresh_keep, swap};
 use self::tile::{bounds, cluster, flat_of, tile_parts};
 use crate::models;
 
@@ -150,6 +152,21 @@ pub struct Pick {
     pub width: usize,
     /// Samples up (`PICK` a tile).
     pub height: usize,
+}
+
+/// The ground under each corner of footprint `footprint` (about area point `at`) as heights `heights` give it (`nw` samples
+/// across, [`SPACING`] apart, rows from the south; between them as the editor's): what a fixed part keeps of the ground as
+/// imported, so an export can tell where it has been raised over it since.
+fn footprint_ground(heights: &[f32], nw: usize, at: [f32; 2], footprint: &[[[f32; 2]; 3]]) -> Vec<[f32; 3]> {
+    let nh = heights.len() / nw;
+    let ground = |x: f32, y: f32| {
+        let (fx, fy) = ((x / SPACING).clamp(0.0, (nw - 1) as f32), (y / SPACING).clamp(0.0, (nh - 1) as f32));
+        let (i, j) = ((fx as usize).min(nw - 2), (fy as usize).min(nh - 2));
+        let (u, v) = (fx - i as f32, fy - j as f32);
+        let h = |i: usize, j: usize| heights[j * nw + i];
+        (h(i, j) * (1.0 - u) + h(i + 1, j) * u) * (1.0 - v) + (h(i, j + 1) * (1.0 - u) + h(i + 1, j + 1) * u) * v
+    };
+    footprint.iter().map(|t| t.map(|q| ground(at[0] + q[0], at[1] + q[1]))).collect()
 }
 
 /// An area's ground, imported.
@@ -448,15 +465,6 @@ fn import_native(game: &GameData, are: &mg_gff::Struct) -> Result<Imported> {
     let ids_of: HashMap<&str, u8> = pick.names.iter().enumerate().map(|(at, n)| (n.as_str(), at as u8 + 1)).collect();
     // Then the tiles, each on its own (on the import's threads), put together in their order.
     let t_tiles = times::begin("  tiles");
-    // The ground's height at area point (x, y) as imported, between the samples: what a fixed part's footprint keeps, so an export
-    // can tell where the ground was raised over it since.
-    let ground_then = |x: f32, y: f32| {
-        let (fx, fy) = ((x / SPACING).clamp(0.0, (nw - 1) as f32), (y / SPACING).clamp(0.0, (nh - 1) as f32));
-        let (i, j) = ((fx as usize).min(nw - 2), (fy as usize).min(nh - 2));
-        let (u, v) = (fx - i as f32, fy - j as f32);
-        let at = |i: usize, j: usize| heights[j * nw + i];
-        (at(i, j) * (1.0 - u) + at(i + 1, j) * u) * (1.0 - v) + (at(i, j + 1) * (1.0 - u) + at(i + 1, j + 1) * u) * v
-    };
     let made: Vec<TileMade> = crate::generator::in_parallel_on(threads(), &tiles, |t| {
         let (p, ground, (ground_faces, standing)) = (&placed[t], &grounds[t], &split[t]);
         let mut used: std::collections::BTreeSet<String> = Default::default();
@@ -565,7 +573,7 @@ fn import_native(game: &GameData, are: &mg_gff::Struct) -> Result<Imported> {
             let mut flat = flat_of(&fixed_faces, [0.0, 0.0, 0.0], &mut used);
             flat.footprint = fixed_footprint.iter().map(|f| f.p.map(|v| [v.x, v.y])).collect();
             let (cx, cy) = (tx as f32 * TILE + TILE / 2.0, ty as f32 * TILE + TILE / 2.0);
-            flat.footprint_ground = fixed_footprint.iter().map(|f| f.p.map(|v| ground_then(cx + v.x, cy + v.y))).collect();
+            flat.footprint_ground = footprint_ground(&heights, nw, [cx, cy], &flat.footprint);
             flat.fixed = true;
             objects.push(ImportedObject {
                 key: format!("{tx:02}{ty:02}"),
@@ -800,6 +808,25 @@ fn under_water(f: &WalkFace, water: &[[Vec3; 3]]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// What a fixed part's footprint keeps of the ground as imported: the heights between the samples under each corner, about
+    /// the part's place; the edge's beyond the area.
+    #[test]
+    fn a_fixed_parts_footprint_keeps_the_ground_under_each_corner() {
+        let nw = 17;
+        let heights: Vec<f32> = (0..nw * nw).map(|k| 0.1 * (k % nw) as f32 + 0.2 * (k / nw) as f32).collect();
+        let plane = |x: f32, y: f32| 0.1 * x / super::SPACING + 0.2 * y / super::SPACING;
+        let got = super::footprint_ground(
+            &heights,
+            nw,
+            [5.0, 5.0],
+            &[[[0.0, 0.0], [1.3, -0.4], [-2.2, 3.1]], [[4.0, 0.0], [6.0, 0.0], [4.0, 1.0]]],
+        );
+        let want = [[plane(5.0, 5.0), plane(6.3, 4.6), plane(2.8, 8.1)], [plane(9.0, 5.0), plane(10.0, 5.0), plane(9.0, 6.0)]];
+        for (g, w) in got.iter().flatten().zip(want.iter().flatten()) {
+            assert!((g - w).abs() < 1e-4, "{got:?} {want:?}");
+        }
+    }
+
     use glam::Vec3;
 
     use super::{Face, Placed, WalkFace, spilled, under_water};

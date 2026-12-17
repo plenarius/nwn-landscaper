@@ -213,10 +213,15 @@ pub fn fingerprints(hm: &Heightmap) -> (String, Vec<String>) {
 
 /// Every tile's original walkmesh as faces (tile-centred, turned as placed, z above the tile's base) and their surfacemat rows.
 pub fn walkmesh(game: &mg_rules::GameData, model: &str, orientation: u8) -> Result<Vec<([Vec3; 3], u32)>> {
+    let data = game.resman.get_named(model, mg_core::ResType::WOK).with_context(|| format!("no walkmesh {model}"))?;
+    walkmesh_of(&data, orientation)
+}
+
+/// [`walkmesh`] of `.wok` `data`, turned `orientation` quarter turns anticlockwise.
+pub fn walkmesh_of(data: &[u8], orientation: u8) -> Result<Vec<([Vec3; 3], u32)>> {
     use mg_mdl::NodeKind;
     use mg_mdl::walkmesh::{Walkmesh, WalkmeshKind};
-    let data = game.resman.get_named(model, mg_core::ResType::WOK).with_context(|| format!("no walkmesh {model}"))?;
-    let wok = Walkmesh::read(&data, WalkmeshKind::Tile)?;
+    let wok = Walkmesh::read(data, WalkmeshKind::Tile)?;
     let turn = Mat4::from_rotation_z(f32::from(orientation % 4) * std::f32::consts::FRAC_PI_2);
     let mut pose: Vec<Mat4> = Vec::with_capacity(wok.model.nodes.len());
     let mut out = Vec::new();
@@ -325,6 +330,8 @@ fn import_name(hm: &Heightmap) -> Option<String> {
 /// An import's original tiles, kept or rebuilt ([`original_tiles`]).
 #[derive(Default)]
 pub struct Originals {
+    /// The import's name.
+    pub name: String,
     /// The original tileset's height step (m).
     pub transition: f32,
     /// Each tile (rows from the south); None where it can't be placed again (no model, say).
@@ -345,10 +352,10 @@ pub fn original_tiles() -> Option<Arc<Originals>> {
     }
     let off = hm.export_settings().rebuild_all || std::env::var_os("LS_NO_ORIGINAL").is_some() || std::env::var_os("LS_REUSE").is_some();
     let o = (!off)
-        .then(|| import_name(&hm).and_then(|n| record(&n)))
+        .then(|| import_name(&hm).and_then(|n| Some((record(&n)?, n))))
         .flatten()
-        .filter(|r| (KEEPS_FROM..=VERSION).contains(&r.version) && r.tiles.len() == hm.tiles * hm.tiles_y)
-        .map(|r| Arc::new(Originals { transition: r.transition, tiles: r.tiles }));
+        .filter(|(r, _)| (KEEPS_FROM..=VERSION).contains(&r.version) && r.tiles.len() == hm.tiles * hm.tiles_y)
+        .map(|(r, name)| Arc::new(Originals { name, transition: r.transition, tiles: r.tiles }));
     *cache = Some((hm.serial, o.clone()));
     o
 }
