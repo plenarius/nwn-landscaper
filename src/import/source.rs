@@ -29,6 +29,8 @@ pub struct Source {
     pub tlk: Option<String>,
     /// Where it came from, in words for the report (`module:<area>`, `<file>:<area>`).
     pub label: String,
+    /// The editable area an export left beside it (crate::roundtrip), when it has one.
+    pub companion: Option<Vec<u8>>,
 }
 
 impl Source {
@@ -53,7 +55,9 @@ impl Source {
     /// Area `area` of `m`.
     fn of(m: &nwn_bake::module::ModuleSource, area: &str, label: String) -> Result<Source> {
         let files = m.area(area)?;
+        let companion = crate::roundtrip::find(Path::new(m.label()), &files.resref);
         Ok(Source {
+            companion,
             area: files.resref,
             are: files.are.to_bytes()?,
             git: files.git.map(|g| g.to_bytes()).transpose()?,
@@ -76,6 +80,7 @@ impl Source {
             tlk: f.tlk.clone(),
             label: format!("module:{area}"),
             area,
+            companion: f.source,
         })
     }
 
@@ -90,6 +95,7 @@ impl Source {
             haks: std::fs::read(dir.join("haks.json")).ok().and_then(|d| serde_json::from_slice(&d).ok()).unwrap_or_default(),
             tlk: std::fs::read_to_string(dir.join("tlk.txt")).ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()),
             label: format!("{name}'s original"),
+            companion: None,
         })
     }
 
@@ -443,7 +449,7 @@ mod tests {
     }
 
     fn source(are: Vec<u8>) -> Source {
-        Source { area: "forest1".into(), are, git: None, haks: Vec::new(), tlk: None, label: "test".into() }
+        Source { area: "forest1".into(), are, git: None, haks: Vec::new(), tlk: None, label: "test".into(), companion: None }
     }
 
     #[test]

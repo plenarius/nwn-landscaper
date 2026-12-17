@@ -1,0 +1,877 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Round trips with the toolset (docs/DESIGN-round-trip.md): the editable area an export leaves beside the area in the module
+//! (its companion, an area file with `exported.json`), finding it again when the module comes back, and merging in what the
+//! toolset changed since that export.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use mg_core::ResType;
+use mg_gff::Struct;
+use serde_json::{Value as Json, json};
+
+use crate::things::{LISTS, MARK, position_of};
+
+/// The companion's extension beside an area's files (it is an area file, [`crate::areafile`]).
+pub const EXT: &str = crate::areafile::EXT;
+/// The companion's type in a module file, under the area's resref: an ERF entry needs one of the game's types.
+pub const RESTYPE: ResType = ResType::DAT;
+/// `exported.json`'s format.
+const FORMAT: u64 = 1;
+/// How far (m) or how much (radians) a thing must have moved to count as moved: a toolset rewrite rounds floats.
+const MOVED: f32 = 0.01;
+
+/// The workspace's copy of the last export's companion (`exports/<name>.source.lsarea`).
+pub fn kept_path(name: &str) -> PathBuf {
+    crate::workspace::exports_dir().join(format!("{name}.source.{EXT}"))
+}
+
+/// Where the next export finds the module's ARE and GIT as a merge found them (`exports/<name>.toolset/`).
+pub fn staged_dir(name: &str) -> PathBuf {
+    crate::workspace::exports_dir().join(format!("{name}.toolset"))
+}
+
+/// The area's own settings as the editor reads them, less the hidden mark (an export's team mark isn't the builder's change).
+fn settings_of(are: &Struct, git: &Struct) -> Json {
+    let name =
+        are.locstring("Name").and_then(|l| l.text(mg_core::Language::ENGLISH, mg_core::Gender::Male)).map(std::borrow::Cow::into_owned);
+    let mut s = crate::settings::read(are, git, name);
+    if let Some(vars) = s["vars"].as_array_mut() {
+        vars.retain(|v| v["name"] != crate::marker::VAR);
+    }
+    if let Some(c) = s["comments"].as_str() {
+        let kept: Vec<&str> = c.lines().filter(|l| !l.starts_with("ref:")).collect();
+        s["comments"] = kept.join("\n").into();
+    }
+    s
+}
+
+/// A GFF struct as JSON with its keys sorted, for a hash that doesn't depend on the order a writer put the fields in.
+fn canonical(v: &Json) -> Json {
+    match v {
+        Json::Object(m) => {
+            let sorted: std::collections::BTreeMap<String, Json> = m.iter().map(|(k, v)| (k.clone(), canonical(v))).collect();
+            Json::Object(sorted.into_iter().collect())
+        }
+        Json::Array(a) => Json::Array(a.iter().map(canonical).collect()),
+        _ => v.clone(),
+    }
+}
+
+/// A hash of what a thing's GIT entry holds besides where it stands and faces (and the marks).
+fn rest_hash(s: &Struct) -> String {
+    use sha2::Digest;
+    let mut s = s.clone();
+    for l in ["X", "Y", "Z", "Bearing", "XPosition", "YPosition", "ZPosition", "XOrientation", "YOrientation"] {
+        s.remove(l);
+    }
+    if let Some(vars) = s.list_mut("VarTable") {
+        vars.retain(|v| v.string("Name") != Some(crate::marker::VAR.as_bytes()));
+    }
+    let json = mg_gff::struct_to_json(&s, mg_core::Codepage::default()).map_or(Json::Null, |j| canonical(&j));
+    let d = sha2::Sha256::digest(json.to_string().as_bytes());
+    d.iter().take(12).map(|b| format!("{b:02x}")).collect()
+}
+
+/// The editor's id of an object-mode placeable the export placed (tagged `<prefix>_p<id>`, crate::objects::tag).
+fn object_id(o: &Struct) -> Option<i64> {
+    if let Some(id) = crate::objects::object_mark(o) {
+        return Some(id);
+    }
+    let tag = String::from_utf8_lossy(o.string("Tag")?).into_owned();
+    let (_, n) = tag.rsplit_once("_p")?;
+    (!n.is_empty() && n.len() <= 9 && n.bytes().all(|b| b.is_ascii_digit())).then(|| n.parse().ok()).flatten()
+}
+
+/// Whether two poses (`{x, y, bearing}`) are apart by more than a rewrite's rounding.
+fn apart(a: &Json, b: &Json) -> bool {
+    let f = |v: &Json, k: &str| v[k].as_f64().unwrap_or(0.0) as f32;
+    ["x", "y", "bearing"].iter().any(|k| (f(a, k) - f(b, k)).abs() > MOVED)
+}
+
+/// A hash of an area's tiles (model, turn, height of each): the export's own, which the toolset leaves as they are.
+fn tiles_hash(are: &Struct) -> Json {
+    use sha2::Digest;
+    let mut h = sha2::Sha256::new();
+    for t in are.list("Tile_List").unwrap_or(&[]) {
+        for l in ["Tile_ID", "Tile_Orientation", "Tile_Height"] {
+            h.update(t.integer(l).unwrap_or(0).to_le_bytes());
+        }
+    }
+    h.finalize().iter().take(12).map(|b| format!("{b:02x}")).collect::<String>().into()
+}
+
+/// What an area's ARE and GIT hold that a merge compares: `exported.json` (written at the export, of the module it left) or the
+/// same of the module as it came back.
+pub fn summary(are: &Struct, git: Option<&Struct>) -> Json {
+    let empty = Struct::new(0);
+    let git = git.unwrap_or(&empty);
+    let mut things = serde_json::Map::new();
+    let (mut objects, mut doors) = (serde_json::Map::new(), serde_json::Map::new());
+    let mut others = 0;
+    let pose = |list: &str, o: &Struct| {
+        let ([x, y, z], bearing) = position_of(list, o).unwrap_or(([0.0; 3], 0.0));
+        json!({ "x": x, "y": y, "z": z, "bearing": bearing })
+    };
+    for list in LISTS {
+        for o in git.list(list).unwrap_or(&[]) {
+            if list == "Placeable List"
+                && let Some(id) = object_id(o)
+            {
+                objects.insert(id.to_string(), pose(list, o));
+                continue;
+            }
+            if list == "Door List"
+                && let Some(id) = crate::generator::door_mark(o)
+            {
+                let mut d = pose(list, o);
+                d["link"] = String::from_utf8_lossy(o.string("LinkedTo").unwrap_or_default()).into_owned().into();
+                doors.insert(id.to_string(), d);
+                continue;
+            }
+            match crate::things::mark_of(o) {
+                Some(id) => {
+                    let ([x, y, _], bearing) = position_of(list, o).unwrap_or(([0.0; 3], 0.0));
+                    things.insert(id.to_string(), json!({ "list": list, "x": x, "y": y, "bearing": bearing, "rest": rest_hash(o) }));
+                }
+                None => others += 1,
+            }
+        }
+    }
+    json!({
+        "format": FORMAT,
+        "settings": settings_of(are, git),
+        "atmosphere": crate::atmosphere::read(are),
+        "things": things,
+        "objects": objects,
+        "doors": doors,
+        "others": others,
+        "tiles": tiles_hash(are),
+    })
+}
+
+/// The companion of area `name` (its working copy as saved, `area`) whose export left `are` and `git` in the module.
+pub fn companion(area: Vec<u8>, are: &Struct, git: Option<&Struct>) -> Result<Vec<u8>> {
+    let v: Json = serde_json::from_slice(&area).context("the area isn't JSON")?;
+    let name = v["name"].as_str().context("the area has no name")?.to_string();
+    let mut file = crate::areafile::AreaFile::gather(area, None)?;
+    file.exported = Some(serde_json::to_vec(&summary(are, git))?);
+    file.zip(&name)
+}
+
+/// The companion of area `resref` in what `path` is (a module file, a folder of the module's source, an area's own file), if it
+/// has one.
+pub fn find(path: &Path, resref: &str) -> Option<Vec<u8>> {
+    let resref = resref.to_ascii_lowercase();
+    let file = format!("{resref}.{EXT}");
+    if path.is_file() {
+        let lower = path.file_name()?.to_string_lossy().to_ascii_lowercase();
+        #[expect(clippy::case_sensitive_file_extension_comparisons, reason = "`lower` is the name in lower case already")]
+        let is_area = lower.ends_with(".are") || lower.ends_with(".are.json");
+        if is_area {
+            return std::fs::read(path.with_file_name(file)).ok();
+        }
+        let m = mg_module::Module::open(path).ok()?;
+        let key = mg_resman::ResKey { resref: mg_core::ResRef::from_str(&resref).ok()?, restype: RESTYPE };
+        return m.get(&key).map(<[u8]>::to_vec);
+    }
+    // A folder: beside the area's own file, wherever that is in it (a few levels down at most).
+    fn walk(dir: &Path, file: &str, depth: usize) -> Option<PathBuf> {
+        let mut subs = Vec::new();
+        for e in std::fs::read_dir(dir).ok()?.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                subs.push(p);
+            } else if e.file_name().to_string_lossy().eq_ignore_ascii_case(file) {
+                return Some(p);
+            }
+        }
+        if depth == 0 {
+            return None;
+        }
+        subs.into_iter().find_map(|s| walk(&s, file, depth - 1))
+    }
+    walk(path, &file, 4).and_then(|p| std::fs::read(p).ok())
+}
+
+/// The workspace area an export of which `are` is: its tileset is that export's own (the area's name), or its hidden mark is.
+pub fn workspace_area(are: &Struct) -> Option<String> {
+    let tileset = are.resref("Tileset")?.to_string().to_ascii_lowercase();
+    // (Its tiles as that export laid them, too: a workspace area that happens to share a name with a game tileset isn't it.)
+    let exported = |n: &str| {
+        crate::workspace::exports_dir().join(format!("{n}.json")).is_file()
+            && std::fs::read(kept_path(n))
+                .ok()
+                .and_then(|z| crate::areafile::AreaFile::read(&z).ok())
+                .and_then(|f| serde_json::from_slice::<Json>(f.exported.as_deref()?).ok())
+                .is_some_and(|e| e["tiles"] == tiles_hash(are))
+    };
+    if crate::workspace::plain_name(&tileset) && exported(&tileset) {
+        return Some(tileset);
+    }
+    let mark = are.list("VarTable").into_iter().flatten().find(|v| v.string("Name") == Some(crate::marker::VAR.as_bytes()));
+    let id = mark.and_then(|v| v.string("Value")).map(|b| String::from_utf8_lossy(b).into_owned())?;
+    let who = crate::marker::who(&id).ok().flatten()?;
+    let (user, area) = who.split_once('/')?;
+    (user == crate::workspace::acting_user() && exported(area)).then(|| area.to_string())
+}
+
+/// What a merge did: sentences for the builder, the clashes (each with the editor's value, to undo it), and the things handed to
+/// the toolset.
+#[derive(Debug, Default)]
+pub struct Merged {
+    pub changes: Vec<String>,
+    pub clashes: Vec<Json>,
+    pub released: Vec<i64>,
+    pub toolset_objects: usize,
+}
+
+/// Merges into the working copy `ours` what the toolset changed since the export: `base` is the working copy the export wrote
+/// (the companion's `area.json`), `exported` that export's summary, `theirs` the summary of the module as it came back. The
+/// toolset's change wins a clash.
+pub fn merge(ours: &mut Json, base: &Json, exported: &Json, theirs: &Json) -> Merged {
+    let mut out = Merged { toolset_objects: theirs["others"].as_u64().unwrap_or(0) as usize, ..Merged::default() };
+    // Settings and light: value by value.
+    for (part, what) in [("settings", "the area's"), ("atmosphere", "the area's light and fog:")] {
+        let Some(t) = theirs[part].as_object() else { continue };
+        for (k, tv) in t {
+            let ev = &exported[part][k];
+            if tv == ev {
+                continue;
+            }
+            // (None of its own yet: the whole of the module's, so nothing of it is left half set.)
+            if !ours[part].is_object() {
+                ours[part] = Json::Object(t.clone());
+            }
+            let (ov, bv) = (ours[part][k].clone(), base[part][k].clone());
+            if ov != bv && ov != *tv {
+                out.clashes.push(json!({
+                    "what": format!("{what} {k}"), "kind": part, "key": k, "editor": ov, "toolset": tv,
+                }));
+            } else {
+                out.changes.push(format!("{what} {k} was changed in the toolset"));
+            }
+            ours[part][k] = tv.clone();
+        }
+    }
+    // The editor's object-mode placeables: moved or turned in the toolset, they stand there (the export places them where the
+    // editor has them); deleted there, they go.
+    if let (Some(was), Some(list)) = (exported["objects"].as_object(), ours["objects"].as_array().cloned()) {
+        let mut kept = Vec::new();
+        for mut o in list {
+            let Some(e) = o["id"].as_i64().and_then(|id| was.get(&id.to_string())) else {
+                kept.push(o);
+                continue;
+            };
+            let id = o["id"].as_i64().unwrap_or(0);
+            let in_base = base["objects"].as_array().and_then(|b| b.iter().find(|b| b["id"].as_i64() == Some(id)));
+            let label = format!("placeable {}", o["name"].as_str().or(o["model"].as_str()).unwrap_or("object"));
+            match theirs["objects"].get(id.to_string()) {
+                None => {
+                    if in_base != Some(&o) {
+                        out.clashes.push(
+                            json!({ "what": format!("{label} was deleted in the toolset"), "kind": "object", "id": id, "editor": o }),
+                        );
+                    } else {
+                        out.changes.push(format!("{label} was deleted in the toolset"));
+                    }
+                }
+                Some(th) => {
+                    if apart(th, e) {
+                        if in_base.is_some_and(|b| apart(b, &o)) {
+                            out.clashes.push(json!({ "what": format!("{label} was moved in the toolset"), "kind": "object", "id": id, "editor": o.clone() }));
+                        } else {
+                            out.changes.push(format!("{label} was moved in the toolset"));
+                        }
+                        for k in ["x", "y", "bearing"] {
+                            o[k] = th[k].clone();
+                        }
+                    }
+                    kept.push(o);
+                }
+            }
+        }
+        ours["objects"] = Json::Array(kept);
+    }
+    // The entrances' doors: moved or turned in the toolset, the entrance keeps the door where the toolset put it; its
+    // transition set there, the entrance links there; deleted there, the entrance stays and the export makes no door.
+    if let (Some(was), Some(list)) = (exported["doors"].as_object(), ours.get_mut("entrances").and_then(Json::as_array_mut)) {
+        for en in list {
+            let Some(id) = en["id"].as_i64() else { continue };
+            let Some(e) = was.get(&id.to_string()) else { continue };
+            let label = format!("the door of entrance {id}");
+            let in_base = base["entrances"].as_array().and_then(|b| b.iter().find(|b| b["id"].as_i64() == Some(id)));
+            let mine = in_base != Some(&*en);
+            let Some(th) = theirs["doors"].get(id.to_string()) else {
+                if en["door"] == false {
+                    continue;
+                }
+                // (Always undoable: Keep mine brings the door back.)
+                out.clashes.push(json!({ "what": format!("{label} was deleted in the toolset"), "kind": "entrance", "id": id,
+                    "editor": en.clone(), "both": mine }));
+                en["door"] = false.into();
+                continue;
+            };
+            let (moved, linked) = (apart(th, e), th["link"] != e["link"]);
+            if !moved && !linked {
+                continue;
+            }
+            let said = match (moved, linked) {
+                (true, true) => "was moved and its transition changed in the toolset",
+                (true, false) => "was moved in the toolset",
+                _ => "had its transition changed in the toolset",
+            };
+            if mine {
+                out.clashes.push(json!({ "what": format!("{label} {said}"), "kind": "entrance", "id": id, "editor": en.clone() }));
+            } else {
+                out.changes.push(format!("{label} {said}"));
+            }
+            if moved {
+                en["door"] = json!({ "x": th["x"], "y": th["y"], "z": th["z"], "bearing": th["bearing"] });
+            }
+            if linked {
+                match th["link"].as_str().filter(|l| !l.is_empty()) {
+                    Some(l) => en["link"] = l.into(),
+                    None => {
+                        en.as_object_mut().map(|o| o.remove("link"));
+                    }
+                }
+            }
+        }
+    }
+    // The editor's things.
+    let base_things: Vec<Json> = base["things"].as_array().cloned().unwrap_or_default();
+    let things = ours["things"].as_array().cloned().unwrap_or_default();
+    let mut kept = Vec::new();
+    let Some(was) = exported["things"].as_object() else {
+        return out;
+    };
+    for mut t in things {
+        let Some(id) = t["id"].as_i64() else {
+            kept.push(t);
+            continue;
+        };
+        let Some(e) = was.get(&id.to_string()) else {
+            kept.push(t);
+            continue;
+        };
+        let label = format!(
+            "{} {}",
+            t["kind"].as_str().unwrap_or("thing"),
+            t["tag"].as_str().filter(|s| !s.is_empty()).map_or(id.to_string(), str::to_string)
+        );
+        let in_base = base_things.iter().find(|b| b["id"].as_i64() == Some(id));
+        let ours_changed = in_base != Some(&t);
+        let f = |v: &Json, k: &str| v[k].as_f64().unwrap_or(0.0) as f32;
+        let clash = |out: &mut Merged, said: &str| {
+            out.clashes.push(json!({ "what": format!("{label} {said}"), "kind": "thing", "id": id, "editor": t.clone() }));
+        };
+        match theirs["things"].get(id.to_string()) {
+            None => {
+                if ours_changed {
+                    clash(&mut out, "was deleted in the toolset");
+                } else {
+                    out.changes.push(format!("{label} was deleted in the toolset"));
+                }
+            }
+            Some(th) if th["rest"] != e["rest"] => {
+                if ours_changed {
+                    clash(&mut out, "was changed in the toolset: it is the toolset's now");
+                } else {
+                    out.changes.push(format!("{label} was changed in the toolset: it is the toolset's now"));
+                }
+                out.released.push(id);
+            }
+            Some(th) => {
+                let moved = (f(th, "x") - f(e, "x")).abs() > MOVED
+                    || (f(th, "y") - f(e, "y")).abs() > MOVED
+                    || (f(th, "bearing") - f(e, "bearing")).abs() > MOVED;
+                if moved {
+                    let ours_moved = in_base.is_some_and(|b| ["x", "y", "bearing"].iter().any(|k| (f(b, k) - f(&t, k)).abs() > MOVED));
+                    if ours_moved {
+                        clash(&mut out, "was moved in the toolset");
+                    } else {
+                        out.changes.push(format!("{label} was moved in the toolset"));
+                    }
+                    t["x"] = json!(th["x"]);
+                    t["y"] = json!(th["y"]);
+                    t["bearing"] = json!(th["bearing"]);
+                }
+                kept.push(t);
+            }
+        }
+    }
+    if ours["things"].is_array() {
+        ours["things"] = Json::Array(kept);
+    }
+    out
+}
+
+/// Puts the clash `i` of the working copy `ours`'s note back as the editor had it: a setting's value, or the thing.
+pub fn undo(ours: &mut Json, i: usize) -> Result<()> {
+    let c = ours["roundTrip"]["clashes"].get(i).cloned().context("no such clash")?;
+    anyhow::ensure!(c["undone"] != true, "that one is undone already");
+    match c["kind"].as_str() {
+        Some(part @ ("settings" | "atmosphere")) => {
+            let k = c["key"].as_str().context("the clash names no setting")?;
+            ours[part][k] = c["editor"].clone();
+        }
+        Some("thing") => {
+            let id = c["id"].as_i64().context("the clash names no thing")?;
+            if !ours["things"].is_array() {
+                ours["things"] = json!([]);
+            }
+            let list = ours["things"].as_array_mut().context("things")?;
+            list.retain(|t| t["id"].as_i64() != Some(id));
+            list.push(c["editor"].clone());
+            if let Some(r) = ours["roundTrip"]["released"].as_array_mut() {
+                r.retain(|x| x.as_i64() != Some(id));
+            }
+        }
+        Some(list @ ("object" | "entrance")) => {
+            let id = c["id"].as_i64().context("the clash names nothing")?;
+            let key = if list == "object" { "objects" } else { "entrances" };
+            if !ours[key].is_array() {
+                ours[key] = json!([]);
+            }
+            let items = ours[key].as_array_mut().context("list")?;
+            items.retain(|t| t["id"].as_i64() != Some(id));
+            items.push(c["editor"].clone());
+        }
+        _ => anyhow::bail!("that clash can't be undone"),
+    }
+    ours["roundTrip"]["clashes"][i]["undone"] = true.into();
+    Ok(())
+}
+
+/// Opens the module's area `are` and `git` back into area `name`'s working copy `ours`, given its companion (`file`, which may be
+/// the workspace's kept copy): merges the toolset's changes in, writes the note on it, and stages the module's ARE and GIT for the
+/// next export. `from` names the module, for the note.
+pub fn bring_back(
+    name: &str,
+    ours: &mut Json,
+    file: &crate::areafile::AreaFile,
+    are: &[u8],
+    git: Option<&[u8]>,
+    from: &str,
+) -> Result<Merged> {
+    let base: Json = serde_json::from_slice(&file.area).context("the companion's area isn't JSON")?;
+    let exported: Json = serde_json::from_slice(file.exported.as_deref().context("the companion says nothing of its export")?)
+        .context("the companion's exported.json isn't JSON")?;
+    anyhow::ensure!(exported["format"].as_u64().unwrap_or(0) <= FORMAT, "the companion is from a newer Landscaper: update this one");
+    let are_g = mg_gff::Gff::read(are).context("the area's ARE")?;
+    let git_g = git.map(mg_gff::Gff::read).transpose().context("the area's GIT")?;
+    let theirs = summary(&are_g.root, git_g.as_ref().map(|g| &g.root));
+    let m = merge(ours, &base, &exported, &theirs);
+    ours["roundTrip"] = json!({
+        "from": from, "at": crate::assignments::now(), "changes": m.changes, "clashes": m.clashes, "released": m.released,
+        "toolsetObjects": m.toolset_objects,
+    });
+    let dir = staged_dir(name);
+    std::fs::create_dir_all(&dir)?;
+    crate::atomic::write(&dir.join("area.are"), are)?;
+    match git {
+        Some(g) => crate::atomic::write(&dir.join("area.git"), g)?,
+        None => {
+            let _ = std::fs::remove_file(dir.join("area.git"));
+        }
+    }
+    Ok(m)
+}
+
+/// At an export's install: puts the ARE and GIT a merge staged for area `name` into the module `work`'s area on that tileset
+/// (made from the freshly generated `fresh` when `work` has none), taking the marks off the things the note hands to the toolset.
+/// Whether anything was staged.
+pub fn apply_staged(name: &str, work: &Path, fresh: &Path, released: &[i64]) -> Result<bool> {
+    let dir = staged_dir(name);
+    let Ok(are) = std::fs::read(dir.join("area.are")) else { return Ok(false) };
+    let git = std::fs::read(dir.join("area.git")).ok();
+    if !work.exists() || std::fs::metadata(work).map_or(0, |m| m.len()) == 0 {
+        std::fs::copy(fresh, work).with_context(|| format!("copying {}", fresh.display()))?;
+    }
+    let mut m = mg_module::Module::open(work).with_context(|| format!("opening {}", work.display()))?;
+    let area = area_on(&m, name)?.context("the module has no area on this area's tileset")?;
+    let mut are_g = mg_gff::Gff::read(&are)?;
+    are_g.root.set("ResRef", mg_gff::Value::resref(area));
+    m.set_gff(mg_resman::ResKey { resref: area, restype: ResType::ARE }, &are_g)?;
+    if let Some(g) = git {
+        let mut git_g = mg_gff::Gff::read(&g)?;
+        for list in LISTS {
+            for o in git_g.root.list_mut(list).into_iter().flatten() {
+                if crate::things::mark_of(o).is_some_and(|id| released.contains(&id))
+                    && let Some(vars) = o.list_mut("VarTable")
+                {
+                    vars.retain(|v| v.string("Name") != Some(MARK.as_bytes()));
+                }
+            }
+        }
+        m.set_gff(mg_resman::ResKey { resref: area, restype: ResType::GIT }, &git_g)?;
+    }
+    crate::atomic::write(work, &m.to_archive_bytes()?)?;
+    Ok(true)
+}
+
+/// At an export's install, once the module `work` is as it will be installed: writes area `name`'s companion into it (and the
+/// workspace's copy), from its working copy. Nothing when it has none (an export from the command line).
+pub fn write_companion(name: &str, work: &Path) -> Result<()> {
+    let Ok(area) = crate::atomic::read(&crate::workspace::areas_dir().join(format!("{name}.json"))) else { return Ok(()) };
+    if let Some(zip) = put_companion(&area, name, work)? {
+        crate::atomic::write(&kept_path(name), &zip)?;
+    }
+    Ok(())
+}
+
+/// The area of module `module` on area `name`'s tileset (the export's own).
+fn area_on(m: &mg_module::Module, name: &str) -> Result<Option<mg_core::ResRef>> {
+    Ok(m.areas()?.into_iter().find(|a| {
+        m.gff(&mg_resman::ResKey { resref: *a, restype: ResType::ARE })
+            .and_then(Result::ok)
+            .and_then(|g| g.root.resref("Tileset"))
+            .is_some_and(|t| t.to_string().eq_ignore_ascii_case(name))
+    }))
+}
+
+/// Puts the companion of working copy `area` (area `name`'s) into module `work`, beside its area; the companion, or None when
+/// the module has no area of it.
+pub fn put_companion(area: &[u8], name: &str, work: &Path) -> Result<Option<Vec<u8>>> {
+    let mut m = mg_module::Module::open(work).with_context(|| format!("opening {}", work.display()))?;
+    let Some(res) = area_on(&m, name)? else { return Ok(None) };
+    let are = m.gff(&mg_resman::ResKey { resref: res, restype: ResType::ARE }).context("the area's ARE")??;
+    let git = m.gff(&mg_resman::ResKey { resref: res, restype: ResType::GIT }).transpose()?;
+    // (The note of the last merge is the builder's, not part of what was exported.)
+    let mut v: Json = serde_json::from_slice(area).context("the working copy isn't JSON")?;
+    if let Some(o) = v.as_object_mut() {
+        o.remove("roundTrip");
+    }
+    let zip = companion(serde_json::to_vec(&v)?, &are.root, git.as_ref().map(|g| &g.root))?;
+    m.set(mg_resman::ResKey { resref: res, restype: RESTYPE }, zip.clone());
+    crate::atomic::write(work, &m.to_archive_bytes()?)?;
+    Ok(Some(zip))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn thing(id: i64, x: f64, y: f64) -> Json {
+        json!({ "id": id, "kind": "placeable", "blueprint": "plc_chest1", "x": x, "y": y, "bearing": 0.0, "tag": format!("T{id}") })
+    }
+
+    fn summary_of(things: &[(i64, f32, f32, &str)], tag: &str) -> Json {
+        let t: serde_json::Map<String, Json> = things
+            .iter()
+            .map(|(id, x, y, rest)| (id.to_string(), json!({ "list": "Placeable List", "x": x, "y": y, "bearing": 0.0, "rest": rest })))
+            .collect();
+        json!({ "format": 1, "settings": { "tag": tag, "pvp": 0 }, "atmosphere": { "fogClip": 150.0 }, "things": t, "others": 2 })
+    }
+
+    #[test]
+    fn the_toolsets_changes_come_in_and_a_clash_goes_its_way_with_the_editors_value_kept() {
+        let base = json!({ "settings": { "tag": "Old", "pvp": 0 }, "atmosphere": { "fogClip": 150.0 },
+            "things": [thing(1, 10.0, 10.0), thing(2, 20.0, 20.0), thing(3, 30.0, 30.0), thing(4, 40.0, 40.0)] });
+        let exported = summary_of(&[(1, 10.0, 10.0, "a"), (2, 20.0, 20.0, "b"), (3, 30.0, 30.0, "c"), (4, 40.0, 40.0, "d")], "Old");
+        // The toolset: a new tag, thing 1 moved, thing 2 deleted, thing 3 given a script, thing 4 moved.
+        let mut theirs = summary_of(&[(1, 12.0, 10.0, "a"), (3, 30.0, 30.0, "c2"), (4, 41.0, 40.0, "d")], "New");
+        theirs["others"] = 5.into();
+        // The editor since: thing 4 moved too, the fog changed (the toolset left it).
+        let mut ours = base.clone();
+        ours["things"][3] = thing(4, 44.0, 40.0);
+        ours["atmosphere"]["fogClip"] = 90.0.into();
+        let m = merge(&mut ours, &base, &exported, &theirs);
+        assert_eq!(ours["settings"]["tag"], "New");
+        assert_eq!(ours["atmosphere"]["fogClip"], 90.0, "the editor's own change stays");
+        let ids: Vec<i64> = ours["things"].as_array().unwrap().iter().map(|t| t["id"].as_i64().unwrap()).collect();
+        assert_eq!(ids, [1, 4], "deleted and handed-over things leave the editor");
+        assert_eq!(ours["things"][0]["x"].as_f64(), Some(12.0));
+        assert_eq!(ours["things"][1]["x"].as_f64(), Some(41.0), "the toolset wins the clash");
+        assert_eq!(m.released, [3]);
+        assert_eq!(m.toolset_objects, 5);
+        assert_eq!(m.clashes.len(), 1);
+        assert_eq!(m.clashes[0]["editor"]["x"].as_f64(), Some(44.0));
+        // Undone: the editor's thing is back.
+        ours["roundTrip"] = json!({ "clashes": m.clashes, "released": m.released });
+        undo(&mut ours, 0).unwrap();
+        let t4 = ours["things"].as_array().unwrap().iter().find(|t| t["id"] == 4).unwrap();
+        assert_eq!(t4["x"].as_f64(), Some(44.0));
+        assert!(undo(&mut ours, 0).is_err(), "once");
+    }
+
+    #[test]
+    fn a_setting_changed_on_both_sides_is_a_clash_the_toolset_wins() {
+        let base = json!({ "settings": { "tag": "Old", "pvp": 0 }, "atmosphere": {}, "things": [] });
+        let exported = summary_of(&[], "Old");
+        let theirs = summary_of(&[], "Toolset");
+        let mut ours = base.clone();
+        ours["settings"]["tag"] = "Editor".into();
+        let m = merge(&mut ours, &base, &exported, &theirs);
+        assert_eq!(ours["settings"]["tag"], "Toolset");
+        assert_eq!((m.clashes[0]["key"].as_str(), m.clashes[0]["editor"].as_str()), (Some("tag"), Some("Editor")));
+        ours["roundTrip"] = json!({ "clashes": m.clashes });
+        undo(&mut ours, 0).unwrap();
+        assert_eq!(ours["settings"]["tag"], "Editor");
+    }
+
+    #[test]
+    fn nothing_changed_is_nothing_merged() {
+        let base = json!({ "settings": { "tag": "A", "pvp": 0 }, "atmosphere": { "fogClip": 150.0 }, "things": [thing(1, 1.0, 1.0)] });
+        let s = summary_of(&[(1, 1.0, 1.0, "a")], "A");
+        let mut ours = base.clone();
+        let m = merge(&mut ours, &base, &s, &s);
+        assert_eq!(ours, base);
+        assert!(m.changes.is_empty() && m.clashes.is_empty() && m.released.is_empty());
+    }
+
+    #[test]
+    fn the_summary_reads_the_editors_things_and_ignores_the_hidden_mark_and_field_order() {
+        let mut p = Struct::new(9);
+        for (l, v) in [("X", 5.0), ("Y", 6.0), ("Z", 1.0), ("Bearing", 0.5)] {
+            p.set(l, mg_gff::Value::Float(v));
+        }
+        crate::things::add_var(&mut p, MARK, &json!({ "type": "int", "value": 7 }));
+        p.set("Tag", mg_gff::Value::String(b"CHEST".to_vec()));
+        let mut git = Struct::new(0);
+        git.set("Placeable List", mg_gff::Value::List(vec![p.clone()]));
+        let are = Struct::new(0);
+        let a = summary(&are, Some(&git));
+        assert_eq!(a["things"]["7"]["x"].as_f64(), Some(5.0));
+        assert_eq!(a["others"], 0);
+        // The same thing with the team mark added and its fields in another order: the same.
+        let mut q = Struct::new(9);
+        q.set("Tag", mg_gff::Value::String(b"CHEST".to_vec()));
+        for (l, v) in [("Bearing", 0.5), ("Z", 3.0), ("Y", 6.0), ("X", 5.0)] {
+            q.set(l, mg_gff::Value::Float(v));
+        }
+        crate::things::add_var(&mut q, MARK, &json!({ "type": "int", "value": 7 }));
+        crate::things::add_var(&mut q, crate::marker::VAR, &json!({ "type": "string", "value": "abc" }));
+        git.set("Placeable List", mg_gff::Value::List(vec![q]));
+        let b = summary(&are, Some(&git));
+        assert_eq!(a["things"]["7"]["rest"], b["things"]["7"]["rest"]);
+    }
+
+    /// A module file `path` with one area `glade1` on the export's tileset `glade`: its ARE's `tag` and the GIT's placeables.
+    fn module(path: &Path, tag: &str, placeables: Vec<Struct>) {
+        use mg_gff::{Gff, Value};
+        let r = mg_core::ResRef::from_str("glade1").unwrap();
+        let mut m = mg_module::Module::new();
+        let mut info = Gff::new(*b"IFO ");
+        let mut entry = Struct::new(6);
+        entry.set("Area_Name", Value::resref(r));
+        info.root.set("Mod_Area_list", Value::List(vec![entry]));
+        m.set_info(&info).unwrap();
+        let mut a = Gff::new(*b"ARE ");
+        a.root.set("Tileset", Value::resref(mg_core::ResRef::from_str("glade").unwrap()));
+        a.root.set("Tag", Value::String(tag.as_bytes().to_vec()));
+        m.set_gff(mg_resman::ResKey { resref: r, restype: ResType::ARE }, &a).unwrap();
+        let mut g = Gff::new(*b"GIT ");
+        g.root.set("Placeable List", Value::List(placeables));
+        m.set_gff(mg_resman::ResKey { resref: r, restype: ResType::GIT }, &g).unwrap();
+        std::fs::write(path, m.to_archive_bytes().unwrap()).unwrap();
+    }
+
+    /// One of the editor's placeables (`ls_thing` `id`) at (x, y), as the export places it.
+    fn placed(id: i64, x: f32, y: f32) -> Struct {
+        let mut p = Struct::new(9);
+        p.set("Tag", mg_gff::Value::String(format!("T{id}").into_bytes()));
+        for (l, v) in [("X", x), ("Y", y), ("Z", 0.0), ("Bearing", 0.0)] {
+            p.set(l, mg_gff::Value::Float(v));
+        }
+        crate::things::add_var(&mut p, MARK, &json!({ "type": "int", "value": id }));
+        p
+    }
+
+    fn area_files(path: &Path) -> (Vec<u8>, Option<Vec<u8>>) {
+        let m = mg_module::Module::open(path).unwrap();
+        let r = mg_core::ResRef::from_str("glade1").unwrap();
+        let get = |t| m.get(&mg_resman::ResKey { resref: r, restype: t }).map(<[u8]>::to_vec);
+        (get(ResType::ARE).unwrap(), get(ResType::GIT))
+    }
+
+    #[test]
+    fn an_exported_area_comes_back_from_its_module_with_the_toolsets_work_and_goes_out_again_unchanged() {
+        let dir = std::env::temp_dir().join(format!("ls-roundtrip-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::workspace::with_scratch(&dir, || {
+            // The export: two of the editor's placeables, and the working copy beside it.
+            let installed = dir.join("glade.mod");
+            module(&installed, "Glade", vec![placed(1, 10.0, 10.0), placed(2, 20.0, 20.0)]);
+            let area = json!({ "name": "glade", "tiles": 3, "heights": "", "palette": ["grassMedium"],
+                "settings": { "tag": "Glade" }, "things": [thing(1, 10.0, 10.0), thing(2, 20.0, 20.0)] });
+            let zip = put_companion(&serde_json::to_vec(&area).unwrap(), "glade", &installed).unwrap().expect("a companion");
+            assert_eq!(find(&installed, "GLADE1").as_deref(), Some(&zip[..]), "in the module, by the area's resref");
+            // The same as a module's source in folders: beside the area's file.
+            let src = dir.join("src/areas");
+            std::fs::create_dir_all(&src).unwrap();
+            std::fs::write(src.join("glade1.lsarea"), &zip).unwrap();
+            std::fs::write(src.join("glade1.are.json"), b"{}").unwrap();
+            assert_eq!(find(&dir.join("src"), "glade1").as_deref(), Some(&zip[..]));
+            assert_eq!(find(&src.join("glade1.are.json"), "glade1").as_deref(), Some(&zip[..]));
+
+            // The workspace knows its export again by its tileset and tiles, without the module's copy (as the install keeps it).
+            let are_of = |p: &Path| mg_gff::Gff::read(&area_files(p).0).unwrap().root;
+            assert_eq!(workspace_area(&are_of(&installed)), None, "not exported from this workspace yet");
+            std::fs::create_dir_all(crate::workspace::exports_dir()).unwrap();
+            std::fs::write(crate::workspace::exports_dir().join("glade.json"), b"{}").unwrap();
+            std::fs::write(kept_path("glade"), &zip).unwrap();
+            assert_eq!(workspace_area(&are_of(&installed)).as_deref(), Some("glade"));
+            let mut other = are_of(&installed);
+            let mut t = Struct::new(1);
+            t.set("Tile_ID", mg_gff::Value::Int(3));
+            other.set("Tile_List", mg_gff::Value::List(vec![t]));
+            assert_eq!(workspace_area(&other), None, "other tiles: another area on a tileset of that name");
+
+            // The toolset: a new tag, placeable 1 moved, placeable 2 given a script, a guard placed.
+            let mut p2 = placed(2, 20.0, 20.0);
+            p2.set("OnUsed", mg_gff::Value::resref(mg_core::ResRef::from_str("tool_used").unwrap()));
+            let mut guard = Struct::new(9);
+            guard.set("Tag", mg_gff::Value::String(b"guard".to_vec()));
+            for (l, v) in [("X", 5.0), ("Y", 5.0)] {
+                guard.set(l, mg_gff::Value::Float(v));
+            }
+            let mut m = mg_module::Module::open(&installed).unwrap();
+            let r = mg_core::ResRef::from_str("glade1").unwrap();
+            let mut are = m.gff(&mg_resman::ResKey { resref: r, restype: ResType::ARE }).unwrap().unwrap();
+            are.root.set("Tag", mg_gff::Value::String(b"Toolset".to_vec()));
+            m.set_gff(mg_resman::ResKey { resref: r, restype: ResType::ARE }, &are).unwrap();
+            let mut git = m.gff(&mg_resman::ResKey { resref: r, restype: ResType::GIT }).unwrap().unwrap();
+            git.root.set("Placeable List", mg_gff::Value::List(vec![placed(1, 15.0, 10.0), p2, guard]));
+            m.set_gff(mg_resman::ResKey { resref: r, restype: ResType::GIT }, &git).unwrap();
+            std::fs::write(&installed, m.to_archive_bytes().unwrap()).unwrap();
+            // The editor since: placeable 1 moved too.
+            let mut ours = area.clone();
+            ours["things"][0] = thing(1, 11.0, 10.0);
+
+            // Opened from the module: its import source finds the companion; the merge takes the toolset's work.
+            let source = crate::import::Source::module(&installed, "glade1").unwrap();
+            let file = crate::areafile::AreaFile::read(source.companion.as_deref().expect("found")).unwrap();
+            let m = bring_back("glade", &mut ours, &file, &source.are, source.git.as_deref(), &source.label).unwrap();
+            assert_eq!(ours["settings"]["tag"], "Toolset");
+            assert_eq!(ours["things"].as_array().unwrap().len(), 1, "placeable 2 is the toolset's now");
+            assert_eq!(ours["things"][0]["x"].as_f64(), Some(15.0), "the toolset wins the clash");
+            assert_eq!(m.clashes.len(), 1);
+            assert_eq!(ours["roundTrip"]["clashes"][0]["editor"]["x"].as_f64(), Some(11.0), "the editor's, to undo");
+            assert_eq!((m.released.as_slice(), m.toolset_objects), (&[2][..], 1));
+
+            // The next export, into a workspace that hasn't the module: the module's area as it came back, placeable 2 unmarked.
+            let (fresh, work) = (dir.join("fresh.mod"), dir.join("work.mod"));
+            module(&fresh, "Glade", vec![placed(1, 15.0, 10.0)]);
+            assert!(apply_staged("glade", &work, &fresh, &m.released).unwrap());
+            let (are, git) = area_files(&work);
+            let git = mg_gff::Gff::read(&git.unwrap()).unwrap();
+            let p = git.root.list("Placeable List").unwrap();
+            assert_eq!(p.len(), 3);
+            assert_eq!(p[1].resref("OnUsed").map(|r| r.to_string()).as_deref(), Some("tool_used"));
+            assert_eq!(crate::things::mark_of(&p[1]), None, "handed to the toolset");
+            assert_eq!(mg_gff::Gff::read(&are).unwrap().root.string("Tag"), Some(&b"Toolset"[..]));
+            // What goes out again is what came in: a second trip finds nothing new.
+            let mut again = ours.clone();
+            let zip = put_companion(&serde_json::to_vec(&ours).unwrap(), "glade", &work).unwrap().unwrap();
+            let file = crate::areafile::AreaFile::read(&zip).unwrap();
+            let (are, git) = area_files(&work);
+            let m = bring_back("glade", &mut again, &file, &are, git.as_deref(), "work.mod").unwrap();
+            assert!(m.changes.is_empty() && m.clashes.is_empty() && m.released.is_empty(), "{:?}", m.changes);
+        });
+        // With no companion, an import is an import.
+        let plain = dir.join("plain.mod");
+        module(&plain, "Glade", vec![]);
+        assert!(crate::import::Source::module(&plain, "glade1").unwrap().companion.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_placeable_or_an_entrance_door_the_toolset_moved_stays_where_it_put_it() {
+        let object =
+            |id: i64, x: f64| json!({ "id": id, "x": x, "y": 10.0, "bearing": 0.0, "model": "plc_a09", "appearance": 8, "baked": false });
+        let entrance = json!({ "id": 1, "x": 20.0, "y": 30.0, "dir": 0.0, "width": 4.0, "depth": 4.0, "floor": 2.0 });
+        let base = json!({ "objects": [object(5, 10.0), object(6, 20.0)], "entrances": [entrance], "things": [] });
+        let pose = |x: f32, b: f32| json!({ "x": x, "y": 10.0, "z": 0.0, "bearing": b });
+        let summary = |o5: Json, door: Json| {
+            json!({ "format": 1, "settings": {}, "atmosphere": {}, "things": {}, "objects": { "5": o5, "6": pose(20.0, 0.0) },
+                "doors": { "1": door }, "others": 0 })
+        };
+        let exported = summary(pose(10.0, 0.0), json!({ "x": 23.85, "y": 30.0, "z": 2.0, "bearing": 1.5 }));
+        // The toolset: placeable 5 moved east and turned, the door moved and turned; the editor had moved placeable 6 only.
+        let theirs = summary(pose(14.0, 0.5), json!({ "x": 22.0, "y": 31.0, "z": 2.5, "bearing": 0.0 }));
+        let mut ours = base.clone();
+        ours["objects"][1]["x"] = 25.0.into();
+        let m = merge(&mut ours, &base, &exported, &theirs);
+        assert!(m.clashes.is_empty(), "{:?}", m.clashes);
+        assert_eq!(m.changes.len(), 2, "{:?}", m.changes);
+        assert_eq!((ours["objects"][0]["x"].as_f64(), ours["objects"][0]["bearing"].as_f64()), (Some(14.0), Some(0.5)));
+        assert_eq!(ours["objects"][1]["x"].as_f64(), Some(25.0), "the editor's own move stays");
+        // The next export places the door where the toolset put it (the object as any: where the working copy has it).
+        let e = crate::heightmap::entrances_of(&ours["entrances"]).unwrap();
+        assert_eq!(e[0].door(), ([22.0, 31.0, 2.5], 0.0));
+        // Moved on both sides: the toolset's, and Keep mine puts the editor's back (the door where the entrance makes it).
+        let mut ours = base.clone();
+        ours["objects"][0]["x"] = 11.0.into();
+        ours["entrances"][0]["width"] = 5.0.into();
+        let m = merge(&mut ours, &base, &exported, &theirs);
+        assert_eq!(m.clashes.len(), 2, "{:?}", m.clashes);
+        assert_eq!(ours["objects"][0]["x"].as_f64(), Some(14.0));
+        ours["roundTrip"] = json!({ "clashes": m.clashes });
+        undo(&mut ours, 0).unwrap();
+        undo(&mut ours, 1).unwrap();
+        let o5 = ours["objects"].as_array().unwrap().iter().find(|o| o["id"] == 5).unwrap();
+        assert_eq!(o5["x"].as_f64(), Some(11.0));
+        let e = crate::heightmap::entrances_of(&ours["entrances"]).unwrap();
+        assert!(e[0].door.is_none());
+    }
+
+    #[test]
+    fn a_door_deleted_in_the_toolset_stays_deleted_until_keep_mine_and_its_transition_comes_in() {
+        let entrance =
+            |id: i64| json!({ "id": id, "x": 20.0, "y": 10.0 * id as f64, "dir": 0.0, "width": 4.0, "depth": 4.0, "floor": 0.0 });
+        let base = json!({ "entrances": [entrance(1), entrance(2)], "things": [] });
+        let door = |link: &str| json!({ "x": 23.85, "y": 10.0, "z": 0.0, "bearing": 1.5, "link": link });
+        let summary = |doors: Json| json!({ "format": 1, "settings": {}, "atmosphere": {}, "things": {}, "objects": {}, "doors": doors, "others": 0 });
+        let exported = summary(json!({ "1": door(""), "2": door("") }));
+        // The toolset: door 1 deleted, door 2 linked to a waypoint.
+        let theirs = summary(json!({ "2": door("wp_far") }));
+        let mut ours = base.clone();
+        let m = merge(&mut ours, &base, &exported, &theirs);
+        assert_eq!(ours["entrances"][0]["door"], false, "the entrance stays, without its door");
+        assert_eq!(ours["entrances"][1]["link"], "wp_far");
+        assert_eq!(m.changes, ["the door of entrance 2 had its transition changed in the toolset"]);
+        assert_eq!((m.clashes.len(), &m.clashes[0]["both"]), (1, &json!(false)), "listed with Keep mine");
+        let e = crate::heightmap::entrances_of(&ours["entrances"]).unwrap();
+        assert!(e[0].no_door && !e[1].no_door);
+        // The next trip, the door still deleted: nothing new.
+        let again = summary(json!({ "2": door("wp_far") }));
+        let mut next = ours.clone();
+        assert!(merge(&mut next, &ours, &again, &again).clashes.is_empty());
+        // Keep mine: the door comes back.
+        ours["roundTrip"] = json!({ "clashes": m.clashes });
+        undo(&mut ours, 0).unwrap();
+        let e = crate::heightmap::entrances_of(&ours["entrances"]).unwrap();
+        assert!(e.iter().all(|e| !e.no_door));
+    }
+
+    #[test]
+    fn the_summary_knows_the_editors_placeables_and_entrance_doors() {
+        let mut p = Struct::new(9);
+        p.set("Tag", mg_gff::Value::String(b"glade_p5".to_vec()));
+        for (l, v) in [("X", 14.0), ("Y", 10.0), ("Bearing", 0.5)] {
+            p.set(l, mg_gff::Value::Float(v));
+        }
+        let mut d = Struct::new(8);
+        for (l, v) in [("X", 22.0), ("Y", 31.0), ("Z", 2.5), ("Bearing", 0.0)] {
+            d.set(l, mg_gff::Value::Float(v));
+        }
+        crate::things::add_var(&mut d, crate::generator::DOOR_MARK, &json!({ "type": "int", "value": 1 }));
+        let mut git = Struct::new(0);
+        // (and one the toolset gave its own tag: known by its mark)
+        let mut renamed = Struct::new(9);
+        renamed.set("Tag", mg_gff::Value::String(b"ToolChest".to_vec()));
+        crate::things::add_var(&mut renamed, crate::objects::OBJECT_MARK, &json!({ "type": "int", "value": 7 }));
+        git.set("Placeable List", mg_gff::Value::List(vec![p, renamed]));
+        git.set("Door List", mg_gff::Value::List(vec![d]));
+        let s = summary(&Struct::new(0), Some(&git));
+        assert_eq!((s["objects"]["5"]["x"].as_f64(), s["objects"]["5"]["bearing"].as_f64()), (Some(14.0), Some(0.5)));
+        assert_eq!(s["doors"]["1"]["z"].as_f64(), Some(2.5));
+        assert!(s["objects"]["7"].is_object());
+        assert_eq!(s["others"], 0);
+    }
+}

@@ -78,6 +78,11 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
             Ok(()) => json_response(200, &serde_json::json!({ "ok": true })),
             Err(e) => fail(400, &e),
         },
+        // A round trip's note (crate::roundtrip): a clash put back as the editor had it, or the note read and put away.
+        (Method::Post, "/api/round-trip") => match round_trip_request(&query.text("name"), query.get("undo"), query.get("base")) {
+            Ok(r) => json_response(200, &r),
+            Err(e) => fail(400, &e),
+        },
         (Method::Post, "/api/reimport") => {
             let name = query.text("name");
             // (For the log; the re-import itself stops on a note that can't be read.)
@@ -324,6 +329,9 @@ pub(super) fn import_request(
         // Not a production area, so nothing ties it to an assignment. (Named as the builder knows it, not by its path.)
         src.area = String::new();
         src.label = format!("{file}:{resref}");
+        if let Some(r) = bring_back_request(&src, &name)? {
+            return Ok(r);
+        }
         let r = crate::import::import_to(&src, &name, &dir)?;
         let note = crate::paint::import_dir(&name).join("source.json");
         if let Some(mut j) = std::fs::read(&note).ok().and_then(|d| serde_json::from_slice::<serde_json::Value>(&d).ok()) {
@@ -352,7 +360,68 @@ pub(super) fn import_request(
         }
     }
     let src = crate::import::Source::parse(entry["source"].as_str().context("no source")?)?;
+    if let Some(r) = bring_back_request(&src, &name)? {
+        return Ok(r);
+    }
     crate::import::import_to(&src, &name, &dir)
+}
+
+/// Area `name`'s round-trip note: clash `undo` (its index) put back as the editor had it, or without one, the note put away.
+/// Returns the working copy's new version.
+fn round_trip_request(name: &str, undo: Option<String>, base: Option<String>) -> Result<serde_json::Value> {
+    anyhow::ensure!(area_name_ok(name), "bad area name {name:?}");
+    let (saved, _) = super::areas::load_area(name)?;
+    let mut ours: serde_json::Value = serde_json::from_slice(&saved).context("the working copy isn't JSON")?;
+    match undo {
+        Some(i) => crate::roundtrip::undo(&mut ours, i.parse().context("which clash?")?)?,
+        None => {
+            if let Some(o) = ours["roundTrip"].as_object_mut() {
+                o.insert("seen".into(), true.into());
+            }
+        }
+    }
+    let (_, version) = super::areas::save_area(name, &serde_json::to_vec(&ours)?, false, false, base.as_deref())?;
+    Ok(serde_json::json!({ "version": version, "roundTrip": ours["roundTrip"] }))
+}
+
+/// An area the Landscaper exported, coming back from its module (docs/DESIGN-round-trip.md): its editable area opens (the
+/// workspace's, else the one the export left beside it, as `name` when its own name is taken) with what the toolset changed
+/// merged in. None when it has neither: then it is imported.
+fn bring_back_request(src: &crate::import::Source, name: &str) -> Result<Option<serde_json::Value>> {
+    let are = mg_gff::Gff::read(&src.are).context("the area's ARE")?;
+    let here = crate::roundtrip::workspace_area(&are.root).filter(|t| area_exists(t));
+    let bytes = match (&src.companion, &here) {
+        (Some(c), _) => c.clone(),
+        (None, Some(t)) => match std::fs::read(crate::roundtrip::kept_path(t)) {
+            Ok(b) => b,
+            Err(_) => return Ok(None),
+        },
+        (None, None) => return Ok(None),
+    };
+    let file = crate::areafile::AreaFile::read(&bytes).context("the editable area beside it")?;
+    if file.exported.is_none() {
+        return Ok(None);
+    }
+    let base = crate::areafile::AreaFile { area: file.area.clone(), exported: file.exported.clone(), ..Default::default() };
+    let mut notes = Vec::new();
+    let target = match here {
+        Some(t) => t,
+        None => {
+            let own = serde_json::from_slice::<serde_json::Value>(&file.area).ok().and_then(|v| v["name"].as_str().map(str::to_string));
+            let target = own.filter(|o| area_name_ok(o) && !area_exists(o)).unwrap_or_else(|| name.to_string());
+            let opened = super::areafile::open(file, &target, false)?;
+            notes.extend(opened["notes"].as_array().cloned().unwrap_or_default());
+            target
+        }
+    };
+    anyhow::ensure!(!super::session::busy(&target), "{target} is open in a live session: end it, then import again");
+    let (saved, _) = super::areas::load_area(&target)?;
+    let mut ours: serde_json::Value = serde_json::from_slice(&saved).context("the working copy isn't JSON")?;
+    let m = crate::roundtrip::bring_back(&target, &mut ours, &base, &src.are, src.git.as_deref(), &src.label)?;
+    super::areas::save_area(&target, &serde_json::to_vec(&ours)?, false, true, None)?;
+    Ok(Some(serde_json::json!({
+        "name": target, "broughtBack": true, "notes": notes, "changes": m.changes.len(), "clashes": m.clashes.len(),
+    })))
 }
 
 /// Whether every search word (lower case) is in the area's name, tag, resref or tileset: builders know an area by the name

@@ -11,6 +11,7 @@
 //! - `underlay`: its underlay picture, if it has one; `underlays/<id>`: its other pictures (an area may have several).
 //! - `blueprints/<resref>.<ext>.json` and `scripts/<resref>.nss`: the builder's own blueprints, conversations and scripts it
 //!   names, and the ones those name ([`crate::newbp::used_by`], as Publish finds them).
+//! - `exported.json`: only in the copy an export leaves in the module, what that export left there (docs/DESIGN-round-trip.md).
 //!
 //! An import's kept original and pictures (40 to 700 MB each, and the module's own area) never go in a file: the manifest names
 //! each import and the area it came from, and the Landscaper the file opens on imports that area again, where it may.
@@ -80,6 +81,9 @@ pub struct AreaFile {
     pub made_by: String,
     /// Whether it was a plain area JSON, not an area file.
     pub plain: bool,
+    /// A module's companion copy only: what the export that wrote it left in the module (`exported.json`,
+    /// docs/DESIGN-round-trip.md).
+    pub exported: Option<Vec<u8>>,
 }
 
 /// The imports an area's `palette` and `objects` use, by name, sorted.
@@ -160,6 +164,7 @@ impl AreaFile {
             scripts,
             made_by: format!("NWN Landscaper {}", crate::version::text()),
             plain: false,
+            exported: None,
         })
     }
 
@@ -215,6 +220,10 @@ impl AreaFile {
             z.start_file(format!("scripts/{r}.nss"), deflated)?;
             z.write_all(text.as_bytes())?;
         }
+        if let Some(e) = &self.exported {
+            z.start_file("exported.json", deflated)?;
+            z.write_all(e)?;
+        }
         Ok(z.finish()?.into_inner())
     }
 
@@ -236,6 +245,7 @@ impl AreaFile {
 enum Part {
     Manifest,
     Area,
+    Exported,
     Underlay,
     Picture(String),
     Texture(String),
@@ -250,6 +260,7 @@ impl Part {
         Some(match name {
             "manifest.json" => Part::Manifest,
             "area.json" => Part::Area,
+            "exported.json" => Part::Exported,
             "underlay" => Part::Underlay,
             _ => {
                 if let Some(id) = name.strip_prefix("underlays/").filter(|id| crate::serve::picture_ok(id) && *id != "main") {
@@ -274,7 +285,7 @@ impl Part {
     fn max(&self) -> u64 {
         match self {
             Part::Manifest => MAX_MANIFEST,
-            Part::Area => MAX_AREA,
+            Part::Area | Part::Exported => MAX_AREA,
             Part::Underlay | Part::Picture(_) => MAX_UNDERLAY,
             Part::Texture(_) => brought::MAX_PNG as u64,
             Part::Blueprint(..) => MAX_BLUEPRINT,
@@ -310,6 +321,7 @@ fn read_zip(bytes: &[u8]) -> Result<AreaFile> {
         match part {
             Part::Manifest => manifest = Some(serde_json::from_slice::<Value>(&data).context("manifest.json isn't JSON")?),
             Part::Area => file.area = data,
+            Part::Exported => file.exported = Some(data),
             Part::Underlay => file.underlay = Some(data),
             Part::Picture(id) => file.pictures.push((id, data)),
             Part::Texture(id) => {

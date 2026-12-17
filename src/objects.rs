@@ -471,6 +471,15 @@ impl Scene {
     }
 }
 
+/// The local variable on each object-mode placeable the engine makes (an int: the object's id), so a re-export finds it again
+/// when the toolset gave it another tag.
+pub const OBJECT_MARK: &str = "ls_object";
+
+/// The object id a placeable carries in its [`OBJECT_MARK`], if the engine made it.
+pub fn object_mark(p: &mg_gff::Struct) -> Option<i64> {
+    p.list("VarTable")?.iter().find(|v| v.string("Name") == Some(OBJECT_MARK.as_bytes())).and_then(|v| v.integer("Value"))
+}
+
 /// The tag of an object-mode placeable: how a re-export finds the ones it placed.
 pub fn tag(id: u32) -> String {
     format!("{}_p{id}", crate::generator::tag_prefix())
@@ -500,6 +509,7 @@ pub fn instances(game: &mg_rules::GameData, shades: Option<&TreeShades>) -> Resu
         let mut s = mg_module::instances::instance(&placing, mg_core::ResType::UTP, &blueprint, at, &[])
             .with_context(|| format!("placing {resref}"))?;
         s.set("Tag", Value::String(tag(id).into_bytes()));
+        crate::things::add_var(&mut s, OBJECT_MARK, &serde_json::json!({ "type": "int", "value": id }));
         // A tree static: the game draws it as far as the tiles and hides it between the camera and the player as it does a baked
         // crown; not static, the server sends it only within 45 m, so it pops in. A shaded tree is not static (the game reads a
         // placeable's material parameters only for one the server sends), seen across the area instead.

@@ -214,13 +214,17 @@ pub fn update_installed(
         .into_iter()
         .filter(|d| d.string("Tag").is_some_and(|t| t.starts_with(format!("{prefix}_ent").as_bytes())))
         .collect();
-    // Object-mode placeables as generated (tags <area>_p<n>).
-    let ours = |s: &Struct| {
-        s.string("Tag").is_some_and(|t| {
-            let t = String::from_utf8_lossy(t);
-            t.strip_prefix(&format!("{prefix}_p")).is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+    // Object-mode placeables as generated (tags <area>_p<n>), each by its id: its mark, else its tag (one made before the
+    // mark, or by the toolset with another tag).
+    let object_id = |s: &Struct| {
+        crate::objects::object_mark(s).or_else(|| {
+            let t = String::from_utf8_lossy(s.string("Tag")?).into_owned();
+            t.strip_prefix(&format!("{prefix}_p"))
+                .filter(|n| !n.is_empty() && n.len() <= 9 && n.chars().all(|c| c.is_ascii_digit()))
+                .and_then(|n| n.parse().ok())
         })
     };
+    let ours = |s: &Struct| object_id(s).is_some();
     let our_placeables: Vec<Struct> = generated
         .gff(&ResKey { resref: gen_area, restype: ResType::GIT })
         .and_then(Result::ok)
@@ -324,10 +328,23 @@ pub fn update_installed(
                 !gone
             });
             for d in &entrance_doors {
-                match doors.iter_mut().find(|o| o.string("Tag") == d.string("Tag")) {
+                // (By its tag, else by its mark: the toolset may have given it another tag, which stays.)
+                let at = doors.iter().position(|o| o.string("Tag") == d.string("Tag")).or_else(|| {
+                    let id = crate::generator::door_mark(d);
+                    doors.iter().position(|o| {
+                        id.is_some()
+                            && crate::generator::door_mark(o) == id
+                            && !entrance_doors.iter().any(|e| e.string("Tag") == o.string("Tag"))
+                    })
+                });
+                match at.map(|i| &mut doors[i]) {
                     Some(o) => {
-                        // Where it stands, and its link when the editor sets one (else the toolset's stays).
-                        for label in ["X", "Y", "Z", "Bearing", "LinkedTo", "LinkedToFlags"] {
+                        // Where it stands, and its link when the editor sets another one (else the toolset's stays, to a
+                        // waypoint too).
+                        let same_link = d.string("LinkedTo").is_none_or(|l| o.string("LinkedTo") == Some(l));
+                        let labels: &[&str] =
+                            if same_link { &["X", "Y", "Z", "Bearing"] } else { &["X", "Y", "Z", "Bearing", "LinkedTo", "LinkedToFlags"] };
+                        for &label in labels {
                             if let Some(v) = d.get(label) {
                                 o.set(label, v.clone());
                             }
@@ -350,11 +367,18 @@ pub fn update_installed(
             // what the toolset gave them) or, gone from the editor, removed.
             let mut placeables = git.root.list_mut("Placeable List").map_or_default(std::mem::take);
             let before = placeables.len();
-            placeables.retain(|p| !ours(p) || our_placeables.iter().any(|g| g.string("Tag") == p.string("Tag")));
+            placeables.retain(|p| !ours(p) || our_placeables.iter().any(|g| object_id(g) == object_id(p)));
             out.placeables_removed += before - placeables.len();
             for g in &our_placeables {
-                match placeables.iter_mut().find(|p| p.string("Tag") == g.string("Tag")) {
+                // (By its tag, else by its id: the toolset may have given it another tag, which stays.)
+                let at = placeables.iter().position(|p| p.string("Tag") == g.string("Tag")).or_else(|| {
+                    placeables
+                        .iter()
+                        .position(|p| object_id(p) == object_id(g) && !our_placeables.iter().any(|o| o.string("Tag") == p.string("Tag")))
+                });
+                match at.map(|i| &mut placeables[i]) {
                     Some(p) => {
+                        // (Only what the editor owns: place, facing, appearance, scale; the rest is the toolset's.)
                         for label in ["X", "Y", "Z", "Bearing", "Appearance"] {
                             if let Some(v) = g.get(label) {
                                 p.set(label, v.clone());
@@ -365,6 +389,11 @@ pub fn update_installed(
                             None => {
                                 p.remove("VisTransformList");
                             }
+                        }
+                        if crate::objects::object_mark(p).is_none()
+                            && let Some(id) = object_id(g)
+                        {
+                            crate::things::add_var(p, crate::objects::OBJECT_MARK, &serde_json::json!({ "type": "int", "value": id }));
                         }
                     }
                     None => {
@@ -601,6 +630,71 @@ mod tests {
 
     fn find<'a>(git: &'a Struct, list: &str, tag: &str) -> Option<&'a Struct> {
         git.list(list)?.iter().find(|s| s.string("Tag") == Some(tag.as_bytes()))
+    }
+
+    #[test]
+    fn the_toolsets_work_on_the_editors_placeables_and_entrance_doors_survives_a_reexport() {
+        let dir = scratch("toolset-fields");
+        let (installed, fresh) = (dir.join("cave.mod"), dir.join("fresh.mod"));
+        let mark =
+            |s: &mut Struct, name: &str, id: i64| crate::things::add_var(s, name, &serde_json::json!({ "type": "int", "value": id }));
+        let text = |v: &str| Value::String(v.as_bytes().to_vec());
+        // What the toolset made of the editor's chest (object 5) and the door of entrance 1: other tags and names, scripts,
+        // lock and key, a trap, plot, an inventory, a transition to a waypoint, a variable of the builder's own.
+        let mut chest = placed("Placeable List", "ToolChest", [8.0, 8.0, 1.0]);
+        mark(&mut chest, crate::objects::OBJECT_MARK, 5);
+        mark(&mut chest, "quest_state", 3);
+        chest.set("Appearance", Value::Dword(7));
+        chest.set("OnUsed", Value::resref(ResRef::from_str("tool_used").unwrap()));
+        chest.set("Plot", Value::Byte(1));
+        chest.set("Locked", Value::Byte(1));
+        chest.set("KeyName", text("chest_key"));
+        let mut gem = Struct::new(0);
+        gem.set("InventoryRes", Value::resref(ResRef::from_str("nw_it_gem001").unwrap()));
+        chest.set("ItemList", Value::List(vec![gem]));
+        let mut door = placed("Door List", "ToolDoor", [30.0, 30.0, 1.0]);
+        mark(&mut door, crate::generator::DOOR_MARK, 1);
+        door.set("LinkedTo", text("wp_far"));
+        door.set("LinkedToFlags", Value::Byte(2));
+        door.set("Locked", Value::Byte(1));
+        door.set("KeyName", text("cave_key"));
+        door.set("TrapFlag", Value::Byte(1));
+        door.set("TrapType", Value::Byte(4));
+        door.set("OnOpen", Value::resref(ResRef::from_str("tool_open").unwrap()));
+        let toolset = [("Placeable List", vec![chest.clone()]), ("Door List", vec![door.clone()])];
+        module(&installed, "cave1", 1, &[], &toolset);
+        // The next export, the terrain reshaped: the chest and the door where the editor has them now, as the generator makes them.
+        let mut chest_new = placed("Placeable List", "lsupdt_p5", [20.0, 20.0, 3.0]);
+        mark(&mut chest_new, crate::objects::OBJECT_MARK, 5);
+        chest_new.set("Appearance", Value::Dword(8));
+        chest_new.set("Bearing", Value::Float(1.0));
+        let mut door_new = placed("Door List", "lsupdt_ent1", [31.0, 32.0, 3.0]);
+        mark(&mut door_new, crate::generator::DOOR_MARK, 1);
+        let generated = [("Placeable List", vec![chest_new]), ("Door List", vec![door_new])];
+        module(&fresh, "lsupdt", 2, &[], &generated);
+        let (old, new) = (ground(1.0), ground(3.0));
+        update_installed(&installed, &fresh, "lsupdt", "lsupdt", Some(&old), &new, &Changes::default()).unwrap();
+        // Twice: what one export keeps, the next keeps too.
+        update_installed(&installed, &fresh, "lsupdt", "lsupdt", Some(&new), &new, &Changes::default()).unwrap();
+        let (_, git) = area_of(&installed, "cave1");
+        let (p, d) = (git.list("Placeable List").unwrap(), git.list("Door List").unwrap());
+        assert_eq!((p.len(), d.len()), (1, 1), "one of each, not a second under the editor's tag");
+        let (p, d) = (&p[0], &d[0]);
+        // The editor's: place, facing, look.
+        assert_eq!(
+            (p.float("X"), p.float("Z"), p.float("Bearing"), p.get("Appearance")),
+            (Some(20.0), Some(3.0), Some(1.0), Some(&Value::Dword(8)))
+        );
+        assert_eq!((d.float("X"), d.float("Y"), d.float("Z")), (Some(31.0), Some(32.0), Some(3.0)));
+        // The toolset's: everything else.
+        let same = |a: &Struct, b: &Struct, labels: &[&str]| {
+            for l in labels {
+                assert_eq!(a.get(l), b.get(l), "{l}");
+            }
+        };
+        same(p, &chest, &["Tag", "OnUsed", "Plot", "Locked", "KeyName", "ItemList", "VarTable"]);
+        same(d, &door, &["Tag", "LinkedTo", "LinkedToFlags", "Locked", "KeyName", "TrapFlag", "TrapType", "OnOpen", "VarTable"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
