@@ -594,11 +594,12 @@ fn guarded<R: Into<Reply>>(mut req: tiny_http::Request, make: impl FnOnce(&mut t
 
 /// The most a request body may hold, by what it carries. What the editor sends, with room to spare: an area is at most
 /// 32 by 32 tiles, 513 x 513 samples, so its heights are 1.05 MB as f32 and its paint 0.26 MB (1.32 MB in an export's
-/// body, 1.75 MB as the base64 of a save), plus the JSON of its objects. A body over its route's limit is refused with 413
+/// body, 1.75 MB as the base64 of a save), plus the JSON of its objects and its Draw curves: a lake or a coast keeps each
+/// sample it cut (a lake over most of the area is about 6 MB of it). A body over its route's limit is refused with 413
 /// before it is read, or as soon as it passes the limit when it doesn't say its length.
 mod body_max {
     /// An area: `/api/save`, `/api/export`, `/api/check`.
-    pub const AREA: usize = 8 << 20;
+    pub const AREA: usize = 32 << 20;
     /// A canvas save (`/api/canvas-save`): every block of a 128 by 128 tile canvas in one request, since a stroke that changes a
     /// row two blocks share has to save both at once (64 blocks of 257 by 257 samples with a chasm mask, 0.53 MB each as
     /// base64: 34 MB), and a header as large as an area's whole body.

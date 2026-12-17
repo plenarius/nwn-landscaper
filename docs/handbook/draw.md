@@ -206,6 +206,7 @@ through them and back to the first. Enter cuts it.
   levelled road drawn over it lies on it as over a stream ([Roads across streams](#roads-across-streams)), or fords it.
 - **Paint its bed** paints the inside with Paint's texture or mix, fading in from the shore over **Soft edge** metres (up to
   10 m).
+- A lake may be as large as the area holds, with room round it for its banks.
 - Click its shore in Draw to open it: move its points, change its fields, or delete it.
 
 ## Coasts
@@ -218,7 +219,8 @@ through them and back to the first. Enter cuts it.
   bed falls on to the full **Depth** (0.25 to 10 m) at **Width** (1.25 to 100 m) from the shore. The far edge is the deepest.
 - Past each end of the line the sea bed eases back up to the land over the shelf's width, a rounded end with no step, in the
   area and in the band alike. Turning **Sea** the other way cuts the other side.
-- A coast may not cross or touch itself.
+- A coast may not cross or touch itself. It may be as long and as wide as the area holds: a coast from one side of a 32 by 32
+  area to the other, 100 m wide, is one line.
 - The cross-section (shore on the left, sea to the right) and the blue dots show it before Enter, as a lake's do.
 - Dry, or with **Water**, as a lake.
 - It runs on past the area's edge into the scenery band round it, as roads and cliffs do, so no wall shows at the edge: the

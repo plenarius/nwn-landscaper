@@ -1015,7 +1015,7 @@ fn a_team_builders_links_and_origins_are_their_own() {
 }
 
 /// The most the server takes in a body that holds an area (serve.rs `body_max::AREA`).
-const AREA_MAX: usize = 8 << 20;
+const AREA_MAX: usize = 32 << 20;
 
 #[test]
 fn an_oversized_body_is_refused_with_413_and_nothing_is_written() {
