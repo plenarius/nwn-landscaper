@@ -224,7 +224,9 @@ through them and back to the first. Enter cuts it.
   no step, in the area and in the band alike. Turning **Sea** the other way cuts the other side.
 - A coast may not cross or touch itself. It may be as long as the area holds: a coast from one side of a 32 by 32 area to the
   other is one line, and on a canvas its sea runs on to the canvas's edge.
-- The cross-section (shore on the left, sea to the right) and the blue dots show it before Enter, as a lake's do.
+- The cross-section (shore on the left, sea to the right) and the blue dots show it before Enter, as a lake's do. While
+  you drag a point of a lake or coast that takes long to work out, the dots are a rough look that keeps up with the
+  pointer; the exact ones follow when you let go.
 - Dry, or with **Water**, as a lake.
 - It runs on past the area's edge into the scenery band round it, as roads and cliffs do, so no wall shows at the edge: the
   band's sea bed follows the same profile out to the coast's width, then carries straight on as deep as it got, and stops
