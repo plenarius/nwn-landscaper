@@ -73,7 +73,7 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
         },
         (Method::Post | Method::Put, "/api/canvas-save") => {
             let name = query.text("name");
-            let body = match read_body(cx.req, super::body_max::CANVAS) {
+            let (body, _turn) = match super::read_large_body(cx.req, super::body_max::CANVAS) {
                 Ok(b) => b,
                 Err(refused) => return Some(refused),
             };

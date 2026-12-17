@@ -39,7 +39,7 @@ const MAX_UNPACKED: u64 = 192 << 20;
 const MAX_ENTRIES: usize = 1024;
 /// The largest manifest.
 const MAX_MANIFEST: u64 = 1 << 20;
-/// The largest area: what a save takes (`body_max::AREA` in serve.rs).
+/// The largest area: what a save takes (`body_max::BEDS` in serve.rs).
 pub const MAX_AREA: u64 = 32 << 20;
 /// The largest underlay picture: what the underlay route takes.
 const MAX_UNDERLAY: u64 = 16 << 20;

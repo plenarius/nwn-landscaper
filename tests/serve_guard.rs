@@ -1014,8 +1014,10 @@ fn a_team_builders_links_and_origins_are_their_own() {
     assert_eq!(bob("/api/links?module=other")["links"], serde_json::json!([]));
 }
 
-/// The most the server takes in a body that holds an area (serve.rs `body_max::AREA`).
+/// The most the server takes in a body that holds an area with its Draw curves (serve.rs `body_max::BEDS`).
 const AREA_MAX: usize = 32 << 20;
+/// The most it takes in a body that holds an area on any other route (serve.rs `body_max::AREA`).
+const AREA_PLAIN_MAX: usize = 8 << 20;
 
 #[test]
 fn an_oversized_body_is_refused_with_413_and_nothing_is_written() {
@@ -1026,6 +1028,14 @@ fn an_oversized_body_is_refused_with_413_and_nothing_is_written() {
         let (st, b) = s.editor("POST", target, &[], &big);
         assert_eq!(st, 413, "{target}: {b}");
     }
+    // The routes that don't keep an area's Draw curves take a quarter of it; one that does takes an area past that.
+    let plain = vec![b' '; AREA_PLAIN_MAX + 1];
+    for target in ["/api/canvas-new?name=big&tiles=4", "/api/geomorph-save?set=big&id=x"] {
+        let (st, b) = s.editor("POST", target, &[], &plain);
+        assert_eq!(st, 413, "{target}: {b}");
+    }
+    let (st, b) = s.editor("PUT", "/api/save?name=big", &[], &plain);
+    assert_eq!(st, 400, "past the plain limit, a save reads it (and finds it isn't an area): {b}");
     // Scripts, conversations and a blueprint's fields have smaller limits (and need no game to be refused).
     for (target, size) in [
         ("/api/script-save?resref=x", (1 << 20) + 1),

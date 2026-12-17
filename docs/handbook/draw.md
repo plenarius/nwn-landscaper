@@ -218,7 +218,8 @@ through them and back to the first. Enter cuts it.
 - Out to sea, a shallow **Shelf** (at least 0.625 m, and 0.625 m less than the width) falls to a fifth of **Depth**, then the
   bed falls on to the full **Depth** (0.25 to 10 m) at **Width** (1.25 to 100 m) from the shore. **Width** is where the floor
   reaches full depth, not where the sea stops: past it the sea holds that depth on out to the area's edge, as a sea does,
-  rather than ending in a wall. It stops sooner only where it meets other water or a chasm, and at the line's ends.
+  rather than ending in a wall. It stops sooner only where it meets other water or a chasm, and at the line's ends. A coast
+  saved before its sea ran on keeps the bed it was cut with until you change it with Draw.
 - Past each end of the line the sea bed eases back up to the land over the shelf's width, all the way out, a rounded end with
   no step, in the area and in the band alike. Turning **Sea** the other way cuts the other side.
 - A coast may not cross or touch itself. It may be as long as the area holds: a coast from one side of a 32 by 32 area to the
@@ -226,15 +227,17 @@ through them and back to the first. Enter cuts it.
 - The cross-section (shore on the left, sea to the right) and the blue dots show it before Enter, as a lake's do.
 - Dry, or with **Water**, as a lake.
 - It runs on past the area's edge into the scenery band round it, as roads and cliffs do, so no wall shows at the edge: the
-  band's sea bed follows the same profile out to the coast's width, then carries straight on as deep as it got. Past an end
+  band's sea bed follows the same profile out to the coast's width, then carries straight on as deep as it got, and stops
+  where the sea inside the edge stops. Past an end
   that reaches the edge, the shore opens out the further the sea goes from the area, curving away from the line, so the band
   holds open sea rather than a channel the coast's length. Its water may
   reach the edge, unlike a stream's or a lake's (that is what a sea is), and runs on over the band past it. It still may not
   spill: landward past its shore, into other water or into a chasm, in the area or in the band. Changed with its water in, it
   needs no draining first.
 - It follows a stream's and a lake's rules in everything else: roads, paint, hand changes, undo. Undo works for it while
-  sharing live too, however large it is: one too large to send as a change is undone by taking it away and redone by drawing
-  it again.
+  sharing live too, however large it is: one too large to send as a change is undone by sending what it was, which each
+  builder's editor cuts again, so a change someone else made to it since stays (a coast another builder has changed since is
+  not taken away), and a coast put back keeps its place among the curves and its layer.
 
 ## Where water meets
 
