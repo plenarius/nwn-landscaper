@@ -116,6 +116,40 @@ pub struct Plan {
     pub edge_rows: Option<Vec<EdgeRow>>,
     /// Each boundary tile's outer side(s) now ([`rims`]).
     pub rims: Vec<String>,
+    /// The kept tiles rebuilt because their tileset's walkmeshes weren't found.
+    pub unread: Option<Unread>,
+}
+
+/// Original tiles rebuilt because the editor's game has no walkmesh for them: how many, and the import's haks it lacks.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Unread {
+    pub tiles: usize,
+    /// The import's module haks the editor doesn't open (not in its list, or not found on disk); empty when it opens them all.
+    pub haks: Vec<String>,
+}
+
+impl Unread {
+    /// The line the check's and the export's summaries say it in.
+    pub fn line(&self, tileset: &str) -> String {
+        let why = if self.haks.is_empty() {
+            "aren't in the editor's haks".to_string()
+        } else {
+            format!("weren't found (missing haks: {})", self.haks.join(", "))
+        };
+        let s = if self.tiles == 1 { "" } else { "s" };
+        format!("{} original tile{s} rebuilt: the {tileset} tileset's files {why}", self.tiles)
+    }
+}
+
+/// A check's or an export's report's line on the original tiles rebuilt for want of their tileset's files ([`Unread::line`]).
+pub fn unread_line(report: &serde_json::Value) -> Option<&str> {
+    report["original"]["unread"]["line"].as_str()
+}
+
+/// The haks of `import` (an import's module haks) the editor doesn't open: not in its list `open`, or in `not_found`.
+fn haks_lacking(import: &[String], open: &[String], not_found: &[String]) -> Vec<String> {
+    let has = |list: &[String], h: &str| list.iter().any(|o| o.eq_ignore_ascii_case(h));
+    import.iter().filter(|h| !has(open, h) || has(not_found, h)).cloned().collect()
 }
 
 impl Plan {
@@ -342,11 +376,18 @@ fn compute(hm: &Heightmap) -> Option<Plan> {
             }
         }
         if !missing.is_empty() {
+            let import: Vec<String> = std::fs::read(crate::paint::import_dir(&name).join("haks.json"))
+                .ok()
+                .and_then(|d| serde_json::from_slice(&d).ok())
+                .unwrap_or_default();
+            let open = crate::models::editor_haks().list;
+            let u = Unread { tiles, haks: haks_lacking(&import, &open, &crate::haks::missing(&open)) };
             p.notes.push(format!(
-                "{tiles} original tiles rebuilt: the {} tileset's walkmeshes ({}...) aren't in the editor's haks (set the module's haks)",
-                rec.tileset,
+                "{} ({}...; set the module's haks)",
+                u.line(&rec.tileset),
                 missing.iter().next().map_or("", String::as_str)
             ));
+            p.unread = Some(u);
         }
     }
     (p.count() > 0 || !p.notes.is_empty()).then_some(p)
@@ -676,5 +717,30 @@ mod tests {
         assert_eq!(area_path_orientation(&t), 0, "270 degrees and a quarter turn more");
         assert_eq!(area_path_orientation(&Tile { orientation: 0, path_orientation: 90, ..t.clone() }), 1);
         assert_eq!(area_path_orientation(&Tile { orientation: 2, path_orientation: 180, ..t }), 0);
+    }
+
+    #[test]
+    fn tiles_rebuilt_for_want_of_their_tilesets_files_are_said_with_the_haks_missing() {
+        let v = |l: &[&str]| l.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
+        // The import's haks not in the editor's list, or in it but not found on disk; whatever the case.
+        assert_eq!(
+            haks_lacking(&v(&["Lay_Tiles", "lay_tex", "cep2_top"]), &v(&["lay_tex", "CEP2_TOP"]), &v(&["cep2_top"])),
+            v(&["Lay_Tiles", "cep2_top"])
+        );
+        assert!(haks_lacking(&v(&["a"]), &v(&["a"]), &[]).is_empty());
+        let u = Unread { tiles: 37, haks: v(&["lay_tiles", "cep2_top"]) };
+        assert_eq!(
+            u.line("tdc01"),
+            "37 original tiles rebuilt: the tdc01 tileset's files weren't found (missing haks: lay_tiles, cep2_top)"
+        );
+        assert_eq!(
+            Unread { tiles: 1, haks: Vec::new() }.line("tdc01"),
+            "1 original tile rebuilt: the tdc01 tileset's files aren't in the editor's haks"
+        );
+        // The check's and the export's summaries read it from the report; an area that rebuilt none says nothing.
+        let report = serde_json::json!({ "original": { "unread": { "tiles": 37, "line": u.line("tdc01") } } });
+        assert_eq!(unread_line(&report), Some(u.line("tdc01").as_str()));
+        assert_eq!(unread_line(&serde_json::json!({ "original": { "kept": 4, "unread": null } })), None);
+        assert_eq!(unread_line(&serde_json::json!({ "original": null })), None);
     }
 }

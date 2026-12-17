@@ -917,6 +917,7 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
         // An import's original tiles: how many stay the original tileset's own, and why not more.
         "original": crate::keep::plan().map(|k| serde_json::json!({
             "tileset": k.tileset, "kept": k.count(), "rebuilt": tiles_x() * tiles_y() - k.count(), "notes": k.notes,
+            "unread": k.unread.as_ref().map(|u| serde_json::json!({ "tiles": u.tiles, "haks": u.haks, "line": u.line(&k.tileset) })),
         })),
     });
     if !build {
@@ -933,6 +934,9 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
         report["warnings"].as_array().map_or(0, Vec::len),
         out.join("report.json").display()
     );
+    if let Some(line) = crate::keep::unread_line(&report) {
+        println!("  {line}");
+    }
     Ok(report)
 }
 
