@@ -158,32 +158,534 @@ pub(super) fn tile_mesh(i: usize, w: &Walk) -> seams::TileMesh {
     }
 }
 
-/// Each tile an import keeps as the original tileset's ([`crate::keep`]): its walkmesh as placed (walkable as surfacemat.2da
-/// says) and its path node in the area's frame. The plan fits the other tiles to these; they never change.
-fn kept_tiles() -> Vec<Option<(Walk, char, u8)>> {
+/// Each tile planned as the original tileset's (its walkmesh as placed, walkable as surfacemat.2da says, and its path node in the
+/// area's frame): those an import keeps, and the rebuilt ones whose ground walks as the original's where nothing has changed since
+/// the import ([`verdict`]): on the original's walkmesh all over where nothing new walks ([`Verdict::Held`]), else there only, and
+/// on their own ground where it changed ([`mixed`]). Their own model is drawn over it. The plan fits the other tiles to these; they
+/// never change. So a passage the original tile lets a creature through stays open, however the Landscaper's own sampling would
+/// close it, and the original's path node still serves it.
+pub(crate) fn original_walks() -> std::sync::Arc<Vec<Option<(Walk, char, u8)>>> {
+    type Walks = std::sync::Arc<Vec<Option<(Walk, char, u8)>>>;
+    static CACHE: std::sync::Mutex<Option<(u64, Walks)>> = std::sync::Mutex::new(None);
+    let serial = heightmap::current().map_or(0, |h| h.serial);
+    if let Some((s, w)) = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref()
+        && *s == serial
+    {
+        return w.clone();
+    }
     let n = tiles_x() * tiles_y();
-    let Some(plan) = crate::keep::plan().filter(|p| p.count() > 0) else { return vec![None; n] };
-    let game = crate::models::game().ok();
-    let surfacemat = game.and_then(|g| g.table("surfacemat").ok());
-    let walkable = |m: u32| surfacemat.as_ref().and_then(|t| t.get(m as usize, "Walk")).is_some_and(|v| v.trim() == "1");
-    (0..n)
-        .map(|i| {
-            let t = plan.tiles.get(i)?.as_ref()?;
-            let faces = game.and_then(|g| crate::keep::walkmesh(g, &t.model, t.orientation).ok()).unwrap_or_default();
-            let mut verts: Vec<[f32; 3]> = Vec::new();
-            let mut at: std::collections::HashMap<[u32; 3], u32> = Default::default();
-            let mut index = |p: glam::Vec3| {
-                let v = [p.x, p.y, p.z];
-                *at.entry(v.map(f32::to_bits)).or_insert_with(|| {
-                    verts.push(v);
-                    verts.len() as u32 - 1
+    let found: Vec<Option<(Walk, char, u8)>> = match crate::keep::original_tiles() {
+        Some(originals) if originals.tiles.len() == n => {
+            let game = crate::models::game().ok();
+            let surfacemat = game.and_then(|g| g.table("surfacemat").ok());
+            let walkable = |m: u32| surfacemat.as_ref().and_then(|t| t.get(m as usize, "Walk")).is_some_and(|v| v.trim() == "1");
+            let changes = game.and_then(|g| changes_since_import(g, &originals.name));
+            let tiles: Vec<usize> = (0..n).collect();
+            in_parallel(&tiles, |i| {
+                let t = originals.tiles[i].as_ref()?;
+                let (tx, ty) = (i % tiles_x(), i / tiles_x());
+                let kept = crate::keep::kept(tx, ty).is_some();
+                let faces = game.and_then(|g| crate::keep::walkmesh(g, &t.model, t.orientation).ok())?;
+                let shift = if kept { 0.0 } else { t.height as f32 * originals.transition - tile_level(tx, ty) as f32 * transition() };
+                let walk = original_walk(&faces, &walkable, shift);
+                let layout = (t.path_node, crate::keep::area_path_orientation(t));
+                if kept {
+                    return Some((walk, layout.0, layout.1));
+                }
+                let (ox, oy, base) = ((tx as f32 + 0.5) * TILE, (ty as f32 + 0.5) * TILE, tile_level(tx, ty) as f32 * transition());
+                let point = |x: f32, y: f32| {
+                    let (z, blocked) = super::terrain::walk_point(ox + x, oy + y, AS_STEP);
+                    (z - base, blocked)
+                };
+                // (A bridge's deck over it is the Landscaper's own: such a tile is built as ever.)
+                let n = (TILE / AS_STEP).round() as usize;
+                let decked = super::stack::pressed().is_some_and(|p| {
+                    (0..=n * n + 2 * n).any(|k| {
+                        p.on_deck(ox - TILE / 2.0 + (k % (n + 1)) as f32 * AS_STEP, oy - TILE / 2.0 + (k / (n + 1)) as f32 * AS_STEP)
+                    })
+                });
+                let here = changes.as_ref().map(|c| c.on(tx, ty));
+                let verdict = match &here {
+                    _ if decked => Verdict::Rebuilt("a bridge's deck"),
+                    None => Verdict::Rebuilt("no record of the import"),
+                    Some(c) => verdict(&point, &Original::new(&walk), c),
+                };
+                if std::env::var_os("LS_DEBUG_ORIGINAL").is_some() {
+                    eprintln!("original walkmesh: tile {tx:02}{ty:02}: {verdict:?}");
+                }
+                let walk = match (verdict, here) {
+                    (Verdict::Held, _) => walk,
+                    (Verdict::Mixed(_), Some(c)) => {
+                        // (Changed so much the original's path node makes the game's search through it wind past its limit: fitted
+                        // as any rebuilt tile.)
+                        let m = mixed(&walk, &point, &c);
+                        let worst = costliest_crossing(i, &m, layout);
+                        if worst > CROSSING_LIMIT {
+                            if std::env::var_os("LS_DEBUG_ORIGINAL").is_some() {
+                                eprintln!("original walkmesh: tile {tx:02}{ty:02}: rebuilt, its path node's crossings cost {worst}");
+                            }
+                            return None;
+                        }
+                        m
+                    }
+                    _ => return None,
+                };
+                Some((super::tile::split_by_surface(&walk, tx, ty), layout.0, layout.1))
+            })
+        }
+        _ => vec![None; n],
+    };
+    let walks: Walks = std::sync::Arc::new(found);
+    *CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((serial, walks.clone()));
+    walks
+}
+
+/// A tile's original walkmesh `faces` (tile-centred, each with its surfacemat.2da row) as the plan holds it: walkable where
+/// `walkable` says, `shift` metres up (a rebuilt tile's level, not the original's; 0 for a tile kept).
+fn original_walk(faces: &[([glam::Vec3; 3], u32)], walkable: &dyn Fn(u32) -> bool, shift: f32) -> Walk {
+    let faces: Vec<([glam::Vec3; 3], u32)> = faces.iter().map(|(p, m)| (*p, if walkable(*m) { MAT_GRASS } else { MAT_NONWALK })).collect();
+    placed_walk(&faces, shift)
+}
+
+/// The most the game's in-tile search spends on one crossing of tile `i` with walkmesh `w` and path node `layout`, on its own.
+fn costliest_crossing(i: usize, w: &Walk, layout: (char, u8)) -> i64 {
+    let n = tiles_x() * tiles_y();
+    let mut walks = vec![Walk { verts: Vec::new(), faces: Vec::new(), locked: Vec::new() }; n];
+    walks[i] = w.clone();
+    tile_crossings_for(&walks, &vec![layout; n], &[i], CROSSING_LIMIT).first().map_or(0, |r| r.0)
+}
+
+/// Walkmesh faces `faces` (tile-centred, each with its surface) as a [`Walk`], `dz` metres up.
+fn placed_walk(faces: &[([glam::Vec3; 3], u32)], dz: f32) -> Walk {
+    let mut verts: Vec<[f32; 3]> = Vec::new();
+    let mut at: std::collections::HashMap<[u32; 3], u32> = Default::default();
+    let mut index = |p: glam::Vec3| {
+        let v = [p.x, p.y, p.z + dz];
+        *at.entry(v.map(f32::to_bits)).or_insert_with(|| {
+            verts.push(v);
+            verts.len() as u32 - 1
+        })
+    };
+    let faces = faces.iter().map(|(p, m)| (p.map(&mut index), *m)).collect();
+    Walk { verts, faces, locked: Vec::new() }
+}
+
+/// What has changed on a tile since its import (tile-centred), for [`verdict`].
+#[derive(Default)]
+struct Changes {
+    /// The heightmap cells (south-west corner; [`Changes::spacing`] a side) whose ground isn't the import's.
+    cells: Vec<[f32; 2]>,
+    /// The heightmap's spacing (m).
+    spacing: f32,
+    /// The footprints of the objects that block walking and weren't imported as they stand (added, moved, or a bridge's).
+    blockers: Vec<[[f32; 2]; 3]>,
+    /// Where imported objects moved or gone since blocked as imported: it must block still.
+    unblocked: Vec<[[f32; 2]; 3]>,
+    /// Something the original walkmesh can't stand for: a walkable top added.
+    other: bool,
+}
+
+/// What has changed since import `name`, every tile's ([`AreaChanges::on`]). None when the import can't be found again, or the
+/// area's size has changed since.
+fn changes_since_import(game: &mg_rules::GameData, name: &str) -> Option<AreaChanges> {
+    let hm = heightmap::current()?;
+    let then = crate::import::as_imported(name)?;
+    if then.width != hm.tiles * 16 + 1 || then.heights.len() != then.width * (hm.tiles_y * 16 + 1) {
+        return None;
+    }
+    let scene = crate::objects::scene();
+    let prefix = format!("{}{name}:", crate::paint::IMPORT).to_ascii_lowercase();
+    let mut present = std::collections::HashSet::new();
+    let (mut blockers, mut tops) = (Vec::new(), Vec::new());
+    for (k, p) in scene.iter().flat_map(|s| s.objects.iter()).enumerate().filter(|(_, p)| !p.halo) {
+        // (Past the area's objects: its bridges'.)
+        let o = hm.objects.get(k);
+        let key = o.and_then(|o| o.model.to_ascii_lowercase().strip_prefix(&prefix).map(str::to_string));
+        let imported = o.zip(key.as_ref()).is_some_and(|(o, key)| {
+            then.objects
+                .get(key)
+                .is_some_and(|w| (o.x - w[0]).abs() <= AS_PLACED && (o.y - w[1]).abs() <= AS_PLACED && (o.z - w[2]).abs() <= AS_PLACED)
+                && o.bearing.abs() < 1e-4
+                && (o.scale - 1.0).abs() < 1e-4
+                && o.solid
+        });
+        if imported {
+            present.extend(key);
+            continue;
+        }
+        if o.is_none_or(|o| o.solid) {
+            blockers.extend(p.footprint.iter().copied());
+        }
+        if o.is_some_and(|o| o.top.is_some() && o.baked) {
+            tops.push([[p.min[0], p.min[1]], [p.max[0], p.max[1]]]);
+        }
+    }
+    // (Gone or moved: where it blocked when imported. Unreadable: everywhere near.)
+    let mut unblocked = Vec::new();
+    for (key, at) in then.objects.iter().filter(|(key, _)| !present.contains(*key)) {
+        match crate::models::flat(game, &format!("{prefix}{key}")) {
+            Ok(f) => unblocked.extend(f.footprint.iter().map(|t| t.map(|q| [q[0] + at[0], q[1] + at[1]]))),
+            Err(_) => tops.push([[at[0] - TILE, at[1] - TILE], [at[0] + TILE, at[1] + TILE]]),
+        }
+    }
+    let changed = (0..then.heights.len()).map(|k| (hm.data[k] - then.heights[k]).abs() > AS_GROUND).collect();
+    Some(AreaChanges { width: then.width, spacing: hm.spacing, changed, blockers, unblocked, other: tops })
+}
+
+/// What has changed in an area since its import ([`changes_since_import`]).
+struct AreaChanges {
+    /// Height samples across.
+    width: usize,
+    /// Their spacing (m).
+    spacing: f32,
+    /// Each sample: whether its ground isn't the import's.
+    changed: Vec<bool>,
+    /// The footprints of objects not as imported (area metres).
+    blockers: Vec<[[f32; 2]; 3]>,
+    /// The footprints imported objects moved or gone since had as imported (area metres).
+    unblocked: Vec<[[f32; 2]; 3]>,
+    /// The boxes (area metres, low and high corners) of the other changes: walkable tops added (and imported objects gone that
+    /// can't be read again).
+    other: Vec<[[f32; 2]; 2]>,
+}
+
+impl AreaChanges {
+    /// Tile (tx, ty)'s.
+    fn on(&self, tx: usize, ty: usize) -> Changes {
+        let (ox, oy) = ((tx as f32 + 0.5) * TILE, (ty as f32 + 0.5) * TILE);
+        let (lo, hi) = ([ox - TILE / 2.0, oy - TILE / 2.0], [ox + TILE / 2.0, oy + TILE / 2.0]);
+        let touches = |a: [f32; 2], b: [f32; 2]| a[0] < hi[0] && b[0] > lo[0] && a[1] < hi[1] && b[1] > lo[1];
+        let k = (TILE / self.spacing).round() as usize;
+        let changed = |i: usize, j: usize| self.changed[j * self.width + i];
+        let mut cells = Vec::new();
+        for cj in 0..k {
+            for ci in 0..k {
+                let (i, j) = (tx * k + ci, ty * k + cj);
+                if changed(i, j) || changed(i + 1, j) || changed(i, j + 1) || changed(i + 1, j + 1) {
+                    cells.push([ci as f32 * self.spacing - TILE / 2.0, cj as f32 * self.spacing - TILE / 2.0]);
+                }
+            }
+        }
+        let mine = |ts: &[[[f32; 2]; 3]]| -> Vec<[[f32; 2]; 3]> {
+            ts.iter()
+                .filter(|t| {
+                    let (a, b) = t.iter().fold(([f32::MAX; 2], [f32::MIN; 2]), |(a, b), q| {
+                        ([a[0].min(q[0]), a[1].min(q[1])], [b[0].max(q[0]), b[1].max(q[1])])
+                    });
+                    touches(a, b)
+                })
+                .map(|t| t.map(|q| [q[0] - ox, q[1] - oy]))
+                .collect()
+        };
+        Changes {
+            cells,
+            spacing: self.spacing,
+            blockers: mine(&self.blockers),
+            unblocked: mine(&self.unblocked),
+            other: self.other.iter().any(|[a, b]| touches(*a, *b)),
+        }
+    }
+}
+
+/// What a rebuilt tile takes of its original's walkmesh ([`verdict`]).
+#[derive(Debug, PartialEq)]
+enum Verdict {
+    /// All of it: nothing new on it but where the original blocks ([`Changes`]: each new blocker's footprint over the original's
+    /// blocked ground, an imported object's footprint as imported blocked still, each cell whose ground changed blocked in both),
+    /// and its ground as it is ([`walks_as`]) the original's.
+    Held,
+    /// Where nothing changed; for why not all.
+    Mixed(&'static str),
+    /// None; for why.
+    Rebuilt(&'static str),
+}
+
+/// What a rebuilt tile with walkmesh `original`, ground `point` (tile-centred: its height over the tile's base and whether it
+/// is blocked, as [`super::terrain::walk_point`]) and `changes` since import takes of the original: its ground must walk as the
+/// original's where nothing changed ([`walks_as`]), and only a walkable top added takes none.
+fn verdict(point: &dyn Fn(f32, f32) -> (f32, bool), original: &Original<'_>, changes: &Changes) -> Verdict {
+    if changes.other {
+        return Verdict::Rebuilt("a walkable top added");
+    }
+    let at = |x: f32, y: f32| changes.at(x, y, original, point);
+    let near = |x: f32, y: f32| at(x, y) || around(AS_NEAR).iter().any(|(dx, dy)| at(x + dx, y + dy));
+    if !walks_as(point, original, &near) {
+        return Verdict::Rebuilt("its ground doesn't walk as the original");
+    }
+    let half = TILE / 2.0;
+    let on_tile = |p: &[f32; 2]| p[0].abs() <= half && p[1].abs() <= half;
+    if !changes.blockers.iter().all(|t| lattice(t, AS_FINE).filter(on_tile).all(|[x, y]| original.blocked_near(x, y, AS_SNUG))) {
+        return Verdict::Mixed("a new blocker where the original walks");
+    }
+    let blocks = |x: f32, y: f32| point(x, y).1 || around(AS_SNUG).iter().any(|(dx, dy)| point(x + dx, y + dy).1);
+    if !changes.unblocked.iter().all(|t| lattice(t, AS_FINE).filter(on_tile).all(|[x, y]| blocks(x, y))) {
+        return Verdict::Mixed("an imported object moved or gone, walkable where it blocked");
+    }
+    let k = (changes.spacing / AS_FINE).ceil() as usize;
+    let inset = |a: usize| 0.02 + a as f32 * (changes.spacing - 0.04) / k as f32;
+    let cell_ok =
+        |&[x0, y0]: &[f32; 2], test: &dyn Fn(f32, f32) -> bool| (0..=k).all(|b| (0..=k).all(|a| test(x0 + inset(a), y0 + inset(b))));
+    if !changes.cells.iter().all(|c| cell_ok(c, &|x, y| original.at(x, y, 0.0).0.is_none())) {
+        return Verdict::Mixed("ground changed where the original walks");
+    }
+    if !changes.cells.iter().all(|c| cell_ok(c, &|x, y| point(x, y).1)) {
+        return Verdict::Mixed("ground changed where the original blocks, walkable now");
+    }
+    Verdict::Held
+}
+
+/// Original walkmesh `original` (split small: [`REFINED`]) with the tile's own ground where it changed since import
+/// ([`Changes::at`]): there each corner at the ground's height (in a cell whose ground changed) and each face walkable as the
+/// ground is ([`point`]: blocked under any of its middle and corners drawn in, or too steep); elsewhere as the original.
+fn mixed(original: &Walk, point: &dyn Fn(f32, f32) -> (f32, bool), changes: &Changes) -> Walk {
+    let o = Original::new(original);
+    let touched = |c: &[[f32; 3]; 3]| face_samples(c).iter().any(|q| changes.at(q[0], q[1], &o, point));
+    // (Split small where it changed: the ground's own sampling there.)
+    let mut w = refined_where(original, REFINED, &touched);
+    let changed: Vec<bool> = w.faces.iter().map(|(f, _)| touched(&f.map(|k| w.verts[k as usize]))).collect();
+    for v in &mut w.verts {
+        if changes.in_cell(v[0], v[1]) {
+            v[2] = point(v[0], v[1]).0;
+        }
+    }
+    for ((f, m), _) in w.faces.iter_mut().zip(&changed).filter(|(_, c)| **c) {
+        let c = f.map(|k| w.verts[k as usize]);
+        let blocked = face_samples(&c).iter().any(|q| point(q[0], q[1]).1) || normal_z(&w.verts, *f) < WALKABLE_NZ;
+        *m = if blocked { MAT_NONWALK } else { MAT_GRASS };
+    }
+    w
+}
+
+/// Where [`mixed`] tests a face (corners `c`): its middle, and its corners drawn a quarter of the way in.
+fn face_samples(c: &[[f32; 3]; 3]) -> [[f32; 2]; 4] {
+    let mid = [(c[0][0] + c[1][0] + c[2][0]) / 3.0, (c[0][1] + c[1][1] + c[2][1]) / 3.0];
+    let i = |p: [f32; 3]| [mid[0] + (p[0] - mid[0]) * 0.75, mid[1] + (p[1] - mid[1]) * 0.75];
+    [mid, i(c[0]), i(c[1]), i(c[2])]
+}
+
+impl Changes {
+    /// Whether walking at (x, y) (tile-centred) may have changed from walkmesh `original`: in a cell whose ground did, under a new
+    /// blocker where the original walks, or under an imported object's footprint as imported where the ground (`point`) walks now.
+    fn at(&self, x: f32, y: f32, original: &Original<'_>, point: &dyn Fn(f32, f32) -> (f32, bool)) -> bool {
+        self.in_cell(x, y)
+            || (self.blockers.iter().any(|t| crate::objects::inside(t, x, y)) && !original.blocked_near(x, y, AS_SNUG))
+            || (self.unblocked.iter().any(|t| crate::objects::inside(t, x, y)) && !point(x, y).1)
+    }
+
+    /// Whether (x, y) (tile-centred) is in a cell whose ground changed, or on its edge.
+    fn in_cell(&self, x: f32, y: f32) -> bool {
+        let s = self.spacing;
+        self.cells.iter().any(|c| (c[0] - 1e-3..=c[0] + s + 1e-3).contains(&x) && (c[1] - 1e-3..=c[1] + s + 1e-3).contains(&y))
+    }
+}
+
+/// Points of triangle `t` `step` metres apart, and along its edges and at its corners.
+pub(super) fn lattice(t: &[[f32; 2]; 3], step: f32) -> impl Iterator<Item = [f32; 2]> + '_ {
+    let (lo, hi) =
+        t.iter().fold(([f32::MAX; 2], [f32::MIN; 2]), |(a, b), q| ([a[0].min(q[0]), a[1].min(q[1])], [b[0].max(q[0]), b[1].max(q[1])]));
+    let (nx, ny) = (((hi[0] - lo[0]) / step).ceil() as usize, ((hi[1] - lo[1]) / step).ceil() as usize);
+    let inner = (0..=ny).flat_map(move |j| (0..=nx).map(move |i| [lo[0] + i as f32 * step, lo[1] + j as f32 * step]));
+    let edges = (0..3).flat_map(move |e| {
+        let (a, b) = (t[e], t[(e + 1) % 3]);
+        let n = ((a[0] - b[0]).hypot(a[1] - b[1]) / step).ceil().max(1.0) as usize;
+        (0..n).map(move |s| {
+            let w = s as f32 / n as f32;
+            [a[0] + (b[0] - a[0]) * w, a[1] + (b[1] - a[1]) * w]
+        })
+    });
+    inner.filter(move |p| crate::objects::inside(t, p[0], p[1])).chain(edges)
+}
+
+/// A tile's original walkmesh, its faces found by a grid [`GRID`] metres a cell.
+struct Original<'a> {
+    walk: &'a Walk,
+    /// Each cell's faces, rows from the south.
+    cells: Vec<Vec<u32>>,
+}
+
+/// How big (m) a cell of [`Original`]'s grid is.
+const GRID: f32 = 0.5;
+
+impl<'a> Original<'a> {
+    fn new(walk: &'a Walk) -> Self {
+        let n = (TILE / GRID).round() as usize;
+        let mut cells = vec![Vec::new(); n * n];
+        let cell = |v: f32| (((v + TILE / 2.0) / GRID).floor() as i64).clamp(0, n as i64 - 1) as usize;
+        for (k, (f, _)) in walk.faces.iter().enumerate() {
+            let c = f.map(|v| walk.verts[v as usize]);
+            let (x0, x1) = (c.iter().map(|p| p[0]).fold(f32::MAX, f32::min), c.iter().map(|p| p[0]).fold(f32::MIN, f32::max));
+            let (y0, y1) = (c.iter().map(|p| p[1]).fold(f32::MAX, f32::min), c.iter().map(|p| p[1]).fold(f32::MIN, f32::max));
+            // (A hair over, as `height_in`'s slack: a point on a cell's edge finds the face beyond it too.)
+            for j in cell(y0 - 1e-3)..=cell(y1 + 1e-3) {
+                for i in cell(x0 - 1e-3)..=cell(x1 + 1e-3) {
+                    cells[j * n + i].push(k as u32);
+                }
+            }
+        }
+        Original { walk, cells }
+    }
+
+    /// At (x, y): the height of the walkable face there nearest `near`, if any, and whether a blocked face is there too or none
+    /// is. On an edge between them, both.
+    fn at(&self, x: f32, y: f32, near: f32) -> (Option<f32>, bool) {
+        let half = TILE / 2.0;
+        if !(-half - 1e-3..=half + 1e-3).contains(&x) || !(-half - 1e-3..=half + 1e-3).contains(&y) {
+            return (None, true);
+        }
+        let n = (TILE / GRID).round() as usize;
+        let cell = |v: f32| (((v + half) / GRID).floor() as i64).clamp(0, n as i64 - 1) as usize;
+        let (mut walk, mut blocked): (Option<f32>, bool) = (None, false);
+        for &k in &self.cells[cell(y) * n + cell(x)] {
+            let (f, m) = &self.walk.faces[k as usize];
+            let Some(z) = height_in(&f.map(|k| self.walk.verts[k as usize]), x, y) else { continue };
+            if *m == MAT_NONWALK {
+                blocked = true;
+            } else if walk.is_none_or(|w| (z - near).abs() < (w - near).abs()) {
+                walk = Some(z);
+            }
+        }
+        (walk, blocked || walk.is_none())
+    }
+
+    /// Whether the original blocks at (x, y) or within `r` of it (eight ways).
+    fn blocked_near(&self, x: f32, y: f32, r: f32) -> bool {
+        self.at(x, y, 0.0).1 || around(r).iter().any(|(dx, dy)| self.at(x + dx, y + dy, 0.0).1)
+    }
+}
+
+/// Eight points `r` metres around one.
+fn around(r: f32) -> [(f32, f32); 8] {
+    let d = r / std::f32::consts::SQRT_2;
+    [(r, 0.0), (-r, 0.0), (0.0, r), (0.0, -r), (d, d), (d, -d), (-d, d), (-d, -d)]
+}
+
+/// Whether the ground `point` gives (tile-centred: its height over the tile's base and whether it is blocked, as
+/// [`super::terrain::walk_point`]) walks as walkmesh `original` does, every [`AS_STEP`] over the tile: walkable or not alike, but
+/// within [`AS_NEAR`] of where the original's changes, and the same height (within [`AS_HIGH`]) where both are walkable; but
+/// where `skip` holds. How near the import's own ground came to the original's.
+fn walks_as(point: &dyn Fn(f32, f32) -> (f32, bool), original: &Original<'_>, skip: &dyn Fn(f32, f32) -> bool) -> bool {
+    let n = (TILE / AS_STEP).round() as usize;
+    (0..=n).all(|j| {
+        (0..=n).all(|i| {
+            let (x, y) =
+                ((i as f32 * AS_STEP).clamp(0.05, TILE - 0.05) - TILE / 2.0, (j as f32 * AS_STEP).clamp(0.05, TILE - 0.05) - TILE / 2.0);
+            if skip(x, y) {
+                return true;
+            }
+            let (z, blocked) = point(x, y);
+            let (walk, its_blocked) = original.at(x, y, z);
+            if blocked {
+                // (Blocked where the original walks: only beside where it stops.)
+                return its_blocked || original.blocked_near(x, y, AS_NEAR);
+            }
+            match walk {
+                Some(w) => (w - z).abs() <= AS_HIGH,
+                // (Walkable where the original isn't: only beside where it walks, at the height.)
+                None => around(AS_NEAR).iter().any(|(dx, dy)| original.at(x + dx, y + dy, z).0.is_some_and(|w| (w - z).abs() <= AS_HIGH)),
+            }
+        })
+    })
+}
+
+/// How far apart (m) [`walks_as`] samples a tile.
+const AS_STEP: f32 = 0.25;
+/// How far (m) heights may differ where a rebuilt tile walks as its original ([`walks_as`]): the import's own sampling of it.
+const AS_HIGH: f32 = 0.5;
+/// How near (m) to where the original's walkable ground ends a point walkable in only one of them may lie ([`walks_as`]).
+const AS_NEAR: f32 = 0.3;
+/// How far apart (m) [`verdict`] tests a new blocker's footprint and a changed cell.
+const AS_FINE: f32 = 0.1;
+/// How near (m) the original's blocked ground a new blocker's footprint may reach ([`verdict`]): rounding.
+const AS_SNUG: f32 = 0.02;
+/// How far (m) an imported object may lie from where it was imported and stand as imported: the editor keeps millimetres.
+const AS_PLACED: f32 = 0.002;
+/// How far (m) a height sample may lie from the import's and be its ground still: the editor keeps millimetres.
+const AS_GROUND: f32 = 0.005;
+/// The longest edge (m) of a face of an original walkmesh where the tile's own ground has changed ([`mixed`]), or the surface
+/// painted on it does ([`super::tile::surfaced_with`]): the ground's own sampling.
+pub(super) const REFINED: f32 = 0.625;
+
+/// Walkmesh `w` with each edge longer than `longest` of the faces `pick` takes (by corners) split in half, until none is; each
+/// face split from one keeps its surface. The same edge splits alike either side, so the faces still meet edge to edge; elsewhere
+/// the faces stay as they were, the game searching no more of them than it must.
+pub(super) fn refined_where(w: &Walk, longest: f32, pick: &dyn Fn(&[[f32; 3]; 3]) -> bool) -> Walk {
+    let mut out = w.clone();
+    let locked = out.locked.len() == out.faces.len();
+    loop {
+        let long = |v: &[[f32; 3]], a: u32, b: u32| {
+            let (p, q) = (v[a as usize], v[b as usize]);
+            (p[0] - q[0]).hypot(p[1] - q[1]).hypot(p[2] - q[2]) > longest
+        };
+        let mut marked: std::collections::HashSet<(u32, u32)> = Default::default();
+        for (f, _) in &out.faces {
+            let edges: Vec<(u32, u32)> = (0..3).map(|e| (f[e], f[(e + 1) % 3])).filter(|&(a, b)| long(&out.verts, a, b)).collect();
+            if !edges.is_empty() && pick(&f.map(|k| out.verts[k as usize])) {
+                marked.extend(edges.into_iter().map(|(a, b)| (a.min(b), a.max(b))));
+            }
+        }
+        if marked.is_empty() {
+            return out;
+        }
+        let mut mids: std::collections::HashMap<(u32, u32), u32> = Default::default();
+        let (mut faces, mut locks) = (Vec::with_capacity(out.faces.len() * 2), Vec::new());
+        for (k, &(f, m)) in out.faces.iter().enumerate() {
+            let split: Vec<bool> = (0..3).map(|e| marked.contains(&(f[e].min(f[(e + 1) % 3]), f[e].max(f[(e + 1) % 3])))).collect();
+            let mut mid = |e: usize| {
+                let (a, b) = (f[e], f[(e + 1) % 3]);
+                *mids.entry((a.min(b), a.max(b))).or_insert_with(|| {
+                    let (p, q) = (out.verts[a as usize], out.verts[b as usize]);
+                    out.verts.push([(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0, (p[2] + q[2]) / 2.0]);
+                    out.verts.len() as u32 - 1
                 })
             };
-            let faces: Vec<([u32; 3], u32)> =
-                faces.iter().map(|(p, m)| (p.map(&mut index), if walkable(*m) { MAT_GRASS } else { MAT_NONWALK })).collect();
-            Some((Walk { verts, faces, locked: Vec::new() }, t.path_node, crate::keep::area_path_orientation(t)))
-        })
-        .collect()
+            let before = faces.len();
+            match split.iter().filter(|s| **s).count() {
+                0 => faces.push((f, m)),
+                1 => {
+                    // (Turned so the split edge is the first: a b c, a-b split at d.)
+                    let e = split.iter().position(|s| *s).unwrap_or(0);
+                    let (a, b, c) = (f[e], f[(e + 1) % 3], f[(e + 2) % 3]);
+                    let d = mid(e);
+                    faces.extend([([a, d, c], m), ([d, b, c], m)]);
+                }
+                2 => {
+                    // (Turned so the edge kept is the last: a b c, a-b at d and b-c at g split, c-a kept.)
+                    let e = (split.iter().position(|s| !*s).unwrap_or(0) + 1) % 3;
+                    let (a, b, c) = (f[e], f[(e + 1) % 3], f[(e + 2) % 3]);
+                    let (d, g) = (mid(e), mid((e + 1) % 3));
+                    faces.extend([([d, b, g], m), ([a, d, g], m), ([a, g, c], m)]);
+                }
+                _ => {
+                    let (d, g, h) = (mid(0), mid(1), mid(2));
+                    faces.extend([([f[0], d, h], m), ([d, f[1], g], m), ([h, g, f[2]], m), ([d, g, h], m)]);
+                }
+            }
+            if locked {
+                locks.extend(std::iter::repeat_n(out.locked[k], faces.len() - before));
+            }
+        }
+        out.faces = faces;
+        if locked {
+            out.locked = locks;
+        }
+    }
+}
+
+/// The height of triangle `t` straight over (x, y), if it covers that point seen from above.
+fn height_in(t: &[[f32; 3]; 3], x: f32, y: f32) -> Option<f32> {
+    let d = (t[1][1] - t[2][1]) * (t[0][0] - t[2][0]) + (t[2][0] - t[1][0]) * (t[0][1] - t[2][1]);
+    if d.abs() < 1e-9 {
+        return None;
+    }
+    let a = ((t[1][1] - t[2][1]) * (x - t[2][0]) + (t[2][0] - t[1][0]) * (y - t[2][1])) / d;
+    let b = ((t[2][1] - t[0][1]) * (x - t[2][0]) + (t[0][0] - t[2][0]) * (y - t[2][1])) / d;
+    let c = 1.0 - a - b;
+    (a >= -1e-4 && b >= -1e-4 && c >= -1e-4).then(|| a * t[0][2] + b * t[1][2] + c * t[2][2])
+}
+
+/// [`original_walks`] as the plan holds them.
+fn kept_tiles() -> Vec<Option<(Walk, char, u8)>> {
+    original_walks().as_ref().clone()
 }
 
 /// Steps 2-4 of `area_plan` until stable; returns the layouts.
@@ -672,11 +1174,12 @@ fn choose_path_nodes_for(walks: &mut [Walk], prune: bool, fixed: &[Option<(char,
     for (r, _) in regions.iter_mut().zip(decked.iter()).filter(|(_, d)| **d) {
         r.cross_to_nearest();
     }
+    let originals = crate::keep::original_tiles();
     for (i, (r, f)) in regions.iter_mut().zip(fixed).enumerate() {
         if let Some((letter, orientation)) = f {
             r.fix(*letter, *orientation);
-        } else if let Some(o) = crate::keep::original(i % tiles_x(), i / tiles_x()) {
-            r.prefer(o.path_node, crate::keep::area_path_orientation(&o));
+        } else if let Some(Some(o)) = originals.as_ref().and_then(|o| o.tiles.get(i)) {
+            r.prefer(o.path_node, crate::keep::area_path_orientation(o));
         }
     }
     let lone = std::env::var_os("LS_NO_LONE").is_none();
@@ -727,7 +1230,224 @@ fn choose_path_nodes_for(walks: &mut [Walk], prune: bool, fixed: &[Option<(char,
 
 #[cfg(test)]
 mod tests {
-    use super::{EXPORTING, as_export, simulate_all};
+    use super::{
+        AreaChanges, Changes, EXPORTING, MAT_GRASS, MAT_NONWALK, Original, TILE, Verdict, Walk, as_export, mixed, original_walk,
+        refined_where, simulate_all, verdict, walks_as,
+    };
+
+    /// Two pillars 1 m apart in the middle of a flat tile (tile-centred): x 0.5 to 1.5 m either side, y -1 to 1.
+    fn pillar(x: f32, y: f32) -> bool {
+        (0.5..1.5).contains(&x.abs()) && (-1.0..1.0).contains(&y)
+    }
+
+    /// A tile's original walkmesh: squares 0.25 m a side, blocked where `pillar` holds at their middles.
+    fn original() -> Walk {
+        let (n, s) = (40, 0.25);
+        let verts: Vec<[f32; 3]> =
+            (0..=n).flat_map(|j| (0..=n).map(move |i| [i as f32 * s - TILE / 2.0, j as f32 * s - TILE / 2.0, 0.0])).collect();
+        let mut faces = Vec::new();
+        for j in 0..n {
+            for i in 0..n {
+                let k = |a: usize, b: usize| ((j + b) * (n + 1) + i + a) as u32;
+                let m = if pillar((i as f32 + 0.5) * s - TILE / 2.0, (j as f32 + 0.5) * s - TILE / 2.0) { MAT_NONWALK } else { MAT_GRASS };
+                faces.push(([k(0, 0), k(1, 0), k(1, 1)], m));
+                faces.push(([k(0, 0), k(1, 1), k(0, 1)], m));
+            }
+        }
+        Walk { verts, faces, locked: Vec::new() }
+    }
+
+    /// A rebuilt tile walks as its original where its ground is the original's, pillar edges a little off included; not where
+    /// something new closes the gap between the pillars, one is buried, or the ground is raised.
+    #[test]
+    fn a_rebuilt_tile_walks_as_its_original_only_where_its_ground_is_the_originals() {
+        let w = original();
+        assert!(walks_as(&|x, y| (0.0, pillar(x, y)), &Original::new(&w), &|_, _| false), "the same ground");
+        assert!(walks_as(&|x, y| (0.05, pillar(x * 1.1, y)), &Original::new(&w), &|_, _| false), "its edges a little off, a little higher");
+        assert!(
+            !walks_as(&|x, y| (0.0, pillar(x, y) || (x.abs() < 0.5 && y.abs() < 1.0)), &Original::new(&w), &|_, _| false),
+            "the gap closed"
+        );
+        assert!(!walks_as(&|x, y| (0.0, pillar(x, y) && x > 0.0), &Original::new(&w), &|_, _| false), "the west pillar buried");
+        assert!(
+            !walks_as(&|x, y| (if x > 3.0 { 1.0 } else { 0.0 }, pillar(x, y)), &Original::new(&w), &|_, _| false),
+            "the east side raised a metre"
+        );
+    }
+
+    /// A box's two triangles (x0..x1, y0..y1).
+    fn boxed(x0: f32, x1: f32, y0: f32, y1: f32) -> Vec<[[f32; 2]; 3]> {
+        vec![[[x0, y0], [x1, y0], [x1, y1]], [[x0, y0], [x1, y1], [x0, y1]]]
+    }
+
+    /// Nothing new on a rebuilt tile but where its original blocks anyway: it takes the original's walkmesh. A fence between the
+    /// samples, a blocker reaching past the pillar, ground changed where the original walks, or an imported rock gone: only where
+    /// nothing changed, though its samples alone would let it all. A walkable top, or its ground walking otherwise where nothing
+    /// changed: none.
+    #[test]
+    fn a_rebuilt_tile_takes_its_original_only_where_nothing_new_walks() {
+        let w = original();
+        let o = Original::new(&w);
+        let same = |x: f32, y: f32| (0.0, pillar(x, y));
+        let changes = |blockers: Vec<[[f32; 2]; 3]>| Changes { blockers, spacing: 0.625, ..Changes::default() };
+        let mixed_ = |v: Verdict| matches!(v, Verdict::Mixed(_));
+        assert_eq!(verdict(&same, &o, &Changes::default()), Verdict::Held, "nothing new");
+        // (0.15 m thick, between the sample rows at x 2.5 and 2.75.)
+        assert!(mixed_(verdict(&same, &o, &changes(boxed(2.55, 2.7, -1.0, 1.0)))), "a thin fence");
+        assert_eq!(verdict(&same, &o, &changes(boxed(-1.4, -0.6, -0.9, 0.9))), Verdict::Held, "a rock inside the pillar");
+        assert!(mixed_(verdict(&same, &o, &changes(boxed(-1.4, -0.3, -0.9, 0.9)))), "one reaching past it");
+        assert!(matches!(verdict(&same, &o, &Changes { other: true, ..Changes::default() }), Verdict::Rebuilt(_)), "a walkable top");
+        let closed = |x: f32, y: f32| (0.0, pillar(x, y) || (x.abs() < 0.5 && y.abs() < 1.0));
+        assert!(matches!(verdict(&closed, &o, &Changes::default()), Verdict::Rebuilt(_)), "the gap closed, nothing changed");
+        // An imported rock lifted with the pillar's ground, or gone.
+        let lifted = Changes { blockers: boxed(0.5, 1.5, -1.0, 1.0), unblocked: boxed(0.5, 1.5, -1.0, 1.0), ..Changes::default() };
+        assert_eq!(verdict(&same, &o, &lifted), Verdict::Held, "lifted where it was");
+        assert!(mixed_(verdict(&|x, y| (0.0, pillar(x, y) && x < 0.0), &o, &lifted)), "gone, its ground walkable");
+        // The ground raised 0.45 m everywhere: within the import's own sampling, but every cell changed.
+        let raised = |x: f32, y: f32| (0.45, pillar(x, y));
+        let all: Vec<[f32; 2]> = (0..256).map(|k| [(k % 16) as f32 * 0.625 - 5.0, (k / 16) as f32 * 0.625 - 5.0]).collect();
+        assert!(walks_as(&raised, &o, &|_, _| false), "its samples alone");
+        assert!(mixed_(verdict(&raised, &o, &Changes { cells: all, spacing: 0.625, ..Changes::default() })), "raised everywhere");
+        // A cell inside the east pillar raised: blocked both ways, unless the ground buried it.
+        let cell = Changes { cells: vec![[0.625, -0.625]], spacing: 0.625, ..Changes::default() };
+        assert_eq!(verdict(&same, &o, &cell), Verdict::Held, "raised inside the pillar");
+        let buried = |x: f32, y: f32| (0.0, pillar(x, y) && !((0.625..1.25).contains(&x) && (-0.625..0.0).contains(&y)));
+        assert!(mixed_(verdict(&buried, &o, &cell)), "raised over the pillar");
+    }
+
+    /// A tile changed in places takes its own ground there and the original's elsewhere: a fence blocks, a cell raised over the
+    /// pillar walks at its new height, the gap between the pillars stays the original's.
+    #[test]
+    fn a_tile_changed_in_places_is_the_original_elsewhere() {
+        let w = original();
+        let fence = |x: f32, y: f32| (2.55..2.7).contains(&x) && y.abs() < 1.0;
+        let cell = |x: f32, y: f32| (0.625..=1.25).contains(&x) && (-0.625..=0.0).contains(&y);
+        let point = |x: f32, y: f32| (if cell(x, y) { 0.5 } else { 0.0 }, (pillar(x, y) && !cell(x, y)) || fence(x, y));
+        let c = Changes { cells: vec![[0.625, -0.625]], spacing: 0.625, blockers: boxed(2.55, 2.7, -1.0, 1.0), ..Changes::default() };
+        let m = mixed(&w, &point, &c);
+        let face_at = |x: f32, y: f32| {
+            m.faces.iter().find(|(f, _)| super::height_in(&f.map(|k| m.verts[k as usize]), x, y).is_some()).map(|(_, mat)| *mat)
+        };
+        assert_eq!(face_at(2.6, 0.1), Some(MAT_NONWALK), "the fence");
+        assert_eq!(face_at(2.6, 1.5), Some(MAT_GRASS), "past its end");
+        assert_eq!(face_at(0.9, -0.3), Some(MAT_GRASS), "the raised cell");
+        assert!(m.verts.iter().filter(|v| cell(v[0], v[1])).all(|v| (v[2] - 0.5).abs() < 1e-6), "at its height");
+        assert_eq!(face_at(1.4, 0.5), Some(MAT_NONWALK), "the pillar beyond it");
+        assert_eq!(face_at(0.0, 0.0), Some(MAT_GRASS), "the gap");
+    }
+
+    /// An area's changes go to the tiles they touch, tile-centred: a changed height to the four cells round it.
+    #[test]
+    fn an_areas_changes_go_to_the_tiles_they_touch() {
+        let mut changed = vec![false; 33 * 17];
+        changed[3 * 33 + 20] = true;
+        let blockers = boxed(12.0, 13.0, 4.0, 5.0);
+        let unblocked = boxed(2.0, 3.0, 2.0, 3.0);
+        let a = AreaChanges { width: 33, spacing: 0.625, changed, blockers, unblocked, other: vec![[[9.9, 9.0], [10.1, 9.5]]] };
+        let (west, east) = (a.on(0, 0), a.on(1, 0));
+        assert!(west.cells.is_empty() && west.blockers.is_empty() && west.other);
+        assert_eq!(west.unblocked, boxed(-3.0, -2.0, -3.0, -2.0));
+        assert!(east.unblocked.is_empty());
+        let mut cells = east.cells.clone();
+        cells.sort_by(|p, q| p.partial_cmp(q).unwrap());
+        assert_eq!(cells, [[-3.125, -3.75], [-3.125, -3.125], [-2.5, -3.75], [-2.5, -3.125]]);
+        assert_eq!(east.blockers, boxed(-3.0, -2.0, -1.0, 0.0));
+        assert!(east.other);
+    }
+
+    /// A rebuilt tile's original walkmesh split small: the same ground, the same surfaces, faces still meeting edge to edge, no
+    /// edge longer than asked for.
+    #[test]
+    fn an_original_walkmesh_split_small_is_the_same_ground() {
+        let v = [[-5.0, -5.0, -0.5], [5.0, -5.0, 0.5], [5.0, 5.0, 0.5], [-5.0, 5.0, -0.5]];
+        let w = Walk { verts: v.to_vec(), faces: vec![([0, 1, 2], MAT_GRASS), ([0, 2, 3], MAT_NONWALK)], locked: Vec::new() };
+        let r = refined_where(&w, 0.625, &|_| true);
+        let mut edges: std::collections::HashMap<(u32, u32), usize> = Default::default();
+        let mut area = [0.0f32; 2];
+        for (f, m) in &r.faces {
+            let c = f.map(|k| r.verts[k as usize]);
+            area[usize::from(*m == MAT_NONWALK)] +=
+                ((c[1][0] - c[0][0]) * (c[2][1] - c[0][1]) - (c[2][0] - c[0][0]) * (c[1][1] - c[0][1])) / 2.0;
+            for e in 0..3 {
+                let (a, b) = (f[e], f[(e + 1) % 3]);
+                *edges.entry((a.min(b), a.max(b))).or_default() += 1;
+                let (p, q) = (r.verts[a as usize], r.verts[b as usize]);
+                assert!((p[0] - q[0]).hypot(p[1] - q[1]).hypot(p[2] - q[2]) <= 0.625);
+            }
+        }
+        assert!((area[0] - 50.0).abs() < 1e-3 && (area[1] - 50.0).abs() < 1e-3, "{area:?}: each anticlockwise, as was");
+        for ((a, b), n) in edges {
+            let (p, q) = (r.verts[a as usize], r.verts[b as usize]);
+            let rim = |k: usize| p[k].abs() > 4.999 && q[k].abs() > 4.999 && p[k] == q[k];
+            assert!(n == 2 || (n == 1 && (rim(0) || rim(1))), "edge {p:?} {q:?} in {n} faces");
+        }
+        assert!(r.verts.iter().all(|p| (p[2] - p[0] / 10.0).abs() < 1e-5), "on the same plane");
+    }
+
+    /// A tile's original walkmesh read from its `.wok` and placed: turned with the tile, walkable as surfacemat.2da says, moved to
+    /// a rebuilt tile's level; a kept tile's as it stands.
+    #[test]
+    fn an_original_walkmesh_is_turned_moved_and_split_as_its_tile() {
+        // (Its south-east half blocked: surfacemat row 2 doesn't walk.)
+        let v = [[-5.0, -5.0, 0.0], [5.0, -5.0, 0.0], [5.0, 5.0, 0.0], [-5.0, 5.0, 0.0]];
+        let wok = Walk { verts: v.to_vec(), faces: vec![([0, 1, 2], 2), ([0, 2, 3], 1)], locked: Vec::new() };
+        let data = super::super::tile::crlf(&super::super::tile::tile_wok("t", &wok));
+        let faces = crate::keep::walkmesh_of(&data, 1).unwrap();
+        let walkable = |m: u32| m != 2;
+        let blocked = |w: &Walk| -> Vec<[f32; 3]> {
+            w.faces.iter().filter(|(_, m)| *m == MAT_NONWALK).flat_map(|(f, _)| f.map(|k| w.verts[k as usize])).collect()
+        };
+        let kept = original_walk(&faces, &walkable, 0.0);
+        assert_eq!(kept.faces.len(), 2);
+        // (A quarter turn anticlockwise: the north-east half blocked, its corner (5, -5) now at (5, 5).)
+        let b = blocked(&kept);
+        assert!(b.iter().any(|p| (p[0] - 5.0).abs() < 1e-4 && (p[1] - 5.0).abs() < 1e-4));
+        assert!(b.iter().all(|p| p[0] + p[1] > -1e-4), "{b:?}");
+        let rebuilt = original_walk(&faces, &walkable, 2.5);
+        assert!(rebuilt.faces.len() == 2 && rebuilt.verts.iter().all(|p| (p[2] - 2.5).abs() < 1e-5));
+        let b = blocked(&rebuilt);
+        assert!(!b.is_empty() && b.iter().all(|p| p[0] + p[1] > -1e-4), "the same half, turned");
+    }
+
+    /// What an export writes of a rebuilt tile planned on its original's walkmesh: that walkmesh, split only along a painted path
+    /// so its faces take the path's surface, and path node as the plan held them, and the `.wok` reading back the same.
+    #[test]
+    fn an_export_writes_a_rebuilt_tile_on_its_originals_walkmesh() {
+        let n = super::tiles_x() * super::tiles_y();
+        let (tx, ty) = (5 % super::tiles_x(), 5 / super::tiles_x());
+        // (A path painted 1 m wide down the tile's middle: surfacemat row 1, dirt.)
+        let mid = (tx as f32 + 0.5) * TILE;
+        let path = |x: f32, _: f32| if (x - mid).abs() < 0.5 { 1 } else { MAT_GRASS };
+        let v = [[-5.0, -5.0, 0.0], [5.0, -5.0, 0.0], [5.0, 5.0, 0.0], [-5.0, 5.0, 0.0]];
+        let big = Walk { verts: v.to_vec(), faces: vec![([0, 1, 2], MAT_GRASS), ([0, 2, 3], MAT_GRASS)], locked: Vec::new() };
+        let mine = super::super::tile::split_where(&big, tx, ty, &path);
+        let mut kept = vec![None; n];
+        kept[5] = Some((mine.clone(), 'C', 1u8));
+        let mut walks: Vec<Walk> = (0..n).map(|i| super::walkmesh_raw(i % super::tiles_x(), i / super::tiles_x())).collect();
+        walks[5] = mine.clone();
+        let layouts = super::plan_rounds_with(&mut walks, &kept);
+        assert_eq!(layouts[5], ('C', 1));
+        assert_eq!((&walks[5].verts, &walks[5].faces), (&mine.verts, &mine.faces), "held as given");
+        let surfaced = super::super::tile::surfaced_with(&walks[5], tx, ty, path);
+        let on_path = |f: &[u32; 3]| f.iter().all(|&k| surfaced.verts[k as usize][0].abs() <= 0.5 + 0.625);
+        assert!(surfaced.faces.iter().filter(|(_, m)| *m == 1).count() >= 8, "the path's faces");
+        assert!(surfaced.faces.iter().filter(|(_, m)| *m == 1).all(|(f, _)| on_path(f)), "only near it");
+        // (Split only along it: the game searches few more faces.)
+        let everywhere = refined_where(&big, 0.625, &|_| true).faces.len();
+        assert!(surfaced.faces.len() < everywhere / 2, "{} faces, {everywhere} split everywhere", surfaced.faces.len());
+        let unsplit = super::super::tile::surfaced_with(&big, tx, ty, path);
+        assert!(unsplit.faces.iter().all(|(_, m)| *m == MAT_GRASS), "unsplit, its two faces miss it");
+        let data = super::super::tile::crlf(&super::super::tile::tile_wok("t", &surfaced));
+        let back = crate::keep::walkmesh_of(&data, 0).unwrap();
+        assert_eq!(back.len(), surfaced.faces.len());
+        for ((p, m), (f, want)) in back.iter().zip(&surfaced.faces) {
+            assert_eq!(m, want);
+            for (a, k) in p.iter().zip(f) {
+                let b = surfaced.verts[*k as usize];
+                assert!((a.x - b[0]).abs() < 1e-3 && (a.y - b[1]).abs() < 1e-3 && (a.z - b[2]).abs() < 1e-3);
+            }
+        }
+    }
 
     #[test]
     fn an_export_is_marked_only_while_it_runs() {

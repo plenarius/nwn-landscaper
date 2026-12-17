@@ -657,6 +657,34 @@ pub(super) fn surfaced(w: &Walk, tx: usize, ty: usize, painter: Option<&Painter>
     surfaced_with(w, tx, ty, |x, y| painter.map_or(MAT_GRASS, |p| p.textures[p.nearest(x, y) as usize].surface))
 }
 
+/// Tile (tx, ty)'s walkmesh `w` with each face longer than [`super::plan::REFINED`] split where what it lies on changes across it
+/// (a painted path, a shore, a top's edge), so each part takes its own surface ([`surfaced`]); elsewhere as it is. For an original
+/// tile's walkmesh on a rebuilt tile, whose faces are far bigger than the ground's samples.
+pub(super) fn split_by_surface(w: &Walk, tx: usize, ty: usize) -> Walk {
+    let hm = heightmap::current();
+    let painted = hm.as_ref().filter(|h| h.painted()).and_then(|h| paint::library_surfaces(&h.palette).ok().map(|s| (h, s)));
+    let lies_on = |x: f32, y: f32| {
+        (
+            super::terrain::top_surface(x, y),
+            hm.as_ref().is_some_and(|h| h.water_at(x, y).is_some()),
+            heightmap::deep_water(x, y, SHALLOW),
+            painted.as_ref().map(|(h, s)| s[h.material((x / h.spacing).round() as i64, (y / h.spacing).round() as i64) as usize]),
+        )
+    };
+    split_where(w, tx, ty, &lies_on)
+}
+
+/// [`split_by_surface`], `lies_on` what lies at an area point.
+pub(super) fn split_where<T: PartialEq>(w: &Walk, tx: usize, ty: usize, lies_on: &dyn Fn(f32, f32) -> T) -> Walk {
+    let (ox, oy) = (tx as f32 * TILE + TILE / 2.0, ty as f32 * TILE + TILE / 2.0);
+    let differs = |c: &[[f32; 3]; 3]| {
+        let flat = c.map(|p| [p[0], p[1]]);
+        let mut on = super::plan::lattice(&flat, super::plan::REFINED / 2.0).map(|q| lies_on(q[0] + ox, q[1] + oy));
+        on.next().is_some_and(|first| on.any(|o| o != first))
+    };
+    super::plan::refined_where(w, super::plan::REFINED, &differs)
+}
+
 /// [`surfaced`], `ground` the surface of painted ground at an area point.
 pub(super) fn surfaced_with(w: &Walk, tx: usize, ty: usize, ground: impl Fn(f32, f32) -> u32) -> Walk {
     let (ox, oy) = (tx as f32 * TILE + TILE / 2.0, ty as f32 * TILE + TILE / 2.0);

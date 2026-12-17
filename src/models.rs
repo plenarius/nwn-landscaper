@@ -453,6 +453,10 @@ pub struct Flat {
     /// Imported cliffs and blocked ground: fixed to their tile, heights their own (not set on the ground when touched).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fixed: bool,
+    /// A fixed part's footprint triangles' corners' ground heights as imported, one a triangle: an export blocks less where the
+    /// ground has been raised over them since. Empty in an import made before it was kept ([`crate::import::as_imported`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub footprint_ground: Vec<[f32; 3]>,
     /// Each group's self-illumination colour (the model's `selfillumcolor`), so a glowing mesh still glows when baked; empty
     /// when no group glows.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -464,7 +468,7 @@ pub struct Flat {
     pub normals: Vec<[f32; 3]>,
 }
 
-/// An `obj_*.json` file as read: every field of `nwn_bake::Flat` and the three of [`Flat`]. (A field added to `nwn_bake::Flat` stops
+/// An `obj_*.json` file as read: every field of `nwn_bake::Flat` and the four of [`Flat`] it keeps. (A field added to `nwn_bake::Flat` stops
 /// the conversion below from compiling, so it cannot be left out here.)
 #[derive(serde::Deserialize)]
 struct FlatFile {
@@ -480,23 +484,32 @@ struct FlatFile {
     #[serde(default)]
     fixed: bool,
     #[serde(default)]
+    footprint_ground: Vec<[f32; 3]>,
+    #[serde(default)]
     glow: Vec<[f32; 3]>,
 }
 
 impl From<FlatFile> for Flat {
     fn from(f: FlatFile) -> Self {
-        let FlatFile { positions, uvs, mut groups, transparency, footprint, min, max, decal, fixed, glow } = f;
+        let FlatFile { positions, uvs, mut groups, transparency, footprint, min, max, decal, fixed, footprint_ground, glow } = f;
         // (An import before 0.8.3 kept texture names past 16 characters: cut, as nwn-bake cuts them now and the game finds them.)
         for g in &mut groups {
             g.0 = nwn_bake::texture::game_name(&g.0);
         }
-        Flat { mesh: nwn_bake::Flat { positions, uvs, groups, transparency, footprint, min, max }, decal, fixed, glow, normals: Vec::new() }
+        Flat {
+            mesh: nwn_bake::Flat { positions, uvs, groups, transparency, footprint, min, max },
+            decal,
+            fixed,
+            footprint_ground,
+            glow,
+            normals: Vec::new(),
+        }
     }
 }
 
 impl From<nwn_bake::Flat> for Flat {
     fn from(mesh: nwn_bake::Flat) -> Self {
-        Flat { mesh, decal: None, fixed: false, glow: Vec::new(), normals: Vec::new() }
+        Flat { mesh, decal: None, fixed: false, footprint_ground: Vec::new(), glow: Vec::new(), normals: Vec::new() }
     }
 }
 
@@ -985,7 +998,7 @@ mod tests {
             min,
             max,
         };
-        let new = Flat { mesh, decal: decal.clone(), fixed, glow: Vec::new(), normals: Vec::new() };
+        let new = Flat { mesh, decal: decal.clone(), fixed, footprint_ground: Vec::new(), glow: Vec::new(), normals: Vec::new() };
         let old = Before { positions, uvs, groups, transparency: vec![2], footprint, min, max, decal, fixed };
         (new, old)
     }
@@ -1053,7 +1066,14 @@ mod tests {
             min: [0.5, 1.0, 2.0],
             max: [1.5, 2.0, 2.25],
         };
-        let flat = Flat { mesh, decal: Some(decal), fixed: true, glow: Vec::new(), normals: vec![[0.0, 0.0, 1.0]; 3] };
+        let flat = Flat {
+            mesh,
+            decal: Some(decal),
+            fixed: true,
+            footprint_ground: Vec::new(),
+            glow: Vec::new(),
+            normals: vec![[0.0, 0.0, 1.0]; 3],
+        };
         assert_eq!(
             serde_json::to_string(&flat).unwrap(),
             concat!(

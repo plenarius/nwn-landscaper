@@ -23,7 +23,7 @@ use crate::heightmap::Heightmap;
 use crate::paint;
 
 /// The tiles swapped from the kept original: `{ "<index>": choice }`.
-const SWAPS: &str = "swaps.json";
+pub(super) const SWAPS: &str = "swaps.json";
 /// What a swap leaves for [`refresh_keep`]: the tile and those round it whose fingerprints matched before it.
 const PENDING: &str = "swap-pending.json";
 /// Samples a tile side.
@@ -70,7 +70,7 @@ fn original_are(dir: &Path) -> Result<mg_gff::Gff> {
 }
 
 /// The kept original with the tiles swapped since.
-fn read_are(dir: &Path) -> Result<mg_gff::Gff> {
+pub(super) fn read_are(dir: &Path) -> Result<mg_gff::Gff> {
     let mut are = original_are(dir)?;
     for (i, c) in swaps_of(dir) {
         set_choice(&mut are.root, i, c);

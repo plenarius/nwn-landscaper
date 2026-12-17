@@ -184,6 +184,7 @@ pub(super) fn write(imp: &Imported, name: &str, dir: &Path) -> Result<()> {
     std::fs::write(pics.join(super::original::LEGACY_TILES), serde_json::to_vec(&keys)?)?;
     std::fs::write(pics.join("cliffs.json"), serde_json::to_vec(&imp.cliffs)?)?;
     write_pick(&imp.pick, &pics)?;
+    super::as_imported::AsImported::of(imp).write(&pics)?;
     let header = serde_json::json!({
         "name": name, "tiles": imp.width, "tilesY": imp.height, "spacing": SPACING, "width": nx, "height": ny,
         "data": format!("{name}.f32"), "materials": format!("{name}.materials"),

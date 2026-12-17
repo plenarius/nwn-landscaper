@@ -251,10 +251,15 @@ pub fn fingerprints(hm: &Heightmap) -> (String, Vec<String>) {
 
 /// Every tile's original walkmesh as faces (tile-centred, turned as placed, z above the tile's base) and their surfacemat rows.
 pub fn walkmesh(game: &mg_rules::GameData, model: &str, orientation: u8) -> Result<Vec<([Vec3; 3], u32)>> {
+    let data = game.resman.get_named(model, mg_core::ResType::WOK).with_context(|| format!("no walkmesh {model}"))?;
+    walkmesh_of(&data, orientation)
+}
+
+/// [`walkmesh`] of `.wok` `data`, turned `orientation` quarter turns anticlockwise.
+pub fn walkmesh_of(data: &[u8], orientation: u8) -> Result<Vec<([Vec3; 3], u32)>> {
     use mg_mdl::NodeKind;
     use mg_mdl::walkmesh::{Walkmesh, WalkmeshKind};
-    let data = game.resman.get_named(model, mg_core::ResType::WOK).with_context(|| format!("no walkmesh {model}"))?;
-    let wok = Walkmesh::read(&data, WalkmeshKind::Tile)?;
+    let wok = Walkmesh::read(data, WalkmeshKind::Tile)?;
     let turn = Mat4::from_rotation_z(f32::from(orientation % 4) * std::f32::consts::FRAC_PI_2);
     let mut pose: Vec<Mat4> = Vec::with_capacity(wok.model.nodes.len());
     let mut out = Vec::new();
@@ -373,17 +378,54 @@ pub fn plan() -> Option<Arc<Plan>> {
     p
 }
 
-fn compute(hm: &Heightmap) -> Option<Plan> {
-    if hm.export_settings().rebuild_all || std::env::var_os("LS_NO_ORIGINAL").is_some() || std::env::var_os("LS_REUSE").is_some() {
-        return None;
-    }
-    let name = hm
-        .palette
+/// The import the current area was made by, if any.
+fn import_name(hm: &Heightmap) -> Option<String> {
+    hm.palette
         .iter()
         .map(String::as_str)
         .chain(hm.objects.iter().map(|o| o.model.as_str()))
         .find_map(|id| id.strip_prefix(crate::paint::IMPORT))
-        .map(|rest| rest.split(':').next().unwrap_or(rest).to_string())?;
+        .map(|rest| rest.split(':').next().unwrap_or(rest).to_string())
+}
+
+/// An import's original tiles, kept or rebuilt ([`original_tiles`]).
+#[derive(Default)]
+pub struct Originals {
+    /// The import's name.
+    pub name: String,
+    /// The original tileset's height step (m).
+    pub transition: f32,
+    /// Each tile (rows from the south); None where it can't be placed again (no model, say).
+    pub tiles: Vec<Option<Tile>>,
+}
+
+/// The current area's original tiles, whatever the export keeps: a rebuilt tile whose ground walks as its original's takes the
+/// original's walkmesh and path node (`generator::plan`), and any other takes its path node among layouts that fit it as well.
+/// None in an area that isn't an import, or whose export settings rebuild every tile.
+pub fn original_tiles() -> Option<Arc<Originals>> {
+    static CACHE: Mutex<Option<(u64, Option<Arc<Originals>>)>> = Mutex::new(None);
+    let hm = crate::heightmap::current()?;
+    let mut cache = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((serial, o)) = cache.as_ref()
+        && *serial == hm.serial
+    {
+        return o.clone();
+    }
+    let off = hm.export_settings().rebuild_all || std::env::var_os("LS_NO_ORIGINAL").is_some() || std::env::var_os("LS_REUSE").is_some();
+    let o = (!off)
+        .then(|| import_name(&hm).and_then(|n| Some((record(&n)?, n))))
+        .flatten()
+        .filter(|(r, _)| (KEEPS_FROM..=VERSION).contains(&r.version) && r.tiles.len() == hm.tiles * hm.tiles_y)
+        .map(|(r, name)| Arc::new(Originals { name, transition: r.transition, tiles: r.tiles }));
+    *cache = Some((hm.serial, o.clone()));
+    o
+}
+
+fn compute(hm: &Heightmap) -> Option<Plan> {
+    if hm.export_settings().rebuild_all || std::env::var_os("LS_NO_ORIGINAL").is_some() || std::env::var_os("LS_REUSE").is_some() {
+        return None;
+    }
+    let name = import_name(hm)?;
     let Some(rec) = record(&name) else {
         return Some(Plan {
             notes: vec!["every tile rebuilt: this import is from an older Landscaper (import the area again to keep its tiles)".into()],
@@ -420,13 +462,6 @@ pub fn kept(tx: usize, ty: usize) -> Option<Tile> {
     let p = plan()?;
     let w = crate::heightmap::current()?.tiles;
     p.tiles.get(ty * w + tx).cloned().flatten()
-}
-
-/// The original tile at (tx, ty) of an import whose export keeps some, kept or not.
-pub fn original(tx: usize, ty: usize) -> Option<Tile> {
-    let p = plan().filter(|p| p.count() > 0)?;
-    let w = crate::heightmap::current()?.tiles;
-    p.originals.get(ty * w + tx).cloned().flatten()
 }
 
 /// The original tile whose own border the game draws past boundary tile (tx, ty): with the original border chosen (the export
