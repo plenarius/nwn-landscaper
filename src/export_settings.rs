@@ -5,11 +5,12 @@
 //!
 //! ```json
 //! "export": { "ground": "blended", "download": "smaller", "edge": "none", "tiles": "rebuild", "picture": 1024, "trees": "placeables",
-//!             "deep_water": "swim" }
+//!             "deep_water": "swim", "ceiling": false }
 //! ```
 //! Each key is optional; a missing one is the default: ground blended, the usual download, the scenery past the edge built, an
 //! import's untouched tiles kept as the original tileset's own, each baked tile's ground picture 512 px a side, trees as
-//! placeables, and deep water closed (`walkable`: walked on its bed; `swim`: at swimming depth). An area saved before the dialog keeps its ground and download in `atmosphere` (`"ground": "blended"`,
+//! placeables, deep water closed (`walkable`: walked on its bed; `swim`: at swimming depth), and a cave's ceiling built
+//! (generator/ceiling.rs). An area saved before the dialog keeps its ground and download in `atmosphere` (`"ground": "blended"`,
 //! `"download": "smaller"`), read when `export` doesn't say. A canvas's `export` applies to every piece (crate::cut). The debugging
 //! switches LS_BLEND_GROUND, LS_RDO, LS_NO_EDGE, LS_REBUILD_ALL, LS_BAKE, LS_TREE_PLACEABLES and LS_WALK_DEEP_WATER override the area's choices; the
 //! export's report says what each was.
@@ -79,6 +80,8 @@ pub struct Settings {
     pub deep_water_surface: u32,
     /// Each waterfall gets the stock waterfall sound at its foot (generator/falls.rs), unless the area says `"fall_sounds": false`.
     pub fall_sounds: bool,
+    /// A cave with a roof gets a ceiling over its open floor (generator/ceiling.rs), unless the area says `"ceiling": false`.
+    pub ceiling: bool,
     /// The debugging switches that overrode the area's choices.
     pub switched: Vec<&'static str>,
 }
@@ -103,6 +106,7 @@ impl Settings {
             "deep_water": self.deep_water.name(),
             "deep_water_surface": self.deep_water_surface,
             "fall_sounds": self.fall_sounds,
+            "ceiling": self.ceiling,
             "switches": self.switched,
         })
     }
@@ -181,6 +185,7 @@ fn choose(export: Option<&Json>, atmosphere: Option<&Json>, env: &dyn Fn(&str) -
         .or_else(|| surface_row(env("LANDSCAPER_DEEP_WATER_SURFACE").as_deref()))
         .unwrap_or(DEEP_WATER_SURFACE);
     let fall_sounds = export.and_then(|e| e["fall_sounds"].as_bool()).unwrap_or(true);
+    let ceiling = export.and_then(|e| e["ceiling"].as_bool()).unwrap_or(true);
     Settings {
         ground,
         smaller_download,
@@ -192,6 +197,7 @@ fn choose(export: Option<&Json>, atmosphere: Option<&Json>, env: &dyn Fn(&str) -
         deep_water,
         deep_water_surface,
         fall_sounds,
+        ceiling,
         switched,
     }
 }
@@ -220,6 +226,7 @@ mod tests {
                 deep_water: DeepWater::Blocked,
                 deep_water_surface: 17,
                 fall_sounds: true,
+                ceiling: true,
                 switched: vec![]
             }
         );
@@ -227,7 +234,8 @@ mod tests {
             s.report(),
             json!({
                 "ground": "blended", "download": "standard", "edge": "built", "border": "original", "tiles": "keep", "picture": 512,
-                "trees": "placeables", "deep_water": "blocked", "deep_water_surface": 17, "fall_sounds": true, "switches": []
+                "trees": "placeables", "deep_water": "blocked", "deep_water_surface": 17, "fall_sounds": true, "ceiling": true,
+                "switches": []
             })
         );
     }
@@ -257,6 +265,10 @@ mod tests {
         let row = |v: Json| choose(Some(&json!({ "deep_water_surface": v })), None, &none).deep_water_surface;
         assert_eq!((row(json!(24)), row(json!(0)), row(json!(255))), (24, 0, 255));
         assert_eq!((row(json!(256)), row(json!(-1)), row(json!(2.5)), row(json!("24"))), (17, 17, 17, 17));
+        // A cave's ceiling: on unless turned off.
+        let s = choose(Some(&json!({ "ceiling": false })), None, &none);
+        assert_eq!((s.ceiling, s.report()["ceiling"].as_bool()), (false, Some(false)));
+        assert!(choose(Some(&json!({ "ceiling": "no" })), None, &none).ceiling);
     }
 
     #[test]

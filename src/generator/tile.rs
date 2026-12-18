@@ -13,7 +13,7 @@ use super::{
     ground_normal, height, minimap_name, mtr_name, normal_z, num, render_point, shadow_name, split, terrain_mesh, tile_level, tile_mtr,
     tile_name, tiles_x, tiles_y, tileset_name, transition, trimesh, trimesh_full, trimesh_with,
 };
-use super::{mdl, object_shade, overhang, simplify};
+use super::{ceiling, mdl, object_shade, overhang, simplify};
 use crate::{ambience, heightmap, objects, paint, shared, triplanar};
 
 /// How high a tile's two main lights hang over its highest ground (m), as the stock tiles' do over theirs.
@@ -325,6 +325,29 @@ pub(super) fn tile_model(
     }
     if !void.is_empty() {
         trimesh(&mut s, &format!("{name}_void"), name, ENTRANCE_DARK, &g, &void, |v| [v[0], v[1]]);
+    }
+    // A cave's ceiling over its open floor, in the walls' rock (ceiling.rs).
+    if let Some(h) = hm.as_deref().filter(|h| h.underground && h.roof.is_some() && h.export_settings().ceiling) {
+        let floor = |x: f32, y: f32| h.water_at(x, y).map_or_else(|| h.at(x, y), |w| w.max(h.at(x, y)));
+        if let Some(mut c) = ceiling::ceiling(tx, ty, &|x, y| h.roof_at(x, y), &floor) {
+            for v in &mut c.verts {
+                *v = [v[0] - ox, v[1] - oy, v[2] - base];
+            }
+            let paint = painter.and_then(|p| p.ceiling_paint().map(|m| (p, m)));
+            let (bitmap, props, metres) = match paint {
+                // (a library texture, drawn from three sides by the slope as the walls are)
+                Some((p, m)) => {
+                    let bitmap = paint::resref(&p.hm.palette[m as usize]);
+                    let mat = mtr_name(name, mtrs.len());
+                    mtrs.push((mat.clone(), tile_mtr(&bitmap, None, Some(p.repeat(m)))));
+                    (bitmap, format!("  materialname {mat}\n"), p.repeat(m).metres)
+                }
+                None => ("ttr01_rock00".to_string(), String::new(), paint::TEXTURE_METRES),
+            };
+            trimesh_with(&mut s, &format!("{name}_ceil"), name, &bitmap, &props, &c, &c.tris, |v| {
+                [(v[0] + ox) / metres, (v[1] + oy) / metres]
+            });
+        }
     }
     // A chasm's walls: one mesh in the texture painted nearest most of them (one material more a tile at most: an MTR's resref
     // is the tile's plus `m` and a number, and 16 characters is all a resref has), darkened by the fade in place of the shadow map

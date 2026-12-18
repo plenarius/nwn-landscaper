@@ -48,7 +48,10 @@ pub(super) fn top_view(
         eprintln!("  the minimaps leave out what is in the haks not found: {}", game.missing_haks().join(", "));
     }
     let files = AreaFiles { resref: area.to_ascii_lowercase(), are, git };
-    let scene = nwn_bake::area::scene(&game, &files, &SceneOptions { objects: true, threads: crate::config::export_threads() })?;
+    let mut scene = nwn_bake::area::scene(&game, &files, &SceneOptions { objects: true, threads: crate::config::export_threads() })?;
+    // Faces looking down (a cave's ceiling, generator/ceiling.rs) are back faces seen from above, which the game does not draw;
+    // nwn-bake draws both sides.
+    scene.triangles.retain(|t| !looks_down(t.p));
     let size = scene.size();
     if std::env::var_os("LS_TIMING").is_some() {
         eprintln!("  minimap: game opened {t_open:.1}s, scene {:.1}s", t0.elapsed().as_secs_f32() - t_open);
@@ -65,6 +68,12 @@ pub(super) fn top_view(
     };
     let rendered = nwn_bake::iso::render(&scene, &o)?;
     rendered.pictures.into_iter().next().context("no top view")
+}
+
+/// Whether a face looks down more than it looks sideways (its unit normal's up part under -0.7).
+fn looks_down(p: [[f32; 3]; 3]) -> bool {
+    let n = super::face_normal(p);
+    n[2] < -0.7 * (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt()
 }
 
 /// `baked` (DDS textures) as uncompressed TGAs no larger than [`BAKED_SIDE`] a side: the mip level of each that size, as nwn-bake
