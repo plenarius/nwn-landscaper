@@ -787,6 +787,13 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
         let git_key = ResKey { resref: area, restype: ResType::GIT };
         let mut git = m.gff(&git_key).context("no GIT")??;
         settings::apply(&mut are.root, &mut git.root, &sett)?;
+        // A cave keeps no sky its import only carried over (the original's, or the imported light's): its mountains show through
+        // the band's fog.
+        let atmosphere = heightmap::current().and_then(|h| h.atmosphere.clone());
+        let from = original.as_ref().and_then(|o| o.are.integer("SkyBox"));
+        if underground && carried_sky(are.root.integer("SkyBox"), from, atmosphere.as_ref()) {
+            are.root.set("SkyBox", Value::Byte(0));
+        }
         m.set_gff(git_key, &git)?;
     }
     // The game's own sky the area's light and fog picks (after the settings: the Sky & fog panel chooses the sky).
@@ -931,8 +938,25 @@ fn deck_layer(w: &super::Walk, tx: usize, ty: usize, painter: Option<&Painter>) 
     if std::env::var_os("LS_FULL_WALKMESH").is_some() { w } else { w.simplified() }
 }
 
+/// Whether sky row `row` is only what an import carried over: the original area's (`original`), or the imported light's.
+fn carried_sky(row: Option<i64>, original: Option<i64>, atmosphere: Option<&serde_json::Value>) -> bool {
+    row.is_some_and(|r| r != 0) && (original == row || atmosphere.is_some_and(|a| a["preset"] == "imported" && a["skyRow"].as_i64() == row))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_cave_drops_only_the_sky_its_import_carried_over() {
+        use super::carried_sky;
+        let imported = serde_json::json!({ "preset": "imported", "skyRow": 8 });
+        assert!(carried_sky(Some(8), None, Some(&imported)), "the imported light's");
+        assert!(carried_sky(Some(8), Some(8), None), "the original's");
+        assert!(!carried_sky(Some(3), Some(8), Some(&imported)), "one chosen since");
+        let chosen = serde_json::json!({ "preset": "dusk", "skyRow": 8 });
+        assert!(!carried_sky(Some(8), None, Some(&chosen)), "a light chosen since");
+        assert!(!carried_sky(Some(0), Some(0), None) && !carried_sky(None, None, None));
+    }
+
     /// Ours first, then the imported area's module's, then the editor's; each hak once, where it first comes.
     #[test]
     fn an_exported_module_lists_ours_then_the_originals_then_the_editors_haks() {
