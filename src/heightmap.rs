@@ -780,10 +780,11 @@ fn paint_band_past_import(materials: &mut [u8], blend: &mut [[u8; 2]], area: [us
             // The edge sample beside it, and the way in from there.
             let (ei, ej) = (i.clamp(0, wi - 1), j.clamp(0, hj - 1));
             let (di, dj) = ((ei - i).signum(), (ej - j).signum());
-            let found = (0..PAST_IMPORT as i64).map(|s| (ei + di * s, ej + dj * s)).find_map(|(ai, aj)| {
-                let k = (aj as usize + n) * fw + ai as usize + n;
-                ((0..wi).contains(&ai) && (0..hj).contains(&aj) && !is_import(materials[k])).then_some(k)
-            });
+            let found = (0..PAST_IMPORT as i64)
+                .map(|s| (ei + di * s, ej + dj * s))
+                .take_while(|&(ai, aj)| (0..wi).contains(&ai) && (0..hj).contains(&aj))
+                .map(|(ai, aj)| (aj as usize + n) * fw + ai as usize + n)
+                .find(|&k| !is_import(materials[k]));
             if let Some(k) = found {
                 materials[fj * fw + fi] = materials[k];
                 if !blend.is_empty() {
