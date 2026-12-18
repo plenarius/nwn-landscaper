@@ -450,7 +450,13 @@ impl Painter {
         if !self.blended {
             return None;
         }
-        let used = self.square_materials(i, j);
+        let mut used = self.square_materials(i, j);
+        // (past the edge, an import's picture along the area's edge alone gives way to the library paints beside it: heightmap.rs
+        // paints the band past it so)
+        let outside = !(0..tiles_x() as i64).contains(&i) || !(0..tiles_y() as i64).contains(&j);
+        if outside && used.iter().any(|&m| !self.imported(m)) {
+            used.retain(|&m| !self.imported(m));
+        }
         (!used.is_empty() && used.len() <= BLEND_MOST && !used.iter().any(|&m| self.imported(m))).then(|| self.most_first(i, j, used))
     }
 

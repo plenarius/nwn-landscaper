@@ -589,7 +589,7 @@ fn request_parts<'a>(query: &str, body: &'a [u8]) -> Result<Parts<'a>> {
     // (The editor gives the water's samples and the chasm's in the area's own grid; with a halo the header counts them in the
     // larger one.)
     if let Some(water) = extra.get("water") {
-        header["water"] = into_halo_water(water, halo);
+        header["water"] = into_halo_water(water, nx, ny, halo);
     }
     // (checked as the header is read, `heightmap::chasm_of` and `heightmap::lights_of`)
     for key in ["chasm", "lights"] {
@@ -759,9 +759,10 @@ impl Drop for Rollback {
     }
 }
 
-/// Water bodies `water` as the editor gives them (samples of the area's own grid) counted in a grid `halo` samples wider on each
-/// side: each one's seed and bounds moved by `halo`.
-fn into_halo_water(water: &serde_json::Value, halo: usize) -> serde_json::Value {
+/// Water bodies `water` as the editor gives them (samples of an `nx` by `ny` area's own grid) counted in a grid `halo` samples wider
+/// on each side: each one's seed and bounds moved by `halo`. A bound on the area's edge (an import's water, bounded to its tile)
+/// moves out to the grid's, so the water carries on over the band instead of stopping at the edge.
+fn into_halo_water(water: &serde_json::Value, nx: usize, ny: usize, halo: usize) -> serde_json::Value {
     let mut water = water.clone();
     if halo == 0 {
         return water;
@@ -775,9 +776,17 @@ fn into_halo_water(water: &serde_json::Value, halo: usize) -> serde_json::Value 
         }
         // (a coast's sea may run out past the edge: its bounds then reach below 0)
         if let Some(bounds) = b["bounds"].as_array_mut() {
-            for v in bounds.iter_mut() {
+            let last = |k: usize| if k.is_multiple_of(2) { nx } else { ny } as i64 - 1;
+            let inside =
+                bounds.len() == 4 && bounds.iter().enumerate().all(|(k, v)| v.as_i64().is_some_and(|x| (0..=last(k)).contains(&x)));
+            for (k, v) in bounds.iter_mut().enumerate() {
                 if let Some(x) = v.as_i64() {
-                    *v = (x + halo as i64).max(0).into();
+                    *v = match k {
+                        0 | 1 if inside && x == 0 => 0,
+                        2 | 3 if inside && x == last(k) => last(k) + 2 * halo as i64,
+                        _ => (x + halo as i64).max(0),
+                    }
+                    .into();
                 }
             }
         }
@@ -1135,15 +1144,26 @@ mod tests {
     #[test]
     fn the_editor_s_water_and_chasm_move_into_the_halo_s_grid() {
         let water = serde_json::json!([{ "i": 3, "j": 4, "level": 2.5, "bounds": [0, 1, 10, 12] }]);
-        let moved = into_halo_water(&water, 16);
-        assert_eq!(moved, serde_json::json!([{ "i": 19, "j": 20, "level": 2.5, "bounds": [16, 17, 26, 28] }]));
-        assert_eq!(into_halo_water(&water, 0), water);
+        // (a 9 by 9 tile area: 145 samples a side)
+        let moved = into_halo_water(&water, 145, 145, 16);
+        assert_eq!(
+            moved,
+            serde_json::json!([{ "i": 19, "j": 20, "level": 2.5, "bounds": [0, 17, 26, 28] }]),
+            "on the west edge: out to the grid's"
+        );
+        assert_eq!(into_halo_water(&water, 145, 145, 0), water);
+        // An import's water bounded to a corner tile: on out over the band beside it.
+        let corner = serde_json::json!([{ "i": 140, "j": 2, "level": 2.5, "bounds": [128, 0, 144, 16] }]);
+        assert_eq!(into_halo_water(&corner, 145, 145, 16)[0]["bounds"], serde_json::json!([144, 0, 176, 32]));
         // A coast's sea out past the edge: its bounds below 0 stop at the grid's edge.
         let sea = serde_json::json!([{ "i": 3, "j": 4, "level": 2.5, "bounds": [-80, -80, 144, 40] }]);
-        assert_eq!(into_halo_water(&sea, 16)[0]["bounds"], serde_json::json!([0, 0, 160, 56]));
+        assert_eq!(into_halo_water(&sea, 145, 145, 16)[0]["bounds"], serde_json::json!([0, 0, 160, 56]));
         // Its pieces past the edge, seeded there.
         let past = serde_json::json!([{ "i": -5, "j": 4, "level": 2.5, "bounds": [-16, 0, -1, 15] }]);
-        assert_eq!(into_halo_water(&past, 16), serde_json::json!([{ "i": 11, "j": 20, "level": 2.5, "bounds": [0, 16, 15, 31] }]));
+        assert_eq!(
+            into_halo_water(&past, 145, 145, 16),
+            serde_json::json!([{ "i": 11, "j": 20, "level": 2.5, "bounds": [0, 16, 15, 31] }])
+        );
         // A 4 by 3 grid: a run from the end of row 0 into row 1 splits at the row's end.
         let runs = serde_json::json!([[2, 4], [11, 1]]);
         let fw = 4 + 2 * 16;

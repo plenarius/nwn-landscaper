@@ -752,6 +752,48 @@ struct Grids<'a> {
     ceiling: &'a [f32],
 }
 
+/// How far in from its edge (samples) the band looks for a library paint to carry out instead of an import's picture.
+const PAST_IMPORT: usize = 16;
+
+/// The band's samples (not past a canvas's cut, `cuts` as [`Halo::cuts`]) painted with an import's picture (`imported` by palette
+/// index) take the first library paint in from the area's edge beside them, within [`PAST_IMPORT`] samples: the band draws a
+/// picture from above, stretched up its rock as pale, smooth walls, where a sliver of it was left along the edge. Grids `materials`
+/// and `blend` (empty: none) are `area` samples plus `n` on each side.
+fn paint_band_past_import(materials: &mut [u8], blend: &mut [[u8; 2]], area: [usize; 2], n: usize, cuts: [bool; 4], imported: &[bool]) {
+    let [w, h] = area;
+    let fw = w + 2 * n;
+    let is_import = |m: u8| imported.get(m as usize).copied().unwrap_or(false);
+    if !imported.contains(&true) {
+        return;
+    }
+    for fj in 0..h + 2 * n {
+        for fi in 0..fw {
+            let (i, j) = (fi as i64 - n as i64, fj as i64 - n as i64);
+            let (wi, hj) = (w as i64, h as i64);
+            if (0..wi).contains(&i) && (0..hj).contains(&j) || !is_import(materials[fj * fw + fi]) {
+                continue;
+            }
+            let side_cut = (i < 0 && cuts[0]) || (i >= wi && cuts[1]) || (j < 0 && cuts[2]) || (j >= hj && cuts[3]);
+            if side_cut {
+                continue;
+            }
+            // The edge sample beside it, and the way in from there.
+            let (ei, ej) = (i.clamp(0, wi - 1), j.clamp(0, hj - 1));
+            let (di, dj) = ((ei - i).signum(), (ej - j).signum());
+            let found = (0..PAST_IMPORT as i64).map(|s| (ei + di * s, ej + dj * s)).find_map(|(ai, aj)| {
+                let k = (aj as usize + n) * fw + ai as usize + n;
+                ((0..wi).contains(&ai) && (0..hj).contains(&aj) && !is_import(materials[k])).then_some(k)
+            });
+            if let Some(k) = found {
+                materials[fj * fw + fi] = materials[k];
+                if !blend.is_empty() {
+                    blend[fj * fw + fi] = blend[k];
+                }
+            }
+        }
+    }
+}
+
 /// The area's own `width` by `height` samples out of a grid `n` samples wider on each side (empty stays empty).
 fn cut_out<T: Copy>(full: &[T], n: usize, width: usize, height: usize) -> Vec<T> {
     if full.is_empty() || n == 0 {
@@ -897,7 +939,7 @@ pub(crate) fn read(json_path: &Path) -> Result<Arc<Heightmap>> {
             bail!("material {bad} is past the palette's {} textures", palette.len());
         }
     }
-    let blend = match j["blend"].as_str().filter(|_| !materials.is_empty()) {
+    let mut blend = match j["blend"].as_str().filter(|_| !materials.is_empty()) {
         Some(file) => {
             let path = json_path.parent().unwrap_or(Path::new(".")).join(file);
             let bytes = crate::atomic::read(&path).with_context(|| format!("reading {}", path.display()))?;
@@ -905,6 +947,11 @@ pub(crate) fn read(json_path: &Path) -> Result<Arc<Heightmap>> {
         }
         None => Vec::new(),
     };
+    if n > 0 && !materials.is_empty() {
+        let cuts: [bool; 4] = std::array::from_fn(|k| j["haloCuts"][k].as_bool().unwrap_or(false));
+        let imported: Vec<bool> = palette.iter().map(|p| p.starts_with("@import:")).collect();
+        paint_band_past_import(&mut materials, &mut blend, [width, height], n, cuts, &imported);
+    }
     // A chasm: its samples dropped under their rims (after the ceiling: a chasm is open ground).
     // (fitted with the halo in view: a rim near the edge may be the neighbour's ground, and both pieces of a cut fit it alike)
     let chasm = chasm_of(&j["chasm"], fw * fh)?;
@@ -2161,6 +2208,26 @@ pub(crate) mod tests {
         // Bounded to the first column: only it, however high.
         let b = Body { bounds: Some([0, 0, 0, 2]), ..Body::new(0, 0, 6.0) };
         assert_eq!(flood(&h, 3, &[b]).iter().filter(|l| !l.is_nan()).count(), 3);
+    }
+
+    #[test]
+    fn the_band_past_an_import_s_sliver_takes_the_library_paint_in_from_the_edge() {
+        // A 3 by 3 area, 2 samples of band a side: its north row the import's picture (0), the rest rock (1).
+        let (w, n) = (3, 2);
+        let fw = w + 2 * n;
+        let mut m: Vec<u8> = (0..fw * fw).map(|k| if k / fw >= n + w - 1 { 0 } else { 1 }).collect();
+        let mut blend = vec![[0u8; 2]; fw * fw];
+        paint_band_past_import(&mut m, &mut blend, [w, w], n, [false; 4], &[true, false]);
+        assert!((0..fw).all(|i| m[(fw - 1) * fw + i] == 1), "the band north of it: rock, {m:?}");
+        assert!((n..n + w).all(|i| m[(n + w - 1) * fw + i] == 0), "the area's own row stays");
+        // Past a canvas's cut it is the neighbour's ground: as it is.
+        let mut m2: Vec<u8> = (0..fw * fw).map(|k| if k / fw >= n + w - 1 { 0 } else { 1 }).collect();
+        paint_band_past_import(&mut m2, &mut blend, [w, w], n, [false, false, false, true], &[true, false]);
+        assert_eq!(m2[(fw - 1) * fw + n], 0);
+        // An import with no library paint within reach keeps its picture.
+        let mut all = vec![0u8; fw * fw];
+        paint_band_past_import(&mut all, &mut blend, [w, w], n, [false; 4], &[true, false]);
+        assert!(all.iter().all(|&p| p == 0));
     }
 
     #[test]
