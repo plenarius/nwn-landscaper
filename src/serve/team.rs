@@ -35,6 +35,8 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                 "project": crate::config::setting("LANDSCAPER_PROJECT"),
                 // (the Export dialog's surface row for walked deep water where an area hasn't chosen one; null: deep water's own)
                 "deep_water_surface": crate::config::deep_water_surface(),
+                // (and its row for the band only short creatures swim; null: none)
+                "deep_water_short_surface": crate::config::deep_water_short_surface(),
             }),
         ),
         (Method::Get, "/api/users") if me.admin => json_response(
