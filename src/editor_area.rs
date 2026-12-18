@@ -4,9 +4,9 @@
 //! An area file as the editor saves it (nwn-landscaper-web's `Area.toJSON`) made into the request its Export sends
 //! (`export.js` `areaRequest`, after `Area.fromJSON`), so `landscaper export` and `check` take the editor's files and the server's
 //! own export route ([`crate::serve::export_saved`]) answers them. What the editor works out when it opens a file is worked out
-//! here the same way, to the bit: the band round a surface area (`band.js`, its first fill when the file has none), the water,
-//! the chasm's runs, the particles' heights. `scripts/check-editor-request.mjs` compares this with the editor's own request
-//! for every showcase area.
+//! here the same way, to the bit: the band round an area (`band.js`, its first fill when the file has none; a cave's carries its
+//! floor on past its open edges), the water, the chasm's runs, the particles' heights. `scripts/check-editor-request.mjs`
+//! compares this with the editor's own request for every showcase area.
 
 use anyhow::{Context, Result, ensure};
 use base64::Engine;
@@ -302,7 +302,7 @@ pub(crate) fn request(text: &str) -> Result<Request> {
 
     let area = Area { nx, ny, heights, materials, blend, chasm, water };
     // The band and whether it is still its first fill (`Band.shaped`).
-    let band = (!enclosed).then(|| {
+    let band = Some({
         let saved = Band::from_json(&o["band"], r.get("band"), &area, palette_len);
         // (A band saved whole as the first fill left it, before the fill was eased or after, is the fill: nobody shaped it.)
         let saved = saved.filter(|b| !(b.legacy && b.same(&Band::extruded(&area), &area)));
@@ -311,7 +311,8 @@ pub(crate) fn request(text: &str) -> Result<Request> {
             Some(mut b) => {
                 b.as_saved(&area);
                 let filled = o["band"]["filled"] == true || (b.legacy && b.same(&Band::fill(&area), &area));
-                (b, filled)
+                // (a cave's band nobody shaped follows its open edges: filled again, `Band.follow`)
+                if enclosed && filled { (Band::fill(&area), true) } else { (b, filled) }
             }
             None => (Band::fill(&area), true),
         }
@@ -706,7 +707,7 @@ fn base_of(o: Option<&Raw>) -> Option<f64> {
     exact(serde_json::from_str::<RawMap>(o?.get()).ok()?.get("base"))
 }
 
-/// `band.js` Band: the ground round a surface area, its grids the area's with `n` samples more on each side.
+/// `band.js` Band: the ground round an area, its grids the area's with `n` samples more on each side.
 #[derive(Clone)]
 struct Band {
     n: usize,
@@ -1145,15 +1146,26 @@ mod tests {
     }
 
     #[test]
-    fn a_cave_has_no_band_and_says_its_roof() {
-        let o =
-            saved(json!({ "kind": "underground", "roof": 6, "clearance": 0, "chasm": base64::engine::general_purpose::STANDARD.encode({
-            let mut c = vec![0u8; 49 * 49]; c[50] = 1; c[51] = 1; c
-        }) }));
-        let r = request(&o.to_string()).unwrap();
-        assert_eq!(r.query, "name=t&tiles=3&tilesY=3&shadow=0.5&kind=underground&roof=6&module=mod1");
-        let (_, _, j) = split(&r, 49 * 49);
+    fn a_cave_has_a_band_and_says_its_roof() {
+        let chasm = base64::engine::general_purpose::STANDARD.encode({
+            let mut c = vec![0u8; 49 * 49];
+            c[50] = 1;
+            c[51] = 1;
+            c
+        });
+        let cave = |band: Value| saved(json!({ "kind": "underground", "roof": 6, "clearance": 0, "chasm": chasm, "band": band }));
+        let r = request(&cave(Value::Null).to_string()).unwrap();
+        assert_eq!(r.query, "name=t&tiles=3&tilesY=3&shadow=0.5&halo=80&kind=underground&roof=6&module=mod1");
+        let w = 49 + 160;
+        let (h, _, j) = split(&r, w * w);
         assert_eq!(j["chasm"], json!([[50, 2]]));
+        // A band saved as its fill, of an edge since dug open, is filled again from the edge as it is now; one shaped is kept.
+        let flat = |filled: bool| {
+            let b64 = |b: Vec<u8>| base64::engine::general_purpose::STANDARD.encode(b);
+            json!({ "n": 80, "heights": b64(vec![0; 4 * w * w]), "materials": b64(vec![0; w * w]), "filled": filled })
+        };
+        assert_eq!(split(&request(&cave(flat(true)).to_string()).unwrap(), w * w).0, h);
+        assert_ne!(split(&request(&cave(flat(false)).to_string()).unwrap(), w * w).0, h);
     }
 
     #[test]

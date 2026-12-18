@@ -19,7 +19,7 @@ module in the toolset or the game.
 **Export to NWN** opens the **Export settings** dialog each time. It holds every choice that changes what the export builds.
 Under each is one line on the way you chose, for the open area: what it does and about how much hak it takes there. An option
 that makes no difference in the open area is hidden: **Smaller download** and **Ground picture size** when nothing is baked
-into a picture, **Imported tiles** unless the area is an import, **Scenery past the edge** in a cave or an interior. The **?**
+into a picture, **Imported tiles** unless the area is an import. The **?**
 beside each option opens its section below. The area keeps your choices, so `Enter` exports again as last time; `Esc` closes
 the dialog without exporting. For a canvas, the dialog's choices are its every piece's.
 
@@ -87,7 +87,8 @@ dialog hides it.
   (the forest showcase's 1,671 came to 67 MB). In the forest showcase the scenery past the edge is about a quarter of the hak.
 - **None**: nothing past the edge but the fog colour. On a canvas it also leaves out the neighbouring pieces past each cut.
 
-Caves and interiors have no scenery past the edge, and the dialog hides the choice.
+A cave or an interior builds its band too, so its floor, water and ceiling run on past its open edges instead of stopping in a
+line; rock that stands to the edge stays black there.
 
 An imported area offers three ways, its default the first:
 
@@ -248,8 +249,8 @@ The game draws scenery for 50 m past an area's edge. An outdoor area's export bu
 into the area's fog colour from 25 m out. Trees standing past the edge are drawn there too: their own models within 25 m of
 the edge, and farther out as cards, two crossed pictures of the tree ([Scatter and Place](scatter.md#past-the-edge) put them
 there). They cast their shade and block nothing. Nothing past the edge is walked, and the path check sends no route there. The
-report counts the objects on the band: scenery past the edge, not objects outside the area. Caves and interiors have no band, so
-their export draws nothing past the edge.
+report counts the objects on the band: scenery past the edge, not objects outside the area. In a cave the floor and water run on
+past its open edges under the ceiling, and its rock up to the roof is left black.
 
 ## What goes into the game
 

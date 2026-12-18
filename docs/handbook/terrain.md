@@ -46,7 +46,9 @@ what the game shows beyond the area's edge, so the hills, the valley or the shor
 - **Not in the band yet:** chasms and Dig. A chasm along the edge stops at the edge: lower the band past it to keep the drop
   going.
 - The status bar says *the band round the area* when the cursor is over it.
-- Caves and interiors have no band: the game shows nothing past their edge.
+- **A cave's band carries its floor on past its open edges**: where a passage or a lake is dug out to the edge, its floor and
+  water run on into the band, and the game draws them there with the ceiling over them, fading to black. Where the rock stands
+  to the edge, the band is rock too. Until you shape it, the band follows the edge as you dig.
 
 [Past the edge in the game](export.md#past-the-edge-in-the-game) says how the band comes out in the game.
 

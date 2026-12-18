@@ -52,7 +52,8 @@ In the game a cave with a roof gets a rock ceiling at the roof over its open flo
 a gentle swell and a few hanging dips. It meets the walls' tops, follows **Ceiling height**, and keeps 2.5 m clear over the floor
 and water. Its faces look down only: the usual camera, above the roof, sees through it to the cave as before, and a camera
 lowered inside the cave sees rock overhead instead of black. It costs 50 faces a tile at most and has no walkmesh, so it changes
-no route. To leave it out, set `"ceiling": false` in the area file's `export` settings.
+no route. It runs on over the band past an open edge. The editor's 3D view draws it too, the same way: lower the camera into the
+cave to see it. To leave it out, set `"ceiling": false` in the area file's `export` settings.
 
 ## Limits
 
