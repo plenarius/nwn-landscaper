@@ -7,7 +7,7 @@
 //! and looking down, sees through it to the cave as before. Each face leans 25 degrees from level at most, so a camera above the roof
 //! sees none of it until it looks down at less than that over the horizon.
 //!
-//! The ceiling is a grid of [`STEP`] metres at the roof ([`crate::heightmap::Heightmap::roof_at`], so a roof that follows the floor
+//! The ceiling is a grid of [`STEP`] metres [`UNDER`] under the roof ([`crate::heightmap::Heightmap::roof_at`], so a roof that follows the floor
 //! too), let down a little by a slow swell and by a few hanging dips, never closer than [`HEADROOM`] to the floor or water under
 //! it. Where rock stands up to the roof it lies inside the rock and is left out. It has no walkmesh: the walkmesh is the ground's.
 
@@ -17,6 +17,9 @@ use super::{TILE, VOID_BELOW, mdl::Grid};
 pub(super) const STEP: f32 = 2.0;
 /// Cells along a tile's side.
 const CELLS: usize = (TILE / STEP) as usize;
+/// How far (m) the ceiling's highest is under the roof: under the walls' rock tops, black from [`VOID_BELOW`] under it (tile.rs), so
+/// the walls' textured rock runs on into the ceiling with no black line between them.
+const UNDER: f32 = VOID_BELOW + 0.1;
 /// The relief never brings the ceiling closer than this (m) to the floor or the water under it.
 pub(super) const HEADROOM: f32 = 2.5;
 /// How far (m) the swell lets the ceiling down at most, and its size (m).
@@ -40,7 +43,7 @@ pub(super) fn ceiling(tx: i64, ty: i64, roof: &dyn Fn(f32, f32) -> Option<f32>, 
         for i in 0..n {
             let (gi, gj) = (gi + i as i64, gj + j as i64);
             let (x, y) = (gi as f32 * STEP, gj as f32 * STEP);
-            let r = roof(x, y)?;
+            let r = roof(x, y)? - UNDER;
             verts.push([x, y, r - drop(gi, gj, x, y).min((r - floor(x, y) - HEADROOM).max(0.0))]);
         }
     }
@@ -107,12 +110,12 @@ mod tests {
                 assert!(normal(c)[2] <= -lean, "{c:?} faces down, leaning {MAX_LEAN} degrees at most");
             }
         }
-        // At the roof or under it, by the relief at most, and over the tile's square.
+        // Under the roof's void, by the relief at most, and over the tile's square.
         for v in &g.verts {
-            assert!(v[2] <= 8.0 && v[2] >= 8.0 - SWELL - DIP, "{v:?}");
+            assert!(v[2] <= 8.0 - UNDER && v[2] >= 8.0 - UNDER - SWELL - DIP, "{v:?}");
             assert!((30.0..=40.0).contains(&v[0]) && (40.0..=50.0).contains(&v[1]), "{v:?}");
         }
-        assert!(g.verts.iter().any(|v| v[2] < 8.0 - SWELL), "some vertices hang as dips");
+        assert!(g.verts.iter().any(|v| v[2] < 8.0 - UNDER - SWELL), "some vertices hang as dips");
     }
 
     #[test]
@@ -138,11 +141,11 @@ mod tests {
         let g = ceiling(0, 0, &|x, y| Some(floor(x, y) + 3.0), &floor).unwrap();
         for v in &g.verts {
             let f = floor(v[0], v[1]);
-            assert!(v[2] <= f + 3.0 + 1e-4 && v[2] >= f + HEADROOM - 1e-4, "{v:?}");
+            assert!(v[2] <= f + 3.0 - UNDER + 1e-4 && v[2] >= f + HEADROOM - 1e-4, "{v:?}");
         }
         // Water counts as the floor.
         let g = ceiling(0, 0, &|_, _| Some(5.0), &|_, _| 4.0).unwrap();
-        assert!(g.verts.iter().all(|v| v[2] == 5.0), "1 m over the water: no relief");
+        assert!(g.verts.iter().all(|v| v[2] == 5.0 - UNDER), "1 m over the water: no relief");
     }
 
     #[test]
@@ -162,6 +165,44 @@ mod tests {
             for x in [0.1, 2.5, 5.0, 9.9] {
                 assert!(faces(&g).any(|c| inside(c, x, y)), "({x}, {y}) roofed");
             }
+        }
+    }
+
+    #[test]
+    fn its_edge_runs_into_the_walls_rock_under_their_black_tops() {
+        // A wall rising from the floor to the roof across the tile (x 4 to 6), and a passage's end round (25, 5).
+        let wall = |x: f32, y: f32| {
+            let t = ((x - 4.0) / 2.0).clamp(0.0, 1.0).min((((x - 25.0).hypot(y - 5.0) - 3.0) / 2.0).clamp(0.0, 1.0));
+            6.0 * t * t * (3.0 - 2.0 * t)
+        };
+        for tx in 0..3 {
+            let Some(g) = ceiling(tx, 0, &|_, _| Some(6.0), &wall) else { continue };
+            // Every vertex is under the void, so no black rock top shows between the wall and the ceiling.
+            for v in &g.verts {
+                assert!(v[2] <= 6.0 - VOID_BELOW - 0.05, "{v:?} under the void");
+            }
+            // An edge of the ceiling (a side of one face only) inside the tile lies in the wall's rock: the wall rises past it, so
+            // the two overlap with no gap.
+            let mut sides = std::collections::HashMap::new();
+            for t in &g.tris {
+                for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                    *sides.entry((a.min(b), a.max(b))).or_insert(0) += 1;
+                }
+            }
+            let (x0, x1) = (tx as f32 * TILE, (tx + 1) as f32 * TILE);
+            let mut edges = 0;
+            for (&(a, b), _) in sides.iter().filter(|&(_, &n)| n == 1) {
+                let (a, b) = (g.verts[a as usize], g.verts[b as usize]);
+                let border = |p: [f32; 3]| p[0] == x0 || p[0] == x1 || p[1] == 0.0 || p[1] == TILE;
+                if border(a) && border(b) && (a[0] == b[0] || a[1] == b[1]) {
+                    continue;
+                }
+                edges += 1;
+                for v in [a, b] {
+                    assert!(wall(v[0], v[1]) >= v[2] + 0.05, "{v:?} in the wall's rock ({})", wall(v[0], v[1]));
+                }
+            }
+            assert!(edges > 0, "tile {tx} has an edge at a wall");
         }
     }
 
