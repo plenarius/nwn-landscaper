@@ -705,7 +705,7 @@ pub type TreeShades = std::collections::BTreeMap<usize, mg_gff::Struct>;
 
 /// The object-mode placeables, as the toolset places a blueprint: the blueprint with their appearance, not static, at their place and
 /// bearing, tagged by `tag`, scaled by a visual transform as Aurora writes one. Then the trees Trees as placeables takes out of the
-/// tiles ([`Placed::placeable`]), the same way but static, unless `shades` shades them.
+/// tiles ([`Placed::placeable`]), the same way but static, unless `shades` shades them or they are sized.
 pub fn instances(game: &mg_rules::GameData, shades: Option<&TreeShades>) -> Result<Vec<mg_gff::Struct>> {
     use anyhow::Context;
     use mg_gff::Value;
@@ -727,16 +727,20 @@ pub fn instances(game: &mg_rules::GameData, shades: Option<&TreeShades>) -> Resu
         crate::things::add_var(&mut s, OBJECT_MARK, &serde_json::json!({ "type": "int", "value": id }));
         // A tree static: the game draws it as far as the tiles and hides it between the camera and the player as it does a baked
         // crown; not static, the server sends it only within 45 m, so it pops in. A shaded tree is not static (the game reads a
-        // placeable's material parameters only for one the server sends), seen across the area instead.
+        // placeable's material parameters only for one the server sends), seen across the area instead. So is a sized one: the
+        // server sends a static placeable without its visual transform (`CNWSArea::PackAreaIntoMessage`), drawn at size 1.
         let shade = shades.and_then(|m| m.get(&i));
-        s.set("Static", Value::Byte(u8::from(tree(i) && shade.is_none())));
-        if let Some(material) = shade {
+        let sized = (o.scale - 1.0).abs() > 1e-3;
+        s.set("Static", Value::Byte(u8::from(tree(i) && shade.is_none() && !sized)));
+        if tree(i) && (shade.is_some() || sized) {
             let mut misc = mg_gff::Struct::new(0);
             misc.set("VisibleDistance", Value::Float(reach));
             s.set("MiscVisuals", Value::Struct(misc));
+        }
+        if let Some(material) = shade {
             s.set("Material", Value::Struct(material.clone()));
         }
-        if (o.scale - 1.0).abs() > 1e-3 {
+        if sized {
             let axis = |v: f32| {
                 let mut a = mg_gff::Struct::new(0);
                 a.set("TimerType", Value::Int(0));
