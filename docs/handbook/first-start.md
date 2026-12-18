@@ -39,6 +39,7 @@ If the engine stops, the page says why and where the log is.
 
 The editor has a **Help** menu:
 
+- **Appearance…:** set the editor controls and text size separately.
 - **Handbook:** these pages, in your browser.
 - **Report a problem…:** the [report page](report.md), with a draft of what went wrong.
 - **Open the data folder** (in the app): your areas, workspaces, texture library and exports, in your file manager.
