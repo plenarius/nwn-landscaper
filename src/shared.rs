@@ -939,10 +939,11 @@ pub fn flow_fs() -> Result<String> {
     )
 }
 
-/// `landscaper shaders <out>`: writes the shaders as [`shaders`] makes them, to compare them with what a release had.
+/// `landscaper shaders <out>`: writes the shared hak's shaders as [`shaders`] and the flow shaders make them, to compare them with what a release had.
 pub fn write_shaders(out: &Path) -> Result<()> {
     std::fs::create_dir_all(out)?;
-    for (name, text) in shaders()? {
+    let flow = [(crate::generator::falls::FLOW_VS, flow_shader()?), (crate::generator::falls::FLOW_FS, flow_fs()?)];
+    for (name, text) in shaders()?.into_iter().chain(flow) {
         let path = out.join(format!("{name}.shd"));
         std::fs::write(&path, text).with_context(|| format!("writing {}", path.display()))?;
         println!("{}", path.display());
