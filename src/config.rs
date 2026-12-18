@@ -20,6 +20,8 @@
 //! - `LANDSCAPER_PROJECT`: what the module is called in messages (default "the module").
 //! - `LANDSCAPER_DEEP_WATER_SURFACE`: the surfacemat.2da row walked deep water takes when an area doesn't choose one, for a
 //!   module that walks a row of its own; see [`deep_water_surface`]. Default: deep water's own, 17.
+//! - `LANDSCAPER_DEEP_WATER_SHORT_SURFACE`: the surfacemat.2da row walked deep water takes where only short creatures swim (its
+//!   bed 0.6 to 1.2 m deep), when an area doesn't choose one; see [`deep_water_short_surface`]. Default: none, the band off.
 //! - `LANDSCAPER_DEV_MODULE`, `LANDSCAPER_DEV_JOIN`: for a team with a dev server behind its review service: the file `dev-pack`
 //!   writes (default `Landscaper_dev`, so `Landscaper_dev.mod`) and how the editor tells a builder to join (default: nothing).
 //! - `LANDSCAPER_JOBS` (or `--jobs N`): how many threads the heavy jobs work on (an import, an export, a check). Default: every
@@ -657,6 +659,13 @@ pub fn team_problems(get: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
 /// takes when the area chose none (crate::export_settings), and what the editor's Export dialog offers. None when unset.
 pub fn deep_water_surface() -> Option<u32> {
     crate::export_settings::surface_row(var("LANDSCAPER_DEEP_WATER_SURFACE").as_deref())
+}
+
+/// The module's surfacemat.2da row for the short swimmers' band of walked deep water (`LANDSCAPER_DEEP_WATER_SHORT_SURFACE`, 0 to
+/// 255): what an area's export takes when the area chose none (crate::export_settings), and what the Export dialog offers. None
+/// when unset: no band.
+pub fn deep_water_short_surface() -> Option<u32> {
+    crate::export_settings::surface_row(var("LANDSCAPER_DEEP_WATER_SHORT_SURFACE").as_deref())
 }
 
 /// Whether the engine has the game's own files: false when `LANDSCAPER_GAME` is `none` (the web demo's stand-in install).

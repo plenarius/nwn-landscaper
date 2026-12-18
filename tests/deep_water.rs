@@ -257,3 +257,66 @@ fn walkable_deep_water_keeps_its_surface_and_closed_changes_nothing() {
     let end = crossing(&swum, &swum_area);
     assert!((end.0 - 35.0).abs() < 1.5 && (end.1 - 20.0).abs() < 1.5, "swim on row 6: the route ended at {end:?}");
 }
+
+#[test]
+#[ignore = "needs the game's files: NWN_ROOT=<the game> cargo test --test deep_water -- --ignored"]
+fn the_short_swimmers_row_marks_the_band_of_bed_depths_between_wading_and_deep() {
+    // Without a row, the band is off: its depths alone change nothing.
+    let (off, depths) = (Run::new("short-off"), Run::new("short-depths"));
+    let (off_area, depths_area) = (
+        off.area(Some(serde_json::json!({ "deep_water": "swim", "deep_water_surface": 24 }))),
+        depths.area(Some(serde_json::json!({ "deep_water": "swim", "deep_water_surface": 24, "short_swim_depths": [0.6, 1.2] }))),
+    );
+    let (a, b) = (off.export(&off_area), depths.export(&depths_area));
+    assert_eq!(a.keys().collect::<Vec<_>>(), b.keys().collect::<Vec<_>>());
+    for (k, v) in &a {
+        assert!(b[k] == *v, "{k} differs with the short swimmers' depths but no row");
+    }
+    drop((off, depths));
+    // With row 25: tile (1, 1)'s walked water faces go by the bed under them, its shallowest corner: under 0.6 m wading (6),
+    // 0.6 to 1.2 m row 25 (x 12.2 to 13.4 m), deeper row 24; and only the surfaces change, the walkmesh's heights don't.
+    let short = Run::new("short");
+    let area = short.area(Some(serde_json::json!({ "deep_water": "swim", "deep_water_surface": 24, "deep_water_short_surface": 25 })));
+    let s = short.export(&area);
+    let (verts, faces) = wok(&s["dwl_0101.wok"]);
+    // (simplified by surface, its faces differ from the export without the band, but each vertex still lies on the swim surface)
+    let surface = |x: f32| {
+        let s = |k: f32| bed(k * 0.625).max(if bed(k * 0.625) < LEVEL { LEVEL - SWIM_DEPTH } else { f32::MIN });
+        let (k, t) = ((x / 0.625).floor(), (x / 0.625).fract());
+        s(k) + (s(k + 1.0) - s(k)) * t
+    };
+    let edge = verts.iter().find(|v| (v[0] + 5.0).abs() < 1e-3).expect("a vertex on the bank's edge");
+    let base = bed(10.0) - edge[2];
+    for v in faces.iter().filter(|(_, m)| *m != 7).flat_map(|(f, _)| f.map(|k| verts[k])) {
+        let x = v[0] + 15.0;
+        assert!((v[2] + base - surface(x)).abs() < 0.02, "at x = {x}: {} where the swim surface is {}", v[2] + base, surface(x));
+    }
+    let mut counts = [0; 3];
+    for (f, m) in &faces {
+        if *m == 7 {
+            continue;
+        }
+        let xs = f.map(|v| verts[v][0] + 15.0);
+        let x = xs.iter().sum::<f32>() / 3.0;
+        if x < 12.0 {
+            continue; // (the bank)
+        }
+        // (the bed rises westward, so a face's shallowest corner is its westmost)
+        let depth = LEVEL - bed(xs.iter().copied().fold(f32::MAX, f32::min).max(10.0));
+        let want = if depth < 0.6 - 1e-3 {
+            WATER
+        } else if depth < 1.2 - 1e-3 {
+            25
+        } else {
+            24
+        };
+        assert_eq!(*m, want, "face at x = {x}, its shallowest bed {depth} m under the water");
+        counts[[WATER, 25, 24].iter().position(|r| *r == want).unwrap()] += 1;
+    }
+    assert!(counts.iter().all(|n| *n > 0), "{counts:?} wading, short, deep");
+    // The path check: row 25 isn't walked in the game's own surfacemat.2da, so it says so for each band (one each bank).
+    let said = unwalked(&short, &area);
+    let bands: Vec<_> = said.iter().filter(|w| w["surface"] == 25).collect();
+    assert_eq!(bands.len(), 2, "{said:?}");
+    assert!(bands.iter().all(|w| w["short"] == true && w["why"].as_str().unwrap().contains("short creatures")), "{bands:?}");
+}

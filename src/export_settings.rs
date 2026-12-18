@@ -45,6 +45,10 @@ impl DeepWater {
 /// (`LANDSCAPER_DEEP_WATER_SURFACE`) chooses one.
 pub const DEEP_WATER_SURFACE: u32 = 17;
 
+/// The bed depths (m) between which walked deep water takes the short swimmers' row when an area sets one and doesn't say
+/// others: shallower, wading; deeper, the deep-water row.
+pub const SHORT_SWIM_DEPTHS: [f32; 2] = [0.6, 1.2];
+
 /// A surfacemat.2da row written as text: a whole number from 0 to 255, else None.
 pub fn surface_row(text: Option<&str>) -> Option<u32> {
     text.and_then(|t| t.trim().parse::<u32>().ok()).filter(|r| *r <= 255)
@@ -54,7 +58,7 @@ pub fn surface_row(text: Option<&str>) -> Option<u32> {
 pub const PICTURE: u32 = 512;
 
 /// One area's export settings, the switches' overrides applied.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     /// How tiles of several textures are drawn.
     pub ground: Ground,
@@ -77,6 +81,11 @@ pub struct Settings {
     /// The surfacemat.2da row walked deep water's walkmesh faces take: deep water's own (17) unless the area chooses another, as a
     /// module whose row 17 also marks chasms or lava makes a row of its own walkable instead.
     pub deep_water_surface: u32,
+    /// The surfacemat.2da row walked deep water takes where its bed is [`Self::short_swim_depths`] deep, so a module's swimming
+    /// lets tall creatures wade there while short ones swim; None (the default) keeps the band on the deep-water row.
+    pub deep_water_short_surface: Option<u32>,
+    /// The bed depths (m) the short swimmers' row lies between: shallower, the wading row; as deep or deeper, the deep-water row.
+    pub short_swim_depths: [f32; 2],
     /// Each waterfall gets the stock waterfall sound at its foot (generator/falls.rs), unless the area says `"fall_sounds": false`.
     pub fall_sounds: bool,
     /// The debugging switches that overrode the area's choices.
@@ -92,7 +101,7 @@ impl Settings {
 
     /// What the export's report says of them.
     pub fn report(&self) -> Json {
-        json!({
+        let mut out = json!({
             "ground": self.ground.name(),
             "download": if self.smaller_download { "smaller" } else { "standard" },
             "edge": if self.edge { "built" } else { "none" },
@@ -104,7 +113,12 @@ impl Settings {
             "deep_water_surface": self.deep_water_surface,
             "fall_sounds": self.fall_sounds,
             "switches": self.switched,
-        })
+        });
+        if let Some(row) = self.deep_water_short_surface {
+            out["deep_water_short_surface"] = row.into();
+            out["short_swim_depths"] = json!(self.short_swim_depths);
+        }
+        out
     }
 }
 
@@ -180,6 +194,19 @@ fn choose(export: Option<&Json>, atmosphere: Option<&Json>, env: &dyn Fn(&str) -
         .filter(|r| *r <= 255)
         .or_else(|| surface_row(env("LANDSCAPER_DEEP_WATER_SURFACE").as_deref()))
         .unwrap_or(DEEP_WATER_SURFACE);
+    let deep_water_short_surface = export
+        .and_then(|e| e["deep_water_short_surface"].as_u64())
+        .and_then(|r| u32::try_from(r).ok())
+        .filter(|r| *r <= 255)
+        .or_else(|| surface_row(env("LANDSCAPER_DEEP_WATER_SHORT_SURFACE").as_deref()));
+    let short_swim_depths = export
+        .and_then(|e| e["short_swim_depths"].as_array())
+        .and_then(|d| match d.as_slice() {
+            [a, b] => Some([a.as_f64()? as f32, b.as_f64()? as f32]),
+            _ => None,
+        })
+        .filter(|[a, b]| a.is_finite() && b.is_finite() && *a >= 0.0 && a < b && *b <= 100.0)
+        .unwrap_or(SHORT_SWIM_DEPTHS);
     let fall_sounds = export.and_then(|e| e["fall_sounds"].as_bool()).unwrap_or(true);
     Settings {
         ground,
@@ -191,6 +218,8 @@ fn choose(export: Option<&Json>, atmosphere: Option<&Json>, env: &dyn Fn(&str) -
         tree_placeables,
         deep_water,
         deep_water_surface,
+        deep_water_short_surface,
+        short_swim_depths,
         fall_sounds,
         switched,
     }
@@ -219,6 +248,8 @@ mod tests {
                 tree_placeables: true,
                 deep_water: DeepWater::Blocked,
                 deep_water_surface: 17,
+                deep_water_short_surface: None,
+                short_swim_depths: [0.6, 1.2],
                 fall_sounds: true,
                 switched: vec![]
             }
@@ -270,6 +301,27 @@ mod tests {
         assert_eq!(choose(None, None, &bad).deep_water_surface, 17);
         let rows = [Some("0"), Some("-1"), Some("x"), None].map(surface_row);
         assert_eq!(rows, [Some(0), None, None, None]);
+    }
+
+    #[test]
+    fn the_short_swimmers_row_is_off_unless_the_area_or_the_project_sets_one() {
+        let s = choose(Some(&json!({ "deep_water": "swim" })), None, &none);
+        assert_eq!((s.deep_water_short_surface, s.short_swim_depths), (None, SHORT_SWIM_DEPTHS));
+        assert!(s.report().get("deep_water_short_surface").is_none() && s.report().get("short_swim_depths").is_none());
+        let s = choose(Some(&json!({ "deep_water_short_surface": 25 })), None, &none);
+        assert_eq!((s.deep_water_short_surface, s.report()["deep_water_short_surface"].as_u64()), (Some(25), Some(25)));
+        assert_eq!(s.report()["short_swim_depths"], json!([0.6f32, 1.2f32]));
+        let short = |v: Json| choose(Some(&json!({ "deep_water_short_surface": v })), None, &none).deep_water_short_surface;
+        assert_eq!((short(json!(256)), short(json!(-1)), short(json!("25")), short(json!(0))), (None, None, None, Some(0)));
+        let project = |k: &str| (k == "LANDSCAPER_DEEP_WATER_SHORT_SURFACE").then(|| "25".to_string());
+        assert_eq!(choose(None, None, &project).deep_water_short_surface, Some(25));
+        assert_eq!(choose(Some(&json!({ "deep_water_short_surface": 30 })), None, &project).deep_water_short_surface, Some(30));
+        // Its depths: two, the first shallower, else the defaults.
+        let depths = |v: Json| choose(Some(&json!({ "short_swim_depths": v })), None, &none).short_swim_depths;
+        assert_eq!(depths(json!([0.5, 1.5])), [0.5, 1.5]);
+        for bad in [json!([1.2, 0.6]), json!([0.6]), json!([-0.1, 1.0]), json!([0.6, 1.2, 2.0]), json!("0.6,1.2"), json!([0.6, 0.6])] {
+            assert_eq!(depths(bad.clone()), SHORT_SWIM_DEPTHS, "{bad}");
+        }
     }
 
     #[test]

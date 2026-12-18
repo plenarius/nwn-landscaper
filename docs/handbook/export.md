@@ -181,6 +181,15 @@ Which to pick:
   over deep water but shallower than that, keeps the wading surface (row 6), so a swim script never swims a creature that
   would stick out of the water. Creatures walk both.
 
+**Short swimmers' row** (beside the surface row, empty unless you set one): a second `surfacemat.2da` row for the water
+only short creatures swim, so a module's swimming can let tall ones wade there. It goes by the depth of the bed under the
+water, not the walkmesh: under 0.6 m, the wading row (6); 0.6 to 1.2 m, the short swimmers' row; deeper, the surface row. A
+face goes by its shallowest corner, so on a steep bed it takes the shallower row. The depths are the area's
+`"short_swim_depths": [0.6, 1.2]` in its `export`, and a team server may set the row for every area
+(`LANDSCAPER_DEEP_WATER_SHORT_SURFACE`). Only the surface rows change: the walkmesh lies where it would without it. The module
+must walk this row too, and **Check paths** says so where it doesn't, as for the surface row. Empty, the export is the same as
+before it came.
+
 Either way, the module must make the surface row (17 unless you chose another) walkable in its own `surfacemat.2da`, as above.
 
 Closed, the export is the same as before the setting came, and so is Walkable. An area with no water deeper than 0.5 m has

@@ -266,6 +266,7 @@ fn unwalked_warnings(
     let rows = surface_rows();
     let label = |row: u32| rows.get(row as usize).map_or_else(|| format!("row {row}"), |r| r.label.clone());
     let deep_row = heightmap::walks_deep_water().then(|| hm.export_settings().deep_water_surface);
+    let short_row = heightmap::walks_deep_water().then(|| hm.export_settings().deep_water_short_surface).flatten();
     let water = walked_water_rows(&rows);
     let mut out = Vec::new();
     for (row, parts) in unwalked {
@@ -299,6 +300,17 @@ fn unwalked_warnings(
                     ),
                     "rows": water.iter().map(|r| serde_json::json!({ "row": r.row, "label": r.label })).collect::<Vec<_>>(),
                     "suggest": water.first().map(|r| r.row),
+                })
+            } else if short_row == Some(row) {
+                // (no row to suggest: the short swimmers' must be one the module's swimming tells from the deep one)
+                serde_json::json!({
+                    "why": format!(
+                        "the water only short creatures swim is exported as walked ground on surfacemat.2da row {row} \
+                         ({named}), but the module's surfacemat.2da doesn't walk that row (Walk 0): creatures can't enter about \
+                         {total:.0} m² of water, and routes the path nodes send across it stop. To fix it, set Walk to 1 on row \
+                         {row} in the module's surfacemat.2da, or clear Export's short swimmers' row"
+                    ),
+                    "short": true,
                 })
             } else {
                 serde_json::json!({
