@@ -71,6 +71,14 @@ The engine saves each change a moment after you make it, and the File menu says 
 (⌘S on a Mac) saves at once and says that too. On a team server, **File > Save version** keeps a named copy in the team's
 history.
 
+## Make room for the map
+
+Click the chevron on the edge of the left sidebar to narrow it to a column of icons. Select and Draw stay at the top.
+Click the chevron again to bring back the tool names. **Brush options** below the map stays available in either mode.
+
+**Help > Appearance…** sets the size of the editor controls and the size of its text separately.
+These choices stay in this browser and do not change your areas.
+
 ## Move around
 
 | Do | Mouse | Keys |
