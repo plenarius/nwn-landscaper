@@ -1,6 +1,6 @@
 # Publish and teams
 
-Hand an area over to whoever runs the module: as a zip to commit yourself, or as pull requests for review on a team server.
+Hand an area over to whoever runs the module: as a zip to commit yourself, or for review on a team server.
 Either way it is what your **last export** built, so export again after any change.
 
 ## The checks first
@@ -25,12 +25,13 @@ tile files, the texture library (and the skies' hak when the area has one), your
 
 ## Publish to the team
 
-On a team server with a review service, **Share > Publish to the team** opens pull requests with the same files.
+On a team server with a review service, **Share > Publish to the team** sends the same files for review: the review
+service opens pull requests or drafts with them, and the dialog links to what it made.
 
 1. Write a **Note for the reviewers** (optional).
 2. Tick **Publish the whole module** when you changed more than one area of it (a new area and the neighbour that leads to it).
-3. Click **Open the pull requests**. A reworked area's pull request says what changed against the module's copy. The Landscaper
-   merges nothing.
+3. Click **Send for review**. For a reworked area the review says what changed against the module's copy. The Landscaper merges
+   nothing.
 
 **Try on dev**, in the same dialog, puts what this would publish on the team's development server with no restart, to walk it in
 the game first. **Keep it longer** holds it there; **Release** puts the server's areas back.
