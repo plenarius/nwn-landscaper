@@ -300,9 +300,14 @@ version works this out from the original area it keeps.
 A rebuilt tile is drawn as the Landscaper's own, but walked on the original tile's walkmesh, with its path node, wherever you
 left it as it was: creatures walk it as they did in the original area, through every gap the original lets them. Where you
 changed it (raised or lowered the ground where creatures walk, placed something that blocks where they could walk, moved a rock
-so its old place walks), the walkmesh there is your ground's, split as finely as the ground's own samples. Painted paths and
-shores split its faces too, so each part sounds as its ground. A tile changed so much that the original's path node no longer
-serves it, or with a walkable top or a bridge's deck on it, is built as any other tile.
+so its old place walks), the walkmesh there is your ground's, split only as finely as it takes to walk as your ground does
+and keep every gap it leaves open, such as a gate in a fence. Painted paths and shores split its faces too, so each part sounds
+as its ground. Ground at the tile's edge that your change cuts off from every way out (a fence across a corner) is closed, as
+the game's path node can't reach it; ground at the edge no node reached in the original stays as it was. A tile changed so much that
+the original's path node no longer serves it (a fence cutting one node's ground in two, a rock removed between two nodes'
+ground), whose merged walkmesh would cost the game's path search past its limit, or with a walkable top or a bridge's deck on
+it, is built as any other tile, as is every rebuilt tile of an import whose ground the Landscaper reads
+differently since it was made (nearly every height changed).
 
 Some original tiles are always built again: one with no model, one whose path node the game has no layout for (the rural
 tileset's stream tiles, `T`), and the tiles of a group drawn by one model (a two by two tower), when any of them changes. The

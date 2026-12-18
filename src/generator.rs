@@ -49,7 +49,7 @@ use self::painter::{
     tile_mtr,
 };
 use self::plan::{
-    CROSSING_LIMIT, choose_path_nodes, plan_digest, sim_area_of, simulate_clicks, tile_crossings_for, tile_mesh, walkmesh_raw,
+    CROSSING_LIMIT, choose_path_nodes, plan_digest, sim_area_of, simulate_clicks, tile_crossings_in, tile_mesh, walkmesh_raw,
 };
 pub(crate) use self::plan::{Walk, area_plan, in_parallel, in_parallel_on, walkmesh};
 pub(crate) use self::progress::{

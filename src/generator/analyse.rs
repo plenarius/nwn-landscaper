@@ -7,7 +7,7 @@ use anyhow::Result;
 
 use super::{
     CROSSING_LIMIT, MAT_NONWALK, TILE, WALKABLE_NZ, area_plan, generate, hak_name, in_parallel, plan_digest, sim_area_of, simulate_clicks,
-    tile_crossings_for, tile_mesh, tiles_x, tiles_y, walkmesh_raw,
+    tile_crossings_in, tile_mesh, tiles_x, tiles_y, walkmesh_raw,
 };
 use crate::{heightmap, objects, oracle, seams, sim};
 
@@ -24,13 +24,15 @@ struct Checked {
     digest: [u8; 20],
     unwalked: Unwalked,
     walked: Option<(sim::Area, [u8; 20])>,
+    /// The tiles' walkmeshes `area` is of, as the export writes them ([`carried_walks`]).
+    walks: Vec<super::Walk>,
 }
 
 fn checked_area() -> Checked {
     let plan = area_plan();
     let (walks, plain, unwalked) = carried_walks(&plan.0);
     let walked = (!unwalked.is_empty()).then(|| (sim_area_of(&plain, &plan.1), plan_digest(&plain, &plan.1)));
-    Checked { area: sim_area_of(&walks, &plan.1), digest: plan_digest(&walks, &plan.1), unwalked, walked }
+    Checked { area: sim_area_of(&walks, &plan.1), digest: plan_digest(&walks, &plan.1), unwalked, walked, walks }
 }
 
 /// Ground the plan walks but written with a surfacemat.2da row the game doesn't walk: its faces (area metres, flat), by row.
@@ -623,7 +625,7 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
         super::progress::step("routes")?;
     }
     let (aw, ah) = (tiles_x() as f32 * TILE, tiles_y() as f32 * TILE);
-    let Checked { area, digest, unwalked, walked } = checked_area();
+    let Checked { area, digest, unwalked, walked, walks } = checked_area();
     let unwalked: Vec<(u32, Vec<Stretch>)> = unwalked.iter().map(|(&row, faces)| (row, stretches(faces))).collect();
     lap("setup");
     if let Some(clicks) = std::env::var_os("LS_SIM_CLICKS") {
@@ -850,7 +852,8 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
     // One warning per tile with crossings over the limit: its worst, how many, and what that one costs the server in full.
     let all: Vec<usize> = (0..tiles_x() * tiles_y()).collect();
     let mut per_tile: std::collections::BTreeMap<usize, ((f32, f32), (f32, f32), usize)> = Default::default();
-    for (units, t, from, to) in tile_crossings_for(&plan.0, &plan.1, &all, CROSSING_LIMIT) {
+    // (On the walkmeshes the game searches, as the full cost below is.)
+    for (units, t, from, to) in tile_crossings_in(&area, digest, &plan.1, &all, CROSSING_LIMIT) {
         if units > CROSSING_LIMIT {
             per_tile.entry(t).or_insert((from, to, 0)).2 += 1;
         }
@@ -858,7 +861,7 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
     let worst: Vec<_> = per_tile.iter().map(|(_, &(from, to, _))| (from, to)).collect();
     let full = in_parallel(&worst, |(from, to)| sim::area::simulate(&area, &sim::Query::new(from, to), false));
     for ((t, (from, to, count)), r) in per_tile.into_iter().zip(full) {
-        let w = &plan.0[t];
+        let w = &walks[t];
         let walkable = w.faces.iter().filter(|(_, m)| *m != MAT_NONWALK).count();
         let (tx, ty) = ((t % tiles_x()) as f32 * TILE, (t / tiles_x()) as f32 * TILE);
         let room = |p: (f32, f32)| sim::spawn::standing_spot(&area, p, 0.0, (tx, ty, tx + TILE, ty + TILE)).is_some();
