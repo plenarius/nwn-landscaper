@@ -31,7 +31,9 @@ but Place, Scatter and Things still show it, and the area and its export keep it
 **Blocks walking** apply to the next one, and so does the mode:
 
 - **Bake into terrain:** scenery, part of the tiles, with baked shadows.
-- **Placeable:** a real placeable from the model, to use, open or script in the toolset.
+- **Placeable:** a real placeable from the model, to use, open or script in the toolset. One at another size than 1 is never
+  static: the game draws a static placeable at its model's size whatever its size, so an export takes **Static** off one you
+  ticked it on in the toolset.
 
 - **Walkable top** (baked only): creatures walk on the model's top instead of round it. See [Walkable tops](#walkable-tops).
 

@@ -385,7 +385,15 @@ pub fn update_installed(
                             }
                         }
                         match g.get("VisTransformList") {
-                            Some(v) => p.set("VisTransformList", v.clone()),
+                            Some(v) => {
+                                p.set("VisTransformList", v.clone());
+                                // (The game draws a static placeable at size 1: a sized one can't stay static, nor go unseen past 45 m
+                                // when the export saw to that.)
+                                p.set("Static", Value::Byte(0));
+                                if let Some(m) = g.get("MiscVisuals") {
+                                    p.set("MiscVisuals", m.clone());
+                                }
+                            }
                             None => {
                                 p.remove("VisTransformList");
                             }
@@ -753,6 +761,36 @@ mod tests {
         let (are, git) = area_of(&installed, "cave1");
         assert_eq!(are.integer("SunFogColor"), Some(0x0000ff), "red, as the game stores it (BGR)");
         assert_eq!(find(&git, "Placeable List", "chest").unwrap().float("Z"), Some(3.0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_static_placeable_given_a_size_is_static_no_more_on_a_reexport() {
+        let dir = scratch("sized-static");
+        let (installed, fresh) = (dir.join("cave.mod"), dir.join("fresh.mod"));
+        // Two of the editor's rocks the toolset made static.
+        let fixed = |tag: &str| {
+            let mut p = placed("Placeable List", tag, [8.0, 8.0, 1.0]);
+            p.set("Static", Value::Byte(1));
+            p
+        };
+        module(&installed, "cave1", 1, &[], &[("Placeable List", vec![fixed("lsupdt_p1"), fixed("lsupdt_p2")])]);
+        // The next export: p1 at size 2, p2 as it was.
+        let mut size = Struct::new(6);
+        size.set("Scope", Value::Int(0));
+        let mut p1 = placed("Placeable List", "lsupdt_p1", [8.0, 8.0, 1.0]);
+        p1.set("Static", Value::Byte(0));
+        p1.set("VisTransformList", Value::List(vec![size.clone()]));
+        let mut p2 = placed("Placeable List", "lsupdt_p2", [8.0, 8.0, 1.0]);
+        p2.set("Static", Value::Byte(0));
+        module(&fresh, "lsupdt", 2, &[], &[("Placeable List", vec![p1, p2])]);
+        let g = ground(1.0);
+        update_installed(&installed, &fresh, "lsupdt", "lsupdt", Some(&g), &g, &Changes::default()).unwrap();
+        let (_, git) = area_of(&installed, "cave1");
+        let p1 = find(&git, "Placeable List", "lsupdt_p1").unwrap();
+        assert_eq!(p1.get("VisTransformList"), Some(&Value::List(vec![size])));
+        assert_eq!(p1.get("Static"), Some(&Value::Byte(0)), "the game draws a static placeable at size 1");
+        assert_eq!(find(&git, "Placeable List", "lsupdt_p2").unwrap().get("Static"), Some(&Value::Byte(1)), "the toolset's stays");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

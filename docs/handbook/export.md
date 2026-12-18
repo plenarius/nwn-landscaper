@@ -140,6 +140,9 @@ material only for one it sends from the server, so these trees are not static: t
 unlike a baked crown they aren't cut away between the camera and the player. Each tree is a few draws of its own, where a baked
 tile draws all its trees of one texture at once, so a dense forest draws slower: on a GTX 1050, the forest showcase drew about
 16% slower than baked (80 to 67 frames a second), while the vale and the grassland drew as fast. It is on unless you turn it off.
+A tree whose texture has a material of its own can't take the shade, and is written static as before, unless it isn't at size 1:
+the game draws a static placeable at its model's size, under its shadow at the size you gave it, so a tree or a rock you sized
+(a rock made bigger than 4 m tall is a tree here) is written not static and seen across the area, as a shaded one.
 An area with nothing standing in it has no trees to write, and the dialog hides the choice.
 
 ### Walkable deep water
