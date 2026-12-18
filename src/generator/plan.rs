@@ -235,10 +235,10 @@ pub(crate) fn original_walks() -> std::sync::Arc<Vec<Option<(Walk, char, u8)>>> 
 
 /// What a rebuilt tile with original walkmesh `original`, ground `point` (as [`verdict`]), `changes` since import and the original's
 /// path node `layout` is planned on, and how, each split where the surface changes (`split`): the original's walkmesh where
-/// [`verdict`] holds it all; else merged with the tile's own ground where walking there differs ([`mixed`]), finely, or failing
-/// that coarsely. A merge must walk as the ground does everywhere ([`walks_as`]; ground too steep to walk blocks, and blocking
-/// where the original blocks too is no worse), the layout serve it as it did the original ([`served`]), and the game's
-/// in-tile search across it cost no more than its limit (`cost`). Else (Err, why) it is built as any rebuilt tile.
+/// [`verdict`] holds it all; else merged with the tile's own ground where walking there differs ([`mixed`]), coarsely, or
+/// failing that finely. A merge must walk as the ground does everywhere ([`walks_as`]; ground too steep to walk blocks, and
+/// blocking where the original blocks too is no worse), keep every gap the ground has open ([`keeps_passages`]), the layout
+/// serve it as it did the original ([`served`]), and the game's in-tile search across it cost no more than its limit (`cost`). Else (Err, why) it is built as any rebuilt tile.
 fn reuse(
     original: &Walk,
     point: &dyn Fn(f32, f32) -> (f32, bool),
@@ -309,14 +309,111 @@ fn merge_holds(
     if !walks_as(&ground, &merged, &as_original) {
         return Err("merged with its changes, it doesn't walk as its ground");
     }
+    if !keeps_passages(&o, &merged, &ground) {
+        return Err("merged with its changes, it closes a gap its ground has");
+    }
     served(original, m, layout).ok_or("merged with its changes, the original's path node doesn't serve it as it did")
+}
+
+/// Whether merge `merged` of walkmesh `original` keeps open every gap ground `point` has: from each point (on a grid [`AS_FINE`]
+/// apart) the merge walks beside one the ground and the original walk but the merge doesn't, every such point within
+/// [`AS_REACH`] on the ground (as the original joins it) is no more than [`AS_DETOUR`] further through the merge's faces, from
+/// middle to middle of faces that meet edge to edge, as the game walks them. [`walks_as`] lets a merge block a strip beside where
+/// the ground does; across a gate, that strip shuts it, and faces meeting only at a corner don't let creatures through.
+fn keeps_passages(original: &Original<'_>, merged: &Original<'_>, point: &dyn Fn(f32, f32) -> (f32, bool)) -> bool {
+    let walkable = |w: &Walk| -> Vec<([u32; 3], bool)> { w.faces.iter().map(|(f, m)| (*f, *m != MAT_NONWALK)).collect() };
+    let ro = pathnode::Regions::strict(&original.walk.verts, &walkable(original.walk), &[]);
+    // (The merge's walkable faces that meet edge to edge, by position, and their middles.)
+    let w = merged.walk;
+    let pos = |i: u32| w.verts[i as usize].map(|v| (v * 1000.0).round() as i64);
+    let mut edges: std::collections::HashMap<_, Vec<usize>> = Default::default();
+    for (k, (f, _)) in w.faces.iter().enumerate().filter(|(_, (_, m))| *m != MAT_NONWALK) {
+        for e in 0..3 {
+            let (a, b) = (pos(f[e]), pos(f[(e + 1) % 3]));
+            edges.entry(if a < b { (a, b) } else { (b, a) }).or_default().push(k);
+        }
+    }
+    let mut meets = vec![Vec::new(); w.faces.len()];
+    for ks in edges.values() {
+        for &a in ks {
+            meets[a].extend(ks.iter().copied().filter(|&b| b != a));
+        }
+    }
+    let mid: Vec<glam::Vec3> =
+        w.faces.iter().map(|(f, _)| f.iter().map(|&k| glam::Vec3::from(w.verts[k as usize])).sum::<glam::Vec3>() / 3.0).collect();
+    // (Each point: its ground's height, the original's region, and the merge's face, if each walks there.)
+    let half = TILE / 2.0;
+    let n = (TILE / AS_FINE).round() as usize + 1;
+    let at = |i: usize| (i as f32 * AS_FINE).clamp(0.05, TILE - 0.05) - half;
+    let pts: Vec<Option<(f32, usize, Option<usize>)>> = (0..n * n)
+        .map(|k| {
+            let (x, y) = (at(k % n), at(k / n));
+            let (z, blocked) = point(x, y);
+            let r = original.face_at(x, y, z).and_then(|(f, _)| ro.face_region(f)).filter(|_| !blocked)?;
+            Some((z, r, merged.face_at(x, y, z).filter(|(_, h)| (h - z).abs() <= AS_HIGH).map(|(f, _)| f)))
+        })
+        .collect();
+    let next = |k: usize| {
+        [(!k.is_multiple_of(n)).then(|| k - 1), (k % n + 1 < n).then_some(k + 1), (k >= n).then(|| k - n), (k + n < n * n).then_some(k + n)]
+            .into_iter()
+            .flatten()
+    };
+    let on_ground =
+        |a: usize, b: usize| matches!((pts[a], pts[b]), (Some((za, ra, _)), Some((zb, rb, _))) if ra == rb && (za - zb).abs() <= AS_HIGH);
+    let lost = |k: usize| pts[k].is_some_and(|(_, _, f)| f.is_none());
+    let face = |k: usize| pts[k].and_then(|(_, _, f)| f);
+    let beside: Vec<usize> = (0..n * n).filter(|&k| face(k).is_some() && next(k).any(|q| lost(q) && on_ground(k, q))).collect();
+    let is_beside: std::collections::HashSet<usize> = beside.iter().copied().collect();
+    let most = AS_REACH * 2.0 + AS_DETOUR;
+    let mut through: std::collections::HashMap<usize, std::collections::HashMap<usize, f32>> = Default::default();
+    beside.iter().all(|&b| {
+        // (On the ground, in steps of the grid.)
+        let mut ground: std::collections::HashMap<usize, u32> = [(b, 0)].into();
+        let mut queue = std::collections::VecDeque::from([b]);
+        while let Some(k) = queue.pop_front() {
+            let d = ground[&k];
+            if d as f32 * AS_FINE >= AS_REACH {
+                continue;
+            }
+            for q in next(k) {
+                if !ground.contains_key(&q) && on_ground(k, q) {
+                    ground.insert(q, d + 1);
+                    queue.push_back(q);
+                }
+            }
+        }
+        let fb = face(b).unwrap_or_default();
+        let merge = through.entry(fb).or_insert_with(|| {
+            let mut dist: std::collections::HashMap<usize, f32> = [(fb, 0.0)].into();
+            let mut heap = std::collections::BinaryHeap::from([std::cmp::Reverse((0u32, fb))]);
+            while let Some(std::cmp::Reverse((d, k))) = heap.pop() {
+                let d = f32::from_bits(d);
+                if d > dist[&k] || d > most {
+                    continue;
+                }
+                for &q in &meets[k] {
+                    let e = d + mid[k].distance(mid[q]);
+                    if dist.get(&q).is_none_or(|&o| e < o) {
+                        dist.insert(q, e);
+                        heap.push(std::cmp::Reverse((e.to_bits(), q)));
+                    }
+                }
+            }
+            dist
+        });
+        ground
+            .iter()
+            .filter(|(q, _)| is_beside.contains(q))
+            .all(|(&q, &d)| face(q).is_some_and(|fq| merge.get(&fq).is_some_and(|&m| m <= d as f32 * AS_FINE + AS_DETOUR)))
+    })
 }
 
 /// Walkmesh `merged` as path node `layout` serves it as it does walkmesh `original`, if it can ([`pathnode::Regions::strict`]):
 /// the exits on walkable ground in the original grouped into regions alike (the same as another, or apart), each other exit on
-/// none or in its own node's region, and each node standing as it did or in its own exits' region; and the ground at the edge in
-/// no region of theirs blocked, as the plan prunes its own tiles. A node's exits split apart strand creatures, two nodes in one region
-/// crash the game, and ground at the edge no node serves strands those who cross into it. (The original may fail the plan's own
+/// none or in its own node's region, each node standing as it did or in its own exits' region, and no two in one region the
+/// original kept apart; and the ground at the edge in no region of theirs blocked, as the plan prunes its own tiles, but where it
+/// is all the original's, as it was, in no region of theirs there either. A node's exits split apart strand creatures, two nodes
+/// in one region crash the game, and ground at the edge no node serves strands those who cross into it. (The original may fail the plan's own
 /// test of a layout, [`pathnode::Regions::allows`], and serve in the game.)
 fn served(original: &Walk, merged: &Walk, layout: (char, u8)) -> Option<Walk> {
     let layouts = pathnode::layouts();
@@ -345,9 +442,23 @@ fn served(original: &Walk, merged: &Walk, layout: (char, u8)) -> Option<Walk> {
         .filter(|&k| merged.faces[k].0.iter().any(|&v| at_edge(&merged.verts[v as usize])))
         .filter_map(|k| rm.face_region(k))
         .collect();
+    // (But ground no node served in the original, as it was there: it stays.)
+    let reached: Vec<Option<usize>> = was.iter().chain(&was_at).copied().filter(Option::is_some).collect();
+    let o = Original::new(original);
+    let cut: std::collections::HashSet<usize> = (0..merged.faces.len())
+        .filter_map(|k| rm.face_region(k).filter(|r| edged.contains(r) && !kept.contains(&Some(*r))).map(|r| (k, r)))
+        .filter(|&(k, _)| {
+            let c = merged.faces[k].0.map(|v| merged.verts[v as usize]);
+            let mid = [(c[0][0] + c[1][0] + c[2][0]) / 3.0, (c[0][1] + c[1][1] + c[2][1]) / 3.0, (c[0][2] + c[1][2] + c[2][2]) / 3.0];
+            o.face_at(mid[0], mid[1], mid[2])
+                .filter(|(_, h)| (h - mid[2]).abs() <= AS_HIGH)
+                .is_none_or(|(f, _)| reached.contains(&ro.face_region(f)))
+        })
+        .map(|(_, r)| r)
+        .collect();
     let mut pruned = merged.clone();
     for (k, (_, m)) in pruned.faces.iter_mut().enumerate() {
-        if rm.face_region(k).is_some_and(|r| edged.contains(&r) && !kept.contains(&Some(r))) {
+        if rm.face_region(k).is_some_and(|r| cut.contains(&r)) {
             *m = MAT_NONWALK;
         }
     }
@@ -365,7 +476,11 @@ fn served(original: &Walk, merged: &Walk, layout: (char, u8)) -> Option<Walk> {
         let alike = now_at[n].is_some() == was_at[n].is_some() && first(&now, now_at[n]) == first(&was, was_at[n]);
         alike || (now_at[n].is_some() && now_at[n] == own(n))
     });
-    (exits_ok && nodes_ok).then_some(pruned)
+    // (Two nodes in one region the original kept apart, whatever their exits.)
+    let apart = (0..l.positions.len()).all(|a| {
+        (a + 1..l.positions.len()).all(|b| now_at[a].is_none() || now_at[a] != now_at[b] || (was_at[a].is_some() && was_at[a] == was_at[b]))
+    });
+    (exits_ok && nodes_ok && apart).then_some(pruned)
 }
 
 /// A tile's original walkmesh `faces` (tile-centred, each with its surfacemat.2da row) as the plan holds it: walkable where
@@ -468,15 +583,19 @@ fn changes_since_import(game: &mg_rules::GameData, name: &str) -> Option<AreaCha
         }
     }
     let changed: Vec<bool> = (0..then.heights.len()).map(|k| (hm.data[k] - then.heights[k]).abs() > AS_GROUND).collect();
-    let off = changed.iter().filter(|c| **c).count();
     if std::env::var_os("LS_DEBUG_ORIGINAL").is_some() {
-        eprintln!("original walkmesh: {off} of {} heights changed since import", changed.len());
+        eprintln!("original walkmesh: {} of {} heights changed since import", changed.iter().filter(|c| **c).count(), changed.len());
     }
-    // (Nearly every height off: an import re-read by code that has changed since reads its ground differently, no record.)
-    if off as f32 > AS_DRIFTED * changed.len() as f32 {
+    if drifted(&changed) {
         return None;
     }
     Some(AreaChanges { width: then.width, spacing: hm.spacing, changed, blockers, unblocked, other: tops })
+}
+
+/// Whether more than [`AS_DRIFTED`] of an area's heights are off the import's (`changed`, each): an import re-read by code that
+/// has changed since reads its ground differently, and what changed there can't be told from that.
+fn drifted(changed: &[bool]) -> bool {
+    changed.iter().filter(|c| **c).count() as f32 > AS_DRIFTED * changed.len() as f32
 }
 
 /// What has changed in an area since its import ([`changes_since_import`]).
@@ -637,7 +756,16 @@ fn mixed(original: &Walk, point: &dyn Fn(f32, f32) -> (f32, bool), changes: &Cha
         let t = c.map(|p| [p[0], p[1]]);
         lattice(&t, AS_FINE).chain(samples_in(&t)).any(|[x, y]| walks_otherwise(x, y))
     };
-    let touched = |c: &[[f32; 3]; 3]| (over(&cells, c) || over(&outlines, c) || differs(c)) && otherwise(c);
+    let seen: std::cell::RefCell<std::collections::HashMap<[u32; 9], bool>> = Default::default();
+    let touched = |c: &[[f32; 3]; 3]| {
+        let key: [u32; 9] = std::array::from_fn(|i| c[i / 3][i % 3].to_bits());
+        if let Some(&t) = seen.borrow().get(&key) {
+            return t;
+        }
+        let t = (over(&cells, c) || over(&outlines, c) || differs(c)) && otherwise(c);
+        seen.borrow_mut().insert(key, t);
+        t
+    };
     // (Finer where it is blocked in part: such a face blocks all over, no further from where the ground blocks than walking
     // takes as beside it.)
     let straddles = |c: &[[f32; 3]; 3]| {
@@ -646,34 +774,75 @@ fn mixed(original: &Walk, point: &dyn Fn(f32, f32) -> (f32, bool), changes: &Cha
         let first = blocked.next();
         blocked.any(|b| Some(b) != first)
     };
-    let w = refined_where(original, REFINED, &touched);
-    let mut w = if fine { refined_where(&w, REFINED / 2.0, &|c| touched(c) && straddles(c)) } else { w };
-    let mut changed: Vec<bool> = w.faces.iter().map(|(f, _)| touched(&f.map(|k| w.verts[k as usize]))).collect();
-    // (A corner an unchanged face shares keeps the original's height where the ground is near it: moved, it would tilt that face
-    // off the original's ground. Where the ground isn't, it moves, and that face is the ground's too.)
-    let far: Vec<bool> = w.verts.iter().map(|v| (point(v[0], v[1]).0 - v[2]).abs() > AS_HIGH).collect();
-    let moved = loop {
-        let mut moved = vec![false; w.verts.len()];
-        for ((f, _), _) in w.faces.iter().zip(&changed).filter(|(_, c)| **c) {
-            for &k in f {
-                moved[k as usize] = true;
+    // (A face the ground's takes only for a corner it moved is split as finely too, and so on out: one left whole would walk, or
+    // block, all over as the ground at a few points of it.)
+    let (mut w, mut grown, mut fresh, mut rounds) = (original.clone(), Vec::<[[f32; 2]; 3]>::new(), Vec::<[[f32; 2]; 3]>::new(), 0);
+    let (mut w, changed, moved) = loop {
+        let within = |ts: &[[[f32; 2]; 3]], c: &[[f32; 3]; 3]| {
+            let (x, y) = ((c[0][0] + c[1][0] + c[2][0]) / 3.0, (c[0][1] + c[1][1] + c[2][1]) / 3.0);
+            ts.iter().any(|t| crate::objects::inside(t, x, y))
+        };
+        // (Each round splits only what grew in the last: what it split before is split already.)
+        let pick = |c: &[[f32; 3]; 3]| touched(c) || within(&fresh, c);
+        w = refined_where(&w, REFINED, &pick);
+        if fine {
+            w = refined_where(&w, REFINED / 2.0, &|c| pick(c) && straddles(c));
+        }
+        grown.append(&mut fresh);
+        let mut changed: Vec<bool> = w
+            .faces
+            .iter()
+            .map(|(f, _)| {
+                let c = f.map(|k| w.verts[k as usize]);
+                touched(&c) || within(&grown, &c)
+            })
+            .collect();
+        // (A corner an unchanged face shares keeps the original's height where the ground is near it: moved, it would tilt that
+        // face off the original's ground. Where the ground isn't, it moves, and that face is the ground's too.)
+        let far: Vec<bool> = w.verts.iter().map(|v| (point(v[0], v[1]).0 - v[2]).abs() > AS_HIGH).collect();
+        let moved = loop {
+            let mut moved = vec![false; w.verts.len()];
+            for ((f, _), _) in w.faces.iter().zip(&changed).filter(|(_, c)| **c) {
+                for &k in f {
+                    moved[k as usize] = true;
+                }
             }
-        }
-        for ((f, _), _) in w.faces.iter().zip(&changed).filter(|(_, c)| !**c) {
-            for &k in f {
-                moved[k as usize] &= far[k as usize];
+            for ((f, _), _) in w.faces.iter().zip(&changed).filter(|(_, c)| !**c) {
+                for &k in f {
+                    moved[k as usize] &= far[k as usize];
+                }
             }
-        }
-        let mut grew = false;
-        for ((f, _), c) in w.faces.iter().zip(changed.iter_mut()).filter(|(_, c)| !**c) {
-            if f.iter().any(|&k| moved[k as usize]) {
-                *c = true;
-                grew = true;
+            let mut grew = false;
+            for ((f, _), c) in w.faces.iter().zip(changed.iter_mut()).filter(|(_, c)| !**c) {
+                if f.iter().any(|&k| moved[k as usize]) {
+                    *c = true;
+                    grew = true;
+                }
             }
+            if !grew {
+                break moved;
+            }
+        };
+        let long = |f: &[u32; 3]| {
+            (0..3).any(|e| {
+                let (p, q) = (w.verts[f[e] as usize], w.verts[f[(e + 1) % 3] as usize]);
+                (p[0] - q[0]).hypot(p[1] - q[1]).hypot(p[2] - q[2]) > REFINED + 1e-4
+            })
+        };
+        let big: Vec<[[f32; 2]; 3]> = w
+            .faces
+            .iter()
+            .zip(&changed)
+            .filter(|((f, _), c)| **c && long(f))
+            .map(|((f, _), _)| f.map(|k| [w.verts[k as usize][0], w.verts[k as usize][1]]))
+            // (Upright ones, which nothing inside picks, are dropped below.)
+            .filter(|t| area_2d(t).abs() > 1e-6)
+            .collect();
+        rounds += 1;
+        if big.is_empty() || rounds > 16 {
+            break (w.clone(), changed, moved);
         }
-        if !grew {
-            break moved;
-        }
+        fresh = big;
     };
     for (v, _) in w.verts.iter_mut().zip(&moved).filter(|(_, m)| **m) {
         v[2] = point(v[0], v[1]).0;
@@ -818,6 +987,28 @@ impl<'a> Original<'a> {
         (walk, blocked || walk.is_none())
     }
 
+    /// At (x, y): the walkable face there whose height is nearest `near`, and that height.
+    fn face_at(&self, x: f32, y: f32, near: f32) -> Option<(usize, f32)> {
+        let half = TILE / 2.0;
+        if !(-half - 1e-3..=half + 1e-3).contains(&x) || !(-half - 1e-3..=half + 1e-3).contains(&y) {
+            return None;
+        }
+        let n = (TILE / GRID).round() as usize;
+        let cell = |v: f32| (((v + half) / GRID).floor() as i64).clamp(0, n as i64 - 1) as usize;
+        let mut best: Option<(usize, f32)> = None;
+        for &k in &self.cells[cell(y) * n + cell(x)] {
+            let (f, m) = &self.walk.faces[k as usize];
+            if *m == MAT_NONWALK {
+                continue;
+            }
+            let Some(z) = height_in(&f.map(|k| self.walk.verts[k as usize]), x, y) else { continue };
+            if best.is_none_or(|(_, w)| (z - near).abs() < (w - near).abs()) {
+                best = Some((k as usize, z));
+            }
+        }
+        best
+    }
+
     /// Whether the original blocks at (x, y) or within `r` of it (eight ways).
     fn blocked_near(&self, x: f32, y: f32, r: f32) -> bool {
         self.at(x, y, 0.0).1 || around(r).iter().any(|(dx, dy)| self.at(x + dx, y + dy, 0.0).1)
@@ -879,6 +1070,11 @@ const AS_STEP: f32 = 0.25;
 const AS_HIGH: f32 = 0.5;
 /// How near (m) to where the original's walkable ground ends a point walkable in only one of them may lie ([`walks_as`]).
 const AS_NEAR: f32 = 0.3;
+/// How far (m) on the ground [`keeps_passages`] looks from beside ground a merge blocks.
+const AS_REACH: f32 = 2.0;
+/// How much further (m) than on the ground [`keeps_passages`] lets a merge's way round ground it blocks be: more than a merge's
+/// faces block beside the ground's, less than round a fence with a gate shut.
+const AS_DETOUR: f32 = 3.0;
 /// How far apart (m) [`verdict`] tests a new blocker's footprint and a changed cell.
 const AS_FINE: f32 = 0.1;
 /// How near (m) the original's blocked ground a new blocker's footprint may reach ([`verdict`]): rounding.
@@ -1754,6 +1950,64 @@ mod tests {
         }
     }
 
+    /// On an original of big faces, a gate left in a new fence stays open: a merge that shuts it is refused, though it blocks no
+    /// more than a strip beside the fence. (The fence ends short of the tile's edges, so the path node can't tell.)
+    #[test]
+    fn a_gate_in_a_new_fence_stays_open() {
+        for size in [5.0, 10.0] {
+            let w = slab(size, &[], &|_, _| false);
+            for gate in [0.5, 1.0] {
+                let (g0, g1) = (0.2, 0.2 + gate);
+                let fence = |x: f32, y: f32| x.abs() < 4.0 && !(g0..g1).contains(&x) && (2.5..2.65).contains(&y);
+                let mut fences = boxed(-4.0, g0, 2.5, 2.65);
+                fences.extend(boxed(g1, 4.0, 2.5, 2.65));
+                let c = Changes { blockers: fences, spacing: 0.625, ..Changes::default() };
+                let m =
+                    reused(&w, &|x, y| (0.0, fence(x, y)), &c, ('A', 0)).unwrap_or_else(|e| panic!("{size} m faces, a {gate} m gate: {e}"));
+                let x = (g0 + g1) / 2.0;
+                let shut: Vec<f32> = (0..25).map(|i| 2.0 + i as f32 * 0.05).filter(|&y| walks_at(&m, x, y).is_none()).collect();
+                assert!(shut.is_empty(), "{size} m faces, a {gate} m gate: shut at y {shut:?}");
+                assert!(walks_at(&m, -2.0, 2.575).is_none(), "{size} m faces, a {gate} m gate: the fence");
+            }
+        }
+    }
+
+    /// Ground at the edge no node serves in the original stays as it was when a change elsewhere merges the tile: only ground
+    /// the change cut off is blocked.
+    #[test]
+    fn ground_no_node_served_stays_as_it_was() {
+        for size in [5.0, 10.0] {
+            let corner = |x: f32, y: f32| (3.0..3.15).contains(&x) && y >= 3.0 || (3.0..3.15).contains(&y) && x >= 3.0;
+            let w = slab(size, &[3.0, 3.15], &corner);
+            let rock = |x: f32, y: f32| (-4.0..-3.5).contains(&x) && (-4.0..-3.5).contains(&y);
+            let c = Changes { blockers: boxed(-4.0, -3.5, -4.0, -3.5), spacing: 0.625, ..Changes::default() };
+            let m = reused(&w, &|x, y| (0.0, corner(x, y) || rock(x, y)), &c, ('A', 0))
+                .unwrap_or_else(|e| panic!("{size} m faces, a rock: {e}"));
+            assert!(walks_at(&m, -3.75, -3.75).is_none(), "{size} m faces: the rock");
+            assert!(walks_at(&m, 4.2, 4.2).is_some(), "{size} m faces: the walled-off corner, as in the original");
+        }
+    }
+
+    /// Two nodes each on an island no exit reaches: the rock between them gone joins them in one region, which crashes the
+    /// game, so the tile is built anew.
+    #[test]
+    fn two_island_nodes_joined_are_built_anew() {
+        for size in [5.0, 10.0] {
+            let island = |x: f32, y: f32| x.abs() < 3.0 && y.abs() < 3.0;
+            let wall = |x: f32, y: f32| !island(x, y) || x.abs() < 0.5;
+            let w = slab(size, &[-3.0, -0.5, 0.5, 3.0], &wall);
+            let as_was = |x: f32, y: f32| (0.0, wall(x, y));
+            let none = Changes { spacing: 0.625, ..Changes::default() };
+            assert!(reused(&w, &as_was, &none, ('M', 0)).is_ok(), "{size} m faces: as imported");
+            let gone = Changes { unblocked: boxed(-0.5, 0.5, -3.0, 3.0), spacing: 0.625, ..Changes::default() };
+            assert_eq!(
+                reused(&w, &|x, y| (0.0, !island(x, y)), &gone, ('M', 0)).err(),
+                Some("merged with its changes, the original's path node doesn't serve it as it did"),
+                "{size} m faces: the rock between them gone"
+            );
+        }
+    }
+
     /// A merge whose search costs past the limit is built anew, never kept unsplit; a tile nothing changed on is the original's,
     /// split, whatever its cost.
     #[test]
@@ -1785,6 +2039,14 @@ mod tests {
         assert!(!m.faces.iter().any(|(f, _)| flat(f)), "no face of no area");
         assert!(!super::overlaps(&[[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]], &[[1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]), "edge to edge");
         assert!(super::overlaps(&[[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]], &[[0.2, 0.2], [3.0, 0.2], [0.2, 3.0]]), "over");
+    }
+
+    /// An area with more than 90% of its heights off the import's holds no record of it; one with fewer, however many, does.
+    #[test]
+    fn nearly_every_height_off_is_no_record_of_the_import() {
+        let off = |n: usize| (0..1000).map(|k| k < n).collect::<Vec<bool>>();
+        assert!(!super::drifted(&off(0)) && !super::drifted(&off(850)) && !super::drifted(&off(900)), "up to 90%");
+        assert!(super::drifted(&off(901)) && super::drifted(&off(1000)), "past it");
     }
 
     /// An area's changes go to the tiles they touch, tile-centred: a changed height to the four cells round it.

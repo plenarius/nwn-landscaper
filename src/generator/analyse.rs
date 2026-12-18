@@ -24,13 +24,15 @@ struct Checked {
     digest: [u8; 20],
     unwalked: Unwalked,
     walked: Option<(sim::Area, [u8; 20])>,
+    /// The tiles' walkmeshes `area` is of, as the export writes them ([`carried_walks`]).
+    walks: Vec<super::Walk>,
 }
 
 fn checked_area() -> Checked {
     let plan = area_plan();
     let (walks, plain, unwalked) = carried_walks(&plan.0);
     let walked = (!unwalked.is_empty()).then(|| (sim_area_of(&plain, &plan.1), plan_digest(&plain, &plan.1)));
-    Checked { area: sim_area_of(&walks, &plan.1), digest: plan_digest(&walks, &plan.1), unwalked, walked }
+    Checked { area: sim_area_of(&walks, &plan.1), digest: plan_digest(&walks, &plan.1), unwalked, walked, walks }
 }
 
 /// Ground the plan walks but written with a surfacemat.2da row the game doesn't walk: its faces (area metres, flat), by row.
@@ -623,7 +625,7 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
         super::progress::step("routes")?;
     }
     let (aw, ah) = (tiles_x() as f32 * TILE, tiles_y() as f32 * TILE);
-    let Checked { area, digest, unwalked, walked } = checked_area();
+    let Checked { area, digest, unwalked, walked, walks } = checked_area();
     let unwalked: Vec<(u32, Vec<Stretch>)> = unwalked.iter().map(|(&row, faces)| (row, stretches(faces))).collect();
     lap("setup");
     if let Some(clicks) = std::env::var_os("LS_SIM_CLICKS") {
@@ -859,7 +861,7 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
     let worst: Vec<_> = per_tile.iter().map(|(_, &(from, to, _))| (from, to)).collect();
     let full = in_parallel(&worst, |(from, to)| sim::area::simulate(&area, &sim::Query::new(from, to), false));
     for ((t, (from, to, count)), r) in per_tile.into_iter().zip(full) {
-        let w = &plan.0[t];
+        let w = &walks[t];
         let walkable = w.faces.iter().filter(|(_, m)| *m != MAT_NONWALK).count();
         let (tx, ty) = ((t % tiles_x()) as f32 * TILE, (t / tiles_x()) as f32 * TILE);
         let room = |p: (f32, f32)| sim::spawn::standing_spot(&area, p, 0.0, (tx, ty, tx + TILE, ty + TILE)).is_some();
