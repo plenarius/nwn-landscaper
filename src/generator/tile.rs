@@ -47,6 +47,7 @@ pub(super) fn tile_model(
     painter: Option<&Painter>,
     shadow: bool,
     mtrs: &mut Vec<(String, String)>,
+    maps: &mut Vec<(String, Vec<u8>)>,
     ambience: Option<(&[ambience::Baked], &[crate::mist::Sheet], &ambience::Pack)>,
     overhang: Option<&overhang::Overhang>,
     shaded: Option<&object_shade::Materials>,
@@ -326,21 +327,23 @@ pub(super) fn tile_model(
     if !void.is_empty() {
         trimesh(&mut s, &format!("{name}_void"), name, ENTRANCE_DARK, &g, &void, |v| [v[0], v[1]]);
     }
-    // A cave's ceiling over its open floor, in the walls' rock (ceiling.rs).
+    // A cave's ceiling over its open floor, in the walls' rock and rocks like it, blended (ceiling.rs).
     if let Some(h) = hm.as_deref().filter(|h| h.underground && h.roof.is_some() && h.export_settings().ceiling) {
         let floor = |x: f32, y: f32| h.water_at(x, y).map_or_else(|| h.at(x, y), |w| w.max(h.at(x, y)));
-        if let Some(mut c) = ceiling::ceiling(tx as i64, ty as i64, &|x, y| h.roof_at(x, y), &floor) {
+        let relief = h.export_settings().ceiling_relief;
+        if let Some(mut c) = ceiling::ceiling(tx as i64, ty as i64, &|x, y| h.roof_at(x, y), &floor, relief) {
             for v in &mut c.verts {
                 *v = [v[0] - ox, v[1] - oy, v[2] - base];
             }
-            let paint = painter.and_then(|p| p.ceiling_paint().map(|m| (p, m)));
-            let (bitmap, props, metres) = match paint {
-                // (a library texture, drawn from three sides by the slope as the walls are)
-                Some((p, m)) => {
-                    let bitmap = paint::resref(&p.hm.palette[m as usize]);
+            let slots = painter.map_or(&[][..], |p| p.ceiling_paints());
+            let (bitmap, props, metres) = match slots.first() {
+                Some(first) => {
+                    let (corner, map) = ([tx as f32 * TILE, ty as f32 * TILE], super::painter::ceiling_map_name(name));
+                    let img = super::painter::ceiling_score_map(corner[0], corner[1], slots.len());
+                    maps.push((map.clone(), super::painter::score_tga(&img, slots.len(), 0)));
                     let mat = mtr_name(name, mtrs.len());
-                    mtrs.push((mat.clone(), tile_mtr(&bitmap, None, Some(p.repeat(m)))));
-                    (bitmap, format!("  materialname {mat}\n"), p.repeat(m).metres)
+                    mtrs.push((mat.clone(), super::painter::ceiling_mtr(slots, corner, &map)));
+                    (first.bitmap.clone(), format!("  materialname {mat}\n"), first.repeat.metres)
                 }
                 None => ("ttr01_rock00".to_string(), String::new(), paint::TEXTURE_METRES),
             };

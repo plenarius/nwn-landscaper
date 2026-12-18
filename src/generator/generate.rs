@@ -130,6 +130,8 @@ struct TileFiles {
     baked: Option<Vec<u8>>,
     /// Blended ground: its score maps (TGA) in place of a baked texture, and how many paints it mixes.
     maps: Vec<(String, Vec<u8>)>,
+    /// Other score maps: a cave's ceiling's.
+    more_maps: Vec<(String, Vec<u8>)>,
     paints: usize,
     mini: mg_image::Rgba,
     compiled: mg_mdl::compile::Compiled,
@@ -321,6 +323,8 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
         let faces = w.faces.len();
         phase(0);
         let mut mtrs = Vec::new();
+        // (a cave's ceiling's score map: tile.rs)
+        let mut more_maps = Vec::new();
         // Mist sheets over the spots that reach this tile; with the tile's particles, if it has either.
         let sheets = match pack {
             Some(p) if !ambience.sheets.is_empty() => {
@@ -339,8 +343,19 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
         };
         let baked_here = ambience.tiles.get(&(tx, ty)).map_or(&[][..], Vec::as_slice);
         let particles = pack.filter(|_| !baked_here.is_empty() || !sheets.is_empty()).map(|p| (baked_here, sheets.as_slice(), p));
-        let text =
-            tile_model(&name, tx, ty, &w, painter.as_ref(), strength > 0.0, &mut mtrs, particles, overhang.as_ref(), shaded.as_ref());
+        let text = tile_model(
+            &name,
+            tx,
+            ty,
+            &w,
+            painter.as_ref(),
+            strength > 0.0,
+            &mut mtrs,
+            &mut more_maps,
+            particles,
+            overhang.as_ref(),
+            shaded.as_ref(),
+        );
         phase(1);
         let mini = minimap(tx, ty, painter.as_ref());
         phase(4);
@@ -349,7 +364,21 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
         phase(5);
         let text = dump.then_some(text);
         progress::tile_done(ty * tiles_x() + tx);
-        Ok(Made::Built(Box::new(TileFiles { name, faces, text, mtrs, shadow, shadow_dds, baked, maps, paints, mini, compiled, wok })))
+        Ok(Made::Built(Box::new(TileFiles {
+            name,
+            faces,
+            text,
+            mtrs,
+            shadow,
+            shadow_dds,
+            baked,
+            maps,
+            more_maps,
+            paints,
+            mini,
+            compiled,
+            wok,
+        })))
     });
     let ph = ph.map(|n| n.into_inner() as f32 / 1e9);
     progress::tiles_end(f64::from(ph[3]), f64::from(ph[2]), f64::from(ph[0] + ph[1] + ph[4] + ph[5]));
@@ -358,19 +387,20 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
     // The tiles' baked ground textures, which the minimaps from above read small.
     let mut baked_refs = Vec::new();
     for ((tx, ty), tile) in tiles.iter().copied().zip(made) {
-        let TileFiles { name, faces, text, mtrs, shadow, shadow_dds, baked: baked_dds, maps, paints, mini, compiled, wok } = match tile? {
-            Made::Built(t) => *t,
-            Made::Kept(mini) => {
-                terrain_minimaps.push(mini);
-                kept += 1;
-                continue;
-            }
-        };
+        let TileFiles { name, faces, text, mtrs, shadow, shadow_dds, baked: baked_dds, maps, more_maps, paints, mini, compiled, wok } =
+            match tile? {
+                Made::Built(t) => *t,
+                Made::Kept(mini) => {
+                    terrain_minimaps.push(mini);
+                    kept += 1;
+                    continue;
+                }
+            };
         if paints > 0 {
             *paints_hist.entry(paints).or_insert(0usize) += 1;
         }
         blended += usize::from(!maps.is_empty());
-        for (map, tga) in maps {
+        for (map, tga) in maps.into_iter().chain(more_maps) {
             if dump {
                 paint::write_png(&out_dir.join(format!("{map}.png")), &mg_image::read(ResType::TGA, &tga)?.to_rgba())?;
             }

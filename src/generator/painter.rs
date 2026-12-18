@@ -38,6 +38,8 @@ pub(super) struct Painter {
     blended: bool,
     /// A cave's ceiling's texture ([`Painter::ceiling_paint`]), worked out when first needed.
     ceiling: std::sync::OnceLock<Option<u8>>,
+    /// The textures a cave's ceiling blends ([`Painter::ceiling_paints`]), worked out when first needed.
+    ceiling_paints: std::sync::OnceLock<Vec<BlendSlot>>,
 }
 
 /// A ground patch laid where its object stands: its picture over `rect` (metres about the object's origin), turned and scaled with it.
@@ -121,7 +123,17 @@ impl Painter {
         let looks = hm.palette.iter().zip(&textures).map(|(id, t)| look(id, t)).collect();
         let soft = soft::Soft::new(&hm);
         let blended = hm.ground() == crate::atmosphere::Ground::Blended;
-        Ok(Some(Painter { hm, textures, decals, digests, soft, looks, blended, ceiling: std::sync::OnceLock::new() }))
+        Ok(Some(Painter {
+            hm,
+            textures,
+            decals,
+            digests,
+            soft,
+            looks,
+            blended,
+            ceiling: std::sync::OnceLock::new(),
+            ceiling_paints: std::sync::OnceLock::new(),
+        }))
     }
 
     /// A cave's ceiling's texture (palette index): the one painted most on the rock up to the roof, so the ceiling runs on from
@@ -143,6 +155,41 @@ impl Painter {
             }
             let most = count.iter().enumerate().filter(|(_, n)| **n > 0).max_by_key(|(_, n)| **n).map(|(m, _)| m as u8);
             Some(most.unwrap_or_else(|| entrance_rock(self))).filter(|&m| !self.imported(m))
+        })
+    }
+
+    /// The textures a cave's ceiling blends ([`ceiling_score_map`]), [`CEILING_SCALES`] apart in size and each varied: the area's
+    /// `ceiling_textures` that are in the library, else the walls' rock ([`Painter::ceiling_paint`]) and up to two rocks of its
+    /// category nearest it in colour, from the palette first. Fewer than three: the first again at the next size. None without a
+    /// library rock at all. Walls of an import's ground: a library rock ([`any_rock`]) in their place.
+    pub(super) fn ceiling_paints(&self) -> &[BlendSlot] {
+        self.ceiling_paints.get_or_init(|| {
+            let chosen = &self.hm.export_settings().ceiling_textures;
+            let ids = if chosen.is_empty() {
+                let walls = self.ceiling_paint().map(|m| self.hm.palette[m as usize].clone()).or_else(|| any_rock(&self.hm.palette));
+                walls.map_or_default(|w| ceiling_rocks(&w, &self.hm.palette))
+            } else {
+                chosen.iter().filter(|id| paint::load_library(std::slice::from_ref(*id)).is_ok()).cloned().collect()
+            };
+            let Some(first) = ids.first().cloned() else { return Vec::new() };
+            let library = paint::load_library(&ids).unwrap_or_default();
+            (0..crate::export_settings::CEILING_TEXTURES)
+                .filter_map(|k| {
+                    let id = ids.get(k).unwrap_or(&first);
+                    let t = library.get(id)?;
+                    let mut repeat = t.repeat();
+                    repeat.metres *= CEILING_SCALES[k];
+                    if repeat.vary == 0.0 {
+                        repeat.vary = crate::triplanar::VARY_CELLS;
+                    }
+                    Some(BlendSlot {
+                        bitmap: paint::resref(id),
+                        normal: repeat.normal.then(|| paint::normal_resref(id)),
+                        repeat,
+                        mean: soft::luminance(t.mean),
+                    })
+                })
+                .collect()
         })
     }
 
@@ -502,6 +549,115 @@ impl Painter {
     }
 }
 
+/// One texture a blend material draws: its resref, its normal map's when it has one, how it repeats, its mean luminance.
+pub(super) struct BlendSlot {
+    pub(super) bitmap: String,
+    pub(super) normal: Option<String>,
+    pub(super) repeat: paint::Repeat,
+    pub(super) mean: f32,
+}
+
+/// How much bigger each of a cave's ceiling's textures repeats than its own size, so where one gives way to the next (or to
+/// itself again) the pattern changes size too.
+const CEILING_SCALES: [f32; crate::export_settings::CEILING_TEXTURES] = [1.0, 1.45, 0.75];
+
+/// Texels a side of a tile's ceiling score map: its regions are 10 m and more across.
+pub(super) const CEILING_MAP: u32 = 16;
+
+/// The regions of a cave's ceiling ([`ceiling_score_map`]): the noise's lattice (m), and how wide (in its units) one region fades
+/// into the next.
+const CEILING_REGION_METRES: f32 = 9.0;
+const CEILING_FADE: f32 = 0.6;
+
+/// A library rock for a ceiling whose walls are an import's: the palette's first of the Rock category, else `rockCave`, else the
+/// library's first rock.
+fn any_rock(palette: &[String]) -> Option<String> {
+    let text = crate::atomic::read_to_string(&paint::texture_dir().join("catalog.json")).ok()?;
+    let catalog = serde_json::from_str::<serde_json::Value>(&text).ok()?;
+    let rocks: Vec<&str> =
+        catalog["textures"].as_array()?.iter().filter(|e| e["category"] == "Rock").filter_map(|e| e["id"].as_str()).collect();
+    let id = palette.iter().find(|p| rocks.contains(&paint::turn_of(p).0)).map(String::as_str);
+    id.or_else(|| rocks.iter().copied().find(|r| *r == "rockCave")).or_else(|| rocks.first().copied()).map(str::to_string)
+}
+
+/// A cave's ceiling's rocks when the area chooses none: `walls` (a palette id) and up to two library textures of its category
+/// nearest it in colour, those in `palette` first.
+fn ceiling_rocks(walls: &str, palette: &[String]) -> Vec<String> {
+    let mut out = vec![walls.to_string()];
+    let Ok(text) = crate::atomic::read_to_string(&paint::texture_dir().join("catalog.json")) else { return out };
+    let Ok(catalog) = serde_json::from_str::<serde_json::Value>(&text) else { return out };
+    let entries = catalog["textures"].as_array().map_or(&[][..], Vec::as_slice);
+    let category = |id: &str| entries.iter().find(|e| e["id"] == paint::turn_of(id).0).and_then(|e| e["category"].as_str());
+    let Some(kind) = category(walls) else { return out };
+    let Some(mean) = paint::load_library(&out).ok().and_then(|l| l.get(walls).map(|t| t.mean)) else { return out };
+    let mut near: Vec<(bool, f32, String)> = entries
+        .iter()
+        .filter(|e| e["category"].as_str() == Some(kind))
+        .filter_map(|e| e["id"].as_str())
+        .filter(|id| *id != paint::turn_of(walls).0)
+        .filter_map(|id| {
+            let t = paint::load_library(&[id.to_string()]).ok()?.remove(id)?;
+            let d = (0..3).map(|c| (t.mean[c] - mean[c]).powi(2)).sum::<f32>();
+            Some((!palette.iter().any(|p| paint::turn_of(p).0 == id), d, id.to_string()))
+        })
+        .collect();
+    near.sort_by(|a, b| (a.0, a.1).partial_cmp(&(b.0, b.1)).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.2.cmp(&b.2)));
+    out.extend(near.into_iter().take(crate::export_settings::CEILING_TEXTURES - 1).map(|n| n.2));
+    out
+}
+
+/// The weights of a cave's ceiling's `n` textures at area point (x, y), summing to 1: each region of the ceiling mostly one,
+/// fading into the next over a few metres. The first (the walls' rock) holds about half.
+pub(super) fn ceiling_weights(x: f32, y: f32, n: usize) -> [f32; crate::export_settings::CEILING_TEXTURES] {
+    let mut w = [0.0; crate::export_settings::CEILING_TEXTURES];
+    let noise = super::terrain::value_noise;
+    let r: Vec<f32> = (0..n)
+        .map(|k| {
+            let s = 0xc0de + 7 * k as u32;
+            noise(x / CEILING_REGION_METRES, y / CEILING_REGION_METRES, s)
+                + 0.15 * noise(x / 3.0, y / 3.0, s + 3)
+                + if k == 0 { 0.12 } else { 0.0 }
+        })
+        .collect();
+    for k in 0..n {
+        let rival = (0..n).filter(|&j| j != k).map(|j| r[j]).fold(f32::MIN, f32::max);
+        w[k] = if n == 1 { 1.0 } else { ((r[k] - rival) / CEILING_FADE * 0.5 + 0.5).clamp(0.0, 1.0) };
+    }
+    let sum: f32 = w.iter().sum();
+    w.map(|v| v / sum)
+}
+
+/// The score map of a cave's ceiling over the tile-sized square from area point (ox, oy), for `n` textures: each channel a
+/// texture's weight ([`ceiling_weights`]) over [`SCORE_RANGE`], the floor where it doesn't show. Its texels lie on a grid from
+/// the square's one edge to the other, as the ground's do, so neighbouring tiles share their border texels.
+pub(super) fn ceiling_score_map(ox: f32, oy: f32, n: usize) -> mg_image::Rgba {
+    let size = CEILING_MAP;
+    let step = TILE / (size - 1) as f32;
+    let [lo, hi] = SCORE_RANGE;
+    let mut img = mg_image::Rgba::new(size, size);
+    for py in 0..size {
+        for px in 0..size {
+            let w = ceiling_weights(ox + px as f32 * step, oy + py as f32 * step, n);
+            let k = ((py * size + px) * 4) as usize;
+            for (c, &v) in w.iter().enumerate().take(n) {
+                img.data[k + c] = if v <= 0.0 { 0 } else { ((v - lo) / (hi - lo) * 255.0).round() as u8 };
+            }
+        }
+    }
+    img
+}
+
+/// A tile's ceiling score map.
+pub(super) fn ceiling_map_name(model: &str) -> String {
+    format!("{model}e")
+}
+
+/// The material of a cave's ceiling drawn by `ls_bl_fs`: its textures ([`Painter::ceiling_paints`]) blended softly by its score
+/// map `map` ([`ceiling_score_map`]) over the tile-sized square from `origin`.
+pub(super) fn ceiling_mtr(slots: &[BlendSlot], origin: [f32; 2], map: &str) -> String {
+    blend_mtr_slots(slots, origin, CEILING_MAP, paint::Edge::Soft, &[map.to_string()], None, None)
+}
+
 /// The score maps' size for `paints`: one paint needs no more than a few texels.
 pub(super) fn maps_size(paints: &[u8]) -> u32 {
     if paints.len() == 1 { 8 } else { blend_map_size() }
@@ -551,7 +707,28 @@ pub(super) fn blend_mtr_over(
     texture7: Option<&str>,
     fade: Option<[f32; 2]>,
 ) -> String {
-    let fs = match (paints.len() > BLEND_PER_MAP, fade.is_some()) {
+    let slots: Vec<BlendSlot> = paints
+        .iter()
+        .map(|&m| {
+            let id = &p.hm.palette[m as usize];
+            let repeat = p.repeat(m);
+            BlendSlot { bitmap: paint::resref(id), normal: repeat.normal.then(|| paint::normal_resref(id)), repeat, mean: p.blend_mean(m) }
+        })
+        .collect();
+    blend_mtr_slots(&slots, origin, maps_size(paints), p.blend_edge(paints), maps, texture7, fade)
+}
+
+/// [`blend_mtr_over`] of `slots`, whose score maps `maps` are `map_n` texels a side, meeting at `edge`.
+fn blend_mtr_slots(
+    slots: &[BlendSlot],
+    origin: [f32; 2],
+    map_n: u32,
+    edge: paint::Edge,
+    maps: &[String],
+    texture7: Option<&str>,
+    fade: Option<[f32; 2]>,
+) -> String {
+    let fs = match (slots.len() > BLEND_PER_MAP, fade.is_some()) {
         (false, false) => "ls_bl_fs",
         (true, false) => "ls_bl8_fs",
         (false, true) => "ls_blf_fs",
@@ -561,17 +738,15 @@ pub(super) fn blend_mtr_over(
         "// NWN Landscaper (blended ground): its textures blended by its score maps, lit as usual, the baked shadow map \
          shading the area's sun or moon\ncustomshadervs ls_lm_vs\ncustomshaderfs {fs}\n"
     );
-    for (k, &m) in paints.iter().enumerate() {
-        s += &format!("texture{} {}\n", crate::shared::BLEND_UNITS[k], paint::resref(&p.hm.palette[m as usize]));
+    for (k, slot) in slots.iter().enumerate() {
+        s += &format!("texture{} {}\n", crate::shared::BLEND_UNITS[k], slot.bitmap);
     }
     // The paints' normal maps, as many as the tile leaves units for (shared.rs, `relief_slots`); each slot says whose it holds.
-    let relief = crate::shared::relief_slots(paints.len(), |k| p.repeat(paints[k]).normal);
+    let relief = crate::shared::relief_slots(slots.len(), |k| slots[k].normal.is_some());
     for &(j, k) in &relief {
-        s += &format!(
-            "texture{} {}\n",
-            crate::shared::relief_units(paints.len())[j],
-            paint::normal_resref(&p.hm.palette[paints[k] as usize])
-        );
+        if let Some(normal) = &slots[k].normal {
+            s += &format!("texture{} {normal}\n", crate::shared::relief_units(slots.len())[j]);
+        }
     }
     if let Some(t) = texture7 {
         s += &format!("texture7 {t}\n");
@@ -579,14 +754,13 @@ pub(super) fn blend_mtr_over(
     for (k, m) in maps.iter().enumerate() {
         s += &format!("texture{} {m}\n", 8 + k);
     }
-    let edge = p.blend_edge(paints);
     let tau = if edge == paint::Edge::Broken { soft::TAU_BROKEN } else { soft::TAU_CRISP };
     let lum = if edge == paint::Edge::Broken { soft::LUM } else { 0.0 };
     for (name, v) in [
         ("lsTileX", origin[0]),
         ("lsTileY", origin[1]),
-        ("lsMapN", maps_size(paints) as f32),
-        ("lsCount", paints.len() as f32),
+        ("lsMapN", map_n as f32),
+        ("lsCount", slots.len() as f32),
         ("lsSoft", if edge == paint::Edge::Soft { 1.0 } else { 0.0 }),
         ("lsTau", tau),
         ("lsLum", lum),
@@ -599,13 +773,10 @@ pub(super) fn blend_mtr_over(
     for (j, k) in relief {
         s += &format!("parameter float lsR{j} {}.0\n", k + 1);
     }
-    for (k, &m) in paints.iter().enumerate() {
-        let r = p.repeat(m);
+    for (k, slot) in slots.iter().enumerate() {
         s += &format!(
             "parameter float lsM{k} {:.3}\nparameter float lsV{k} {:.3}\nparameter float lsL{k} {:.4}\n",
-            r.metres,
-            r.vary,
-            p.blend_mean(m)
+            slot.repeat.metres, slot.repeat.vary, slot.mean
         );
     }
     s
@@ -1115,6 +1286,58 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_cave_ceiling_s_rocks_each_hold_regions_fading_into_each_other() {
+        let n = crate::export_settings::CEILING_TEXTURES;
+        let (mut most, mut mixed) = ([0usize; 3], 0);
+        for j in 0..120 {
+            for i in 0..120 {
+                let w = ceiling_weights(i as f32, j as f32, n);
+                assert!((w.iter().sum::<f32>() - 1.0).abs() < 1e-5 && w.iter().all(|v| *v >= 0.0), "{w:?}");
+                let top = (0..n).max_by(|&a, &b| w[a].total_cmp(&w[b])).unwrap();
+                most[top] += 1;
+                mixed += usize::from(w[top] < 0.9);
+                // (a metre on, no weight jumps: the regions fade over metres)
+                let e = ceiling_weights(i as f32 + 1.0, j as f32, n);
+                assert!((0..n).all(|k| (w[k] - e[k]).abs() < 0.3), "{w:?} {e:?}");
+            }
+        }
+        // Each rock holds a share, the walls' the most, and between them they blend.
+        assert!(most.iter().all(|&m| m > 120 * 120 / 10) && most[0] == *most.iter().max().unwrap(), "{most:?}");
+        assert!(mixed > 120 * 120 / 10, "{mixed}");
+        assert_eq!(ceiling_weights(5.0, 5.0, 1)[0], 1.0);
+    }
+
+    #[test]
+    fn a_cave_ceiling_s_score_maps_meet_at_tile_sides_and_its_material_blends_softly() {
+        let (a, b) = (ceiling_score_map(20.0, 30.0, 3), ceiling_score_map(30.0, 30.0, 3));
+        let n = CEILING_MAP as usize;
+        for y in 0..n {
+            assert_eq!(a.data[(y * n + n - 1) * 4..][..3], b.data[(y * n) * 4..][..3], "row {y}");
+        }
+        let slot = |bitmap: &str, metres: f32| BlendSlot {
+            bitmap: bitmap.to_string(),
+            normal: None,
+            repeat: paint::Repeat { metres, vary: 1.5, normal: false },
+            mean: 0.3,
+        };
+        let mtr = ceiling_mtr(&[slot("ls_rockcave", 4.0), slot("ls_rockslate", 5.8), slot("ls_rockcave", 3.0)], [20.0, 30.0], "ls_0203e");
+        for line in [
+            "customshaderfs ls_bl_fs",
+            "texture0 ls_rockcave",
+            "texture1 ls_rockslate",
+            "texture8 ls_0203e",
+            "parameter float lsTileX 20.0000",
+            "parameter float lsMapN 16.0000",
+            "parameter float lsCount 3.0000",
+            "parameter float lsSoft 1.0000",
+            "parameter float lsM1 5.800",
+            "parameter float lsM2 3.000",
+        ] {
+            assert!(mtr.lines().any(|l| l == line), "{line} in\n{mtr}");
+        }
+    }
+
+    #[test]
     fn materials_are_named_one_character_past_the_model() {
         assert_eq!(mtr_name("abcdefghi_0102", 0), "abcdefghi_0102m0");
         assert_eq!(mtr_name("abcdefghi_0102", 10), "abcdefghi_0102ma");
@@ -1194,6 +1417,7 @@ mod tests {
             looks,
             blended,
             ceiling: std::sync::OnceLock::new(),
+            ceiling_paints: std::sync::OnceLock::new(),
         }
     }
 
