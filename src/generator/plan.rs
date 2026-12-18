@@ -365,6 +365,58 @@ fn keeps_passages(original: &Original<'_>, merged: &Original<'_>, point: &dyn Fn
     let beside: Vec<usize> = (0..n * n).filter(|&k| face(k).is_some() && next(k).any(|q| lost(q) && on_ground(k, q))).collect();
     let is_beside: std::collections::HashSet<usize> = beside.iter().copied().collect();
     let most = AS_REACH * 2.0 + AS_DETOUR;
+    // (Where faces meet edge to edge, points along each shared edge no more than half a metre apart, and the faces either side.)
+    let mut ways: Vec<([f32; 2], [usize; 2])> = Vec::new();
+    let mut ways_of: Vec<Vec<usize>> = vec![Vec::new(); w.faces.len()];
+    for ks in edges.values().filter(|ks| ks.len() == 2) {
+        let (a, b) = (ks[0], ks[1]);
+        let shared: Vec<[f32; 3]> =
+            w.faces[a].0.iter().map(|&v| w.verts[v as usize]).filter(|v| w.faces[b].0.iter().any(|&u| w.verts[u as usize] == *v)).collect();
+        let [p, q] = [shared[0], shared[shared.len() - 1]];
+        let steps = ((p[0] - q[0]).hypot(p[1] - q[1]) / 0.5).ceil().max(1.0) as usize;
+        for i in 0..=steps {
+            let t = i as f32 / steps as f32;
+            ways_of[a].push(ways.len());
+            ways_of[b].push(ways.len());
+            ways.push(([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t], [a, b]));
+        }
+    }
+    // (Seen from above, from `p` on face `fp` to `q` on face `fq`, through the edges, no further than `most`.)
+    let across = |p: [f32; 2], fp: usize, q: [f32; 2], fq: usize, most: f32| {
+        let far = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).hypot(a[1] - b[1]);
+        if fp == fq {
+            return far(p, q) <= most;
+        }
+        let mut dist: std::collections::HashMap<usize, f32> = Default::default();
+        let mut heap = std::collections::BinaryHeap::new();
+        for &e in &ways_of[fp] {
+            let d = far(p, ways[e].0);
+            dist.insert(e, d);
+            heap.push(std::cmp::Reverse((d.to_bits(), e)));
+        }
+        while let Some(std::cmp::Reverse((d, e))) = heap.pop() {
+            let d = f32::from_bits(d);
+            if d > most {
+                return false;
+            }
+            if d > dist[&e] {
+                continue;
+            }
+            if ways[e].1.contains(&fq) && d + far(ways[e].0, q) <= most {
+                return true;
+            }
+            for &g in &ways[e].1 {
+                for &o in &ways_of[g] {
+                    let to = d + far(ways[e].0, ways[o].0);
+                    if dist.get(&o).is_none_or(|&x| to < x) {
+                        dist.insert(o, to);
+                        heap.push(std::cmp::Reverse((to.to_bits(), o)));
+                    }
+                }
+            }
+        }
+        false
+    };
     let mut through: std::collections::HashMap<usize, std::collections::HashMap<usize, f32>> = Default::default();
     beside.iter().all(|&b| {
         // (On the ground, in steps of the grid.)
@@ -401,10 +453,12 @@ fn keeps_passages(original: &Original<'_>, merged: &Original<'_>, point: &dyn Fn
             }
             dist
         });
-        ground
-            .iter()
-            .filter(|(q, _)| is_beside.contains(q))
-            .all(|(&q, &d)| face(q).is_some_and(|fq| merge.get(&fq).is_some_and(|&m| m <= d as f32 * AS_FINE + AS_DETOUR)))
+        let p = |k: usize| [at(k % n), at(k / n)];
+        ground.iter().filter(|(q, _)| is_beside.contains(q)).all(|(&q, &d)| {
+            let most = d as f32 * AS_FINE + AS_DETOUR;
+            // (From face middle to face middle is quick but long across big faces: only past it, measured through the edges.)
+            face(q).is_some_and(|fq| merge.get(&fq).is_some_and(|&m| m <= most) || across(p(b), fb, p(q), fq, most))
+        })
     })
 }
 
@@ -774,46 +828,33 @@ fn mixed(original: &Walk, point: &dyn Fn(f32, f32) -> (f32, bool), changes: &Cha
         let first = blocked.next();
         blocked.any(|b| Some(b) != first)
     };
-    // (A face the ground's takes only for a corner it moved is split as finely too, and so on out: one left whole would walk, or
-    // block, all over as the ground at a few points of it.)
-    let (mut w, mut grown, mut fresh, mut rounds) = (original.clone(), Vec::<[[f32; 2]; 3]>::new(), Vec::<[[f32; 2]; 3]>::new(), 0);
-    let (mut w, changed, moved) = loop {
-        let within = |ts: &[[[f32; 2]; 3]], c: &[[f32; 3]; 3]| {
-            let (x, y) = ((c[0][0] + c[1][0] + c[2][0]) / 3.0, (c[0][1] + c[1][1] + c[2][1]) / 3.0);
-            ts.iter().any(|t| crate::objects::inside(t, x, y))
-        };
-        // (Each round splits only what grew in the last: what it split before is split already.)
-        let pick = |c: &[[f32; 3]; 3]| touched(c) || within(&fresh, c);
-        w = refined_where(&w, REFINED, &pick);
-        if fine {
-            w = refined_where(&w, REFINED / 2.0, &|c| pick(c) && straddles(c));
-        }
-        grown.append(&mut fresh);
-        let mut changed: Vec<bool> = w
-            .faces
-            .iter()
-            .map(|(f, _)| {
-                let c = f.map(|k| w.verts[k as usize]);
-                touched(&c) || within(&grown, &c)
-            })
-            .collect();
-        // (A corner an unchanged face shares keeps the original's height where the ground is near it: moved, it would tilt that
-        // face off the original's ground. Where the ground isn't, it moves, and that face is the ground's too.)
+    let w = refined_where(original, REFINED, &touched);
+    let w = if fine { refined_where(&w, REFINED / 2.0, &|c| touched(c) && straddles(c)) } else { w };
+    let changed: Vec<bool> = w.faces.iter().map(|(f, _)| touched(&f.map(|k| w.verts[k as usize]))).collect();
+    // (A face the ground's takes only for a corner it moved is split as finely too, its pieces the ground's, and so on out until
+    // no face of the ground's is longer: one left whole would walk, or block, all over as the ground at a few points of it.)
+    let mut w = Walk { locked: changed, ..w };
+    let moved = loop {
+        // (A corner an unchanged walkable face shares keeps the original's height where the ground is near it: moved, it would tilt
+        // that face off the original's ground. Where the ground isn't, it moves, and that face is the ground's too. An unchanged
+        // face that doesn't walk tilts with it, blocking the same ground seen from above.)
         let far: Vec<bool> = w.verts.iter().map(|v| (point(v[0], v[1]).0 - v[2]).abs() > AS_HIGH).collect();
+        let changed = &mut w.locked;
         let moved = loop {
             let mut moved = vec![false; w.verts.len()];
-            for ((f, _), _) in w.faces.iter().zip(&changed).filter(|(_, c)| **c) {
+            for ((f, _), _) in w.faces.iter().zip(changed.iter()).filter(|(_, c)| **c) {
                 for &k in f {
                     moved[k as usize] = true;
                 }
             }
-            for ((f, _), _) in w.faces.iter().zip(&changed).filter(|(_, c)| !**c) {
-                for &k in f {
+            let still = |(f, m): &([u32; 3], u32), c: bool| (!c && *m != MAT_NONWALK).then_some(*f);
+            for f in w.faces.iter().zip(changed.iter()).filter_map(|(f, c)| still(f, *c)) {
+                for &k in &f {
                     moved[k as usize] &= far[k as usize];
                 }
             }
             let mut grew = false;
-            for ((f, _), c) in w.faces.iter().zip(changed.iter_mut()).filter(|(_, c)| !**c) {
+            for ((f, _), c) in w.faces.iter().zip(changed.iter_mut()).filter(|((_, m), c)| !**c && *m != MAT_NONWALK) {
                 if f.iter().any(|&k| moved[k as usize]) {
                     *c = true;
                     grew = true;
@@ -823,43 +864,34 @@ fn mixed(original: &Walk, point: &dyn Fn(f32, f32) -> (f32, bool), changes: &Cha
                 break moved;
             }
         };
-        let long = |f: &[u32; 3]| {
-            (0..3).any(|e| {
-                let (p, q) = (w.verts[f[e] as usize], w.verts[f[(e + 1) % 3] as usize]);
-                (p[0] - q[0]).hypot(p[1] - q[1]).hypot(p[2] - q[2]) > REFINED + 1e-4
-            })
-        };
-        let big: Vec<[[f32; 2]; 3]> = w
-            .faces
-            .iter()
-            .zip(&changed)
-            .filter(|((f, _), c)| **c && long(f))
-            .map(|((f, _), _)| f.map(|k| [w.verts[k as usize][0], w.verts[k as usize][1]]))
-            // (Upright ones, which nothing inside picks, are dropped below.)
-            .filter(|t| area_2d(t).abs() > 1e-6)
-            .collect();
-        rounds += 1;
-        if big.is_empty() || rounds > 16 {
-            break (w.clone(), changed, moved);
+        let n = w.faces.len();
+        w = refined_tagged(&w, REFINED, &|_, c| c);
+        if fine {
+            w = refined_tagged(&w, REFINED / 2.0, &|c, t| t && straddles(c));
         }
-        fresh = big;
+        if w.faces.len() == n {
+            break moved;
+        }
     };
+    let changed = std::mem::take(&mut w.locked);
     for (v, _) in w.verts.iter_mut().zip(&moved).filter(|(_, m)| **m) {
         v[2] = point(v[0], v[1]).0;
     }
     let (mut faces, mut mine) = (Vec::with_capacity(w.faces.len()), Vec::with_capacity(w.faces.len()));
+    let upright = |f: &[u32; 3]| area_2d(&f.map(|k| [w.verts[k as usize][0], w.verts[k as usize][1]])).abs() < 1e-6;
     for (&(f, m), &c) in w.faces.iter().zip(&changed) {
+        // (Upright, the original's or split from one: nothing to walk or block seen from above, and a piece split off one may
+        // meet nothing edge to edge.)
+        if upright(&f) {
+            continue;
+        }
         if !c {
             faces.push((f, m));
             mine.push(false);
             continue;
         }
         let corners = f.map(|k| w.verts[k as usize]);
-        // (An upright face of the original, flattened: nothing to walk.)
         let flat = corners.map(|p| [p[0], p[1]]);
-        if area_2d(&flat).abs() < 1e-6 {
-            continue;
-        }
         // (Its inside, drawn in a little from its edges, which the faces beside it test too.)
         let mid = [(flat[0][0] + flat[1][0] + flat[2][0]) / 3.0, (flat[0][1] + flat[1][1] + flat[2][1]) / 3.0];
         let inner = flat.map(|p| [mid[0] + (p[0] - mid[0]) * 0.9, mid[1] + (p[1] - mid[1]) * 0.9]);
@@ -1093,6 +1125,11 @@ pub(super) const REFINED: f32 = 0.625;
 /// face split from one keeps its surface. The same edge splits alike either side, so the faces still meet edge to edge; elsewhere
 /// the faces stay as they were, the game searching no more of them than it must.
 pub(super) fn refined_where(w: &Walk, longest: f32, pick: &dyn Fn(&[[f32; 3]; 3]) -> bool) -> Walk {
+    refined_tagged(w, longest, &|c, _| pick(c))
+}
+
+/// [`refined_where`], `pick` also given each face's lock (false where `w` has none), which each face split from one keeps.
+fn refined_tagged(w: &Walk, longest: f32, pick: &dyn Fn(&[[f32; 3]; 3], bool) -> bool) -> Walk {
     let mut out = w.clone();
     let locked = out.locked.len() == out.faces.len();
     loop {
@@ -1101,9 +1138,9 @@ pub(super) fn refined_where(w: &Walk, longest: f32, pick: &dyn Fn(&[[f32; 3]; 3]
             (p[0] - q[0]).hypot(p[1] - q[1]).hypot(p[2] - q[2]) > longest
         };
         let mut marked: std::collections::HashSet<(u32, u32)> = Default::default();
-        for (f, _) in &out.faces {
+        for (k, (f, _)) in out.faces.iter().enumerate() {
             let edges: Vec<(u32, u32)> = (0..3).map(|e| (f[e], f[(e + 1) % 3])).filter(|&(a, b)| long(&out.verts, a, b)).collect();
-            if !edges.is_empty() && pick(&f.map(|k| out.verts[k as usize])) {
+            if !edges.is_empty() && pick(&f.map(|k| out.verts[k as usize]), locked && out.locked[k]) {
                 marked.extend(edges.into_iter().map(|(a, b)| (a.min(b), a.max(b))));
             }
         }
@@ -2006,6 +2043,81 @@ mod tests {
                 "{size} m faces: the rock between them gone"
             );
         }
+    }
+
+    /// A cliff of thin, near-upright faces fanned from its foot's west end, under a plateau of 2.5 m squares: a rock against
+    /// the cliff's top east of a corner the squares share takes that corner down to the ground's, which rounds the cliff off,
+    /// and the square west of it, which the rock doesn't touch, is the ground's too, split to its sampling, not tilted whole; the
+    /// cliff's faces, which don't walk, tilt with it.
+    #[test]
+    fn a_face_a_moved_corner_reaches_is_split_not_tilted() {
+        let xs = [-5.0, -2.5, 0.0, 2.5, 5.0];
+        // (The foot's corners, then the plateau's rows, from the cliff's top north.)
+        let mut verts: Vec<[f32; 3]> = vec![[-5.0, -5.0, 0.0], [5.0, -5.0, 0.0], [5.0, 0.0, 0.0], [-5.0, 0.0, 0.0]];
+        for y in [0.05, 2.5, 5.0] {
+            verts.extend(xs.iter().map(|&x| [x, y, 3.0]));
+        }
+        let at = |row: usize, i: usize| (4 + row * 5 + i) as u32;
+        let mut faces = vec![([0, 1, 2], MAT_GRASS), ([0, 2, 3], MAT_GRASS)];
+        faces.extend((0..4).map(|i| ([3, at(0, i + 1), at(0, i)], MAT_NONWALK)));
+        faces.push(([3, 2, at(0, 4)], MAT_NONWALK));
+        for row in 0..2 {
+            for i in 0..4 {
+                faces.push(([at(row, i), at(row, i + 1), at(row + 1, i + 1)], MAT_GRASS));
+                faces.push(([at(row, i), at(row + 1, i + 1), at(row + 1, i)], MAT_GRASS));
+            }
+        }
+        let w = Walk { verts, faces, locked: Vec::new() };
+        let rounded = |x: f32| 1.2 * (1.0 - (x - 0.6).abs() / 1.5).max(0.0);
+        let rock = |x: f32, y: f32| (0.0..0.5).contains(&x) && (0.05..0.5).contains(&y);
+        let point = |x: f32, y: f32| {
+            if y < 0.0 {
+                (0.0, false)
+            } else if y <= 0.05 {
+                (y / 0.05 * (3.0 - rounded(x)), true)
+            } else {
+                (3.0, rock(x, y))
+            }
+        };
+        let c = Changes { blockers: boxed(0.0, 0.5, 0.05, 0.5), spacing: 0.625, ..Changes::default() };
+        let m = reused(&w, &point, &c, ('A', 0)).unwrap_or_else(|e| panic!("merged: {e}"));
+        assert!(walks_at(&m, -1.0, 1.0).is_some_and(|z| (z - 3.0).abs() < 0.05), "the plateau west of the rock");
+        for fine in [false, true] {
+            let (m, _) = mixed(&w, &point, &c, fine);
+            let moved = |v: &[f32; 3]| {
+                w.verts.iter().any(|o| (o[0] - v[0]).abs() < 1e-4 && (o[1] - v[1]).abs() < 1e-4 && (o[2] - v[2]).abs() > 1e-3)
+            };
+            let long: Vec<[[f32; 3]; 3]> = m
+                .faces
+                .iter()
+                .filter(|(_, mat)| *mat != MAT_NONWALK)
+                .map(|(f, _)| f.map(|k| m.verts[k as usize]))
+                .filter(|c| c.iter().any(moved))
+                .filter(|c| (0..3).any(|e| (c[e][0] - c[(e + 1) % 3][0]).hypot(c[e][1] - c[(e + 1) % 3][1]) > super::REFINED + 1e-3))
+                .collect();
+            assert!(long.is_empty(), "fine {fine}: {} walkable faces with a corner moved left long, as {:?}", long.len(), long.first());
+        }
+    }
+
+    /// Ground beside a strip a merge blocks along a fence is as near through the merge as on the ground, though the merge's
+    /// faces there are long and thin, their middles metres apart.
+    #[test]
+    fn long_thin_faces_beside_a_blocked_strip_keep_their_ground_near() {
+        // (Strips 0.2 m wide running the tile's length, each two thin faces; the merge blocks the one along the fence.)
+        let xs: Vec<f32> = (0..=49).map(|i| -4.95 + i as f32 * 0.2).collect();
+        let verts: Vec<[f32; 3]> = xs.iter().flat_map(|&x| [[x, -5.0, 0.0], [x, 5.0, 0.0]]).collect();
+        let strips = |blocked: &dyn Fn(f32) -> bool| {
+            let mut faces = Vec::new();
+            for (i, &x) in xs.iter().take(49).enumerate() {
+                let (a, b, c, d) = ((2 * i) as u32, (2 * i + 2) as u32, (2 * i + 3) as u32, (2 * i + 1) as u32);
+                let m = if blocked(x) { MAT_NONWALK } else { MAT_GRASS };
+                faces.extend([([a, b, c], m), ([a, c, d], m)]);
+            }
+            Walk { verts: verts.clone(), faces, locked: Vec::new() }
+        };
+        let (o, m) = (strips(&|_| false), strips(&|x| (x - 0.05).abs() < 1e-3));
+        let fence = |x: f32, _: f32| (0.0, (0.0..0.05).contains(&x));
+        assert!(super::keeps_passages(&Original::new(&o), &Original::new(&m), &fence));
     }
 
     /// A merge whose search costs past the limit is built anew, never kept unsplit; a tile nothing changed on is the original's,

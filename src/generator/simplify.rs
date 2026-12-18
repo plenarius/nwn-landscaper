@@ -299,6 +299,22 @@ pub(super) fn walkmesh(verts: &[[f32; 3]], faces: &[([u32; 3], u32)]) -> (Vec<[f
     lines.sort_unstable();
     lines.dedup();
     let cross = |a: [f32; 3], b: [f32; 3], c: [f32; 3]| (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+    // (The vertices and lines by the cells of a grid over the tile they lie in or cross, so a check reads only those near it.)
+    const CELLS: usize = 32;
+    let cell = |v: f32| (((v + TILE / 2.0) / (TILE / CELLS as f32)).floor() as i64).clamp(0, CELLS as i64 - 1) as usize;
+    let mut verts_in = vec![Vec::new(); CELLS * CELLS];
+    for (k, q) in verts.iter().enumerate() {
+        verts_in[cell(q[1]) * CELLS + cell(q[0])].push(k as u32);
+    }
+    let mut lines_in = vec![Vec::new(); CELLS * CELLS];
+    for (k, &(a, b)) in lines.iter().enumerate() {
+        let (a, b) = (verts[a as usize], verts[b as usize]);
+        for j in cell(a[1].min(b[1]) - 1e-4)..=cell(a[1].max(b[1]) + 1e-4) {
+            for i in cell(a[0].min(b[0]) - 1e-4)..=cell(a[0].max(b[0]) + 1e-4) {
+                lines_in[j * CELLS + i].push(k as u32);
+            }
+        }
+    }
     // How close triangle t comes to the limit (None: past it, flipped or too thin), `sign` the way its faces turn.
     let check = |t: [u32; 3], sign: f32| -> Option<f32> {
         let p = t.map(|v| verts[v as usize]);
@@ -315,13 +331,18 @@ pub(super) fn walkmesh(verts: &[[f32; 3]], faces: &[([u32; 3], u32)]) -> (Vec<[f
         let hi = [0, 1].map(|c| p.iter().map(|q| q[c]).fold(f32::MIN, f32::max) + 1e-4);
         let near = |q: [f32; 3]| q[0] >= lo[0] && q[0] <= hi[0] && q[1] >= lo[1] && q[1] <= hi[1];
         let mut worst = 0f32;
-        for q in verts.iter().filter(|q| near(**q)) {
+        let (i0, i1, j0, j1) = (cell(lo[0]), cell(hi[0]), cell(lo[1]), cell(hi[1]));
+        let cells = || (j0..=j1).flat_map(move |j| (i0..=i1).map(move |i| j * CELLS + i));
+        for q in cells().flat_map(|c| verts_in[c].iter()).map(|&k| &verts[k as usize]).filter(|q| near(**q)) {
             let (l, z) = z_at(q[0], q[1]);
             if l.iter().all(|&c| c >= -1e-5) {
                 worst = worst.max((z - q[2]).abs() / limit);
             }
         }
-        for &(a, b) in &lines {
+        let mut near_lines: Vec<u32> = cells().flat_map(|c| lines_in[c].iter().copied()).collect();
+        near_lines.sort_unstable();
+        near_lines.dedup();
+        for (a, b) in near_lines.into_iter().map(|k| lines[k as usize]) {
             let (a, b) = (verts[a as usize], verts[b as usize]);
             if a[0].max(b[0]) < lo[0] || a[0].min(b[0]) > hi[0] || a[1].max(b[1]) < lo[1] || a[1].min(b[1]) > hi[1] {
                 continue;
