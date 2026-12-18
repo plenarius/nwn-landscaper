@@ -6,6 +6,28 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.23.0
+
+- **`landscaper export` and `check` of a cave's area file send its band**, as the editor's Export now does, so its floor,
+  water and ceiling run on past its open edges; a cave's band saved as its fill is filled again from the edge as it is now
+  ([Export](docs/handbook/export.md#scenery-past-the-edge)).
+- **A cave's ceiling in the game.** An exported cave or interior with a roof gets a rock ceiling at the roof over its open
+  floor and water, in the walls' paint, with a gentle swell and a few hanging dips, at most 50 faces a tile. Its faces look down
+  only, so the usual camera above the roof sees the cave as before, and a camera lowered inside sees rock instead of black sky.
+  `"ceiling": false` in the area's export settings leaves it out ([Caves](docs/handbook/caves.md#the-ceiling)).
+- **A cave's ceiling meets its walls with no dark line.** The ceiling now sits 0.1 m under the walls' black rock tops instead of
+  at the roof, so from inside the cave the walls' rock runs on into the ceiling.
+- Walked deep water can take a second surface row where only short creatures swim: set the Export dialog's short swimmers' row
+  (or `LANDSCAPER_DEEP_WATER_SHORT_SURFACE`), and water over a bed 0.6 to 1.2 m deep takes it, shallower the wading row,
+  deeper the surface row, so a module's swimming can let tall creatures wade where short ones swim. The walkmesh lies where it
+  did, and Check paths says where the module doesn't walk the row. Unset, the export is the same as before
+  ([Export](docs/handbook/export.md#walkable-deep-water)).
+- A tree or rock you sized in Place shows at its size in the game. A baked object over 4 m tall is written as a placeable
+  ([Trees as placeables](docs/handbook/export.md#trees-as-placeables)), and one whose texture has a material of its own was
+  written static. The game draws a static placeable at its model's size, so it showed at its normal size under a shadow of the
+  size you gave it. A sized one is no longer static, and a re-export takes **Static** off a sized placeable that the toolset made
+  static ([Place](docs/handbook/scatter.md#place)).
+
 ## 0.22.0
 
 - **A big lake or coast saves.** An area may be up to 32 MB when saved, exported, checked or looked at in game, not 8,
