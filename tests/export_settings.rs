@@ -89,13 +89,15 @@ fn each_export_setting_changes_what_the_export_builds_and_the_report_says_so() {
     let root: PathBuf = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("export_settings-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let s = start(&root);
-    // The defaults: blended ground, the edge's models and table, the original border, trees as placeables, deep water blocked.
+    // The defaults: blended ground, the edge's models and table, the original border, trees as placeables, deep water blocked,
+    // waterfall sounds and a cave's ceiling.
     let plain = export(&s, "esplain", serde_json::json!({}));
     assert_eq!(
         plain["export_settings"],
         serde_json::json!({
             "ground": "blended", "download": "standard", "edge": "built", "border": "original", "tiles": "keep", "picture": 512,
-            "trees": "placeables", "deep_water": "blocked", "deep_water_surface": 17, "switches": []
+            "trees": "placeables", "deep_water": "blocked", "deep_water_surface": 17, "fall_sounds": true, "ceiling": true,
+            "switches": []
         })
     );
     let files = hak(&root, "esplain");

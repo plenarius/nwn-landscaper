@@ -106,10 +106,28 @@ impl Server {
             "{method} {target} HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\nX-Landscaper: 1\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
             body.len()
         );
-        let text = String::from_utf8_lossy(&common::exchange(self.port, &head, body, Duration::from_secs(60))).into_owned();
-        let status = text.split(' ').nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
-        (status, text.split_once("\r\n\r\n").and_then(|(_, b)| serde_json::from_str(b).ok()).unwrap_or(Value::Null))
+        let out = common::exchange(self.port, &head, body, Duration::from_secs(60));
+        let split = out.windows(4).position(|w| w == b"\r\n\r\n").map_or(out.len(), |i| i + 4);
+        let head = String::from_utf8_lossy(&out[..split]).to_ascii_lowercase();
+        let status = head.split(' ').nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
+        // (A finished look's answer, with its picture, comes chunked: unread, the poll below never saw it end.)
+        let body = if head.contains("transfer-encoding: chunked") { dechunk(&out[split..]) } else { out[split..].to_vec() };
+        (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
     }
+}
+
+/// The body of a chunked response.
+fn dechunk(mut b: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    while let Some(eol) = b.windows(2).position(|w| w == b"\r\n") {
+        let size = usize::from_str_radix(std::str::from_utf8(&b[..eol]).unwrap_or("0").trim(), 16).unwrap_or(0);
+        if size == 0 || b.len() < eol + 2 + size {
+            break;
+        }
+        out.extend_from_slice(&b[eol + 2..eol + 2 + size]);
+        b = b.get(eol + 2 + size + 2..).unwrap_or_default();
+    }
+    out
 }
 
 impl Drop for Server {
@@ -209,7 +227,8 @@ fn a_turn_first_seen_by_look_in_game_still_goes_into_the_real_shared_hak() {
     let (st, job) = server.send("POST", &format!("/api/session/look?{q}&view=top"), area.as_bytes());
     assert_eq!(st, 202, "{job}");
     let started = Instant::now();
-    // (Its export is done once it draws: the picture itself doesn't matter here, and takes long in a debug build.)
+    // (Its export is done once it draws: the picture itself doesn't matter here. Drawing is quick, so a poll can miss that
+    // step and see it done.)
     loop {
         let (_, j) = server.send("GET", &format!("/api/session/look?{q}&job={}", job["job"]), b"");
         assert!(j["error"].is_null(), "the look failed: {}", j["error"]);
