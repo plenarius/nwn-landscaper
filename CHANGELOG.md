@@ -6,6 +6,13 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.25.0
+
+- **Tall creatures wade deeper in the short swimmers' band.** At swim depth with a short swimmers' row, the walkmesh follows
+  the bed down to the band's deeper end instead of stopping at 0.9 m, then rises back to swim depth as a slope. A team server
+  may set the band's depths (`LANDSCAPER_SHORT_SWIM_DEPTHS`), and the export writes the water's height into the area
+  (`ls_water_z`) where all its water is one level, so a swim script can lift a short swimmer standing deeper.
+
 ## 0.24.0
 
 - **An imported area's water runs on past its edge.** Its water, kept to the tiles that drew it, stopped at the area's edge, so
