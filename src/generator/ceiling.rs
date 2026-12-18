@@ -29,18 +29,19 @@ const DIP_SHARE: f32 = 0.12;
 #[cfg(test)]
 const MAX_LEAN: f32 = 25.0;
 
-/// Tile (tx, ty)'s ceiling, in area metres: `roof` at a point (None: no roof), `floor` the ground or water's surface there, the
+/// Tile (tx, ty)'s ceiling (a halo tile's beyond the area's west or south: negative), in area metres: `roof` at a point (None: no roof), `floor` the ground or water's surface there, the
 /// higher. None when it has no face (all rock to the roof).
-pub(super) fn ceiling(tx: usize, ty: usize, roof: &dyn Fn(f32, f32) -> Option<f32>, floor: &dyn Fn(f32, f32) -> f32) -> Option<Grid> {
+pub(super) fn ceiling(tx: i64, ty: i64, roof: &dyn Fn(f32, f32) -> Option<f32>, floor: &dyn Fn(f32, f32) -> f32) -> Option<Grid> {
     let n = CELLS + 1;
     // (whole grid steps from the area's corner, so a vertex on a tile's side is the same in both tiles)
-    let (gi, gj) = (tx * CELLS, ty * CELLS);
+    let (gi, gj) = (tx * CELLS as i64, ty * CELLS as i64);
     let mut verts = Vec::with_capacity(n * n);
     for j in 0..n {
         for i in 0..n {
-            let (x, y) = ((gi + i) as f32 * STEP, (gj + j) as f32 * STEP);
+            let (gi, gj) = (gi + i as i64, gj + j as i64);
+            let (x, y) = (gi as f32 * STEP, gj as f32 * STEP);
             let r = roof(x, y)?;
-            verts.push([x, y, r - drop(gi + i, gj + j, x, y).min((r - floor(x, y) - HEADROOM).max(0.0))]);
+            verts.push([x, y, r - drop(gi, gj, x, y).min((r - floor(x, y) - HEADROOM).max(0.0))]);
         }
     }
     // A point in rock up to its roof: the ceiling is inside the rock there.
@@ -66,7 +67,7 @@ pub(super) fn ceiling(tx: usize, ty: usize, roof: &dyn Fn(f32, f32) -> Option<f3
 }
 
 /// How far the relief lets grid vertex (i, j), at area point (x, y), down from the roof (m).
-fn drop(i: usize, j: usize, x: f32, y: f32) -> f32 {
+fn drop(i: i64, j: i64, x: f32, y: f32) -> f32 {
     let swell = SWELL * super::terrain::value_noise(x / SWELL_METRES, y / SWELL_METRES, 0xce11);
     let h = lattice(i, j, 0x5a1a);
     let dip = if h < DIP_SHARE { DIP * (0.5 + 0.5 * h / DIP_SHARE) } else { 0.0 };
@@ -74,7 +75,7 @@ fn drop(i: usize, j: usize, x: f32, y: f32) -> f32 {
 }
 
 /// A grid vertex's value in 0..1.
-fn lattice(i: usize, j: usize, seed: u32) -> f32 {
+fn lattice(i: i64, j: i64, seed: u32) -> f32 {
     let mut h = (i as u32).wrapping_mul(0x8da6_b343) ^ (j as u32).wrapping_mul(0xd816_3841) ^ seed.wrapping_mul(0xcb1a_b31f);
     h ^= h >> 13;
     h = h.wrapping_mul(0x5bd1_e995);
@@ -123,6 +124,11 @@ mod tests {
         let west: Vec<_> = b.verts.iter().filter(|v| v[0] == 30.0).collect();
         assert_eq!(east.len(), CELLS + 1);
         assert_eq!(east, west);
+        // A halo tile past the area's west edge meets the area's first tile.
+        let (a, b) = (ceiling(-1, 2, &roof, &floor).unwrap(), ceiling(0, 2, &roof, &floor).unwrap());
+        let east: Vec<_> = a.verts.iter().filter(|v| v[0] == 0.0).collect();
+        let west: Vec<_> = b.verts.iter().filter(|v| v[0] == 0.0).collect();
+        assert_eq!((east.len(), east), (CELLS + 1, west));
     }
 
     #[test]

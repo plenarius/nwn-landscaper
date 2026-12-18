@@ -329,7 +329,7 @@ pub(super) fn tile_model(
     // A cave's ceiling over its open floor, in the walls' rock (ceiling.rs).
     if let Some(h) = hm.as_deref().filter(|h| h.underground && h.roof.is_some() && h.export_settings().ceiling) {
         let floor = |x: f32, y: f32| h.water_at(x, y).map_or_else(|| h.at(x, y), |w| w.max(h.at(x, y)));
-        if let Some(mut c) = ceiling::ceiling(tx, ty, &|x, y| h.roof_at(x, y), &floor) {
+        if let Some(mut c) = ceiling::ceiling(tx as i64, ty as i64, &|x, y| h.roof_at(x, y), &floor) {
             for v in &mut c.verts {
                 *v = [v[0] - ox, v[1] - oy, v[2] - base];
             }
