@@ -22,6 +22,8 @@
 //!   module that walks a row of its own; see [`deep_water_surface`]. Default: deep water's own, 17.
 //! - `LANDSCAPER_DEEP_WATER_SHORT_SURFACE`: the surfacemat.2da row walked deep water takes where only short creatures swim (its
 //!   bed 0.6 to 1.2 m deep), when an area doesn't choose one; see [`deep_water_short_surface`]. Default: none, the band off.
+//! - `LANDSCAPER_SHORT_SWIM_DEPTHS`: the bed depths the short swimmers' row lies between, `0.6,1.35`, when an area doesn't choose
+//!   its own (crate::export_settings). Default: 0.6 and 1.2 m.
 //! - `LANDSCAPER_DEV_MODULE`, `LANDSCAPER_DEV_JOIN`: for a team with a dev server behind its review service: the file `dev-pack`
 //!   writes (default `Landscaper_dev`, so `Landscaper_dev.mod`) and how the editor tells a builder to join (default: nothing).
 //! - `LANDSCAPER_JOBS` (or `--jobs N`): how many threads the heavy jobs work on (an import, an export, a check). Default: every

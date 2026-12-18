@@ -50,6 +50,12 @@ pub const DEEP_WATER_SURFACE: u32 = 17;
 /// others: shallower, wading; deeper, the deep-water row.
 pub const SHORT_SWIM_DEPTHS: [f32; 2] = [0.6, 1.2];
 
+/// Two bed depths written as text, `0.6,1.35`: the project's [`Settings::short_swim_depths`] (`LANDSCAPER_SHORT_SWIM_DEPTHS`).
+pub fn short_depths(text: Option<&str>) -> Option<[f32; 2]> {
+    let (a, b) = text?.split_once(',')?;
+    Some([a.trim().parse().ok()?, b.trim().parse().ok()?])
+}
+
 /// A surfacemat.2da row written as text: a whole number from 0 to 255, else None.
 pub fn surface_row(text: Option<&str>) -> Option<u32> {
     text.and_then(|t| t.trim().parse::<u32>().ok()).filter(|r| *r <= 255)
@@ -92,6 +98,7 @@ pub struct Settings {
     /// lets tall creatures wade there while short ones swim; None (the default) keeps the band on the deep-water row.
     pub deep_water_short_surface: Option<u32>,
     /// The bed depths (m) the short swimmers' row lies between: shallower, the wading row; as deep or deeper, the deep-water row.
+    /// At swim depth with that row, the walkmesh follows the bed down to the second, so tall creatures wade deeper than they swim.
     pub short_swim_depths: [f32; 2],
     /// Each waterfall gets the stock waterfall sound at its foot (generator/falls.rs), unless the area says `"fall_sounds": false`.
     pub fall_sounds: bool,
@@ -110,6 +117,12 @@ impl Settings {
     pub fn of(export: Option<&Json>, atmosphere: Option<&Json>) -> Settings {
         // (the project's settings may also be in the settings file; the debugging switches are in the environment only)
         choose(export, atmosphere, &|k| if k.starts_with("LANDSCAPER_") { crate::config::setting(k) } else { std::env::var(k).ok() })
+    }
+
+    /// How deep the bed is walked at swim depth when the area has a short swimmers' row: its band's deepest bed, if deeper than
+    /// swim depth (crate::heightmap::swim_z). None: down to swim depth only.
+    pub fn wade_to(&self) -> Option<f32> {
+        self.deep_water_short_surface.map(|_| self.short_swim_depths[1]).filter(|to| *to > crate::heightmap::SWIM_DEPTH)
     }
 
     /// What the export's report says of them.
@@ -217,13 +230,15 @@ fn choose(export: Option<&Json>, atmosphere: Option<&Json>, env: &dyn Fn(&str) -
         .and_then(|r| u32::try_from(r).ok())
         .filter(|r| *r <= 255)
         .or_else(|| surface_row(env("LANDSCAPER_DEEP_WATER_SHORT_SURFACE").as_deref()));
+    let depths_ok = |[a, b]: &[f32; 2]| a.is_finite() && b.is_finite() && *a >= 0.0 && a < b && *b <= 100.0;
     let short_swim_depths = export
         .and_then(|e| e["short_swim_depths"].as_array())
         .and_then(|d| match d.as_slice() {
             [a, b] => Some([a.as_f64()? as f32, b.as_f64()? as f32]),
             _ => None,
         })
-        .filter(|[a, b]| a.is_finite() && b.is_finite() && *a >= 0.0 && a < b && *b <= 100.0)
+        .filter(depths_ok)
+        .or_else(|| short_depths(env("LANDSCAPER_SHORT_SWIM_DEPTHS").as_deref()).filter(depths_ok))
         .unwrap_or(SHORT_SWIM_DEPTHS);
     let fall_sounds = export.and_then(|e| e["fall_sounds"].as_bool()).unwrap_or(true);
     let ceiling = export.and_then(|e| e["ceiling"].as_bool()).unwrap_or(true);
@@ -374,6 +389,14 @@ mod tests {
         assert_eq!(depths(json!([0.5, 1.5])), [0.5, 1.5]);
         for bad in [json!([1.2, 0.6]), json!([0.6]), json!([-0.1, 1.0]), json!([0.6, 1.2, 2.0]), json!("0.6,1.2"), json!([0.6, 0.6])] {
             assert_eq!(depths(bad.clone()), SHORT_SWIM_DEPTHS, "{bad}");
+        }
+        // The project's depths where the area says none; the area's win.
+        let project = |k: &str| (k == "LANDSCAPER_SHORT_SWIM_DEPTHS").then(|| "0.6, 1.35".to_string());
+        assert_eq!(choose(None, None, &project).short_swim_depths, [0.6, 1.35]);
+        assert_eq!(choose(Some(&json!({ "short_swim_depths": [0.5, 1.0] })), None, &project).short_swim_depths, [0.5, 1.0]);
+        for bad in ["1.35,0.6", "0.6", "x,1", "0.6,1.35,2"] {
+            let project = |k: &str| (k == "LANDSCAPER_SHORT_SWIM_DEPTHS").then(|| bad.to_string());
+            assert_eq!(choose(None, None, &project).short_swim_depths, SHORT_SWIM_DEPTHS, "{bad}");
         }
     }
 

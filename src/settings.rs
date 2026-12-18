@@ -189,6 +189,30 @@ pub fn var_table(vars: &[Json]) -> Option<Value> {
     (!list.is_empty()).then_some(Value::List(list))
 }
 
+/// The area variable (float) holding the water's surface height, for a swim script to tell how deep a creature stands:
+/// written where the area has a short swimmers' row and one water level ([`crate::heightmap::Heightmap::water_z`]).
+pub const WATER_Z_VAR: &str = "ls_water_z";
+
+/// Sets the area's [`WATER_Z_VAR`] to `z`, or takes it out when None.
+pub fn set_water_z(are: &mut Struct, z: Option<f32>) {
+    match z {
+        Some(z) => crate::things::add_var(are, WATER_Z_VAR, &serde_json::json!({ "type": "float", "value": z })),
+        None => {
+            if let Some(list) = are.list_mut("VarTable") {
+                list.retain(|e| e.string("Name") != Some(WATER_Z_VAR.as_bytes()));
+                if list.is_empty() {
+                    are.remove("VarTable");
+                }
+            }
+        }
+    }
+}
+
+/// The area's [`WATER_Z_VAR`], if set.
+pub fn water_z(are: &Struct) -> Option<f32> {
+    are.list("VarTable")?.iter().find(|e| e.string("Name") == Some(WATER_Z_VAR.as_bytes()))?.float("Value")
+}
+
 /// Writes `s` into the area's ARE and GIT root.
 pub fn apply(are: &mut Struct, git: &mut Struct, s: &Json) -> Result<()> {
     if let Some(n) = text(s, &["name"]).map(str::trim).filter(|n| !n.is_empty()) {

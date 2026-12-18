@@ -680,7 +680,26 @@ fn water_cells(hm: &heightmap::Heightmap, tx: usize, ty: usize, base: f32) -> Op
 /// The walkmesh `w` of tile (tx, ty) with the surfaces the game gets: deep water where blocked ground is under water, the area's
 /// deep-water surface where it walks deep water (crate::export_settings::Settings::deep_water_surface), wading water where walkable ground is, else the painted texture's (grass unpainted).
 pub(super) fn surfaced(w: &Walk, tx: usize, ty: usize, painter: Option<&Painter>) -> Walk {
-    surfaced_with(w, tx, ty, |x, y| painter.map_or(MAT_GRASS, |p| p.textures[p.nearest(x, y) as usize].surface))
+    let split = split_by_band(w, tx, ty);
+    surfaced_with(split.as_ref().unwrap_or(w), tx, ty, |x, y| painter.map_or(MAT_GRASS, |p| p.textures[p.nearest(x, y) as usize].surface))
+}
+
+/// Where the area walks a short swimmers' band at swim depth, `w` with its faces split where the row would change: on a bed of
+/// even slope the walkmesh follows down the band as one plane, and a face reaching from the shore into it would wade by its
+/// shallow end ([`bed_depth`]) where short creatures should swim. None without such a band.
+fn split_by_band(w: &Walk, tx: usize, ty: usize) -> Option<Walk> {
+    let hm = heightmap::current()?;
+    if hm.deep_water() != crate::export_settings::DeepWater::Swim || hm.wade_to().is_none() {
+        return None;
+    }
+    let depths = hm.export_settings().short_swim_depths;
+    let lies_on = |x: f32, y: f32| {
+        hm.water_at(x, y).map(|l| match band_row(l - hm.at(x, y), depths, 1, 2) {
+            2 if l - hm.swim_at(x, y) > heightmap::SWIM_DEPTH + SWIM_SURFACE_SLACK => 1,
+            r => r,
+        })
+    };
+    Some(split_where(w, tx, ty, &lies_on))
 }
 
 /// Tile (tx, ty)'s walkmesh `w` with each face longer than [`super::plan::REFINED`] split where what it lies on changes across it
@@ -728,6 +747,7 @@ pub(super) fn surfaced_with(w: &Walk, tx: usize, ty: usize, ground: impl Fn(f32,
         s.deep_water_short_surface.map(|row| (row, s.short_swim_depths))
     });
     let swim = hm.as_ref().is_some_and(|h| h.deep_water() == crate::export_settings::DeepWater::Swim);
+    let wade_to = hm.as_ref().filter(|_| swim).and_then(|h| h.wade_to());
     let base = tile_level(tx, ty) as f32 * transition();
     let mut out = w.clone();
     for (f, m) in &mut out.faces {
@@ -745,7 +765,11 @@ pub(super) fn surfaced_with(w: &Walk, tx: usize, ty: usize, ground: impl Fn(f32,
             // (with a short swimmers' row, the bed's depth chooses: wading, short swimmers', or the deep row)
             (false, true) if short.is_some() => {
                 let (row, depths) = short.unwrap_or_default();
-                hm.as_deref().map_or(MAT_WATER, |h| band_row(bed_depth(h, &c, x, y, (ox, oy)), depths, row, walked_row))
+                hm.as_deref().map_or(MAT_WATER, |h| match band_row(bed_depth(h, &c, x, y, (ox, oy)), depths, row, walked_row) {
+                    // (the slope back up from the band's deepest walk to swim depth is still waded)
+                    deep if deep == walked_row && wade_to.is_some() && under_swim_depth(h, &c, x, y, base) => row,
+                    r => r,
+                })
             }
             // (walked deep water keeps a surface of its own, so a module's swimming tells it from the shallows)
             (false, true) if walk_deep && heightmap::deep_water(x, y, SHALLOW) && (!swim || swum(hm.as_deref(), &c, x, y, base)) => {
@@ -767,6 +791,13 @@ const SWIM_SURFACE_SLACK: f32 = 0.1;
 fn swum(hm: Option<&heightmap::Heightmap>, c: &[[f32; 3]; 3], x: f32, y: f32, base: f32) -> bool {
     let top = c.iter().map(|v| v[2]).fold(f32::MIN, f32::max) + base;
     hm.and_then(|h| h.water_at(x, y)).is_some_and(|l| l - top >= heightmap::SWIM_DEPTH - SWIM_SURFACE_SLACK - 1e-3)
+}
+
+/// Whether a walkmesh face (as [`swum`]) dips deeper than swim depth: its lowest corner more than [`heightmap::SWIM_DEPTH`] and
+/// [`SWIM_SURFACE_SLACK`] under the water, where a swimmer's head would be under.
+fn under_swim_depth(hm: &heightmap::Heightmap, c: &[[f32; 3]; 3], x: f32, y: f32, base: f32) -> bool {
+    let low = c.iter().map(|v| v[2]).fold(f32::MAX, f32::min) + base;
+    hm.water_at(x, y).is_some_and(|l| l - low > heightmap::SWIM_DEPTH + SWIM_SURFACE_SLACK + 1e-3)
 }
 
 /// The surface row of walked water over a bed `depth` m deep when the area has a short swimmers' row `short` for beds `depths`
@@ -995,6 +1026,16 @@ mod tests {
         assert_eq!(row(2.5 - 1.9), 25);
         assert_eq!(row(2.5 - 1.3), 24);
         assert_eq!(band_row(0.7, [0.8, 1.5], 25, 24), MAT_WATER, "the area's own depths");
+    }
+
+    #[test]
+    fn a_face_dipping_under_swim_depth_is_still_waded() {
+        // Water at 2.5 m, the tile's base 1 m up: deeper than 1.0 m under the water at its lowest corner.
+        let hm = heightmap::Heightmap { water: vec![2.5; 9], ..heightmap::plain() };
+        let face = |low: f32| [[0.0, 0.0, 0.6], [1.0, 0.0, 0.6], [0.0, 1.0, low - 1.0]];
+        assert!(!under_swim_depth(&hm, &face(1.6), 5.0, 5.0, 1.0), "at swim depth");
+        assert!(!under_swim_depth(&hm, &face(1.5), 5.0, 5.0, 1.0), "1.0 m under: the boundary holds");
+        assert!(under_swim_depth(&hm, &face(1.45), 5.0, 5.0, 1.0));
     }
 
     #[test]

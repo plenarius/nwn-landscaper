@@ -796,6 +796,8 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
         }
         m.set_gff(git_key, &git)?;
     }
+    // (after the settings, whose variables replace the table)
+    settings::set_water_z(&mut are.root, heightmap::current().and_then(|h| h.water_z()));
     // The game's own sky the area's light and fog picks (after the settings: the Sky & fog panel chooses the sky).
     if let Some(row) = skies::area_sky_row() {
         are.root.set("SkyBox", Value::Byte(row));
