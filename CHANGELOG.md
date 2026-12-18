@@ -6,6 +6,20 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.24.0
+
+- **An imported area's water runs on past its edge.** Its water, kept to the tiles that drew it, stopped at the area's edge, so
+  the scenery past it showed dry floor: a lighter plane meeting the water in a straight line, plainest at the corners.
+- **The scenery past an imported area's edge draws its rock, not a stretched picture.** A sliver of the import's picture left
+  along the edge was carried out over the band, drawn from above as pale, smooth walls; the band now takes the library paint
+  found within 16 samples inside the edge.
+- **A cave drops the sky its import carried over.** An underground area exports with no sky unless one was chosen since the
+  import: the original's mountains showed through the fog past the edge.
+- A cave's ceiling has deeper relief: domes and hollows about 20 m across and 2 m deep, with smaller swells and hanging dips,
+  still leaning 25 degrees at most so the camera above the roof never sees it. It blends three rocks (the walls' and two like
+  it, each at its own size and varied), so its repeat no longer shows. The export settings `ceiling_relief` (0 to 4 m) and
+  `ceiling_textures` (up to three library textures) choose otherwise ([the ceiling](docs/handbook/caves.md#the-ceiling)).
+
 ## 0.23.0
 
 - **`landscaper export` and `check` of a cave's area file send its band**, as the editor's Export now does, so its floor,
