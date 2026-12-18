@@ -6,6 +6,36 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.22.0
+
+- **A big lake or coast saves.** An area may be up to 32 MB when saved, exported, checked or looked at in game, not 8,
+  and a canvas save up to 72 MB, not 48: a lake or a coast keeps every sample it cuts, and several across a whole 32 by
+  32 area, or a coast's sea over half of a 128 by 128 canvas, took them past those limits. Every other route keeps the 8
+  MB limit, and bodies over 8 MB take turns, three at a time.
+- **Large exports waiting their turn count against the large bodies.** An export job or a look in game with an area over
+  8 MB keeps one of the three large-body turns while it waits for the export's turn, and gives it back once it runs, so
+  queued jobs can't hold more large areas in memory at once.
+- Check paths and an export say in their summary how many of an imported area's original tiles were rebuilt because their
+  tileset's walkmeshes weren't found, and which of the import's haks the editor hasn't loaded (or that the review service
+  hasn't given them yet), rather than only in `report.json`: routes counted over rebuilt tiles differ from the original's. A
+  tile joined to one rebuilt so is rebuilt with it.
+- A rebuilt imported tile is walked on the original tile's walkmesh and path node wherever you left it as it was, and on your
+  own ground only where you changed it, so creatures walk it as they did in the original area. The rebuilt walkmesh could close
+  narrow gaps between rocks that the original lets a creature through, and a passage along a tile edge the original's path nodes
+  served. Your change counts however small it is against the original's faces: a thin fence or a single rock across a wide face
+  blocks all along, a raised cell walks at its new height, and a gate you leave in a fence stays open. A tile whose change would
+  leave the original's path node wrong, such as a fence cutting one node's ground in two or a rock removed between two nodes'
+  ground, or whose merge would cost the game's path search past its limit, is built as any other tile. Ground at the tile's edge
+  that a change cuts off from every way out, such as a fence across a corner, is closed; ground no node reached in the original
+  stays as it was. A painted path or a shore across one of its faces splits it, so each part takes its own sound
+  ([Export](docs/handbook/export.md#an-imported-areas-tiles)).
+- An imported tile's rocks and rims along its cliffs, which keep their heights when you raise the ground, block walking only
+  where they show above the ground you raised, and as the original tile did everywhere else. Since the last release, a tile's rocks
+  could keep blocking under raised ground and rocks the ground hadn't touched could stop blocking, both because the ground's height
+  was measured at the tile's middle. Older imports work this out from the original area they keep. Ground raised at one end of a
+  rock's footprint leaves the other end blocking, and a sliver of a cut footprint no longer blocks a whole 2 m square
+  ([Export](docs/handbook/export.md#an-imported-areas-tiles)).
+
 ## 0.21.0
 
 - **An area comes back from the toolset editable.** Every export leaves the editable area beside the area in the module (and
