@@ -27,6 +27,8 @@ released yet wait in `changelog.d/`, a file each, until the release puts them in
   written static. The game draws a static placeable at its model's size, so it showed at its normal size under a shadow of the
   size you gave it. A sized one is no longer static, and a re-export takes **Static** off a sized placeable that the toolset made
   static ([Place](docs/handbook/scatter.md#place)).
+- **`landscaper shaders` writes falling water's two shaders too** (`ls_fl_vs`, `ls_flf_fs`), so it gives every shader the shared
+  hak holds.
 
 ## 0.22.0
 
