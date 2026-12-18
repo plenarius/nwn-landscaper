@@ -134,7 +134,7 @@ pub(super) fn rugged() -> bool {
 }
 
 /// Value noise in [0, 1) on a unit lattice, smoothly interpolated.
-fn value_noise(x: f32, y: f32, seed: u32) -> f32 {
+pub(super) fn value_noise(x: f32, y: f32, seed: u32) -> f32 {
     let hash = |i: i32, j: i32| -> f32 {
         let mut h = (i as u32).wrapping_mul(374761393) ^ (j as u32).wrapping_mul(668265263) ^ seed.wrapping_mul(2246822519);
         h = (h ^ (h >> 13)).wrapping_mul(1274126177);

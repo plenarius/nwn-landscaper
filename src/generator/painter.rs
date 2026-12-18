@@ -36,6 +36,8 @@ pub(super) struct Painter {
     looks: Vec<soft::Look>,
     /// Tiles of several library textures drawn by the blend shader, not baked (the area's `ground`).
     blended: bool,
+    /// A cave's ceiling's texture ([`Painter::ceiling_paint`]), worked out when first needed.
+    ceiling: std::sync::OnceLock<Option<u8>>,
 }
 
 /// A ground patch laid where its object stands: its picture over `rect` (metres about the object's origin), turned and scaled with it.
@@ -119,7 +121,29 @@ impl Painter {
         let looks = hm.palette.iter().zip(&textures).map(|(id, t)| look(id, t)).collect();
         let soft = soft::Soft::new(&hm);
         let blended = hm.ground() == crate::atmosphere::Ground::Blended;
-        Ok(Some(Painter { hm, textures, decals, digests, soft, looks, blended }))
+        Ok(Some(Painter { hm, textures, decals, digests, soft, looks, blended, ceiling: std::sync::OnceLock::new() }))
+    }
+
+    /// A cave's ceiling's texture (palette index): the one painted most on the rock up to the roof, so the ceiling runs on from
+    /// the walls' tops, else the entrances' rock; None when that is an import's ground (a tileset's, not a library texture).
+    pub(super) fn ceiling_paint(&self) -> Option<u8> {
+        *self.ceiling.get_or_init(|| {
+            let hm = &self.hm;
+            let mut count = vec![0usize; hm.palette.len()];
+            for j in 0..hm.height {
+                for i in 0..hm.width {
+                    let (x, y) = (i as f32 * hm.spacing, j as f32 * hm.spacing);
+                    let k = j * hm.width + i;
+                    if hm.roof_at(x, y).is_some_and(|r| hm.data[k] >= r - heightmap::VOID_BELOW)
+                        && let Some(c) = hm.materials.get(k).and_then(|&m| count.get_mut(m as usize))
+                    {
+                        *c += 1;
+                    }
+                }
+            }
+            let most = count.iter().enumerate().filter(|(_, n)| **n > 0).max_by_key(|(_, n)| **n).map(|(m, _)| m as u8);
+            Some(most.unwrap_or_else(|| entrance_rock(self))).filter(|&m| !self.imported(m))
+        })
     }
 
     fn samples_per_tile(&self) -> i64 {
@@ -1161,7 +1185,16 @@ mod tests {
         let digests = hm.palette.iter().map(|_| std::sync::OnceLock::new()).collect();
         let soft = soft::Soft::new(&hm);
         let blended = hm.ground() == crate::atmosphere::Ground::Blended;
-        Painter { hm: std::sync::Arc::new(hm), textures, decals: HashMap::new(), digests, soft, looks, blended }
+        Painter {
+            hm: std::sync::Arc::new(hm),
+            textures,
+            decals: HashMap::new(),
+            digests,
+            soft,
+            looks,
+            blended,
+            ceiling: std::sync::OnceLock::new(),
+        }
     }
 
     #[test]

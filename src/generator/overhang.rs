@@ -14,6 +14,8 @@
 //! - **Water:** the halo's wet samples as rectangles at their level.
 //! - **Trees:** the halo's baked objects, each drawn by the boundary tile nearest it. A tree [`CARD_FROM`] or more past the edge is
 //!   cards (`cards`), the rest their models.
+//! - **A cave's:** its band's rock up to the roof is left out, black like the area's own rock tops (void), and its ceiling
+//!   (`ceiling`) carries on over the band.
 //! - **The fade:** everything here is drawn by `ls_fd_fs`, which mixes towards the fog colour from [`crate::shared::FADE`] metres past the area's
 //!   edge, so the scenery's end meets the background instead of stopping.
 
@@ -100,6 +102,8 @@ pub(super) struct Overhang {
     materials: BTreeMap<String, String>,
     /// The atlases of the models drawn as cards, and each one's number.
     atlases: BTreeMap<String, (Arc<Atlas>, usize)>,
+    /// A cave's ceiling over the halo: its texture and the metres a repeat; None when the area has none.
+    ceiling: Option<(String, f32)>,
     pub(super) counts: Counts,
 }
 
@@ -144,8 +148,9 @@ fn tree_texture(game: &mg_rules::GameData, name: &str) -> (String, Option<Vec<u8
 }
 
 impl Overhang {
-    /// The loaded area's edge scenery; None without a halo. `dump`: each card atlas written there as a picture.
-    pub(super) fn plan(dump: Option<&std::path::Path>) -> Result<Option<Overhang>> {
+    /// The loaded area's edge scenery; None without a halo. `dump`: each card atlas written there as a picture. `painter`: for a
+    /// cave's ceiling's texture, the area tiles' (tile.rs).
+    pub(super) fn plan(dump: Option<&std::path::Path>, painter: Option<&Painter>) -> Result<Option<Overhang>> {
         let Some(hm) = heightmap::current() else { return Ok(None) };
         let Some(halo) = hm.halo.as_ref() else { return Ok(None) };
         let per_tile = (TILE / hm.spacing).round() as usize;
@@ -196,7 +201,12 @@ impl Overhang {
                 }
             }
         }
-        Ok(Some(Overhang { hm, k, fine, trees, materials, atlases, counts: Counts::default() }))
+        let ceiling = (hm.underground && hm.roof.is_some() && hm.export_settings().ceiling).then(|| {
+            painter
+                .and_then(|p| p.ceiling_paint().map(|m| (paint::resref(&p.hm.palette[m as usize]), p.repeat(m).metres)))
+                .unwrap_or_else(|| ("ttr01_rock00".to_string(), paint::TEXTURE_METRES))
+        });
+        Ok(Some(Overhang { hm, k, fine, trees, materials, atlases, ceiling, counts: Counts::default() }))
     }
 
     /// Whether coarse cell (ci, cj) is drawn fine: a shore runs through it (wet and dry samples in it), or the coarse grid misses its
@@ -344,7 +354,15 @@ impl Overhang {
             mtrs.push((self.card_mtr(*n, true), fade_mtr(&atlas, "ls_fdt_fs")));
             atlases.push((atlas, cards::dds(&a.image)));
         }
+        if let Some((bitmap, _)) = &self.ceiling {
+            mtrs.push((self.ceiling_mtr(), fade_mtr(bitmap, "ls_fd_fs")));
+        }
         (mtrs, txis, atlases)
+    }
+
+    /// A cave's ceiling's fade material over the halo (no halo tile's name has letters after its `_h`).
+    fn ceiling_mtr(&self) -> String {
+        format!("{}_hceil", tileset_name())
     }
 
     fn card_mtr(&self, n: usize, top: bool) -> String {
@@ -380,7 +398,33 @@ impl Overhang {
         }
         let mesh = Mesh { fine: &self.fine, outline: &outline, size: [w, h] };
         for (n, &(i, j)) in owned.iter().enumerate() {
-            let (verts, faces) = mesh.tile(i, j);
+            let (verts, mut faces) = mesh.tile(i, j);
+            // (a cave's rock up to its roof: void, as the area's rock tops)
+            if self.hm.underground {
+                below_roof(&verts, &mut faces, &|x, y| self.hm.roof_at(x, y));
+            }
+            if let Some((bitmap, metres)) = &self.ceiling
+                && let Some(c) = super::ceiling::ceiling(i, j, &|x, y| self.hm.roof_at(x, y), &|x, y| self.floor(x, y))
+            {
+                let local: Vec<[f32; 3]> = c.verts.iter().map(|p| [p[0] - ox, p[1] - oy, p[2] - base]).collect();
+                let uvs: Vec<[f32; 2]> = c.verts.iter().map(|p| [p[0] / metres, p[1] / metres]).collect();
+                let props = format!("  materialname {}\n", self.ceiling_mtr());
+                mdl::write_node(
+                    &mut s,
+                    &format!("{name}_hc{n}"),
+                    name,
+                    bitmap,
+                    &props,
+                    &local,
+                    None,
+                    &uvs,
+                    None,
+                    None,
+                    &c.tris,
+                    &c.tris,
+                    &[],
+                );
+            }
             if faces.is_empty() {
                 continue;
             }
@@ -418,6 +462,12 @@ impl Overhang {
             self.tree_nodes(&mut s, name, list, origin);
         }
         s
+    }
+
+    /// The ground or the water's surface at area point (x, y), the higher.
+    fn floor(&self, x: f32, y: f32) -> f32 {
+        let g = self.hm.at(x, y);
+        self.hm.water_at(x, y).map_or(g, |w| w.max(g))
     }
 
     /// Halo tile (i, j)'s water: each row's run of wet sample cells at one level as a rectangle, and each sloping cell as its own quad
@@ -711,9 +761,29 @@ impl Mesh<'_> {
     }
 }
 
+/// Leaves out of `faces` (into `verts`, area metres) those wholly at a cave's roof (`roof` at a point; None: none there): rock up
+/// to the roof, void as the area's own rock tops.
+fn below_roof(verts: &[[f32; 3]], faces: &mut Vec<[u32; 3]>, roof: &dyn Fn(f32, f32) -> Option<f32>) {
+    let top = |p: [f32; 3]| roof(p[0], p[1]).is_some_and(|r| p[2] >= r - heightmap::VOID_BELOW);
+    faces.retain(|f| !f.iter().all(|&v| top(verts[v as usize])));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_caves_band_leaves_out_its_rock_up_to_the_roof() {
+        // Floor, a wall's face from the floor to the roof, and the rock's top at the roof.
+        let verts = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 1.0, 6.0], [2.0, 1.0, 5.8], [2.0, 2.0, 6.0]];
+        let all = vec![[0, 1, 2], [1, 3, 2], [3, 4, 5]];
+        let mut faces = all.clone();
+        below_roof(&verts, &mut faces, &|_, _| Some(6.0));
+        assert_eq!(faces, [[0, 1, 2], [1, 3, 2]]);
+        let mut faces = all.clone();
+        below_roof(&verts, &mut faces, &|_, _| None);
+        assert_eq!(faces, all, "no roof: all of it");
+    }
 
     /// The halo tile west of a 4 by 4 area's south-west tile, meshed against an outline of 0.5 m steps with one more vertex (a
     /// split face's) at 3.3 m, one coarse cell drawn fine.

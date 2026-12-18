@@ -258,10 +258,10 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
             );
         }
     }
-    // The edge scenery over the halo (none when the area's export settings say so, or LS_NO_EDGE; a cave has none).
-    let edges = heightmap::current()
-        .map_or_else(|| crate::export_settings::Settings::of(None, None).edge, |h| h.export_settings().edge && !h.underground);
-    let overhang = if edges { super::overhang::Overhang::plan(dump.then_some(out_dir))? } else { None };
+    // The edge scenery over the halo (none when the area's export settings say so, or LS_NO_EDGE; a cave only past its open
+    // edges, from the band the editor sends it).
+    let edges = heightmap::current().map_or_else(|| crate::export_settings::Settings::of(None, None).edge, |h| h.export_settings().edge);
+    let overhang = if edges { super::overhang::Overhang::plan(dump.then_some(out_dir), painter.as_ref())? } else { None };
     // The baked textures whose objects are shaded as the ground under them (object_shade.rs).
     let shaded = super::object_shade::Materials::plan(strength);
     lap("planned");
