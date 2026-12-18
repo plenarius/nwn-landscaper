@@ -705,8 +705,9 @@ pub struct Heightmap {
     pub serial: u64,
     /// Each sample's normal ([`Heightmap::sample_normal`]), the halo's included, made on first use.
     pub(crate) normals: std::sync::OnceLock<Vec<[f32; 3]>>,
-    /// Its export settings' [`deep_water`](crate::export_settings::Settings::deep_water), read on first use.
-    pub(crate) walk_deep: std::sync::OnceLock<DeepWater>,
+    /// Its export settings' [`deep_water`](crate::export_settings::Settings::deep_water) and [`Heightmap::wade_to`], read on
+    /// first use.
+    pub(crate) walk_deep: std::sync::OnceLock<(DeepWater, Option<f32>)>,
 }
 
 /// The most tiles a halo reaches beyond the area: the game client's scene covers 5 cells around an area, and edge scenery past
@@ -843,6 +844,23 @@ pub fn walks_deep_water() -> bool {
 /// 0.6 to 0.7 m over the ground the creature stands on (a common pack's root sits at z 0.60 to 0.71), so a walkmesh this far
 /// down keeps the head and shoulders out of the water; on the bed, a swimmer is under it.
 pub const SWIM_DEPTH: f32 = 0.9;
+
+/// Past the short swimmers' band, how fast the walkmesh rises back to [`SWIM_DEPTH`] as the bed falls (m a metre of bed): half as
+/// steep as the bed, so the band's edge is a slope, not a step.
+pub const SHORT_BAND_RISE: f32 = 0.5;
+
+/// A swimmer's walk height over a sample with its bed at `bed` under water at `level`: [`SWIM_DEPTH`] under the surface, or the
+/// bed where that is higher. With `wade_to` (the short swimmers' band's deepest bed, deeper than swim depth), the bed down to
+/// that depth, then rising back to swim depth past it ([`SHORT_BAND_RISE`]).
+pub fn swim_z(bed: f32, level: f32, wade_to: Option<f32>) -> f32 {
+    match wade_to {
+        None => bed.max(level - SWIM_DEPTH),
+        Some(to) => {
+            let depth = level - bed;
+            if depth <= to { bed } else { level - (to - (depth - to) * SHORT_BAND_RISE).max(SWIM_DEPTH) }
+        }
+    }
+}
 
 /// The loaded area's walk height at (x, y) when its deep water is walked at swimming depth ([`Heightmap::swim_at`]); None
 /// otherwise or with no terrain.
@@ -1639,18 +1657,45 @@ impl Heightmap {
     }
 
     /// The swimmer's walk height at area coordinates: each sample [`SWIM_DEPTH`] under its water's surface or its ground, whichever
-    /// is higher, bilinear between them, so it meets the bank and a step between water levels as a slope, never a gap.
+    /// is higher (deeper in a short swimmers' band: [`swim_z`]), bilinear between them, so it meets the bank and a step between
+    /// water levels as a slope, never a gap.
     pub fn swim_at(&self, x: f32, y: f32) -> f32 {
         let g = self.grids();
+        let wade_to = self.wade_to();
         self.bilinear(&g, x, y, |k| match g.water.get(k) {
-            Some(l) if !l.is_nan() => g.data[k].max(l - SWIM_DEPTH),
+            Some(l) if !l.is_nan() => swim_z(g.data[k], *l, wade_to),
             _ => g.data[k],
+        })
+    }
+
+    /// The water's surface height where the area walks deep water with a short swimmers' row and all its water lies at one level
+    /// (crate::settings::WATER_Z_VAR); None with no such row, no water, or several levels, where no one height gives the depth.
+    pub fn water_z(&self) -> Option<f32> {
+        let s = self.export_settings();
+        if s.deep_water == DeepWater::Blocked || s.deep_water_short_surface.is_none() {
+            return None;
+        }
+        let mut levels = self.water.iter().filter(|l| !l.is_nan());
+        let first = *levels.next()?;
+        levels.all(|l| *l == first).then_some(first)
+    }
+
+    /// How deep the bed is followed under its water at swim depth: the short swimmers' band's deepest bed when the area has that
+    /// row and it is deeper than [`SWIM_DEPTH`]; None: the bed down to swim depth only.
+    pub fn wade_to(&self) -> Option<f32> {
+        self.walk_settings().1
+    }
+
+    fn walk_settings(&self) -> (DeepWater, Option<f32>) {
+        *self.walk_deep.get_or_init(|| {
+            let s = self.export_settings();
+            (s.deep_water, s.wade_to())
         })
     }
 
     /// How its deep water is walked ([`crate::export_settings::Settings::deep_water`]).
     pub fn deep_water(&self) -> DeepWater {
-        *self.walk_deep.get_or_init(|| self.export_settings().deep_water)
+        self.walk_settings().0
     }
 
     /// Where a render mesh of vertices `step` metres apart puts its vertex for area point (x, y), and the point whose paint its
@@ -2056,6 +2101,43 @@ pub(crate) mod tests {
         // With no water, the ground itself.
         let dry = Heightmap { data: [0.0, 2.0, 3.0].repeat(3), ..plain() };
         assert_eq!(dry.swim_at(2.5, 5.0), dry.at(2.5, 5.0));
+    }
+
+    #[test]
+    fn a_short_swimmers_band_walks_the_bed_to_its_deep_end_then_rises_back_to_swim_depth() {
+        let level = 3.0;
+        let walk = |depth: f32, wade: Option<f32>| level - swim_z(level - depth, level, wade);
+        // No band: the bed to swim depth, then swim depth.
+        for (d, w) in [(0.3, 0.3), (0.9, 0.9), (1.3, 0.9), (2.5, 0.9)] {
+            assert!((walk(d, None) - w).abs() < 1e-6, "{d}: {}", walk(d, None));
+        }
+        // The band to 1.35 m: the bed to there, then back up half as fast as the bed falls, to swim depth at 2.25 m.
+        let wade = Some(1.35);
+        for (d, w) in [(0.3, 0.3), (1.2, 1.2), (1.35, 1.35), (1.55, 1.25), (2.25, 0.9), (2.5, 0.9)] {
+            assert!((walk(d, wade) - w).abs() < 1e-5, "{d}: {}", walk(d, wade));
+        }
+        // No step anywhere: the walk depth changes no more than the bed does.
+        let steps: Vec<f32> = (0..=300).map(|k| walk(k as f32 * 0.01, wade)).collect();
+        assert!(steps.windows(2).all(|w| (w[1] - w[0]).abs() <= 0.01 + 1e-5));
+        // Without the band the height is the old expression's, to the bit.
+        for bed in [-1.0f32, 0.37, 2.1, 2.95] {
+            assert_eq!(swim_z(bed, level, None).to_bits(), bed.max(level - SWIM_DEPTH).to_bits());
+        }
+    }
+
+    #[test]
+    fn the_water_height_goes_to_a_script_only_with_a_short_swimmers_row_and_one_level() {
+        let nan = f32::NAN;
+        let export = serde_json::json!({ "deep_water": "swim", "deep_water_short_surface": 25 });
+        let one = Heightmap { water: vec![2.5, 2.5, nan, 2.5], export: Some(export.clone()), ..plain() };
+        assert_eq!(one.water_z(), Some(2.5));
+        let two = Heightmap { water: vec![2.5, 1.0, nan, 2.5], export: Some(export), ..plain() };
+        assert_eq!(two.water_z(), None, "two levels");
+        let no_row = Heightmap { water: vec![2.5; 4], export: Some(serde_json::json!({ "deep_water": "swim" })), ..plain() };
+        assert_eq!(no_row.water_z(), None, "no short swimmers' row");
+        let closed = Heightmap { water: vec![2.5; 4], export: Some(serde_json::json!({ "deep_water_short_surface": 25 })), ..plain() };
+        assert_eq!(closed.water_z(), None, "deep water closed");
+        assert_eq!(Heightmap { water: vec![nan; 4], ..one }.water_z(), None, "dry");
     }
 
     #[test]

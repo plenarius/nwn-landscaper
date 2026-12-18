@@ -187,12 +187,20 @@ Which to pick:
 
 **Short swimmers' row** (beside the surface row, empty unless you set one): a second `surfacemat.2da` row for the water
 only short creatures swim, so a module's swimming can let tall ones wade there. It goes by the depth of the bed under the
-water, not the walkmesh: under 0.6 m, the wading row (6); 0.6 to 1.2 m, the short swimmers' row; deeper, the surface row. A
-face goes by its shallowest corner, so on a steep bed it takes the shallower row. The depths are the area's
-`"short_swim_depths": [0.6, 1.2]` in its `export`, and a team server may set the row for every area
-(`LANDSCAPER_DEEP_WATER_SHORT_SURFACE`). Only the surface rows change: the walkmesh lies where it would without it. The module
-must walk this row too, and **Check paths** says so where it doesn't, as for the surface row. Empty, the export is the same as
-before it came.
+water: under 0.6 m, the wading row (6); 0.6 to 1.2 m, the short swimmers' row; deeper, the surface row. A face goes by its
+shallowest corner, so on a steep bed it takes the shallower row. The depths are the area's `"short_swim_depths": [0.6, 1.2]`
+in its `export`; a team server may set the row and the depths for every area (`LANDSCAPER_DEEP_WATER_SHORT_SURFACE`,
+`LANDSCAPER_SHORT_SWIM_DEPTHS`). The module must walk this row too, and **Check paths** says so where it doesn't, as for the
+surface row. Empty, the export is the same as before it came.
+
+At swim depth, where the band reaches deeper than 0.9 m, the walkmesh follows the bed down to the band's deeper end, so a tall
+creature wading there stands in water up to its chest or arms rather than its waist. Past it, the walkmesh rises back to swim
+depth half as steeply as the bed falls, a slope with no step; that slope takes the short swimmers' row too, as only the
+walkmesh at swim depth (0.8 to 1.0 m under the water) takes the surface row. A short creature swimming where the walkmesh
+lies deeper than 0.9 m is under the water unless the module lifts it: the export writes the water's height into the area as
+the float variable `ls_water_z`, so a script can take the creature's height from it for the depth. It is written only where
+the area has a short swimmers' row and all its water lies at one level; with water at several levels no one height fits, and
+the variable is left out.
 
 Either way, the module must make the surface row (17 unless you chose another) walkable in its own `surfacemat.2da`, as above.
 

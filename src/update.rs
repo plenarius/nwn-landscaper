@@ -290,6 +290,7 @@ pub fn update_installed(
         if let Some(a) = atmosphere {
             crate::atmosphere::apply(&mut are.root, a)?;
         }
+        crate::settings::set_water_z(&mut are.root, crate::settings::water_z(&gen_are.root));
         m.set_gff(are_key, &are)?;
 
         let git_key = ResKey { resref: area, restype: ResType::GIT };
@@ -503,6 +504,7 @@ pub fn update_installed(
                 && let Some(Ok(mut are)) = m.gff(&are_key)
             {
                 crate::settings::apply(&mut are.root, &mut git.root, sett)?;
+                crate::settings::set_water_z(&mut are.root, crate::settings::water_z(&gen_are.root));
                 // (A Landscaper sky wins over the settings' sky box, as in the export.)
                 if has_sky(&generated)
                     && let Some(row) = gen_are.root.get("SkyBox")

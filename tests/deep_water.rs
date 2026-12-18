@@ -61,13 +61,18 @@ impl Run {
     /// banks sloping up to 3 m at x = 10 and 30 m, under water at 2.5 m (deeper than wading from x = 12 to 28 m); `export` its
     /// export settings. Its file.
     fn area(&self, export: Option<serde_json::Value>) -> PathBuf {
+        self.area_at(export, LEVEL)
+    }
+
+    /// [`Self::area`] with its water at `level`.
+    fn area_at(&self, export: Option<serde_json::Value>, level: f32) -> PathBuf {
         let n = 4 * 16 + 1;
         let h = bed;
         let dir = self.root.join("areas");
         std::fs::write(dir.join("dwl.f32"), (0..n * n).flat_map(|k| h((k % n) as f32 * 0.625).to_le_bytes()).collect::<Vec<u8>>()).unwrap();
         let mut header = serde_json::json!({
             "name": "dwl", "tiles": 4, "spacing": 0.625, "width": n, "height": n, "data": "dwl.f32",
-            "water": [{ "i": 32, "j": 32, "level": LEVEL }],
+            "water": [{ "i": 32, "j": 32, "level": level }],
         });
         if let Some(e) = export {
             header["export"] = e;
@@ -274,23 +279,13 @@ fn the_short_swimmers_row_marks_the_band_of_bed_depths_between_wading_and_deep()
     }
     drop((off, depths));
     // With row 25: tile (1, 1)'s walked water faces go by the bed under them, its shallowest corner: under 0.6 m wading (6),
-    // 0.6 to 1.2 m row 25 (x 12.2 to 13.4 m), deeper row 24; and only the surfaces change, the walkmesh's heights don't.
+    // 0.6 to 1.2 m row 25 (x 12.2 to 13.4 m), deeper row 24, but row 25 still where the walkmesh dips more than 1.0 m under.
     let short = Run::new("short");
     let area = short.area(Some(serde_json::json!({ "deep_water": "swim", "deep_water_surface": 24, "deep_water_short_surface": 25 })));
     let s = short.export(&area);
     let (verts, faces) = wok(&s["dwl_0101.wok"]);
-    // (simplified by surface, its faces differ from the export without the band, but each vertex still lies on the swim surface)
-    let surface = |x: f32| {
-        let s = |k: f32| bed(k * 0.625).max(if bed(k * 0.625) < LEVEL { LEVEL - SWIM_DEPTH } else { f32::MIN });
-        let (k, t) = ((x / 0.625).floor(), (x / 0.625).fract());
-        s(k) + (s(k + 1.0) - s(k)) * t
-    };
-    let edge = verts.iter().find(|v| (v[0] + 5.0).abs() < 1e-3).expect("a vertex on the bank's edge");
-    let base = bed(10.0) - edge[2];
-    for v in faces.iter().filter(|(_, m)| *m != 7).flat_map(|(f, _)| f.map(|k| verts[k])) {
-        let x = v[0] + 15.0;
-        assert!((v[2] + base - surface(x)).abs() < 0.02, "at x = {x}: {} where the swim surface is {}", v[2] + base, surface(x));
-    }
+    // The walkmesh follows the bed down to the band's 1.2 m, then rises back to swim depth by 1.8 m.
+    let (base, _) = check_wade_surface(&(verts.clone(), faces.clone()), LEVEL, 1.2);
     let mut counts = [0; 3];
     for (f, m) in &faces {
         if *m == 7 {
@@ -303,15 +298,20 @@ fn the_short_swimmers_row_marks_the_band_of_bed_depths_between_wading_and_deep()
         }
         // (the bed rises westward, so a face's shallowest corner is its westmost)
         let depth = LEVEL - bed(xs.iter().copied().fold(f32::MAX, f32::min).max(10.0));
-        let want = if depth < 0.6 - 1e-3 {
-            WATER
-        } else if depth < 1.2 - 1e-3 {
-            25
+        let low = LEVEL - (f.iter().map(|&v| verts[v][2]).fold(f32::MAX, f32::min) + base);
+        // (past the band, the slope back up to swim depth stays row 25: only faces at swim depth take row 24)
+        // (simplifying may move a row's edge a little: 0.1 m of bed depth either way is taken)
+        let want: &[u32] = if depth < 0.5 {
+            &[WATER]
+        } else if depth < 0.7 {
+            &[WATER, 25]
+        } else if depth < 1.1 || low > SWIM_DEPTH + 0.1 + 1e-3 {
+            &[25]
         } else {
-            24
+            &[25, 24]
         };
-        assert_eq!(*m, want, "face at x = {x}, its shallowest bed {depth} m under the water");
-        counts[[WATER, 25, 24].iter().position(|r| *r == want).unwrap()] += 1;
+        assert!(want.contains(m), "face at x = {x}, its shallowest bed {depth} m under the water, its lowest walk {low}: row {m}");
+        counts[[WATER, 25, 24].iter().position(|r| r == m).unwrap()] += 1;
     }
     assert!(counts.iter().all(|n| *n > 0), "{counts:?} wading, short, deep");
     // The path check: row 25 isn't walked in the game's own surfacemat.2da, so it says so for each band (one each bank).
@@ -319,4 +319,86 @@ fn the_short_swimmers_row_marks_the_band_of_bed_depths_between_wading_and_deep()
     let bands: Vec<_> = said.iter().filter(|w| w["surface"] == 25).collect();
     assert_eq!(bands.len(), 2, "{said:?}");
     assert!(bands.iter().all(|w| w["short"] == true && w["why"].as_str().unwrap().contains("short creatures")), "{bands:?}");
+    // The water's height goes into the area for a swim script; without the row it doesn't.
+    assert_eq!(water_z(&s), Some(LEVEL));
+    assert_eq!(water_z(&a), None);
+}
+
+#[test]
+#[ignore = "needs the game's files: NWN_ROOT=<the game> cargo test --test deep_water -- --ignored"]
+fn a_wider_short_swimmers_band_walks_the_bed_to_its_deep_end_with_no_step() {
+    // Water at 2.9 m: the bed from 0 m deep at x = 11.8 m to 2.4 m deep in the channel, deeper than the band and its slope back.
+    let run = Run::new("wade");
+    let area = run.area_at(
+        Some(serde_json::json!({
+            "deep_water": "swim", "deep_water_surface": 24, "deep_water_short_surface": 25, "short_swim_depths": [0.6, 1.35]
+        })),
+        2.9,
+    );
+    let e = run.export(&area);
+    let wok = wok(&e["dwl_0101.wok"]);
+    let (base, deepest) = check_wade_surface(&wok, 2.9, 1.35);
+    // (the band's deep end falls between samples 0.3 m of bed depth apart, so the deepest vertex is a little shallower)
+    assert!((1.25..1.36).contains(&deepest), "the deepest walk is {deepest} m under, not near the band's 1.35 m");
+    // Each row's range of walk depths over the channel: row 25 down the band and up its slope, row 24 only at swim depth.
+    let (verts, faces) = &wok;
+    let mut rows = BTreeMap::new();
+    for (f, m) in faces.iter().filter(|(_, m)| *m != 7) {
+        let under: Vec<f32> = f.iter().map(|&v| 2.9 - (verts[v][2] + base)).collect();
+        let x = f.iter().map(|&v| verts[v][0]).sum::<f32>() / 3.0 + 15.0;
+        if x > 11.0 {
+            let row = rows.entry(*m).or_insert((f32::MAX, f32::MIN));
+            *row = (under.iter().copied().fold(row.0, f32::min), under.iter().copied().fold(row.1, f32::max));
+        }
+    }
+    println!("walk depths by row: {rows:?}");
+    let short = rows[&25];
+    assert!(short.1 > 1.25, "row 25 reaches the band's deep end: {short:?}");
+    // (faces are split where the row changes, so the wading row stops within a sample's slope of 0.6 m)
+    let wading = rows[&WATER];
+    assert!(wading.1 < 0.6 + 0.32, "wading water {wading:?} m under reaches where short creatures should swim");
+    let deep = rows[&24];
+    assert!(deep.0 > 0.8 - 1e-3 && deep.1 < 1.0 + 1e-3, "row 24 only at swim depth: {deep:?}");
+    assert_eq!(water_z(&e), Some(2.9));
+}
+
+/// Checks tile (1, 1)'s walkmesh `wok` over the channel under water at `level` with the short swimmers' band to `wade_to`: each
+/// walkable vertex on the bed to that depth, then rising to swim depth half as fast as the bed falls, and no edge steeper than
+/// the bank. The tile's base height and the deepest walk under the water.
+fn check_wade_surface((verts, faces): &Wok, level: f32, wade_to: f32) -> (f32, f32) {
+    let z = |b: f32| {
+        let d = level - b;
+        if d <= wade_to { b } else { level - (wade_to - (d - wade_to) * 0.5).max(SWIM_DEPTH) }
+    };
+    let surface = |x: f32| {
+        let s = |k: f32| z(bed(k * 0.625));
+        let (k, t) = ((x / 0.625).floor(), (x / 0.625).fract());
+        s(k) + (s(k + 1.0) - s(k)) * t
+    };
+    let edge = verts.iter().find(|v| (v[0] + 5.0).abs() < 1e-3).expect("a vertex on the bank's edge");
+    let base = bed(10.0) - edge[2];
+    let mut deepest = 0.0f32;
+    for (f, _) in faces.iter().filter(|(_, m)| *m != 7) {
+        let c = f.map(|k| verts[k]);
+        for v in c {
+            let x = v[0] + 15.0;
+            // (faces split where the row changes put vertices on the plan's face, within its height error, not on a sample)
+            assert!((v[2] + base - surface(x)).abs() < 0.1, "at x = {x}: {} where the walk surface is {}", v[2] + base, surface(x));
+            deepest = deepest.max(level - (v[2] + base));
+        }
+        // (a slope, no step: no edge steeper than the bank's 0.5 m a metre)
+        for (a, b) in [(c[0], c[1]), (c[1], c[2]), (c[2], c[0])] {
+            let run = (a[0] - b[0]).hypot(a[1] - b[1]);
+            assert!((a[2] - b[2]).abs() <= 0.5 * run + 0.02, "a step from {a:?} to {b:?}");
+        }
+    }
+    (base, deepest)
+}
+
+/// The exported area's `ls_water_z`, if it has one.
+fn water_z(files: &BTreeMap<String, Vec<u8>>) -> Option<f32> {
+    let erf = mg_erf::Erf::read(&files["module"]).unwrap();
+    let are = erf.entries.iter().find(|e| e.filename().to_ascii_lowercase().ends_with(".are")).expect("an area");
+    let gff = mg_gff::Gff::read(&erf.data(are).unwrap()).unwrap();
+    gff.root.list("VarTable")?.iter().find(|v| v.string("Name") == Some(b"ls_water_z".as_slice()))?.float("Value")
 }

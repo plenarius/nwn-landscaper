@@ -128,6 +128,8 @@ pub struct Ground {
     levels: BTreeMap<u32, f64>,
     /// How deep water is walked (the canvas's export settings, [`crate::export_settings::Settings::deep_water`]).
     pub deep_water: DeepWater,
+    /// At swim depth, how deep the bed is walked ([`crate::heightmap::Heightmap::wade_to`]).
+    pub wade_to: Option<f32>,
 }
 
 impl Ground {
@@ -161,7 +163,9 @@ impl Ground {
         }
         let mut g = Ground::new(w, h, heights, paint, chasm, &header.json["water"])?;
         g.blend = blend;
-        g.deep_water = crate::export_settings::Settings::of(header.json.get("export"), None).deep_water;
+        let s = crate::export_settings::Settings::of(header.json.get("export"), None);
+        g.deep_water = s.deep_water;
+        g.wade_to = s.wade_to();
         Ok(g)
     }
 
@@ -180,7 +184,7 @@ impl Ground {
         let levels = bodies.iter().map(|b| ((b.level as f32).to_bits(), b.level)).collect();
         let walled: Vec<f32> = heights.iter().zip(&chasm).map(|(&v, &c)| if c { f32::INFINITY } else { v }).collect();
         let water = if bodies.is_empty() { Vec::new() } else { crate::heightmap::flood(&walled, w, &bodies) };
-        Ok(Ground { w, h, heights, paint, chasm, blend: Vec::new(), water, levels, deep_water: DeepWater::Blocked })
+        Ok(Ground { w, h, heights, paint, chasm, blend: Vec::new(), water, levels, deep_water: DeepWater::Blocked, wade_to: None })
     }
 
     /// The sample nearest (i, j), which may be off the canvas: its own edge carries on outward there.
@@ -210,7 +214,7 @@ impl Ground {
         let h = |di: isize, dj: isize| {
             let k = self.at(i + di, j + dj);
             let l = self.water_at(k);
-            if swim && !l.is_nan() { self.heights[k].max(l - crate::heightmap::SWIM_DEPTH) } else { self.heights[k] }
+            if swim && !l.is_nan() { crate::heightmap::swim_z(self.heights[k], l, self.wade_to) } else { self.heights[k] }
         };
         let (dx, dy) = ((h(1, 0) - h(-1, 0)) / (2.0 * SPACING), (h(0, 1) - h(0, -1)) / (2.0 * SPACING));
         let nz = 1.0 / (1.0 + dx * dx + dy * dy).sqrt();
