@@ -48,12 +48,23 @@ that descends gets taller walls the lower it goes.
 
 ## The ceiling
 
-In the game a cave with a roof gets a rock ceiling at the roof over its open floor and water, painted like the walls' rock, with
-a gentle swell and a few hanging dips. It meets the walls' tops, follows **Ceiling height**, and keeps 2.5 m clear over the floor
-and water. Its faces look down only: the usual camera, above the roof, sees through it to the cave as before, and a camera
-lowered inside the cave sees rock overhead instead of black. It costs 50 faces a tile at most and has no walkmesh, so it changes
-no route. It runs on over the band past an open edge. The editor's 3D view draws it too, the same way: lower the camera into the
-cave to see it. To leave it out, set `"ceiling": false` in the area file's `export` settings.
+In the game a cave with a roof gets a rock ceiling at the roof over its open floor and water. It hangs in domes and hollows
+about 20 m across and up to 2 m deep, with smaller swells and a few hanging dips, and it blends three rocks: the walls' rock
+and the two library rocks of its kind nearest it in colour (those in the area's palette first), each at its own size and
+varied, fading into one another over a few metres, so no repeat shows overhead. It meets the walls' tops, follows **Ceiling
+height**, and keeps 2.5 m clear over the floor and water, easing off towards a wall or a rise. No face leans more than 25
+degrees: the usual camera, above the roof, sees through it to the cave as before, and a camera lowered inside the cave sees
+rock overhead instead of black. It costs 50 faces a tile at most and has no walkmesh, so it changes no route. It runs on over
+the band past an open edge, there in its first rock alone. The editor's 3D view draws its shape too, in its first rock: lower
+the camera into the cave to see it.
+
+The Export dialog's **Cave ceiling** row (the area file's `export` settings) changes it:
+
+| Setting | |
+|---|---|
+| `"ceiling": false` | no ceiling |
+| `"ceiling_relief": 1.5` | how deep its domes and hollows go, 0 to 4 m (default 2); 0 lays it flat under the roof |
+| `"ceiling_textures": ["rockCave", "rockSlate"]` | the library textures it blends, up to three, first the most; fewer than three, the first again at another size. Empty: chosen as above |
 
 ## Limits
 

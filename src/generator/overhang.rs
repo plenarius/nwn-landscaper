@@ -102,7 +102,7 @@ pub(super) struct Overhang {
     materials: BTreeMap<String, String>,
     /// The atlases of the models drawn as cards, and each one's number.
     atlases: BTreeMap<String, (Arc<Atlas>, usize)>,
-    /// A cave's ceiling over the halo: its texture and the metres a repeat; None when the area has none.
+    /// A cave's ceiling over the halo: its first texture and the metres a repeat; None when the area has none.
     ceiling: Option<(String, f32)>,
     pub(super) counts: Counts,
 }
@@ -203,7 +203,7 @@ impl Overhang {
         }
         let ceiling = (hm.underground && hm.roof.is_some() && hm.export_settings().ceiling).then(|| {
             painter
-                .and_then(|p| p.ceiling_paint().map(|m| (paint::resref(&p.hm.palette[m as usize]), p.repeat(m).metres)))
+                .and_then(|p| p.ceiling_paints().first().map(|c| (c.bitmap.clone(), c.repeat.metres)))
                 .unwrap_or_else(|| ("ttr01_rock00".to_string(), paint::TEXTURE_METRES))
         });
         Ok(Some(Overhang { hm, k, fine, trees, materials, atlases, ceiling, counts: Counts::default() }))
@@ -404,7 +404,13 @@ impl Overhang {
                 below_roof(&verts, &mut faces, &|x, y| self.hm.roof_at(x, y));
             }
             if let Some((bitmap, metres)) = &self.ceiling
-                && let Some(c) = super::ceiling::ceiling(i, j, &|x, y| self.hm.roof_at(x, y), &|x, y| self.floor(x, y))
+                && let Some(c) = super::ceiling::ceiling(
+                    i,
+                    j,
+                    &|x, y| self.hm.roof_at(x, y),
+                    &|x, y| self.floor(x, y),
+                    self.hm.export_settings().ceiling_relief,
+                )
             {
                 let local: Vec<[f32; 3]> = c.verts.iter().map(|p| [p[0] - ox, p[1] - oy, p[2] - base]).collect();
                 let uvs: Vec<[f32; 2]> = c.verts.iter().map(|p| [p[0] / metres, p[1] / metres]).collect();

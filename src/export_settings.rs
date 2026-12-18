@@ -5,12 +5,12 @@
 //!
 //! ```json
 //! "export": { "ground": "blended", "download": "smaller", "edge": "none", "tiles": "rebuild", "picture": 1024, "trees": "placeables",
-//!             "deep_water": "swim", "ceiling": false }
+//!             "deep_water": "swim", "ceiling": false, "ceiling_relief": 1.5, "ceiling_textures": ["rockCave", "rockSlate"] }
 //! ```
 //! Each key is optional; a missing one is the default: ground blended, the usual download, the scenery past the edge built, an
 //! import's untouched tiles kept as the original tileset's own, each baked tile's ground picture 512 px a side, trees as
 //! placeables, deep water closed (`walkable`: walked on its bed; `swim`: at swimming depth), and a cave's ceiling built
-//! (generator/ceiling.rs). An area saved before the dialog keeps its ground and download in `atmosphere` (`"ground": "blended"`,
+//! (generator/ceiling.rs) with [`CEILING_RELIEF`] of relief, in the walls' rock and rocks like it. An area saved before the dialog keeps its ground and download in `atmosphere` (`"ground": "blended"`,
 //! `"download": "smaller"`), read when `export` doesn't say. A canvas's `export` applies to every piece (crate::cut). The debugging
 //! switches LS_BLEND_GROUND, LS_RDO, LS_NO_EDGE, LS_REBUILD_ALL, LS_BAKE, LS_TREE_PLACEABLES and LS_WALK_DEEP_WATER override the area's choices; the
 //! export's report says what each was.
@@ -55,6 +55,12 @@ pub fn surface_row(text: Option<&str>) -> Option<u32> {
     text.and_then(|t| t.trim().parse::<u32>().ok()).filter(|r| *r <= 255)
 }
 
+/// How deep (m) a cave's ceiling's domes and hollows go when the area doesn't say, and the most it may say.
+pub const CEILING_RELIEF: f32 = 2.0;
+pub const CEILING_RELIEF_MOST: f32 = 4.0;
+/// How many textures a cave's ceiling blends at most.
+pub const CEILING_TEXTURES: usize = 3;
+
 /// The ground picture size when the area doesn't choose one (pixels a side).
 pub const PICTURE: u32 = 512;
 
@@ -91,6 +97,10 @@ pub struct Settings {
     pub fall_sounds: bool,
     /// A cave with a roof gets a ceiling over its open floor (generator/ceiling.rs), unless the area says `"ceiling": false`.
     pub ceiling: bool,
+    /// How deep (m) the ceiling's domes and hollows go: 0 to [`CEILING_RELIEF_MOST`]; 0 lays it flat under the roof.
+    pub ceiling_relief: f32,
+    /// The library textures the ceiling blends (ids, [`CEILING_TEXTURES`] at most); empty: the walls' rock and rocks like it.
+    pub ceiling_textures: Vec<String>,
     /// The debugging switches that overrode the area's choices.
     pub switched: Vec<&'static str>,
 }
@@ -116,8 +126,12 @@ impl Settings {
             "deep_water_surface": self.deep_water_surface,
             "fall_sounds": self.fall_sounds,
             "ceiling": self.ceiling,
+            "ceiling_relief": self.ceiling_relief,
             "switches": self.switched,
         });
+        if !self.ceiling_textures.is_empty() {
+            out["ceiling_textures"] = json!(self.ceiling_textures);
+        }
         if let Some(row) = self.deep_water_short_surface {
             out["deep_water_short_surface"] = row.into();
             out["short_swim_depths"] = json!(self.short_swim_depths);
@@ -213,6 +227,17 @@ fn choose(export: Option<&Json>, atmosphere: Option<&Json>, env: &dyn Fn(&str) -
         .unwrap_or(SHORT_SWIM_DEPTHS);
     let fall_sounds = export.and_then(|e| e["fall_sounds"].as_bool()).unwrap_or(true);
     let ceiling = export.and_then(|e| e["ceiling"].as_bool()).unwrap_or(true);
+    let ceiling_relief = export
+        .and_then(|e| e["ceiling_relief"].as_f64())
+        .filter(|r| r.is_finite())
+        .map_or(CEILING_RELIEF, |r| (r as f32).clamp(0.0, CEILING_RELIEF_MOST));
+    let mut ceiling_textures: Vec<String> = Vec::new();
+    for id in export.and_then(|e| e["ceiling_textures"].as_array()).into_iter().flatten().filter_map(Json::as_str).map(str::trim) {
+        if !id.is_empty() && !id.starts_with(crate::paint::IMPORT) && !ceiling_textures.iter().any(|t| t == id) {
+            ceiling_textures.push(id.to_string());
+        }
+    }
+    ceiling_textures.truncate(CEILING_TEXTURES);
     Settings {
         ground,
         smaller_download,
@@ -227,6 +252,8 @@ fn choose(export: Option<&Json>, atmosphere: Option<&Json>, env: &dyn Fn(&str) -
         short_swim_depths,
         fall_sounds,
         ceiling,
+        ceiling_relief,
+        ceiling_textures,
         switched,
     }
 }
@@ -258,6 +285,8 @@ mod tests {
                 short_swim_depths: [0.6, 1.2],
                 fall_sounds: true,
                 ceiling: true,
+                ceiling_relief: 2.0,
+                ceiling_textures: vec![],
                 switched: vec![]
             }
         );
@@ -266,7 +295,7 @@ mod tests {
             json!({
                 "ground": "blended", "download": "standard", "edge": "built", "border": "original", "tiles": "keep", "picture": 512,
                 "trees": "placeables", "deep_water": "blocked", "deep_water_surface": 17, "fall_sounds": true, "ceiling": true,
-                "switches": []
+                "ceiling_relief": 2.0, "switches": []
             })
         );
     }
@@ -300,6 +329,18 @@ mod tests {
         let s = choose(Some(&json!({ "ceiling": false })), None, &none);
         assert_eq!((s.ceiling, s.report()["ceiling"].as_bool()), (false, Some(false)));
         assert!(choose(Some(&json!({ "ceiling": "no" })), None, &none).ceiling);
+        // Its relief: metres from 0 to the most, else the default; its textures: up to three ids, each once.
+        let relief = |v: Json| choose(Some(&json!({ "ceiling_relief": v })), None, &none).ceiling_relief;
+        assert_eq!((relief(json!(0)), relief(json!(1.5)), relief(json!(9)), relief(json!(-1))), (0.0, 1.5, 4.0, 0.0));
+        assert_eq!((relief(json!("1")), relief(json!(null))), (2.0, 2.0));
+        let s = choose(
+            Some(&json!({ "ceiling_textures": ["rockCave", " rockSlate", "rockCave", "", 3, "@import:x", "rockRed", "rock"] })),
+            None,
+            &none,
+        );
+        assert_eq!(s.ceiling_textures, ["rockCave", "rockSlate", "rockRed"]);
+        assert_eq!(s.report()["ceiling_textures"], json!(["rockCave", "rockSlate", "rockRed"]));
+        assert!(choose(None, None, &none).report().get("ceiling_textures").is_none());
     }
 
     #[test]
