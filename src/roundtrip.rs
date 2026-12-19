@@ -38,6 +38,9 @@ fn settings_of(are: &Struct, git: &Struct) -> Json {
     let name =
         are.locstring("Name").and_then(|l| l.text(mg_core::Language::ENGLISH, mg_core::Gender::Male)).map(std::borrow::Cow::into_owned);
     let mut s = crate::settings::read(are, git, name);
+    if let Some(o) = s.as_object_mut() {
+        o.remove("gitVars");
+    }
     if let Some(vars) = s["vars"].as_array_mut() {
         vars.retain(|v| v["name"] != crate::marker::VAR);
     }
@@ -197,7 +200,7 @@ pub fn find(path: &Path, resref: &str) -> Option<Vec<u8>> {
 }
 
 /// The workspace area an export of which `are` is: its tileset is that export's own (the area's name), or its hidden mark is.
-pub fn workspace_area(are: &Struct) -> Option<String> {
+pub fn workspace_area(are: &Struct, git: Option<&Struct>) -> Option<String> {
     let tileset = are.resref("Tileset")?.to_string().to_ascii_lowercase();
     // (Its tiles as that export laid them, too: a workspace area that happens to share a name with a game tileset isn't it.)
     let exported = |n: &str| {
@@ -211,7 +214,12 @@ pub fn workspace_area(are: &Struct) -> Option<String> {
     if crate::workspace::plain_name(&tileset) && exported(&tileset) {
         return Some(tileset);
     }
-    let mark = are.list("VarTable").into_iter().flatten().find(|v| v.string("Name") == Some(crate::marker::VAR.as_bytes()));
+    // (In the GIT, where the toolset keeps an area's variables; an older export left it in the ARE.)
+    let mark = git
+        .into_iter()
+        .chain([are])
+        .flat_map(|s| s.list("VarTable").unwrap_or(&[]))
+        .find(|v| v.string("Name") == Some(crate::marker::VAR.as_bytes()));
     let id = mark.and_then(|v| v.string("Value")).map(|b| String::from_utf8_lossy(b).into_owned())?;
     let who = crate::marker::who(&id).ok().flatten()?;
     let (user, area) = who.split_once('/')?;
@@ -711,16 +719,16 @@ mod tests {
 
             // The workspace knows its export again by its tileset and tiles, without the module's copy (as the install keeps it).
             let are_of = |p: &Path| mg_gff::Gff::read(&area_files(p).0).unwrap().root;
-            assert_eq!(workspace_area(&are_of(&installed)), None, "not exported from this workspace yet");
+            assert_eq!(workspace_area(&are_of(&installed), None), None, "not exported from this workspace yet");
             std::fs::create_dir_all(crate::workspace::exports_dir()).unwrap();
             std::fs::write(crate::workspace::exports_dir().join("glade.json"), b"{}").unwrap();
             std::fs::write(kept_path("glade"), &zip).unwrap();
-            assert_eq!(workspace_area(&are_of(&installed)).as_deref(), Some("glade"));
+            assert_eq!(workspace_area(&are_of(&installed), None).as_deref(), Some("glade"));
             let mut other = are_of(&installed);
             let mut t = Struct::new(1);
             t.set("Tile_ID", mg_gff::Value::Int(3));
             other.set("Tile_List", mg_gff::Value::List(vec![t]));
-            assert_eq!(workspace_area(&other), None, "other tiles: another area on a tileset of that name");
+            assert_eq!(workspace_area(&other, None), None, "other tiles: another area on a tileset of that name");
 
             // The toolset: a new tag, placeable 1 moved, placeable 2 given a script, a guard placed.
             let mut p2 = placed(2, 20.0, 20.0);

@@ -4,7 +4,7 @@
 //! A hidden mark in what a builder exports, so a leaked area can be traced.
 //!
 //! On a team server every export gets a short id that belongs to the builder and the area (kept in `markers.json` beside the
-//! workspaces, and written to the audit log). The id goes into the area's `VarTable` (`ls_ref`), its Comments, and the `VarTable` of
+//! workspaces, and written to the audit log). The id goes into the area's `VarTable` in its GIT (`ls_ref`), its Comments, and the `VarTable` of
 //! every creature, placeable and door in its GIT. It deters; it does not prevent: someone who knows can strip it.
 
 use std::collections::HashMap;
@@ -86,7 +86,13 @@ pub fn stamp_module(module: &Path, tileset: &str, id: &str) -> Result<usize> {
         if !are.root.resref("Tileset").is_some_and(|t| t.to_string().eq_ignore_ascii_case(tileset)) {
             continue;
         }
-        set_var(&mut are.root, id);
+        // (in the GIT, with the area's other variables: the toolset keeps them there, and drops an ARE's)
+        if let Some(list) = are.root.list_mut("VarTable") {
+            list.retain(|v| v.string("Name") != Some(VAR.as_bytes()));
+            if list.is_empty() {
+                are.root.remove("VarTable");
+            }
+        }
         let tag = format!("ref:{id}");
         let comments = are.root.string("Comments").map_or_default(|b| String::from_utf8_lossy(b).into_owned());
         if !comments.contains(&tag) {
@@ -96,6 +102,7 @@ pub fn stamp_module(module: &Path, tileset: &str, id: &str) -> Result<usize> {
         m.set_gff(are_key, &are)?;
         let git_key = ResKey { resref: area, restype: ResType::GIT };
         if let Some(Ok(mut git)) = m.gff(&git_key) {
+            set_var(&mut git.root, id);
             for list in ["Creature List", "Placeable List", "Door List"] {
                 if let Some(items) = git.root.list_mut(list) {
                     for item in items {

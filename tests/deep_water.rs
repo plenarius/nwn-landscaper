@@ -282,6 +282,10 @@ fn the_short_swimmers_row_marks_the_band_of_bed_depths_between_wading_and_deep()
     // 0.6 to 1.2 m row 25 (x 12.2 to 13.4 m), deeper row 24, but row 25 still where the walkmesh dips more than 1.0 m under.
     let short = Run::new("short");
     let area = short.area(Some(serde_json::json!({ "deep_water": "swim", "deep_water_surface": 24, "deep_water_short_surface": 25 })));
+    // (and a variable of the builder's own, from Area settings)
+    let mut header: serde_json::Value = serde_json::from_slice(&std::fs::read(&area).unwrap()).unwrap();
+    header["settings"] = serde_json::json!({ "vars": [{ "name": "auto_explore", "type": "int", "value": 1 }] });
+    std::fs::write(&area, header.to_string()).unwrap();
     let s = short.export(&area);
     let (verts, faces) = wok(&s["dwl_0101.wok"]);
     // The walkmesh follows the bed down to the band's 1.2 m, then rises back to swim depth by 1.8 m.
@@ -319,8 +323,13 @@ fn the_short_swimmers_row_marks_the_band_of_bed_depths_between_wading_and_deep()
     let bands: Vec<_> = said.iter().filter(|w| w["surface"] == 25).collect();
     assert_eq!(bands.len(), 2, "{said:?}");
     assert!(bands.iter().all(|w| w["short"] == true && w["why"].as_str().unwrap().contains("short creatures")), "{bands:?}");
-    // The water's height goes into the area for a swim script; without the row it doesn't.
+    // The water's height goes into the area for a swim script, beside the builder's variable, in the GIT, where the game reads
+    // an area's variables; without the row it doesn't.
     assert_eq!(water_z(&s), Some(LEVEL));
+    let git = area_gff(&s, ".git");
+    let explore = git.root.list("VarTable").unwrap().iter().find(|v| v.string("Name") == Some(b"auto_explore".as_slice()));
+    assert_eq!(explore.and_then(|v| v.integer("Value")), Some(1));
+    assert!(area_gff(&s, ".are").root.list("VarTable").is_none(), "nothing in the ARE's VarTable");
     assert_eq!(water_z(&a), None);
 }
 
@@ -395,10 +404,15 @@ fn check_wade_surface((verts, faces): &Wok, level: f32, wade_to: f32) -> (f32, f
     (base, deepest)
 }
 
-/// The exported area's `ls_water_z`, if it has one.
-fn water_z(files: &BTreeMap<String, Vec<u8>>) -> Option<f32> {
+/// The exported area's file ending in `ext` (`.are`, `.git`).
+fn area_gff(files: &BTreeMap<String, Vec<u8>>, ext: &str) -> mg_gff::Gff {
     let erf = mg_erf::Erf::read(&files["module"]).unwrap();
-    let are = erf.entries.iter().find(|e| e.filename().to_ascii_lowercase().ends_with(".are")).expect("an area");
-    let gff = mg_gff::Gff::read(&erf.data(are).unwrap()).unwrap();
+    let e = erf.entries.iter().find(|e| e.filename().to_ascii_lowercase().ends_with(ext)).expect("an area");
+    mg_gff::Gff::read(&erf.data(e).unwrap()).unwrap()
+}
+
+/// The exported area's `ls_water_z`, if it has one (in its GIT).
+fn water_z(files: &BTreeMap<String, Vec<u8>>) -> Option<f32> {
+    let gff = area_gff(files, ".git");
     gff.root.list("VarTable")?.iter().find(|v| v.string("Name") == Some(b"ls_water_z".as_slice()))?.float("Value")
 }
