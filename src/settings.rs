@@ -102,6 +102,25 @@ pub fn sound(game: &mg_rules::GameData, list: &str, row: usize) -> Result<(Vec<u
     playable(&data).with_context(|| format!("sound {name}"))
 }
 
+/// The sounds a sound blueprint plays (its Sounds list), in order.
+pub fn blueprint_sounds(bp: &Struct) -> Vec<String> {
+    bp.list("Sounds")
+        .map_or_default(|l| l.iter().filter_map(|s| s.resref("Sound").map(|r| r.to_string())).filter(|r| !r.is_empty()).collect())
+}
+
+/// Sound `n` of sound blueprint `resref` as browsers play it, for Play beside a placed sound in Things.
+pub fn blueprint_sound(game: &mg_rules::GameData, resref: &str, n: usize) -> Result<(Vec<u8>, &'static str)> {
+    use mg_core::ResType;
+    let bp = crate::things::blueprint(game, ResType::UTS, resref)?.with_context(|| format!("no sound blueprint {resref}"))?;
+    let sounds = blueprint_sounds(&bp);
+    let name = sounds.get(n).with_context(|| format!("sound blueprint {resref} has {} sounds, not {}", sounds.len(), n + 1))?;
+    let data = [ResType::WAV, ResType::BMU]
+        .iter()
+        .find_map(|&ty| game.resman.get_named(name, ty).ok())
+        .with_context(|| format!("the game has no sound {name}"))?;
+    playable(&data).with_context(|| format!("sound {name}"))
+}
+
 /// A game sound as browsers play it: an MP3 without the game's BMU header, or a PCM WAVE. Most of the game's WAVEs are IMA ADPCM,
 /// which no browser decodes, so those are decoded here; a WAVE holding MP3 is given as its MP3.
 pub fn playable(data: &[u8]) -> Result<(Vec<u8>, &'static str)> {
@@ -337,6 +356,20 @@ pub fn read(are: &Struct, git: &Struct, name_text: Option<String>) -> Json {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sound_blueprint_lists_its_sounds_in_order_and_skips_blanks() {
+        use mg_core::ResRef;
+        let sound = |r: &str| {
+            let mut s = Struct::new(0);
+            s.set("Sound", Value::resref(ResRef::from_str(r).unwrap()));
+            s
+        };
+        let mut bp = Struct::new(0);
+        bp.set("Sounds", Value::List(vec![sound("as_an_crow1"), sound(""), sound("as_an_crow2")]));
+        assert_eq!(blueprint_sounds(&bp), ["as_an_crow1", "as_an_crow2"]);
+        assert!(blueprint_sounds(&Struct::new(0)).is_empty());
+    }
 
     #[test]
     fn game_sounds_are_given_as_browsers_play_them() {

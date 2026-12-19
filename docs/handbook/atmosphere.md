@@ -72,5 +72,6 @@ music and ambient sound.
 ## Music and ambient sound
 
 **Play** beside each music and ambient sound choice in **Area > Area settings** plays that choice as the game plays it, on a
-loop, until you press **Stop**, pick another or close the dialog. One plays at a time. **Sound** in the **Show** menu turns
-the editor's sound off or on, with its volume beside it; this browser remembers both.
+loop, until you press **Stop**, pick another or close the dialog. A placed sound has **Play** in its properties in Things,
+which plays until you press **Stop** or select something else. One plays at a time. The editor plays no sound of its own as
+you work. **Sound previews** in the **Show** menu turns Play off or on, with its volume beside it; this browser remembers both.
