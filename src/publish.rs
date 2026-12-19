@@ -339,6 +339,21 @@ pub fn findings(name: &str) -> Result<Vec<crate::validate::Finding>> {
             });
         }
     }
+    // NWSync, which serves a server's haks to its players, refuses a file over its limit: the server's whole hak build stops.
+    if let Ok(pack) = tiles(name, &e.hak_dir) {
+        for (file, data) in pack.files.iter().filter(|(_, d)| d.len() as u64 > NWSYNC_FILE_MAX) {
+            out.push(crate::validate::Finding {
+                level: "error",
+                what: file.clone(),
+                msg: format!(
+                    "{file} is {:.1} MB, and NWSync serves a file of at most {} MB: lighten what stands past the edge near it (or \
+                     set Scenery past the edge to None) and export again",
+                    data.len() as f64 / 1_048_576.0,
+                    NWSYNC_FILE_MAX >> 20
+                ),
+            });
+        }
+    }
     // The builder's own scripts this area (or what it uses) names must compile: a broken script would reach the live server.
     if let Some(g) = game {
         let docs: Vec<Value> =
@@ -402,6 +417,9 @@ fn pack_area(name: &str) -> Result<Packed> {
 }
 
 /// `name`'s tile files a publish sends: its hak's, less the textures an import copied.
+/// The largest file NWSync serves, as servers build it (`nwn_nwsync_write --limit-file-size=20`; its own default is 15 MB).
+pub const NWSYNC_FILE_MAX: u64 = 20 << 20;
+
 fn tiles(name: &str, hak_dir: &Path) -> Result<Arc<Pack>> {
     let copied = import_textures(name);
     let other = {
