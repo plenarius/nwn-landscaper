@@ -797,11 +797,13 @@ fn mixed(original: &Walk, point: &dyn Fn(f32, f32) -> (f32, bool), changes: &Cha
         let t = c.map(|p| [p[0], p[1]]);
         lattice(&t, AS_STEP).chain(samples_in(&t)).any(|[x, y]| near(x, y) && !walks_as_at(point, &o, x, y))
     };
+    // (Where the ground changed, the original no longer stands for it: a patch raised under [`AS_HIGH`] walked at the old height.)
+    let high = |x: f32, y: f32| if changes.in_cell(x, y) { AS_MOVED } else { AS_HIGH };
     // (Only where walking there differs from the original, at points [`AS_FINE`] apart: elsewhere it stays the original's.)
     let walks_otherwise = |x: f32, y: f32| {
         let (z, blocked) = point(x, y);
         match o.at(x, y, z) {
-            (Some(w), _) if !blocked => (w - z).abs() > AS_HIGH,
+            (Some(w), _) if !blocked => (w - z).abs() > high(x, y),
             (Some(_), _) => !o.blocked_near(x, y, AS_SNUG),
             (None, _) => !blocked && !around(AS_SNUG).iter().any(|(dx, dy)| o.at(x + dx, y + dy, z).0.is_some()),
         }
@@ -838,7 +840,7 @@ fn mixed(original: &Walk, point: &dyn Fn(f32, f32) -> (f32, bool), changes: &Cha
         // (A corner an unchanged walkable face shares keeps the original's height where the ground is near it: moved, it would tilt
         // that face off the original's ground. Where the ground isn't, it moves, and that face is the ground's too. An unchanged
         // face that doesn't walk tilts with it, blocking the same ground seen from above.)
-        let far: Vec<bool> = w.verts.iter().map(|v| (point(v[0], v[1]).0 - v[2]).abs() > AS_HIGH).collect();
+        let far: Vec<bool> = w.verts.iter().map(|v| (point(v[0], v[1]).0 - v[2]).abs() > high(v[0], v[1])).collect();
         let changed = &mut w.locked;
         let moved = loop {
             let mut moved = vec![false; w.verts.len()];
@@ -1100,6 +1102,8 @@ fn walks_as_at(point: &dyn Fn(f32, f32) -> (f32, bool), original: &Original<'_>,
 const AS_STEP: f32 = 0.25;
 /// How far (m) heights may differ where a rebuilt tile walks as its original ([`walks_as`]): the import's own sampling of it.
 const AS_HIGH: f32 = 0.5;
+/// How far (m) heights may differ in a cell whose ground changed since import ([`mixed`]): rounding.
+const AS_MOVED: f32 = 0.05;
 /// How near (m) to where the original's walkable ground ends a point walkable in only one of them may lie ([`walks_as`]).
 const AS_NEAR: f32 = 0.3;
 /// How far (m) on the ground [`keeps_passages`] looks from beside ground a merge blocks.
@@ -1939,6 +1943,25 @@ mod tests {
             let m = reused(&w, &raised, &c, ('A', 0)).unwrap_or_else(|e| panic!("{size} m faces, a raised cell: {e}"));
             assert!(walks_at(&m, 0.9375, 0.9375).is_some_and(|z| (z - 2.0).abs() < 0.05), "{size} m faces: the cell's middle");
             assert!(walks_at(&m, -3.0, -3.0).is_some_and(|z| z.abs() < 1e-6), "{size} m faces: away from it");
+        }
+    }
+
+    /// Ground raised less than [`super::AS_HIGH`] since import walks at its new height, not the original's: a player walked
+    /// 0.3 m over a patch of it.
+    #[test]
+    fn ground_raised_a_little_walks_at_its_new_height() {
+        // (Raised 0.3 m over x and y 0 to 2.5, sloping back down over the next cell.)
+        let d = |x: f32, y: f32| (-x).max(x - 2.5).max(-y).max(y - 2.5).max(0.0);
+        let raised = |x: f32, y: f32| ((0.3 - d(x, y) * 0.3 / 0.625).max(0.0), false);
+        let cells = (0..36).map(|k| [(k % 6) as f32 * 0.625 - 0.625, (k / 6) as f32 * 0.625 - 0.625]).collect();
+        let c = Changes { cells, spacing: 0.625, ..Changes::default() };
+        for w in [original(), slab(5.0, &[], &|_, _| false)] {
+            let w = Walk { faces: w.faces.iter().map(|(f, _)| (*f, MAT_GRASS)).collect(), ..w };
+            let m = reused(&w, &raised, &c, ('A', 0)).unwrap_or_else(|e| panic!("{e}"));
+            for (x, y) in [(1.25, 1.25), (0.1, 2.4), (2.0, 0.5), (2.8, 1.0), (-3.0, -3.0)] {
+                let want = raised(x, y).0;
+                assert!(walks_at(&m, x, y).is_some_and(|z| (z - want).abs() < 0.05), "at ({x}, {y}): {:?}, not {want}", walks_at(&m, x, y));
+            }
         }
     }
 
