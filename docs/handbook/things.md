@@ -11,6 +11,10 @@ stores, items, doors and placeables. Each comes from a blueprint: the module's, 
 2. Click the ground to place it. For a trigger or an encounter, click its corners and press Enter (**Finish the outline**).
 3. Open **Properties** to set its tag, name, scripts and local variables.
 
+A thing keeps only what you change. Each box you leave empty shows the blueprint's own value in grey (a creature's scripts, for
+one), and the export writes that value. Type in a box to give the thing its own; **Use the blueprint's** beside it takes yours
+out again.
+
 Click a marker to select it from any tool; right-click it for its menu. A selected thing takes `Q` and `E` (turn), `Delete` and
 `Esc`. The **Show** menu says which markers show outside the Things tool. In an imported building, **Show > Cut away roofs and
 upper floors** hides what is above a height, so you can see inside.
