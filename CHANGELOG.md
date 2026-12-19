@@ -6,6 +6,11 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.27.0
+
+- On an imported area's rebuilt tile, ground raised or lowered by less than half a metre since the import walks at its new
+  height. The tile kept the original walkmesh there, so creatures walked up to 0.5 m above or below the ground drawn.
+
 ## 0.26.0
 
 - An area's local variables (those set in Area settings, and the water height `ls_water_z`) now go where the game reads them,
