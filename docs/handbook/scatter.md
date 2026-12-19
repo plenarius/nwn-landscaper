@@ -88,7 +88,8 @@ menu, and scenery shows in Select even when **Show > Scenery** is unticked.
 - A selection turns round the middle of where its members stand. Each also turns by the same angle.
 - Moved models stand on the ground where they go, as Place stands them. A placeable, a thing or an imported object stays inside
   the area; scenery may go onto the band past its edge. A move that would take one further stops there.
-- Right-click the selection for its menu. With one thing selected it has **Properties**, which opens it in Things.
+- Right-click the selection, or an entry in **In the area**, for its menu. With one thing selected it has **Properties**, which
+  opens it in Things.
 - **Ctrl+Z** takes back a whole move, turn or delete in one step. In a live session it goes to everyone, as any change does.
   If someone deletes one of yours while you move them, the others still move.
 - At most 1024 at a time.
