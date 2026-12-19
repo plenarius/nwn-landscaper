@@ -27,6 +27,17 @@ start takes a minute, and asks for the game's folder if it can't find it: [The f
 
 Only one copy runs: starting it again brings its window forward. Close the window to stop it, engine and all.
 
+## If the 3D view is slow
+
+**Help** names the graphics the 3D view draws with, at the foot of its menu. A graphics card's name there is right, even when a
+monitor shows the app using no GPU: WebView2 draws in a process of its own (*msedgewebview2.exe*), not in the Landscaper's.
+
+When it says *software*, the processor draws the view in the card's place (*Microsoft Basic Render Driver*, *WARP* or
+*SwiftShader*): slow, and the CPU busy. The editor says so once, over the view. Update your graphics drivers from NVIDIA, AMD
+or Intel. On a laptop with two graphics chips, open Windows' **Settings > System > Display > Graphics**, add **NWN Landscaper**
+and **Microsoft Edge WebView2** (`msedgewebview2.exe`, which draws for it), set both to **High performance**, and start the app
+again.
+
 ## Where things are
 
 - **Your areas, workspaces and texture library:** the data folder, `%LOCALAPPDATA%\landscaper`. **Help > Open the data folder**
