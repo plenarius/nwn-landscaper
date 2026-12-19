@@ -729,11 +729,21 @@ fn prepared(game: &GameData, t: &Thing) -> Result<Struct> {
     Ok(bp)
 }
 
+/// A thing as a builder finds it in the editor: its kind, its name, and where it stands (an id alone named nothing they could see).
+fn named(t: &Thing) -> String {
+    let kind = kind_name(t.kind);
+    let at = format!("at x {:.0}, y {:.0} m", t.x, t.y);
+    match t.name.as_deref().map(str::trim) {
+        Some(n) if !n.is_empty() => format!("the {kind} '{n}' {at}"),
+        _ => format!("{kind} {} {at}", t.id),
+    }
+}
+
 /// One thing as its GIT entry: (list name, instance). `ground` gives the terrain height at a point.
 pub fn place(game: &GameData, t: &Thing, ground: &dyn Fn(f32, f32) -> f32) -> Result<(&'static str, Struct)> {
     let item = |r: ResRef| blueprint(game, ResType::UTI, &r.to_string()).ok().flatten();
     let placing = mg_module::instances::Placing { game, item: &item };
-    let bp = prepared(game, t).with_context(|| format!("thing {} ({})", t.id, kind_name(t.kind)))?;
+    let bp = prepared(game, t).with_context(|| named(t))?;
     let outline: Vec<[f32; 3]> = match t.kind {
         ObjectKind::Trigger | ObjectKind::Encounter => {
             anyhow::ensure!(t.outline.len() >= 3, "{} {}: an outline needs at least three points", kind_name(t.kind), t.id);
@@ -931,6 +941,14 @@ mod tests {
                 .unwrap_err()
                 .contains("outline")
         );
+    }
+
+    #[test]
+    fn an_export_error_names_the_thing_by_its_name_and_place() {
+        let t = Thing::parse(&serde_json::json!({ "id": 123, "kind": "creature", "x": 34.4, "y": 18.2, "name": "Cardinal" })).unwrap();
+        assert_eq!(named(&t), "the creature 'Cardinal' at x 34, y 18 m");
+        let t = Thing::parse(&serde_json::json!({ "id": 7, "kind": "waypoint", "x": 5, "y": 6 })).unwrap();
+        assert_eq!(named(&t), "waypoint 7 at x 5, y 6 m");
     }
 
     #[test]
