@@ -6,6 +6,16 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.26.0
+
+- An area's local variables (those set in Area settings, and the water height `ls_water_z`) now go where the game reads them,
+  the area's GIT. They went into its ARE, where a script found nothing. An area exported before moves its variables over on
+  its next export.
+- An export that stops at a placed object names it by its kind, its name and where it stands (the creature 'Cardinal' at x 34,
+  y 18 m), no longer by a number the editor never shows.
+- `/api/thing-sound` gives a sound blueprint's sound (`resref`, and `n` for one after the first) as the browser plays it, for
+  the editor's Play beside a placed sound.
+
 ## 0.25.0
 
 - **Tall creatures wade deeper in the short swimmers' band.** At swim depth with a short swimmers' row, the walkmesh follows
