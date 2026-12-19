@@ -1,19 +1,21 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The read-only routes a trusted service calls to list and fetch a builder's exports (`/api/service/*`, GET only;
-//! docs/REVIEW-SERVICE.md, "Fetching exports").
+//! The routes a trusted service calls to list and fetch a builder's exports, and to publish one it fetched (`/api/service/*`;
+//! docs/REVIEW-SERVICE.md, "Fetching exports"). All are GET but `publish`, a POST.
 //!
 //! Off (404) unless this is a team server with `LANDSCAPER_SERVICE_KEY` set. Every call carries `Authorization: Bearer <key>`
 //! and names the builder in `user`; the routes then act as that builder (never an admin by group), so an export's name and
 //! assignment are checked exactly as Publish checks them. The key isn't the proxy secret: it opens these routes and nothing else.
+//! `publish` is the builder's own Publish, asked for by the review service when the builder sends the area from another editor
+//! (so they press one button, not two); it takes only the export the service names, so it never sends tiles the builder hasn't seen.
 //! They come before the request gate, which guards against browsers: a page can't add the key to a request.
 
 use std::io::Read;
 
 use tiny_http::{Method, Response, ResponseBox};
 
-use super::export::guarded_export;
+use super::export::{guarded_export, publish_request};
 use super::query::{Query, area_name_ok};
 use super::{Reply, json_response, refuse, response_header};
 use crate::export_id;
@@ -41,8 +43,9 @@ pub(super) fn route(req: &tiny_http::Request) -> Option<Reply> {
         crate::audit::log_refused(None, 401, "a service request without the service key");
         return Some(refuse(401, "the service key is missing or wrong").into());
     }
-    if *req.method() != Method::Get {
-        return Some(refuse(405, "the service routes are GET only").into());
+    let post = route == "publish";
+    if *req.method() != if post { Method::Post } else { Method::Get } {
+        return Some(refuse(405, if post { "publish is a POST" } else { "the service routes are GET only but publish" }).into());
     }
     let query = Query::new(query);
     let Some(user) = clean_user(&query.text("user")) else {
@@ -58,6 +61,7 @@ pub(super) fn route(req: &tiny_http::Request) -> Option<Reply> {
     let answer = match route {
         "exports" => Ok(list()),
         "export" => export(&name),
+        "publish" => publish(&name, &query.text("export"), &query.text("note")),
         "hak" => checked(&name).and_then(|()| stream(&format!("{name} has no hak"), export_id::hak_path(&name), header("If-None-Match"))),
         "library" => stream(
             "the texture library has no hak",
@@ -121,6 +125,25 @@ fn entry(name: &str, library: Option<&serde_json::Value>, skies: Option<&serde_j
         "module": header["module"].as_str().unwrap_or(name), "exported_at": exported_at, "export": export_id::of(&header_bytes, &sha),
         "hak": { "bytes": bytes, "sha256": sha }, "library": library, "skies": skies,
     }))
+}
+
+/// Publishes `name` as its builder would, if its last export is still `export` (the one the service fetched); 409 when it isn't.
+fn publish(name: &str, export: &str, note: &str) -> Result<Reply, Reply> {
+    checked(name)?;
+    let now = export_id::export_id(name).map_err(|e| refuse(422, &format!("{e:#}")))?;
+    if export.is_empty() {
+        return Err(refuse(400, "missing export: the id of the export to publish").into());
+    }
+    if now != export {
+        return Err(refuse(409, &format!("{name} was exported again since that export was fetched: fetch it again")).into());
+    }
+    let done = publish_request(name, note, false);
+    let detail = done.as_ref().map_or_else(|e| format!("{e:#}"), |v| v["pr_urls"]["nwn_module"].as_str().unwrap_or("").to_string());
+    crate::audit::log("publish", Some(name), done.is_ok(), &format!("by the review service: {detail}"));
+    match done {
+        Ok(v) => Ok(json_response(200, &v).into()),
+        Err(e) => Err(refuse(400, &format!("{e:#}")).into()),
+    }
 }
 
 /// One export's area files, new blueprints and the pre-publish findings.

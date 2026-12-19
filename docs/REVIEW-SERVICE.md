@@ -235,8 +235,9 @@ service with one repository can give the same address twice).
 ## Fetching exports
 
 The other way round, and optional: a team server can let a trusted service (the review service, or another of the team's own)
-list a builder's exports and fetch one, for example to bring a builder's area into another editor. These are routes on the
-team server that the service calls, read-only, GET only.
+list a builder's exports and fetch one, for example to bring a builder's area into another editor, and publish one it fetched
+when the builder sends that area for review from there. These are routes on the team server that the service calls: GET,
+read-only, but for `publish`.
 
 | Variable | What |
 |---|---|
@@ -253,7 +254,8 @@ team server that the service calls, read-only, GET only.
   workspace (else 404). The routes act as that builder: an export is listed and fetched only when Publish would take it (its name,
   and the assignment of the area it reworks). A builder is an admin here only when `LANDSCAPER_ADMIN_USERS` names them, as no
   groups are sent. The service decides which builder asks; it should take the name from its own sign-in, never from its caller.
-- **Log:** each call is in the activity log as `service-export`, by the builder, with the area and the route.
+- **Log:** each call is in the activity log as `service-export`, by the builder, with the area and the route; a publish is
+  also logged as `publish`, as the builder's own is.
 - **Names:** `name` is an area's name in the editor (lower case letters, digits and `_`, at most 9); a bad one is answered 400.
 - **The export id** is the hex SHA-256 of the export's header file (`exports/<name>.json`, its bytes as on disk) followed by the
   hex SHA-256 of its hak, as text. Every export changes it, and Publish sends it as `export`, so the service can tell whether the
@@ -302,3 +304,12 @@ The workspace's shared texture library hak, the same way; 404 when there is none
 ### `GET /api/service/skies?user=<user>`
 
 The workspace's skies hak (`ls_skies.hak`, with its `skyboxes.2da`), the same way; 404 when there is none.
+
+### `POST /api/service/publish?user=<user>&name=<name>&export=<export id>&note=<note>`
+
+The builder's Publish of the export, as the editor's Publish button does it (the same checks, the same request to the review
+service, the same answer), for a service whose own Send for Review stands for it: the builder finished the area elsewhere and
+presses one button, not two. `export` is the id the service fetched; when the builder has exported again since, it is answered
+409 and nothing is sent, so the tiles published are always the ones the builder saw. 400 when `export` is missing or the check
+stops the publish (the `error` says why), 403 and 404 as for `export`. A publish takes as long as the review service does (it
+may push hundreds of files): call it with a long timeout, or without waiting for the builder.

@@ -916,7 +916,7 @@ fn areas_in_module(module: &str) -> Vec<String> {
 }
 
 /// Publishes the last export of `name` as PRs (or, with `dry`, only checks what they would hold).
-fn publish_request(name: &str, note: &str, dry: bool) -> Result<serde_json::Value> {
+pub(super) fn publish_request(name: &str, note: &str, dry: bool) -> Result<serde_json::Value> {
     guarded_export(name)?;
     let findings = crate::publish::findings(name)?;
     refuse_errors(&findings, dry)?;
