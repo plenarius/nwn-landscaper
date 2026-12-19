@@ -63,7 +63,9 @@ and the workspace's working copy (or the companion's, when the workspace has non
 - An entrance door the toolset linked elsewhere: the entrance takes that link.
 - An entrance door the toolset deleted: the entrance stays, marked `door: false`, and the export makes no door for it. The note
   always lists it with Keep mine (`both: false` when the editor hadn't touched the entrance), which brings the door back.
-- Objects the toolset placed belong to the module, as before: the export's update keeps them.
+- Objects the toolset placed belong to the module, as before: the export's update keeps them. The editor draws them where they
+  stand, from the kept copy or else the installed module (`GET /api/toolset-objects`), and only names them when clicked: they
+  are edited in the toolset.
 
 **What the export owns.** Of an object-mode placeable the export writes only its place, facing, appearance and scale; of an
 entrance door only its place and facing, and its transition when the editor sets another. Everything else (tag, name, scripts,

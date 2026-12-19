@@ -193,9 +193,10 @@ route sees it (`src/serve/invites.rs`, `guest_request`), and every rule below is
 
 - **The area's live session:** every `/api/session` route for an area an active invite names: join, leave, commands, reports,
   the stream, and the snapshot the session saves (the session's save stays the only writer of the area).
-- **What the editor reads to show that area:** the area (`GET /api/area`), its underlay (`GET /api/underlay`), and its
-  import's and those of the imports its paint and objects use: originals (`/api/originals`), pictures (`/api/import/`,
-  `/api/import-file/`) and standing models (`/api/model/@import:...`). Each in the owner's workspace.
+- **What the editor reads to show that area:** the area (`GET /api/area`), its underlay (`GET /api/underlay`), the objects
+  placed in the toolset (`GET /api/toolset-objects`), and its import's and those of the imports its paint and objects use:
+  originals (`/api/originals`), pictures (`/api/import/`, `/api/import-file/`) and standing models (`/api/model/@import:...`).
+  Each in the owner's workspace.
 - **The game's own content,** read as the invitee in their own workspace, never the owner's: `/api/me`, the game's models and
   textures, placeables, blueprints, skies, the particle pack, the review service's previews, and the editor's files.
 - **Nothing else.** Any other route with `in=` is refused with 403 and logged: the owner's area list and other areas, save,

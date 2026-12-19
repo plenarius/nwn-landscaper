@@ -239,6 +239,7 @@ fn an_invitee_edits_the_area_live_and_reaches_nothing_else_of_the_owners() {
     for who in ["bob", "carol"] {
         assert_eq!(s.join(who, "area=town&in=alice").0, 403);
         assert_eq!(s.send(who, "GET", "/api/area?name=town&in=alice", b"").0, 403);
+        assert_eq!(s.send(who, "GET", "/api/toolset-objects?name=town&in=alice", b"").0, 403);
     }
     // Only the owner (or an admin) invites, and only to an area there is.
     assert_eq!(s.invite("bob", "area=town&user=carol&owner=alice").0, 403);
@@ -436,6 +437,8 @@ fn an_area_built_from_an_existing_one_needs_the_owners_assignment_or_an_admins_i
     assert_eq!(s.invite("alice", "area=chs&user=bob").0, 200);
     assert_eq!(s.join("bob", "area=chs&in=alice").0, 200);
     assert_eq!(s.send("bob", "GET", "/api/originals?name=chs&in=alice", b"").0, 200);
+    let (st, _, body) = s.send("bob", "GET", "/api/toolset-objects?name=chs&in=alice", b"");
+    assert_eq!((st, body.as_str()), (200, r#"{"objects":[]}"#), "nothing placed in the toolset to show");
     // alice's assignment ends: so does what bob may do there.
     assign(Some(2));
     let (st, v) = s.json("bob", "GET", "/api/session?area=chs&in=alice", &Value::Null);

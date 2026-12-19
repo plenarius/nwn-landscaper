@@ -88,6 +88,39 @@ fn object_id(o: &Struct) -> Option<i64> {
     (!n.is_empty() && n.len() <= 9 && n.bytes().all(|b| b.is_ascii_digit())).then(|| n.parse().ok()).flatten()
 }
 
+/// Whether GIT entry `o` of `list` is one an export made for the editor (a thing, an object-mode placeable, an entrance's door),
+/// not one placed in the toolset.
+pub fn editors(list: &str, o: &Struct) -> bool {
+    (list == "Placeable List" && object_id(o).is_some())
+        || (list == "Door List" && crate::generator::door_mark(o).is_some())
+        || crate::things::mark_of(o).is_some()
+}
+
+/// The GIT of area `name` as its next export will keep it: the one a merge staged, else the installed module's (the area on its
+/// own tileset in module `module`). None when there is neither.
+pub fn module_git(name: &str, module: &str) -> Option<Struct> {
+    let dir = staged_dir(name);
+    if dir.join("area.are").is_file() {
+        return std::fs::read(dir.join("area.git")).ok().and_then(|g| mg_gff::Gff::read(&g).ok()).map(|g| g.root);
+    }
+    let plain = !module.is_empty() && module.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    let path = crate::workspace::nwn_folder("modules").filter(|_| plain)?.join(format!("{module}.mod"));
+    let m = mg_module::Module::open(&path).ok()?;
+    let res = area_on(&m, name).ok()??;
+    m.gff(&mg_resman::ResKey { resref: res, restype: ResType::GIT })?.ok().map(|g| g.root)
+}
+
+/// The objects placed in the toolset that GIT `git` holds: it less the export's own.
+pub fn toolset_only(git: &Struct) -> Struct {
+    let mut out = git.clone();
+    for list in LISTS {
+        if let Some(l) = out.list_mut(list) {
+            l.retain(|o| !editors(list, o));
+        }
+    }
+    out
+}
+
 /// Whether two poses (`{x, y, bearing}`) are apart by more than a rewrite's rounding.
 fn apart(a: &Json, b: &Json) -> bool {
     let f = |v: &Json, k: &str| v[k].as_f64().unwrap_or(0.0) as f32;
@@ -656,6 +689,30 @@ mod tests {
         git.set("Placeable List", mg_gff::Value::List(vec![q]));
         let b = summary(&are, Some(&git));
         assert_eq!(a["things"]["7"]["rest"], b["things"]["7"]["rest"]);
+    }
+
+    #[test]
+    fn toolset_only_keeps_what_was_placed_in_the_toolset_and_drops_the_exports_own() {
+        let tagged = |tag: &str| {
+            let mut o = Struct::new(9);
+            o.set("Tag", mg_gff::Value::String(tag.as_bytes().to_vec()));
+            o
+        };
+        let mut thing = tagged("CHEST");
+        crate::things::add_var(&mut thing, MARK, &json!({ "type": "int", "value": 7 }));
+        let mut door = tagged("ar_ent1");
+        crate::things::add_var(&mut door, crate::generator::DOOR_MARK, &json!({ "type": "int", "value": 1 }));
+        let mut git = Struct::new(0);
+        git.set("Placeable List", mg_gff::Value::List(vec![thing, tagged("ls_p12"), tagged("THEIR_BARREL")]));
+        git.set("Door List", mg_gff::Value::List(vec![door, tagged("THEIR_DOOR")]));
+        git.set("Creature List", mg_gff::Value::List(vec![tagged("THEIR_CAT")]));
+        let out = toolset_only(&git);
+        let tags = |l: &str| -> Vec<String> {
+            out.list(l).unwrap().iter().map(|o| String::from_utf8_lossy(o.string("Tag").unwrap()).into_owned()).collect()
+        };
+        assert_eq!(tags("Placeable List"), ["THEIR_BARREL"]);
+        assert_eq!(tags("Door List"), ["THEIR_DOOR"]);
+        assert_eq!(tags("Creature List"), ["THEIR_CAT"]);
     }
 
     /// A module file `path` with one area `glade1` on the export's tileset `glade`: its ARE's `tag` and the GIT's placeables.

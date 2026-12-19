@@ -84,6 +84,17 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                 json_response(200, &serde_json::json!({ "originals": list }))
             }
         }
+        // What was placed in the toolset and comes back at every export, for the editor to show (it can't change them).
+        (Method::Get, "/api/toolset-objects") => {
+            let name = query.text("name");
+            if !area_name_ok(&name) {
+                refuse(400, &format!("bad area name {name:?}"))
+            } else if let Err(e) = guard_assignment(&name, &[]) {
+                fail(403, &e)
+            } else {
+                json_response(200, &serde_json::json!({ "objects": toolset_objects(&name) }))
+            }
+        }
         // The waypoints and doors the areas of a module have, for a transition or a door to lead to.
         // (`all=1`: of every area, for the editor to go to the one a door or transition leads to)
         (Method::Get, "/api/links") => {
@@ -782,6 +793,22 @@ fn links_of_original(git: &mg_gff::Struct, edits: &serde_json::Value) -> Vec<(St
         }
     }
     out
+}
+
+/// The objects placed in the toolset that area `name`'s next export keeps, described as originals are, each keyed `toolset:<key>`.
+fn toolset_objects(name: &str) -> Vec<serde_json::Value> {
+    let module = load_area(name)
+        .ok()
+        .and_then(|(a, _)| serde_json::from_slice::<serde_json::Value>(&a).ok())
+        .and_then(|v| v["module"].as_str().map(str::to_string))
+        .unwrap_or_else(|| name.to_string());
+    let (Ok(game), Some(git)) = (crate::models::game(), crate::roundtrip::module_git(name, &module)) else { return Vec::new() };
+    let mut list = crate::things::describe_originals(game, &crate::roundtrip::toolset_only(&git));
+    for o in &mut list {
+        o["key"] = format!("toolset:{}", o["key"].as_str().unwrap_or_default()).into();
+        o["toolset"] = true.into();
+    }
+    list
 }
 
 /// The landscaper entrance doors (tags `<area>_ent<n>`) in the installed module `module`: [{ tag, area }].
