@@ -77,6 +77,17 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
             }
             _ => refuse(400, "a list (music or ambient) and a row, please"),
         },
+        // A placed sound's blueprint's sound `n` (default the first), for Things' Play.
+        (Method::Get, "/api/thing-sound") => {
+            let resref = query.text("resref");
+            match crate::models::game().and_then(|g| crate::settings::blueprint_sound(g, &resref, query.number::<usize>("n").unwrap_or(0)))
+            {
+                Ok((bytes, kind)) => Response::from_data(bytes)
+                    .with_header(response_header("Content-Type", kind))
+                    .with_header(response_header("Cache-Control", "max-age=3600")),
+                Err(e) => fail(404, &e),
+            }
+        }
         // The builder's own new blueprints (a creature or item copied from an existing one, then changed); `/api/blueprints`
         // lists them with the game's.
         (Method::Get, "/api/new-blueprint") => match crate::newbp::get(&query.text("ext"), &query.text("resref")) {

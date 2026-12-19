@@ -48,7 +48,7 @@ enum Reach {
 
 /// The routes an invitee's editor reads as itself: none reads a workspace's areas (the game's content, the texture library,
 /// skies, the particle pack, previews the review service bakes). Anything not here or in [`reach`] is refused.
-const OWN_ROUTES: [&str; 18] = [
+const OWN_ROUTES: [&str; 19] = [
     "/api/me",
     "/api/things-meta",
     "/api/blueprints",
@@ -57,6 +57,7 @@ const OWN_ROUTES: [&str; 18] = [
     "/api/blueprint-model",
     "/api/area-lists",
     "/api/area-sound",
+    "/api/thing-sound",
     "/api/placeables",
     "/api/placeable-groups",
     "/api/particles",
