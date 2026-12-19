@@ -12,8 +12,8 @@
 //!   at [`RING_BAKE`], or the area's own bake beside a canvas's cut, which a player crosses and so sees as close as the tile
 //!   beside it.
 //! - **Water:** the halo's wet samples as rectangles at their level.
-//! - **Trees:** the halo's baked objects, each drawn by the boundary tile nearest it. A tree [`CARD_FROM`] or more past the edge is
-//!   cards (`cards`), the rest their models.
+//! - **Trees:** the halo's baked objects, each drawn by the boundary tile nearest it with room for it ([`TILE_HALO_TRIANGLES`]).
+//!   A tree [`CARD_FROM`] or more past the edge is cards (`cards`), the rest their models.
 //! - **A cave's:** its band's rock up to the roof is left out, black like the area's own rock tops (void), and its ceiling
 //!   (`ceiling`) carries on over the band.
 //! - **The fade:** everything here is drawn by `ls_fd_fs`, which mixes towards the fog colour from [`crate::shared::FADE`] metres past the area's
@@ -73,6 +73,53 @@ fn sample(m: &mg_image::Rgba, u: f32, v: f32) -> f32 {
     let (a, b) = ((fx.floor() as usize).min(n - 2), (fy.floor() as usize).min(n - 2));
     let (tx, ty) = (fx - a as f32, fy - b as f32);
     (at(a, b) * (1.0 - tx) + at(a + 1, b) * tx) * (1.0 - ty) + (at(a, b + 1) * (1.0 - tx) + at(a + 1, b + 1) * tx) * ty
+}
+
+/// The most triangles of the halo's objects one boundary tile draws. A built model takes about 87 bytes a triangle (a 294,511
+/// triangle corner tile came to 25.6 MB), and NWSync serves no file over 20 MB: this leaves room for the tile's own ground and
+/// objects. A busy band near a corner is shared among the tiles along the edge instead.
+const TILE_HALO_TRIANGLES: usize = 100_000;
+/// What a card tree costs its tile, near enough (its cards' triangles).
+const CARD_TRIANGLES: usize = 32;
+
+/// The boundary tile that draws each of the halo's objects (`(index, x, y, triangles)`, area metres) round an `nx` by `ny` area:
+/// the nearest one with room for it under [`TILE_HALO_TRIANGLES`], else the least loaded. Nearest objects choose first, so each
+/// stays with the tile beside it where it can; one that can't still draws with the tile it is culled with no worse, as a tile's
+/// bounds take in all it draws.
+fn share_out(drawn: &[(usize, f32, f32, usize)], nx: usize, ny: usize) -> HashMap<(usize, usize), Vec<usize>> {
+    let mut edge: Vec<(usize, usize)> = Vec::new();
+    for ty in 0..ny {
+        for tx in 0..nx {
+            if tx == 0 || ty == 0 || tx + 1 == nx || ty + 1 == ny {
+                edge.push((tx, ty));
+            }
+        }
+    }
+    // The distance from a point to a tile's square (m).
+    let gap = |(tx, ty): (usize, usize), x: f32, y: f32| {
+        let d = |v: f32, t: usize| (t as f32 * TILE - v).max(v - (t as f32 + 1.0) * TILE).max(0.0);
+        d(x, tx).hypot(d(y, ty))
+    };
+    let (w, h) = (nx as f32 * TILE, ny as f32 * TILE);
+    let outside = |x: f32, y: f32| (-x).max(x - w).max(0.0).hypot((-y).max(y - h).max(0.0));
+    let mut order: Vec<&(usize, f32, f32, usize)> = drawn.iter().collect();
+    order.sort_by(|a, b| outside(a.1, a.2).total_cmp(&outside(b.1, b.2)).then(a.0.cmp(&b.0)));
+    let mut load: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut out: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    for &&(i, x, y, cost) in &order {
+        let mut near: Vec<(usize, usize)> = edge.clone();
+        near.sort_by(|a, b| gap(*a, x, y).total_cmp(&gap(*b, x, y)).then(a.cmp(b)));
+        let room = |t: &(usize, usize)| load.get(t).copied().unwrap_or(0) + cost <= TILE_HALO_TRIANGLES;
+        let tile = near.iter().find(|t| room(t)).copied().unwrap_or_else(|| {
+            *near.iter().min_by_key(|t| (load.get(t).copied().unwrap_or(0), gap(**t, x, y).to_bits())).unwrap_or(&(0, 0))
+        });
+        *load.entry(tile).or_default() += cost;
+        out.entry(tile).or_default().push(i);
+    }
+    for list in out.values_mut() {
+        list.sort_unstable();
+    }
+    out
 }
 
 /// A coarse cell whose ground the 2.5 m grid misses by more than this (m) is drawn at the samples' spacing.
@@ -172,10 +219,12 @@ impl Overhang {
         let (mut trees, mut materials, mut atlases): (HashMap<_, Vec<usize>>, BTreeMap<_, _>, BTreeMap<String, (Arc<Atlas>, usize)>) =
             Default::default();
         if let Some(scene) = objects::scene() {
+            // (each with what it costs its tile: its triangles, a card tree's as few as its cards)
+            let mut drawn: Vec<(usize, f32, f32, usize)> = Vec::new();
             for (i, o) in scene.objects.iter().enumerate().filter(|(_, o)| o.halo && o.baked) {
                 let Some(placed) = hm.objects.get(i) else { continue };
-                let owner = |v: f32, n: i64| ((v / TILE).floor() as i64).clamp(0, n - 1) as usize;
-                trees.entry((owner(placed.x, nx), owner(placed.y, ny))).or_default().push(i);
+                let triangles: usize = o.groups.iter().map(|g| g.2).sum();
+                drawn.push((i, placed.x, placed.y, triangles));
                 // (one atlas a model however its name is cased: the game's resrefs aren't)
                 let model = placed.model.to_ascii_lowercase();
                 if past(&hm, placed.x, placed.y) >= CARD_FROM && cards::is_tree(&model) {
@@ -200,6 +249,13 @@ impl Overhang {
                     materials.entry(texture.to_ascii_lowercase()).or_insert_with(|| format!("{}_f{n}", tileset_name()));
                 }
             }
+            for d in &mut drawn {
+                let model = hm.objects[d.0].model.to_ascii_lowercase();
+                if atlases.contains_key(&model) && past(&hm, d.1, d.2) >= CARD_FROM {
+                    d.3 = CARD_TRIANGLES;
+                }
+            }
+            trees = share_out(&drawn, nx as usize, ny as usize);
         }
         let ceiling = (hm.underground && hm.roof.is_some() && hm.export_settings().ceiling).then(|| {
             painter
@@ -884,6 +940,31 @@ mod tests {
             assert!((sample(&m, u, v) - f32::from(m.data[((py * 4 + px) * 4) as usize]) / 255.0).abs() < 1e-6, "({px}, {py})");
         }
         assert!((sample(&m, 0.25, 0.125) - (sample(&m, 0.125, 0.125) + sample(&m, 0.375, 0.125)) / 2.0).abs() < 1e-6, "between");
+    }
+
+    #[test]
+    fn a_light_band_stays_with_the_nearest_tile_and_a_heavy_corner_is_shared_along_the_edge() {
+        // A 4 by 4 area (40 m): one palm past each side's middle, light, keeps the tile beside it.
+        let light = [(0, -5.0, 15.0, 2_000), (1, 45.0, 25.0, 2_000), (2, 15.0, -5.0, 2_000), (3, 35.0, 45.0, 2_000)];
+        let got = share_out(&light, 4, 4);
+        assert_eq!(
+            (got[&(0, 1)].clone(), got[&(3, 2)].clone(), got[&(1, 0)].clone(), got[&(3, 3)].clone()),
+            (vec![0], vec![1], vec![2], vec![3])
+        );
+        // Sixty heavy palms past the south-east corner: no tile draws more than the budget, and they go to the corner's neighbours.
+        let heavy: Vec<(usize, f32, f32, usize)> =
+            (0..60).map(|i| (i, 42.0 + (i % 6) as f32 * 3.0, -2.0 - (i / 6) as f32 * 3.0, 9_000)).collect();
+        let got = share_out(&heavy, 4, 4);
+        assert_eq!(got.values().map(Vec::len).sum::<usize>(), 60, "every one drawn once");
+        for (t, list) in &got {
+            assert!(list.len() * 9_000 <= TILE_HALO_TRIANGLES, "{t:?} draws {} triangles", list.len() * 9_000);
+        }
+        assert_eq!(got[&(3, 0)].len(), TILE_HALO_TRIANGLES / 9_000, "the corner fills first");
+        assert!(
+            got.keys().all(|&(tx, ty)| tx == 3 || ty == 0),
+            "along the south and east edges, the corner's: {:?}",
+            got.keys().collect::<Vec<_>>()
+        );
     }
 
     #[test]
