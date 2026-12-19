@@ -428,9 +428,9 @@ fn revoke_request(me: &Identity, query: &Query<'_>) -> Result<(String, usize, us
     let area = query.text("area");
     anyhow::ensure!(area_name_ok(&area), "which area?");
     let user = clean_user(&query.text("user")).context("whom?")?;
-    let ended = crate::invites::revoke(&owner, &area, Some(&user), &me.user)?;
     let why = format!("{} revoked your invite to edit {owner}'s {area}", me.user);
-    let removed = super::session::remove_user(&owner, &area, &user, &why);
+    let (ended, removed) =
+        super::session::end_and_remove(&owner, &area, &user, &why, || crate::invites::revoke(&owner, &area, Some(&user), &me.user))?;
     Ok((owner, ended, removed))
 }
 

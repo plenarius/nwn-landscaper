@@ -708,6 +708,18 @@ pub(super) fn remove_user(owner: &str, area: &str, user: &str, why: &str) -> usi
     n
 }
 
+/// [`remove_user`] after `end` (which ends their invite) runs with the session held: else their stream could see the invite
+/// lapse first and take them out itself, and the count would say none were removed. `end`'s answer, and how many it took out.
+pub(super) fn end_and_remove<T>(owner: &str, area: &str, user: &str, why: &str, end: impl FnOnce() -> Result<T>) -> Result<(T, usize)> {
+    let Some(s) = open_in(owner, area) else { return Ok((end()?, 0)) };
+    let mut st = s.lock();
+    let ended = end()?;
+    let n = st.remove_user(user, why);
+    drop(st);
+    s.wake.notify_all();
+    Ok((ended, n))
+}
+
 /// Checks that `pid` is in the live session of area `name` and is `user`'s: the refusal to answer when not.
 pub(super) fn member_of(name: &str, pid: &str, user: &str) -> Result<(), Answer> {
     let s = find(name, false).map_err(|r| answer(Err(r)))?.ok_or_else(|| {
