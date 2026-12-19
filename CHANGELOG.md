@@ -6,6 +6,17 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.27.1
+
+- The scenery past the edge is shared among the tiles along the edge, at most 100,000 triangles of it a tile, so a busy corner
+  no longer makes one tile's model bigger than NWSync serves (a corner of heavy grass came to 25.6 MB). The pre-publish check
+  stops Publish and Try on dev on any tile file over NWSync's 20 MB, naming it, instead of the server's hak build failing.
+- A team server's review service can publish a builder's export for them (`POST /api/service/publish`, with the service key),
+  so a builder who finishes a Landscaper area in another editor sends it for review with one button. It publishes only the
+  export the service fetched: one exported again since is refused.
+- `GET /api/toolset-objects?name=` lists the objects placed in the toolset that an area's next export keeps (from the copy a
+  merge kept, else the installed module), described as originals are, for the editor to draw.
+
 ## 0.27.0
 
 - On an imported area's rebuilt tile, ground raised or lowered by less than half a metre since the import walks at its new
