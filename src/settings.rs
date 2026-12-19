@@ -16,7 +16,7 @@
 //!   "vars": [{ "name": "x", "type": "int", "value": 1 }] }
 //! ```
 //! Whatever is missing keeps what the area has (a new area's own defaults, an imported one's original).
-//! The ARE gets the area's fields, the GIT's `AreaProperties` the music and ambient sound.
+//! The ARE gets the area's fields, the GIT's `AreaProperties` the music and ambient sound, and the GIT's `VarTable` the variables.
 
 use anyhow::{Context, Result};
 use mg_core::{Gender, Language, LocString};
@@ -212,24 +212,63 @@ pub fn var_table(vars: &[Json]) -> Option<Value> {
 /// written where the area has a short swimmers' row and one water level ([`crate::heightmap::Heightmap::water_z`]).
 pub const WATER_Z_VAR: &str = "ls_water_z";
 
-/// Sets the area's [`WATER_Z_VAR`] to `z`, or takes it out when None.
-pub fn set_water_z(are: &mut Struct, z: Option<f32>) {
+// An area's local variables live in its GIT's top-level `VarTable`, as the toolset saves them: the server loads them from there
+// (`CNWSArea::LoadGIT` calls `CNWSScriptVarTable::LoadVarTable` on the GIT's root) and never reads one from the ARE.
+
+/// Moves the variables an older export left in the ARE's `VarTable` into the GIT's (one the GIT already has by that name wins).
+pub fn area_vars_to_git(are: &mut Struct, git: &mut Struct) {
+    let Some(Value::List(old)) = are.remove("VarTable") else { return };
+    let mut list = git.list("VarTable").map_or_default(<[_]>::to_vec);
+    for v in old {
+        if !list.iter().any(|e| e.string("Name") == v.string("Name")) {
+            list.push(v);
+        }
+    }
+    set_vars(git, list);
+}
+
+/// Sets the GIT's `VarTable` to `list`, or takes it out when empty.
+fn set_vars(git: &mut Struct, list: Vec<Struct>) {
+    if list.is_empty() {
+        git.remove("VarTable");
+    } else {
+        git.set("VarTable", Value::List(list));
+    }
+}
+
+/// Sets the area's [`WATER_Z_VAR`] (in its GIT) to `z`, or takes it out when None.
+pub fn set_water_z(git: &mut Struct, z: Option<f32>) {
     match z {
-        Some(z) => crate::things::add_var(are, WATER_Z_VAR, &serde_json::json!({ "type": "float", "value": z })),
+        Some(z) => crate::things::add_var(git, WATER_Z_VAR, &serde_json::json!({ "type": "float", "value": z })),
         None => {
-            if let Some(list) = are.list_mut("VarTable") {
+            if let Some(list) = git.list_mut("VarTable") {
                 list.retain(|e| e.string("Name") != Some(WATER_Z_VAR.as_bytes()));
                 if list.is_empty() {
-                    are.remove("VarTable");
+                    git.remove("VarTable");
                 }
             }
         }
     }
 }
 
-/// The area's [`WATER_Z_VAR`], if set.
-pub fn water_z(are: &Struct) -> Option<f32> {
-    are.list("VarTable")?.iter().find(|e| e.string("Name") == Some(WATER_Z_VAR.as_bytes()))?.float("Value")
+/// The area's [`WATER_Z_VAR`], if set (in its GIT, or its ARE as an older export left it).
+pub fn water_z(are: &Struct, git: &Struct) -> Option<f32> {
+    [git, are]
+        .into_iter()
+        .find_map(|s| s.list("VarTable")?.iter().find(|e| e.string("Name") == Some(WATER_Z_VAR.as_bytes()))?.float("Value"))
+}
+
+/// Adds the names of `old`'s variables to `s`'s `gitVars`, so one taken out since `old` was exported goes from the area too.
+pub fn remember_vars(s: &mut Json, old: &Json) {
+    let mut names: Vec<Json> = s["gitVars"].as_array().cloned().unwrap_or_default();
+    for v in old["vars"].as_array().into_iter().flatten() {
+        if v["name"].is_string() && !names.contains(&v["name"]) {
+            names.push(v["name"].clone());
+        }
+    }
+    if let Some(o) = s.as_object_mut() {
+        o.insert("gitVars".into(), Json::Array(names));
+    }
 }
 
 /// Writes `s` into the area's ARE and GIT root.
@@ -280,13 +319,22 @@ pub fn apply(are: &mut Struct, git: &mut Struct, s: &Json) -> Result<()> {
     if let Some(c) = text(s, &["comments"]) {
         are.set("Comments", Value::String(c.as_bytes().to_vec()));
     }
+    area_vars_to_git(are, git);
     if let Some(vars) = s.get("vars").and_then(Json::as_array) {
-        match var_table(vars) {
-            Some(t) => are.set("VarTable", t),
-            None => {
-                are.remove("VarTable");
-            }
-        }
+        let ours = match var_table(vars) {
+            Some(Value::List(l)) => l,
+            _ => Vec::new(),
+        };
+        // The GIT's others stay (an import's original's, the toolset's), but for those the editor showed (`gitVars`, as `read`
+        // gave them) and no longer lists: the builder took those out.
+        let shown: Vec<&str> = s["gitVars"].as_array().into_iter().flatten().filter_map(Json::as_str).collect();
+        let mut list = git.list("VarTable").map_or_default(<[_]>::to_vec);
+        list.retain(|e| {
+            let name = e.string("Name").unwrap_or_default();
+            !ours.iter().any(|o| o.string("Name") == Some(name)) && !shown.iter().any(|n| n.as_bytes() == name)
+        });
+        list.extend(ours);
+        set_vars(git, list);
     }
     // Music and ambient sound live in the GIT's AreaProperties.
     let mut props = git.child("AreaProperties").cloned().unwrap_or_else(|| Struct::new(100));
@@ -316,9 +364,18 @@ pub fn read(are: &Struct, git: &Struct, name_text: Option<String>) -> Json {
     let s = |l: &str| are.string(l).map_or_default(|b| String::from_utf8_lossy(b).into_owned());
     let r = |l: &str| are.resref(l).map_or_default(|r| r.to_string());
     let p = |l: &str| git.child("AreaProperties").and_then(|p| p.integer(l)).unwrap_or(0);
-    let vars: Vec<Json> = are
-        .list("VarTable")
-        .unwrap_or(&[])
+    // (The GIT's, then any an older export left in the ARE; the water height is the Landscaper's own, not the builder's.)
+    let table: Vec<&Struct> = {
+        let mut t: Vec<&Struct> = git.list("VarTable").unwrap_or(&[]).iter().collect();
+        for v in are.list("VarTable").unwrap_or(&[]) {
+            if !t.iter().any(|e| e.string("Name") == v.string("Name")) {
+                t.push(v);
+            }
+        }
+        t.retain(|v| v.string("Name") != Some(WATER_Z_VAR.as_bytes()));
+        t
+    };
+    let vars: Vec<Json> = table
         .iter()
         .filter_map(|v| {
             let name = String::from_utf8_lossy(v.string("Name")?).into_owned();
@@ -332,7 +389,7 @@ pub fn read(are: &Struct, git: &Struct, name_text: Option<String>) -> Json {
         })
         .collect();
     // Variables of kinds the editor can't hold (objects, locations) stay as they are: say nothing about them.
-    let all_vars = are.list("VarTable").is_none_or(|l| l.iter().all(|v| matches!(v.integer("Type"), Some(1..=3))));
+    let all_vars = table.iter().all(|v| matches!(v.integer("Type"), Some(1..=3)));
     let mut out = serde_json::json!({
         "tag": s("Tag"),
         "nameText": name_text,
@@ -348,6 +405,8 @@ pub fn read(are: &Struct, git: &Struct, name_text: Option<String>) -> Json {
         "comments": s("Comments"),
     });
     if all_vars {
+        // (what the editor showed, so `apply` takes out the ones it no longer lists)
+        out["gitVars"] = vars.iter().map(|v| v["name"].clone()).collect();
         out["vars"] = Json::Array(vars);
     }
     out
@@ -477,6 +536,43 @@ mod tests {
         {
             assert_eq!(back[k], s[k], "{k}");
         }
+    }
+
+    fn var_names(s: &Struct) -> Vec<String> {
+        s.list("VarTable").unwrap_or(&[]).iter().map(|v| String::from_utf8_lossy(v.string("Name").unwrap()).into_owned()).collect()
+    }
+
+    #[test]
+    fn the_areas_variables_go_into_its_git_where_the_game_reads_them() {
+        let (mut are, mut git) = (Struct::new(0), Struct::new(0));
+        // An older export's, in the ARE; the import's original's, in the GIT.
+        crate::things::add_var(&mut are, "old", &serde_json::json!({ "type": "int", "value": 1 }));
+        crate::things::add_var(&mut are, "both", &serde_json::json!({ "type": "int", "value": 1 }));
+        crate::things::add_var(&mut are, WATER_Z_VAR, &serde_json::json!({ "type": "float", "value": 1.0 }));
+        crate::things::add_var(&mut git, "zone", &serde_json::json!({ "type": "int", "value": 3 }));
+        crate::things::add_var(&mut git, "both", &serde_json::json!({ "type": "int", "value": 2 }));
+        assert_eq!(water_z(&are, &git), Some(1.0), "an older export's");
+        let s = serde_json::json!({ "vars": [{ "name": "auto_explore", "type": "int", "value": 1 }] });
+        apply(&mut are, &mut git, &s).unwrap();
+        set_water_z(&mut git, Some(2.5));
+        assert!(are.list("VarTable").is_none(), "nothing left in the ARE");
+        assert_eq!(var_names(&git), ["zone", "both", "old", "auto_explore", WATER_Z_VAR], "merged, each once");
+        assert_eq!(git.list("VarTable").unwrap()[1].integer("Value"), Some(2), "the GIT's wins");
+        assert_eq!(water_z(&are, &git), Some(2.5));
+        set_water_z(&mut git, None);
+        assert_eq!(water_z(&are, &git), None);
+        // The editor shows them all (not the water height) and gets back what it took out.
+        let back = read(&are, &git, None);
+        assert_eq!(back["gitVars"], serde_json::json!(["zone", "both", "old", "auto_explore"]));
+        let mut s = back.clone();
+        s["vars"].as_array_mut().unwrap().retain(|v| v["name"] != "zone");
+        apply(&mut are, &mut git, &s).unwrap();
+        assert_eq!(var_names(&git), ["both", "old", "auto_explore"]);
+        // One the last export wrote and the builder has since taken out goes too.
+        let mut s = serde_json::json!({ "vars": [{ "name": "old", "type": "int", "value": 1 }] });
+        remember_vars(&mut s, &serde_json::json!({ "vars": [{ "name": "both" }, { "name": "old" }] }));
+        apply(&mut are, &mut git, &s).unwrap();
+        assert_eq!(var_names(&git), ["auto_explore", "old"]);
     }
 
     #[test]

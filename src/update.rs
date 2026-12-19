@@ -204,6 +204,10 @@ pub fn update_installed(
     let generated = Module::open(fresh).with_context(|| format!("opening {}", fresh.display()))?;
     let gen_area = *generated.areas()?.first().context("the generated module has no area")?;
     let gen_are = generated.gff(&ResKey { resref: gen_area, restype: ResType::ARE }).context("generated area")??;
+    let water_z = generated
+        .gff(&ResKey { resref: gen_area, restype: ResType::GIT })
+        .and_then(Result::ok)
+        .and_then(|g| crate::settings::water_z(&gen_are.root, &g.root));
     // The entrances' doors as generated: placed where they now stand; the
     // installed ones keep everything else (their transition, scripts).
     let entrance_doors: Vec<Struct> = generated
@@ -290,11 +294,14 @@ pub fn update_installed(
         if let Some(a) = atmosphere {
             crate::atmosphere::apply(&mut are.root, a)?;
         }
-        crate::settings::set_water_z(&mut are.root, crate::settings::water_z(&gen_are.root));
-        m.set_gff(are_key, &are)?;
-
         let git_key = ResKey { resref: area, restype: ResType::GIT };
-        if let Some(Ok(mut git)) = m.gff(&git_key) {
+        let mut git = m.gff(&git_key);
+        if let Some(Ok(git)) = &mut git {
+            crate::settings::area_vars_to_git(&mut are.root, &mut git.root);
+            crate::settings::set_water_z(&mut git.root, water_z);
+        }
+        m.set_gff(are_key, &are)?;
+        if let Some(Ok(mut git)) = git {
             for (list, x, y, z) in PLACED {
                 let Some(objects) = git.root.list_mut(list) else { continue };
                 for o in objects.iter_mut() {
@@ -503,8 +510,13 @@ pub fn update_installed(
             if let Some(sett) = settings
                 && let Some(Ok(mut are)) = m.gff(&are_key)
             {
-                crate::settings::apply(&mut are.root, &mut git.root, sett)?;
-                crate::settings::set_water_z(&mut are.root, crate::settings::water_z(&gen_are.root));
+                // (a variable the last export wrote and the builder has since taken out goes too)
+                let mut sett = sett.clone();
+                if let Some(old) = old.and_then(|h| h.settings.as_ref()) {
+                    crate::settings::remember_vars(&mut sett, old);
+                }
+                crate::settings::apply(&mut are.root, &mut git.root, &sett)?;
+                crate::settings::set_water_z(&mut git.root, water_z);
                 // (A Landscaper sky wins over the settings' sky box, as in the export.)
                 if has_sky(&generated)
                     && let Some(row) = gen_are.root.get("SkyBox")

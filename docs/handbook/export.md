@@ -198,7 +198,8 @@ creature wading there stands in water up to its chest or arms rather than its wa
 depth half as steeply as the bed falls, a slope with no step; that slope takes the short swimmers' row too, as only the
 walkmesh at swim depth (0.8 to 1.0 m under the water) takes the surface row. A short creature swimming where the walkmesh
 lies deeper than 0.9 m is under the water unless the module lifts it: the export writes the water's height into the area as
-the float variable `ls_water_z`, so a script can take the creature's height from it for the depth. It is written only where
+the float variable `ls_water_z` (in the area's GIT, with its other local variables, where the game reads them), so a script
+can take the creature's height from it for the depth. It is written only where
 the area has a short swimmers' row and all its water lies at one level; with water at several levels no one height fits, and
 the variable is left out.
 

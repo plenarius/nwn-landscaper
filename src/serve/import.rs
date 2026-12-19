@@ -389,7 +389,8 @@ fn round_trip_request(name: &str, undo: Option<String>, base: Option<String>) ->
 /// merged in. None when it has neither: then it is imported.
 fn bring_back_request(src: &crate::import::Source, name: &str) -> Result<Option<serde_json::Value>> {
     let are = mg_gff::Gff::read(&src.are).context("the area's ARE")?;
-    let here = crate::roundtrip::workspace_area(&are.root).filter(|t| area_exists(t));
+    let git = src.git.as_deref().and_then(|g| mg_gff::Gff::read(g).ok());
+    let here = crate::roundtrip::workspace_area(&are.root, git.as_ref().map(|g| &g.root)).filter(|t| area_exists(t));
     let bytes = match (&src.companion, &here) {
         (Some(c), _) => c.clone(),
         (None, Some(t)) => match std::fs::read(crate::roundtrip::kept_path(t)) {

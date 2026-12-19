@@ -796,8 +796,14 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
         }
         m.set_gff(git_key, &git)?;
     }
-    // (after the settings, whose variables replace the table)
-    settings::set_water_z(&mut are.root, heightmap::current().and_then(|h| h.water_z()));
+    // The area's variables, in its GIT (after the settings, which write them there; any an older export left in the ARE move too).
+    {
+        let git_key = ResKey { resref: area, restype: ResType::GIT };
+        let mut git = m.gff(&git_key).context("no GIT")??;
+        settings::area_vars_to_git(&mut are.root, &mut git.root);
+        settings::set_water_z(&mut git.root, heightmap::current().and_then(|h| h.water_z()));
+        m.set_gff(git_key, &git)?;
+    }
     // The game's own sky the area's light and fog picks (after the settings: the Sky & fog panel chooses the sky).
     if let Some(row) = skies::area_sky_row() {
         are.root.set("SkyBox", Value::Byte(row));
