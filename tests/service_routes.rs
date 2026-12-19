@@ -225,6 +225,17 @@ fn a_service_lists_and_downloads_a_builders_own_exports_and_nothing_else() {
         send(&s, "GET", "/api/areas", &[("Host", "landscaper.test"), ("X-Landscaper", "1"), ("Authorization", &format!("Bearer {KEY}"))]);
     assert_eq!(other.status, 401, "{}", String::from_utf8_lossy(&other.body));
 
+    // Publish: a POST, only of the export the service names, checked as the others are.
+    let post = |target: &str| send(&s, "POST", target, &[("Authorization", &format!("Bearer {KEY}"))]);
+    assert_eq!(service(&s, &format!("/api/service/publish?user=bob&name=rwk&export={id}")).status, 405);
+    assert_eq!(post("/api/service/publish?user=bob&name=rwk").status, 400, "no export id");
+    let stale = post(&format!("/api/service/publish?user=bob&name=rwk&export={}", "0".repeat(128)));
+    assert_eq!(stale.status, 409, "{}", String::from_utf8_lossy(&stale.body));
+    assert!(stale.json()["error"].as_str().unwrap().contains("exported again"));
+    assert_eq!(post(&format!("/api/service/publish?user=bob&name=old&export={id}")).status, 403);
+    assert_eq!(post(&format!("/api/service/publish?user=bob&name=cave&export={id}")).status, 404);
+    assert_eq!(send(&s, "POST", &format!("/api/service/publish?user=bob&name=rwk&export={id}"), &[]).status, 401);
+
     // A new export: a new id and ETag.
     let hak2 = [hak.as_slice(), b"more"].concat();
     std::fs::write(s.root.join("xdg/landscaper/workspaces/bob/nwn/hak/rwk.hak"), &hak2).unwrap();
@@ -370,4 +381,18 @@ fn a_real_export_is_fetched_with_its_area_files_and_publish_sends_the_same_expor
     assert!(out.starts_with("HTTP/1.1 200"), "publish: {out:.600}");
     let sent = seen.lock().unwrap().iter().rev().find(|(p, _)| p == "/api/v1/areas/publish").cloned().expect("a publish");
     assert_eq!(field(&sent.1, "export").as_deref(), e["export"].as_str());
+
+    // The service's publish sends the same, as the builder, with the note.
+    seen.lock().unwrap().clear();
+    let id = e["export"].as_str().unwrap();
+    let got = send(
+        &s,
+        "POST",
+        &format!("/api/service/publish?user=bob&name=fga&export={id}&note=from+moonglow"),
+        &[("Authorization", &format!("Bearer {KEY}"))],
+    );
+    assert_eq!(got.status, 200, "{}", String::from_utf8_lossy(&got.body));
+    let sent = seen.lock().unwrap().iter().rev().find(|(p, _)| p == "/api/v1/areas/publish").cloned().expect("a publish");
+    assert_eq!((field(&sent.1, "export").as_deref(), field(&sent.1, "user").as_deref()), (Some(id), Some("bob")));
+    assert_eq!(field(&sent.1, "dry_run").as_deref(), Some("false"));
 }
