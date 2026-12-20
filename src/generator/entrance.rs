@@ -482,7 +482,7 @@ fn sink_rim(e: &Entrance, a: f32) -> f32 {
     let s = seed(e);
     let m = a.cos().max(0.0).powi(2);
     let ragged = 0.07 * (3.0 * a + s).sin() + 0.05 * (5.0 * a + 2.0 * s).sin() + 0.03 * (9.0 * a + 3.0 * s).sin();
-    SINK_RADIUS * (0.9 + ragged * (1.0 - m)) + 0.9 * m
+    SINK_RADIUS * (0.9 + ragged * (1.0 - m)) + 0.5 * m
 }
 
 /// How far (m) (u, v) in a sinkhole's pit is inside its rim.
@@ -495,7 +495,8 @@ fn pit_rim(e: &Entrance, u: f32, v: f32) -> f32 {
 fn pit(e: &Entrance, u: f32, v: f32) -> Option<f32> {
     let cut = (SINK_START..-SINK_RADIUS).contains(&u) && v.abs() <= 1.4 + 0.15 * (2.1 * u + seed(e)).sin();
     let inside = pit_rim(e, u, v) >= 0.0;
-    (cut || inside).then(|| e.rise * ((APRON - u) / (APRON - SINK_START)).clamp(0.0, 1.0))
+    // (not past the lip: under the roof the room is its own cut, no wider than the roof)
+    (u <= LIP && (cut || inside)).then(|| e.rise * ((APRON - u) / (APRON - SINK_START)).clamp(0.0, 1.0))
 }
 
 /// Triangles of a quad a, b, c, d, turned to face `up` (z) or else outward from the cave (-u).
@@ -1353,7 +1354,7 @@ mod tests {
         assert_eq!(signature(base(serde_json::json!({ "kind": "waterfall" }))), " rock:340 sum:54400 | ");
         assert_eq!(
             signature(base(serde_json::json!({ "kind": "sinkhole", "width": 3, "depth": 1.5, "rise": 4, "dressing": ["rope"] }))),
-            " rock:96 sum:15130 | px2_d03@18.50,32.10,0.00"
+            " rock:96 sum:15130 | px2_d03@18.50,31.95,0.00"
         );
     }
 
