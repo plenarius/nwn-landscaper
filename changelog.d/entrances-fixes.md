@@ -8,3 +8,6 @@
   strips round the old ones a route could cost the game's in-tile search up to 19 times its limit; a stairwell's
   worst is now about 2 times it. Check paths may still call their tile too winding. A sinkhole's slope down
   is as steep as walking allows (0.95 m a metre), so a shallower one starts closer to the pit.
+- A stairwell's roof is stone again, under the walls' coping carried on round it and a stone head over its door: a new,
+  shallower stairwell's roof was a dark slab over the door, the door's own top showing through it. The walkmesh is as it
+  was.

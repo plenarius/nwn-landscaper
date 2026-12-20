@@ -151,7 +151,7 @@ The kinds:
   fallen timber beside it.
 - **Barrow**: a long grassy mound over two upright slabs and a capstone, a stone door, standing stones before it.
 - **Stairwell down**: a stair cut into the ground between stone walls that stand a hand over the grass under a coping, a
-  wooden door at the bottom. A new one is 1.6 m wide and 1.8 m high (eight steps), set in a corner of its tile so the rest
+  wooden door at the bottom under a stone roof, the coping running on round it and a stone head over the door. A new one is 1.6 m wide and 1.8 m high (eight steps), set in a corner of its tile so the rest
   of the tile walks clear beside it and past its end.
   Click flat ground; it runs away from the camera.
 - **Sinkhole**: a ragged round pit, its wall shaded rock going down into the dark, its floor a slope of fallen ground from

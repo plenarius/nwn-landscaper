@@ -201,6 +201,9 @@ impl Approach {
     }
 }
 
+/// How tall a stock door's model is over the floor it stands on (m): genericdoors.2da's, about 3 m (t_door01 to 2.97).
+const DOOR_TOP: f32 = 3.05;
+
 /// What may stand round an entrance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dress {
@@ -337,8 +340,8 @@ pub fn top(e: &Entrance, u: f32, v: f32, height: &dyn Fn(f32, f32) -> f32) -> f3
     let front = |t: f32| match e.kind {
         Kind::Gate => facade_top(e),
         Kind::Barrow => (under(e, u0, across(t)) + THICK).max(mound(t)),
-        // (a sinkhole's lip is the ground's edge round the pit)
-        Kind::Sinkhole => e.rise.max(under(e, u0, across(t)) + 0.3),
+        // (a sinkhole's lip is the ground's edge round the pit; a stair's roof the ground over its room, under its coping)
+        Kind::Sinkhole | Kind::Stairwell => e.rise.max(under(e, u0, across(t)) + 0.3),
         _ => under(e, u0, across(t)) + THICK + thicker,
     };
     let back = |t: f32| ground(e.depth + READ_OUT, across(t));
@@ -798,6 +801,20 @@ fn frame(e: &Entrance, sc: &mut Scenery, height: &dyn Fn(f32, f32) -> f32) {
             across(e, walls, FACE, [-(wall + 0.45), -hw], [-0.4, top], -1.0);
             across(e, walls, FACE, [hw, wall + 0.45], [-0.4, top], -1.0);
             across(e, walls, FACE, [-hw, hw], [h, top], -1.0);
+            // The copings carried on round the room's roof, and the roof stone (bare, it read as a dark slab over the door): within the
+            // walls' line, so the ground beside stays as it is.
+            let back = e.depth + 0.3;
+            for s in [-1.0f32, 1.0] {
+                let (va, vb) = (s * (wall - 0.1), s * (wall + 0.55));
+                cuboid(e, walls, [FACE + 0.3, va.min(vb), e.rise - 0.3], [back, va.max(vb), top + 0.18]);
+            }
+            cuboid(e, walls, [back - 0.65, -(wall + 0.55), e.rise - 0.3], [back, wall + 0.55, top + 0.18]);
+            // (and the roof between them stone, a little under them)
+            cuboid(e, walls, [FACE + 0.3, -(wall - 0.1), e.rise - 0.3], [back - 0.65, wall - 0.1, top + 0.08]);
+            // (a stock door is about 3 m tall: over a shallower stair its top came through the roof, so a stone head over it)
+            if e.closure.door().is_some() && DOOR_TOP + 0.15 > top + 0.18 {
+                cuboid(e, walls, [FACE - 0.1, -(wall + 0.55), e.rise - 0.3], [FACE + 0.75, wall + 0.55, DOOR_TOP + 0.15]);
+            }
         }
         _ => {}
     }
@@ -1179,6 +1196,11 @@ fn pieces(e: &Entrance) -> Vec<Piece> {
     out
 }
 
+/// Whether (u) is under a stair's roof behind its door, which is solid: its room is out of sight.
+fn roofed(e: &Entrance, u: f32) -> bool {
+    e.approach == Approach::Down && u > FACE + 0.4 && matches!(e.closure, Closure::Wood | Closure::Iron | Closure::Stone | Closure::Double)
+}
+
 /// How much darker the shadow map is at (x, y) inside an entrance: the mouth already in shade, the back darker still. 1 outside.
 pub fn darkness(x: f32, y: f32, z: Option<f32>) -> f32 {
     let Some(hm) = heightmap::current() else { return 1.0 };
@@ -1192,8 +1214,9 @@ pub fn darkness(x: f32, y: f32, z: Option<f32>) -> f32 {
         if u < -1.0 || u > e.depth + 1.5 || v.abs() > e.width / 2.0 + 1.5 {
             continue;
         }
-        // (what stands over the roof, the hood's top and the ground of a mound or hill over it, is out in the light)
-        if z.is_some_and(|z| z > e.floor + under(e, u.max(0.0), v.clamp(-e.width / 2.0, e.width / 2.0)) + 0.35) {
+        // (what stands over the roof, the hood's top and the ground of a mound or hill over it, is out in the light; and a stair's
+        // roof behind its shut door, whose room under it is not seen: the map is read from above, so the roof took its dark)
+        if z.is_some_and(|z| z > e.floor + under(e, u.max(0.0), v.clamp(-e.width / 2.0, e.width / 2.0)) + 0.35) || roofed(e, u) {
             continue;
         }
         let smooth = |a: f32, b: f32, t: f32| {
@@ -1324,6 +1347,17 @@ mod tests {
         assert_eq!(format!("{:.4} {:.4} {:.4} {:.4}", lip(&e, 0.5), under_mid, top_mid, top_back), "-0.4495 2.8969 3.5969 4.5433");
     }
 
+    #[test]
+    fn a_stairs_roof_behind_its_shut_door_is_out_of_its_rooms_dark() {
+        // (js/entrance.js's darkness the same)
+        let e = read(serde_json::json!({ "x": 10, "y": 10, "dir": 0, "width": 1.6, "depth": 1.5, "floor": 0, "kind": "stairwell" }));
+        assert!(roofed(&e, 1.0) && !roofed(&e, -0.2));
+        let bars = read(
+            serde_json::json!({ "x": 10, "y": 10, "dir": 0, "width": 1.6, "depth": 1.5, "floor": 0, "kind": "stairwell", "closure": "bars" }),
+        );
+        assert!(!roofed(&bars, 1.0));
+    }
+
     /// Entrance `j` (area-file JSON) as the engine reads it.
     fn read(j: serde_json::Value) -> Entrance {
         heightmap::entrances_of(&serde_json::json!([j])).unwrap().remove(0)
@@ -1386,7 +1420,12 @@ mod tests {
         );
         assert_eq!(
             signature(base(serde_json::json!({ "kind": "stairwell", "width": 2.4, "depth": 2.5, "rise": 3 }))),
-            "steps:100,walls:116 rock:116 sum:49610 | "
+            "steps:100,walls:156 rock:116 sum:56170 | "
+        );
+        // (a stair as a new one is, its stock door taller than its roof: a stone head over it)
+        assert_eq!(
+            signature(base(serde_json::json!({ "kind": "stairwell", "width": 1.6, "depth": 1.5, "rise": 2.4 }))),
+            "steps:80,walls:150 rock:72 sum:45440 | "
         );
         assert_eq!(signature(base(serde_json::json!({ "kind": "choked", "closure": "vines" }))), "vines:76 rock:220 sum:47150 | ");
         // (a waterfall's rock lip, a sinkhole's rope inside its rim)

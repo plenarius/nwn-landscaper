@@ -270,6 +270,14 @@ Building the kinds against it taught these, each now in the engine or the editor
   across it. Check paths' map shows 3.5 m walkable beside each and 3 to 3.5 m past its end, and a walk straight along either
   lane is a direct line. A stairwell's room has no rock raised round it (its roof is the ground, as a sinkhole's is): that
   rim walled in the lane behind it.
+- **A stairwell's roof is stone, under a head over its door.** Without that rim its roof read as a dark slab over the door
+  at eye height, for two reasons. The roof's front was raised as a low cave's is (to 2.9 m less the opening's height over
+  its opening, 3.6 m over the floor, 1.2 m over the ground), and the stock door's model, about 3 m tall, came up through the
+  roof once a new stairwell's floor was only 2.4 m down. And the shadow map, read from above, darkened the roof with the
+  room under it. Now the roof's front is the ground, as a sinkhole's lip is; the walls' copings go on round the roof with a
+  stone roof between them; a stone head stands over the door as tall as the door's model when that is taller than the
+  copings (a deeper stair has none); and the map is lit behind a shut, solid door (wood, iron, stone, double), whose room
+  is out of sight. All of it within the walls' line, scenery only: the walkmesh is as it was.
 
 Still open:
 
@@ -280,3 +288,18 @@ Still open:
   and the search wanders down it; size and lane width change little, and a rounder rim (a third of its raggedness) only 7%.
   Making that dead end cheaper for the search (its way down starting away from the tile's exits, or a simpler walkmesh in
   it) is the next thing to try.
+- **Why the dead end costs so much** (traced with `LS_SIM_CLICKS` and `LS_SIM_DEBUG` on the worst sinkhole crossing, 3.85
+  million units). The search is IDA*: depth first under a bound 10 m over the straight distance, raised 5 m a round. It
+  skips a triangle it has reached before with as much bound left, but it remembers that in a table of 128 slots of two,
+  keyed by the level-2 triangle (16 to each walkmesh face). From a tile exit beside the way down, the step down it is the
+  one nearest the goal, so the search goes in first, and inside the pit about 20 faces (320 level-2 triangles, more than the
+  table holds) evict each other: it walks the same pit paths again and again (8,000 nodes expanded, 2,000 of them in five
+  of the pit's faces, 144,000 line tests) until the walk's calls run out. Tried, on the same 40 placements:
+  - the way down's start 1.5 m in from the tile's edge instead of on it: sinkholes flagged 37 of 40 (mean 1.1 million, worst
+    3.6), stairwells 40 of 40 (worst 1 million); 2.9 m in: worse.
+  - the walkmesh's faces in another order (by place, by rows, reversed): the cost moves (reversed, a stairwell's worst went
+    to 3.8 million) but none clears.
+  - only a straight strip down the pit walkable (1.4 or 2 m wide): the sinkhole's cost halves, but its door is no longer
+    reached in many placements.
+  What is left to try: a way down that fits the table, about 8 faces at most (straight walls on the walkmesh's own 2.5 m
+  lines, so its faces stay large), or a pit whose way down points away from every exit of its tile.
