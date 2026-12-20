@@ -32,6 +32,7 @@ pub const SWITCHES: &[(&str, &str, Effect)] = {
         ("LS_NO_OPENING", "keep thin walkable slivers that the walkmesh normally closes", X),
         ("LS_OLD_SEAMS", "the older way of matching tile edges and choosing path nodes", X),
         ("LS_UNTANGLE", "an experimental pass that untangles path node choices (slow)", X),
+        ("LS_WAY_DOWN_FACES", "an experimental pass: a sinkhole's or a stairwell's way down walkmeshed as a few large faces", X),
         (
             "LS_OLD_CROSSINGS",
             "measure a tile's crossings from its exit points as they are, even where no creature has room to stand (the older too-winding check)",
@@ -136,6 +137,8 @@ pub const SWITCHES: &[(&str, &str, Effect)] = {
         ("LS_DEBUG_ORIGINAL", "an import's rebuilt tiles: how much of its original's walkmesh each takes, and why", R),
         ("LS_DEBUG_SEAM", "`a,b`: print the walkmesh faces of tiles a and b along their shared edge", R),
         ("LS_DEBUG_TILE", "a tile number: print its path node regions", R),
+        ("LS_DEBUG_WAY_DOWN", "print why a sinkhole's or a stairwell's way down kept its sampled walkmesh (dead_end.rs)", R),
+        ("LS_DUMP_WALK", "`check`, a tile number: print its walkmesh as the export writes it (JSON, walkable per face)", R),
         ("LS_DEBUG_BREAKS", "print the crossings that break, before and after they are removed", R),
         ("LS_DEBUG_ROUTES", "`export` and `check`: print each route the report tries", R),
         ("LS_CHECK_MAP", "`export` and `check`, `x0,y0,x1,y1`: print the ground in that box every 0.5 m (walkable, joined, lost)", R),

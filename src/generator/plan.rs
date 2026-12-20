@@ -918,7 +918,7 @@ fn area_2d(t: &[[f32; 2]; 3]) -> f32 {
 }
 
 /// Whether convex polygons `a` and `b` overlap (more than touch), seen from above.
-fn overlaps(a: &[[f32; 2]], b: &[[f32; 2]]) -> bool {
+pub(super) fn overlaps(a: &[[f32; 2]], b: &[[f32; 2]]) -> bool {
     let apart = |p: &[[f32; 2]], q: &[[f32; 2]]| {
         (0..p.len()).any(|i| {
             let (u, v) = (p[i], p[(i + 1) % p.len()]);
@@ -1673,6 +1673,8 @@ pub(super) fn walkmesh_on(
             (t, if walk { MAT_GRASS } else { MAT_NONWALK })
         })
         .collect();
+    let (mut verts, mut faces) = (verts, faces);
+    super::dead_end::coarsen(tx, ty, base, &mut verts, &mut faces, &|x, y| point(x, y, step));
     Walk { verts, faces, locked: Vec::new() }
 }
 

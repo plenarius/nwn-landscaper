@@ -475,6 +475,37 @@ pub fn floor_at(x: f32, y: f32) -> Option<f32> {
     })
 }
 
+/// A sinkhole's or a stair's way down as the walkmesh walks it (dead_end.rs): planes along its way, each (u at its start, u at
+/// its end, height there, height there), `half` across its middle.
+pub struct WayDown {
+    pub pieces: Vec<(f32, f32, f32, f32)>,
+    pub half: f32,
+    /// How much further than the rest the ground under it may lie from its planes (m): a stair's dip under its last tread.
+    pub slack: f32,
+}
+
+/// Entrance `e`'s way down, if it has one: a sinkhole's slope and the floor to its door, or a stair's ramp through its treads'
+/// front edges and the floor from its foot to its door.
+pub fn way_down(e: &Entrance) -> Option<WayDown> {
+    // (to its door: behind a stair's door its room is walled, and nothing walks there)
+    let ([x, y, _], _) = e.door();
+    let back = e.local(x, y).0.min(e.depth - 0.15);
+    match e.approach {
+        Approach::Spiral => Some(WayDown {
+            pieces: vec![(sink_start(e), APRON, e.floor + e.rise, e.floor), (APRON, back, e.floor, e.floor)],
+            half: e.width / 2.0 - 0.3,
+            slack: 0.0,
+        }),
+        Approach::Down => {
+            let foot = APRON - STAIR_TREAD;
+            let head = APRON - (steps(e) + 1) as f32 * STAIR_TREAD;
+            let pieces = vec![(head, foot, e.floor + e.rise, e.floor), (foot, back, e.floor, e.floor)];
+            Some(WayDown { pieces, half: e.width / 2.0, slack: STEP_RISE })
+        }
+        _ => None,
+    }
+}
+
 /// A sinkhole's pit's radius (m): 0.7 of its mouth's width, so a wider sinkhole has a wider pit (js/entrance.js `sinkRadius`).
 fn sink_radius(e: &Entrance) -> f32 {
     (0.7 * e.width).clamp(1.2, 6.0)

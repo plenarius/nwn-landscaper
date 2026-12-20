@@ -303,3 +303,27 @@ Still open:
     reached in many placements.
   What is left to try: a way down that fits the table, about 8 faces at most (straight walls on the walkmesh's own 2.5 m
   lines, so its faces stay large), or a pit whose way down points away from every exit of its tile.
+- **A way down of four faces (2026-12-20, `LS_WAY_DOWN_FACES`, off by default).** Few faces can't come from the samples:
+  RTIN splits every triangle whose samples disagree on walkability, its triangles must meet vertex to vertex, and the
+  simplifier keeps every vertex between walkable and not, so a wall's foot keeps a vertex every 0.625 m whatever its line.
+  `dead_end.rs` instead cuts the faces over the way down out of the tile's walkmesh and puts back one rectangle per plane (a
+  sinkhole's slope and its floor to the door, a stair's ramp through its treads' front edges and its floor), a ring of faces
+  joining it to the cut's outline (walkable where the walkmesh it replaces was and it lies on it), and shuts the walkable
+  ground left in the hollow beside it (a round pit's sides). The ground the game draws is unchanged. What it showed, on
+  the same 40 placements (each kind's placements are only 4 cases: `fitInTile` moves every one to the same spot for its
+  facing):
+  - The pit stops costing: on the sinkhole facing south, its worst crossing went from 786,000 to 203,000 (the limit is
+    200,000), the trace from 1,185 nodes (110 to 114 on each of the pit's side strips) to 585, none in the pit.
+  - What is left is **the strip where the way down's head crosses the tile's edge**. A sinkhole's first half metre lies
+    over the edge, so along the edge its head is a shallow saddle 0.2 to 0.4 m deep, walked as the way round the pit's
+    head; the tile's border keeps a vertex every 0.625 m, so it is thin faces, and the search walked them all (faces 9, 10
+    and 41 of that tile, 68 to 75 nodes each). Over all 40, sinkholes flagged 39 (mean 1.1 million, was 1.6), worst
+    still 3.5 million: those start at an exit on the edge the head crosses.
+  - **A stair must keep its side slopes.** Shutting the hollow beside the way down shut the ground cut beside a stair's
+    head too, which is what joins it to its own tile: stairwells flagged 40 of 40 (mean 0.86 million, was 0.32), and in
+    several placements a door was no longer reached. (Not traced further; the hollow's shut should spare a stair.)
+  - Kept from it: `LS_DEBUG_WAY_DOWN` says why a way down kept its sampled walkmesh (its planes off the ground, where; or
+    its head's face not walkable), and `LS_DUMP_WALK=<tile>` on a check prints the walkmesh the check simulates.
+  Next, with this pass on: keep the head off the tile's edge, by 2.5 m or more (the way round it then broad ground, not a
+  strip along the border), or exactly on it with nothing walkable along the edge beside it; and shut only a sinkhole's
+  hollow.

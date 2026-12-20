@@ -29,6 +29,7 @@ A switch is on when it is set to anything (`LS_TIMING=1`); one that takes a valu
 | `LS_NO_OPENING` | Keep thin walkable slivers that the walkmesh normally closes | *differs* |
 | `LS_OLD_SEAMS` | The older way of matching tile edges and choosing path nodes | *differs* |
 | `LS_UNTANGLE` | An experimental pass that untangles path node choices (slow) | *differs* |
+| `LS_WAY_DOWN_FACES` | An experimental pass: a sinkhole's or a stairwell's way down walkmeshed as a few large faces | *differs* |
 | `LS_OLD_CROSSINGS` | Measure a tile's crossings from its exit points as they are, even where no creature has room to stand (the older too-winding check) | *differs* |
 | `LS_NO_PRUNE` | Keep walkable faces that no path node layout reaches | *differs* |
 | `LS_KEEP_UNREPRESENTED` | Keep walkable faces at tile edges that the chosen path node layouts don't represent | *differs* |
@@ -93,6 +94,8 @@ A switch is on when it is set to anything (`LS_TIMING=1`); one that takes a valu
 | `LS_DEBUG_ORIGINAL` | An import's rebuilt tiles: how much of its original's walkmesh each takes, and why | the same |
 | `LS_DEBUG_SEAM` | `a,b`: print the walkmesh faces of tiles a and b along their shared edge | the same |
 | `LS_DEBUG_TILE` | A tile number: print its path node regions | the same |
+| `LS_DEBUG_WAY_DOWN` | Print why a sinkhole's or a stairwell's way down kept its sampled walkmesh (dead_end.rs) | the same |
+| `LS_DUMP_WALK` | `check`, a tile number: print its walkmesh as the export writes it (JSON, walkable per face) | the same |
 | `LS_DEBUG_BREAKS` | Print the crossings that break, before and after they are removed | the same |
 | `LS_DEBUG_ROUTES` | `export` and `check`: print each route the report tries | the same |
 | `LS_CHECK_MAP` | `export` and `check`, `x0,y0,x1,y1`: print the ground in that box every 0.5 m (walkable, joined, lost) | the same |

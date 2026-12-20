@@ -15,6 +15,7 @@ mod above;
 mod analyse;
 mod cards;
 mod ceiling;
+mod dead_end;
 mod edge;
 pub mod entrance;
 pub(crate) mod falls;

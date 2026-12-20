@@ -80,6 +80,10 @@ pub(super) fn carried_walks(walks: &[super::Walk]) -> (Vec<super::Walk>, Vec<sup
             }) as u32;
         }
         let mut s = w.simplified();
+        if std::env::var("LS_DUMP_WALK").ok().and_then(|v| v.parse::<usize>().ok()) == Some(i) {
+            let faces: Vec<_> = s.faces.iter().map(|(t, m)| (t, keys[*m as usize].1)).collect();
+            eprintln!("LS_DUMP_WALK {}", serde_json::json!({ "tile": i, "verts": s.verts, "faces": faces }));
+        }
         let mut plain = s.clone();
         as_game_walks(&mut plain, &keys, &Default::default(), (0.0, 0.0));
         let origin = (tx as f32 * TILE + TILE / 2.0, ty as f32 * TILE + TILE / 2.0);
