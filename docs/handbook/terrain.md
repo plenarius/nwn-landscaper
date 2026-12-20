@@ -142,18 +142,24 @@ The kinds:
 
 - **Cave mouth**: a rough rock arch. **Crawl**, **Person**, **Wagon** and **Maw** set its width, height and depth to a crawl
   hole (1.4 by 1.2 m), a person's height (2.5 by 2.9 m), a wagon's width (5 by 4 m) or a cavern maw (15 by 9 m).
+  On a steep slope, a ramp standing over the slope's foot slopes down at its sides to the ground beside it.
 - **Choked cave**: a cave mouth with rubble heaped either side of it, or vines hanging over it; a gap is left to walk through.
 - **Great carved gate**: a flat face of dressed stone 4 m past each side of a square opening, a ledge along its top, pillars
   either side carrying a lintel, statues, the great double door in the opening, and steps up to it from the ground before
-  it (3 to 10 steps, as the slope gives), the ground beside them falling with them.
+  it (3 to 10 steps, as the slope gives), the ground beside them falling with them and sloping off to the ground past them.
 - **Mine adit**: a square cut with timber sets at its mouth and halfway in, rails running into the dark, and a spoil heap and
   fallen timber beside it.
 - **Barrow**: a long grassy mound over two upright slabs and a capstone, a stone door, standing stones before it.
 - **Stairwell down**: a stair cut into the ground between stone walls that stand a hand over the grass under a coping, a
-  wooden door at the bottom.
+  wooden door at the bottom under a stone roof, the coping running on round it and a stone head over the door. A new one is
+  1.6 m wide and 1.8 m high (eight steps), set in a corner of its tile so the rest of the tile walks clear beside it and past
+  its end.
   Click flat ground; it runs away from the camera.
-- **Sinkhole**: a ragged round pit 6 m across, rock round its rim, its floor a slope of fallen ground from the far rim down to
-  a cave mouth at the bottom (the ground's own paint down its middle, so the way down shows), a rope down its wall.
+- **Sinkhole**: a ragged round pit, its wall shaded rock going down into the dark, its floor a slope of fallen ground from
+  a cut through the far rim down to a cave mouth at the bottom (the ground's own paint down its middle, so the way down
+  shows). The pit is as wide as 1.4 times the mouth's width: a new one's mouth is 2.5 m wide, its pit about 3.5 m across and
+  3 m deep, set in a corner of its tile so the rest of the tile walks clear beside it and past it. A rope down its wall is
+  **Dressing**'s **Rope**.
   Click where the pit's middle goes.
 - **Sea cave**: a cave mouth with its floor 0.2 m over the water below it, so the water runs in.
 - **Behind a waterfall**: a cave mouth with water pouring over the hill above it and hiding it, wider than the mouth (the
@@ -177,4 +183,5 @@ Click an entrance to open it: its fields then change it at once, carving it agai
 from is kept with it, so a narrower one leaves no trace of the wider). Each change is one Ctrl+Z, and is shared in a live
 session. Escape closes it.
 
-Check paths walks to every entrance's door from outside it.
+Check paths walks to every entrance's door from outside it. A wider or deeper sinkhole or stairwell than a new one leaves
+less of its tile clear, and Check paths may then say its tile is too winding for the game's search.

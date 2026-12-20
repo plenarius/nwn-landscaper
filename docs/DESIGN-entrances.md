@@ -215,12 +215,17 @@ Building the kinds against it taught these, each now in the engine or the editor
   in-tile search's limit. Its mound is now walkable all over, cut steep only at its front.
 - **No winding path in one tile, and no pit in one tile and its mouth in the next.** A ledge spiralling round a sinkhole's
   wall cost the in-tile search five times its limit, and a ramp down a pit with the floor beside it wound round the ramp. A
-  10 m pit and the mouth below it spanned two tiles, and the game closed the crossing. The sinkhole is now 6 m across, its
-  floor one slope from a cut 0.5 m through the far rim down to the mouth (so its wall drops upright all round, not only by
+  10 m pit and the mouth below it spanned two tiles, and the game closed the crossing. The sinkhole's pit is 1.4 times its
+  mouth's width across (a new one's about 3.5 m; it was 6 m whatever the mouth), its
+  floor one slope from a cut through the far rim down to the mouth (as steep as walking allows, 0.95 m a metre, so it
+  starts past the rim when the pit is deep for its width) (so its wall drops upright all round, not only by
   the mouth), its room 1.5 m deep, the whole of it and the ground over its room in the middle of one tile: a pit 1 m longer
   pushed the room's rock 0.45 m over the tile's edge, and a route across the next tile failed. The slope down its middle is
   painted earth (`dirt`, walked; rock is not), its wall and a sample round its rim rock, so the wall is rock to the top, not
-  blended into the grass; the shadow map darkens it with depth.
+  blended into the grass. The shadow map is read from above, so an upright wall's whole height takes the few texels inside
+  the rim: lit by the map alone, the sunlit wall was bright rock at eye height and its rim a pale line from above. Its wall
+  and the rock round the rim are shaded in `entrance::darkness` instead, darker the deeper they go, and the slope down its
+  middle darker with depth.
 - **A sinkhole's roof is the ground, not a slab.** The roof over its mouth is at ground level, so it is drawn as the ground:
   by the tile's own ground material (the blend shader evens and varies its paints' brightness), its shadow map read at the
   open ground a metre behind it (under the roof the map is the mouth's dark), and the ground's own normals (they lean into the
@@ -245,11 +250,56 @@ Building the kinds against it taught these, each now in the engine or the editor
   (`LS_DEBUG_TILE=<tile>` on a check shows it: the stair's exit is a region of its own, then none.) The ground now runs
   under the treads as one even slope through their front edges, so no tread is covered, and beside the stair's top 1.5 m it
   slopes down with it, a riser and a half a sample out, inside the walls' footprint.
+- **A ramp over a slope's foot slopes off at its sides.** A crawl hole on a 45-degree slope stands its ramp up to 2.2 m over
+  the slope's foot, a causeway with cliffs for sides, and the outcrop's rock ran down beside it to within a metre of the
+  tile's edge: the ramp met the rest of its tile only across that edge, and the planner pruned it (`LS_CHECK_MAP` showed the
+  route stop at the ramp's foot). Its sides now slope 1:1 down to the ground for 2.5 m, and the outcrop stays 1.5 m (two
+  walkmesh samples) off the tile's edges across the ramp's way where it would stand lower than the floor before the mouth.
+- **A gate's steps slope off at their sides.** The ground beside a gate's steps fell with them, then stopped in a 1.7 m
+  cliff to the ground past it. The ground before the face's end was a pocket of the next tile whose only ways in ran through
+  other tiles, and the game's tile route (a depth-first search from the goal, 100 calls) ran out of tries for a route into it
+  from the other side. It failed in some exports and not others because Check paths' random routes are drawn over the
+  walkable ground, so any change to the ground draws different ones; the same file gives the same routes every time. The
+  side now slopes 1:1 down to the ground past it.
 
-Still open after batch 1:
+- **A sinkhole or a stairwell leaves its tile a clear lane beside it and past its end.** Each filled about 80% of its tile
+  along its way, a walled dead end down the middle of it, and a route across the tile went round it through strips 0.6 to
+  2 m wide: the in-tile search cost up to 19 times its limit. A new one is smaller (a sinkhole's mouth 2.5 by 1.9 m, its pit
+  about 3.5 m across and 3 m deep; a stairwell 1.6 by 1.8 m, eight steps) and sits in a corner of its tile: the start of
+  its way down against one edge (a sinkhole's first half metre and a stair's top tread may lie over it), and off the middle
+  across it. Check paths' map shows 3.5 m walkable beside each and 3 to 3.5 m past its end, and a walk straight along either
+  lane is a direct line. A stairwell's room has no rock raised round it (its roof is the ground, as a sinkhole's is): that
+  rim walled in the lane behind it.
+- **A stairwell's roof is stone, under a head over its door.** Without that rim its roof read as a dark slab over the door
+  at eye height, for two reasons. The roof's front was raised as a low cave's is (to 2.9 m less the opening's height over
+  its opening, 3.6 m over the floor, 1.2 m over the ground), and the stock door's model, about 3 m tall, came up through the
+  roof once a new stairwell's floor was only 2.4 m down. And the shadow map, read from above, darkened the roof with the
+  room under it. Now the roof's front is the ground, as a sinkhole's lip is; the walls' copings go on round the roof with a
+  stone roof between them; a stone head stands over the door as tall as the door's model when that is taller than the
+  copings (a deeper stair has none); and the map is lit behind a shut, solid door (wood, iron, stone, double), whose room
+  is out of sight. All of it within the walls' line, scenery only: the walkmesh is as it was.
 
-- A crawl hole on a 45-degree slope: its ramp is longer than a tile and meets open ground only across the tile's edge, where
-  the planner prunes it. Check paths says so; steps or a gentler slope walk.
-- A sinkhole's and a stairwell's tiles cost the in-tile search two to five times its limit for some crossings round them
-  (Check paths flags the tile; the routes it walks still work). Each fills most of its tile; a smaller pit, or a stair
-  leaving more of the tile to walk round it, would bring it under.
+Still open:
+
+- **Smaller is not enough for the in-tile search.** On 40 placements of each on flat ground (random tiles, points and
+  facings), every sinkhole and 36 stairwells still have a crossing over the limit: a stairwell's worst 2.3 times it (it was
+  up to 18 times; 33 of 40 then), a sinkhole's 1.4 to 19 times (its mean 8 times, 9 before). Routes that failed fell from 19
+  to 8. The costly crossings start or end at a tile exit beside the walkable dead end, the sinkhole's way down or the stair,
+  and the search wanders down it; size and lane width change little, and a rounder rim (a third of its raggedness) only 7%.
+  Making that dead end cheaper for the search (its way down starting away from the tile's exits, or a simpler walkmesh in
+  it) is the next thing to try.
+- **Why the dead end costs so much** (traced with `LS_SIM_CLICKS` and `LS_SIM_DEBUG` on the worst sinkhole crossing, 3.85
+  million units). The search is IDA*: depth first under a bound 10 m over the straight distance, raised 5 m a round. It
+  skips a triangle it has reached before with as much bound left, but it remembers that in a table of 128 slots of two,
+  keyed by the level-2 triangle (16 to each walkmesh face). From a tile exit beside the way down, the step down it is the
+  one nearest the goal, so the search goes in first, and inside the pit about 20 faces (320 level-2 triangles, more than the
+  table holds) evict each other: it walks the same pit paths again and again (8,000 nodes expanded, 2,000 of them in five
+  of the pit's faces, 144,000 line tests) until the walk's calls run out. Tried, on the same 40 placements:
+  - the way down's start 1.5 m in from the tile's edge instead of on it: sinkholes flagged 37 of 40 (mean 1.1 million, worst
+    3.6), stairwells 40 of 40 (worst 1 million); 2.9 m in: worse.
+  - the walkmesh's faces in another order (by place, by rows, reversed): the cost moves (reversed, a stairwell's worst went
+    to 3.8 million) but none clears.
+  - only a straight strip down the pit walkable (1.4 or 2 m wide): the sinkhole's cost halves, but its door is no longer
+    reached in many placements.
+  What is left to try: a way down that fits the table, about 8 faces at most (straight walls on the walkmesh's own 2.5 m
+  lines, so its faces stay large), or a pit whose way down points away from every exit of its tile.

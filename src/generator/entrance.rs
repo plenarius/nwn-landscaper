@@ -72,7 +72,8 @@ impl Kind {
             Kind::Gate => 4.2,
             Kind::Adit => 2.6,
             Kind::Barrow => 2.2,
-            Kind::Stairwell => 2.4,
+            Kind::Stairwell => 1.8,
+            Kind::Sinkhole => 1.9,
             _ => 2.9,
         }
     }
@@ -200,6 +201,9 @@ impl Approach {
     }
 }
 
+/// How tall a stock door's model is over the floor it stands on (m): genericdoors.2da's, about 3 m (t_door01 to 2.97).
+const DOOR_TOP: f32 = 3.05;
+
 /// What may stand round an entrance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dress {
@@ -256,8 +260,6 @@ pub const STAIR_TREAD: f32 = 0.45;
 pub const APRON: f32 = -1.5;
 /// Where a square-cut opening's face is (u).
 pub const FACE: f32 = -0.3;
-/// A sinkhole's radius (m): its pit's middle is this far before the mouth (the editor carves it).
-pub const SINK_RADIUS: f32 = 3.0;
 
 /// The shape of a natural cave mouth (the editor's js/entrance.js has the same; keep them in step). Heights are over the entrance's
 /// floor; u and v in its own frame.
@@ -338,8 +340,8 @@ pub fn top(e: &Entrance, u: f32, v: f32, height: &dyn Fn(f32, f32) -> f32) -> f3
     let front = |t: f32| match e.kind {
         Kind::Gate => facade_top(e),
         Kind::Barrow => (under(e, u0, across(t)) + THICK).max(mound(t)),
-        // (a sinkhole's lip is the ground's edge round the pit)
-        Kind::Sinkhole => e.rise.max(under(e, u0, across(t)) + 0.3),
+        // (a sinkhole's lip is the ground's edge round the pit; a stair's roof the ground over its room, under its coping)
+        Kind::Sinkhole | Kind::Stairwell => e.rise.max(under(e, u0, across(t)) + 0.3),
         _ => under(e, u0, across(t)) + THICK + thicker,
     };
     let back = |t: f32| ground(e.depth + READ_OUT, across(t));
@@ -416,7 +418,7 @@ impl Entrance {
         let u = match self.approach {
             Approach::Steps => APRON - steps(self) as f32 * STEP_TREAD - 2.0,
             Approach::Down => APRON - steps(self) as f32 * STAIR_TREAD - 2.0,
-            Approach::Spiral => SINK_START - 1.0,
+            Approach::Spiral => sink_start(self) - 1.0,
             Approach::Level => APRON - 2.5,
         };
         self.at(u, 0.0)
@@ -473,8 +475,24 @@ pub fn floor_at(x: f32, y: f32) -> Option<f32> {
     })
 }
 
-/// Where a sinkhole's way down starts (u): a cut through its far rim, so its wall drops upright all round.
-const SINK_START: f32 = -2.0 * SINK_RADIUS - 0.5;
+/// A sinkhole's pit's radius (m): 0.7 of its mouth's width, so a wider sinkhole has a wider pit (js/entrance.js `sinkRadius`).
+fn sink_radius(e: &Entrance) -> f32 {
+    (0.7 * e.width).clamp(1.2, 6.0)
+}
+
+/// The steepest a sinkhole's way down slopes (rise a metre): walkable.
+const SINK_SLOPE: f32 = 0.95;
+
+/// Where a sinkhole's way down starts (u): a cut through its far rim, so its wall drops upright all round, as far out as its
+/// slope needs to stay walkable.
+fn sink_start(e: &Entrance) -> f32 {
+    APRON - (2.0 * sink_radius(e) - 1.0).max(e.rise / SINK_SLOPE)
+}
+
+/// Whether (u, v) is in the cut through a sinkhole's far rim where its way down starts.
+fn sink_cut(e: &Entrance, u: f32, v: f32) -> bool {
+    (sink_start(e)..-sink_radius(e)).contains(&u) && v.abs() <= 1.4 + 0.15 * (2.1 * u + seed(e)).sin()
+}
 
 /// A sinkhole's rim's radius at angle `a` round its middle (0: towards the mouth): ragged, and wider on the mouth's side, so the
 /// pit's wall runs into the mouth's sides (js/entrance.js `sinkRim`, the same).
@@ -482,21 +500,47 @@ fn sink_rim(e: &Entrance, a: f32) -> f32 {
     let s = seed(e);
     let m = a.cos().max(0.0).powi(2);
     let ragged = 0.07 * (3.0 * a + s).sin() + 0.05 * (5.0 * a + 2.0 * s).sin() + 0.03 * (9.0 * a + 3.0 * s).sin();
-    SINK_RADIUS * (0.9 + ragged * (1.0 - m)) + 0.5 * m
+    sink_radius(e) * (0.9 + ragged * (1.0 - m)) + 0.5 * m
 }
 
 /// How far (m) (u, v) in a sinkhole's pit is inside its rim.
 fn pit_rim(e: &Entrance, u: f32, v: f32) -> f32 {
-    sink_rim(e, v.atan2(u + SINK_RADIUS)) - (u + SINK_RADIUS).hypot(v)
+    let r = sink_radius(e);
+    sink_rim(e, v.atan2(u + r)) - (u + r).hypot(v)
 }
 
 /// A sinkhole's pit at (u, v), if there: its floor's height over the mouth's, one slope from a cut through the far rim down to
 /// the mouth, its wall upright all round (js/entrance.js `pit`, the same).
 fn pit(e: &Entrance, u: f32, v: f32) -> Option<f32> {
-    let cut = (SINK_START..-SINK_RADIUS).contains(&u) && v.abs() <= 1.4 + 0.15 * (2.1 * u + seed(e)).sin();
+    let cut = sink_cut(e, u, v);
     let inside = pit_rim(e, u, v) >= 0.0;
     // (not past the lip: under the roof the room is its own cut, no wider than the roof)
-    (u <= LIP && (cut || inside)).then(|| e.rise * ((APRON - u) / (APRON - SINK_START)).clamp(0.0, 1.0))
+    (u <= LIP && (cut || inside)).then(|| e.rise * ((APRON - u) / (APRON - sink_start(e))).clamp(0.0, 1.0))
+}
+
+/// How far out from a sinkhole's rim its rock is shaded (m): the ring of rock paint round the rim, lit, was a pale line.
+const RIM_SHADE: f32 = 0.9;
+
+fn smoothstep(a: f32, b: f32, t: f32) -> f32 {
+    let s = ((t - a) / (b - a)).clamp(0.0, 1.0);
+    s * s * (3.0 - 2.0 * s)
+}
+
+/// How much darker the shadow map is at (u, v) (height `z`) round and in a sinkhole's pit: the slope down it darker the deeper it
+/// is, and its wall shaded rock from the rim down into the dark (the sunlit wall read as a bright cliff), with its rim.
+fn sink_darkness(e: &Entrance, u: f32, v: f32, z: Option<f32>) -> f32 {
+    let depth = z.map_or(0.0, |z| ((e.floor + e.rise - z) / e.rise.max(1.0)).clamp(0.0, 1.0));
+    let mut f = if pit(e, u, v).is_some() { 1.0 - 0.7 * depth.powf(0.7) } else { 1.0 };
+    if !sink_cut(e, u, v) && u <= LIP {
+        // (r: how far inside the rim; the wall stands within a sample of it, the floor at its foot takes some of its shade)
+        // (the shadow map is read from above, so an upright wall's whole height takes the few texels inside the rim: shaded as a
+        // wall in shadow, not by the height the ground there is read at)
+        let r = pit_rim(e, u, v);
+        let wall = smoothstep(-RIM_SHADE, 0.0, r) * (1.0 - smoothstep(0.7, 1.3, r));
+        let shaded = 0.4 - 0.25 * depth.powf(0.6);
+        f = f.min(1.0 - wall * (1.0 - shaded));
+    }
+    f
 }
 
 /// Triangles of a quad a, b, c, d, turned to face `up` (z) or else outward from the cave (-u).
@@ -757,6 +801,20 @@ fn frame(e: &Entrance, sc: &mut Scenery, height: &dyn Fn(f32, f32) -> f32) {
             across(e, walls, FACE, [-(wall + 0.45), -hw], [-0.4, top], -1.0);
             across(e, walls, FACE, [hw, wall + 0.45], [-0.4, top], -1.0);
             across(e, walls, FACE, [-hw, hw], [h, top], -1.0);
+            // The copings carried on round the room's roof, and the roof stone (bare, it read as a dark slab over the door): within the
+            // walls' line, so the ground beside stays as it is.
+            let back = e.depth + 0.3;
+            for s in [-1.0f32, 1.0] {
+                let (va, vb) = (s * (wall - 0.1), s * (wall + 0.55));
+                cuboid(e, walls, [FACE + 0.3, va.min(vb), e.rise - 0.3], [back, va.max(vb), top + 0.18]);
+            }
+            cuboid(e, walls, [back - 0.65, -(wall + 0.55), e.rise - 0.3], [back, wall + 0.55, top + 0.18]);
+            // (and the roof between them stone, a little under them)
+            cuboid(e, walls, [FACE + 0.3, -(wall - 0.1), e.rise - 0.3], [back - 0.65, wall - 0.1, top + 0.08]);
+            // (a stock door is about 3 m tall: over a shallower stair its top came through the roof, so a stone head over it)
+            if e.closure.door().is_some() && DOOR_TOP + 0.15 > top + 0.18 {
+                cuboid(e, walls, [FACE - 0.1, -(wall + 0.55), e.rise - 0.3], [FACE + 0.75, wall + 0.55, DOOR_TOP + 0.15]);
+            }
         }
         _ => {}
     }
@@ -1125,7 +1183,7 @@ fn pieces(e: &Entrance) -> Vec<Piece> {
             }
             Dress::Rope => {
                 // (down the pit's wall beside the mouth, where it is deepest: the 6 m rope from the floor to the rim, 0.3 m in from it)
-                let mut v = 2.0 * SINK_RADIUS;
+                let mut v = 2.0 * sink_radius(e);
                 while v > 0.0 && pit_rim(e, APRON, v) < 0.3 {
                     v -= 0.05;
                 }
@@ -1138,6 +1196,11 @@ fn pieces(e: &Entrance) -> Vec<Piece> {
     out
 }
 
+/// Whether (u) is under a stair's roof behind its door, which is solid: its room is out of sight.
+fn roofed(e: &Entrance, u: f32) -> bool {
+    e.approach == Approach::Down && u > FACE + 0.4 && matches!(e.closure, Closure::Wood | Closure::Iron | Closure::Stone | Closure::Double)
+}
+
 /// How much darker the shadow map is at (x, y) inside an entrance: the mouth already in shade, the back darker still. 1 outside.
 pub fn darkness(x: f32, y: f32, z: Option<f32>) -> f32 {
     let Some(hm) = heightmap::current() else { return 1.0 };
@@ -1145,16 +1208,15 @@ pub fn darkness(x: f32, y: f32, z: Option<f32>) -> f32 {
     let mut f = 1.0f32;
     for e in &hm.entrances {
         let (u, v) = e.local(x, y);
-        // (a sinkhole's pit darker the deeper it is: a hole, not a dip)
-        if e.approach == Approach::Spiral && u < 0.0 && pit(e, u, v).is_some() {
-            let depth = z.map_or(0.0, |z| (e.floor + e.rise - z) / e.rise.max(1.0));
-            f = f.min(1.0 - 0.7 * depth.clamp(0.0, 1.0).powf(0.7));
+        if e.approach == Approach::Spiral && u < 0.0 {
+            f = f.min(sink_darkness(e, u, v, z));
         }
         if u < -1.0 || u > e.depth + 1.5 || v.abs() > e.width / 2.0 + 1.5 {
             continue;
         }
-        // (what stands over the roof, the hood's top and the ground of a mound or hill over it, is out in the light)
-        if z.is_some_and(|z| z > e.floor + under(e, u.max(0.0), v.clamp(-e.width / 2.0, e.width / 2.0)) + 0.35) {
+        // (what stands over the roof, the hood's top and the ground of a mound or hill over it, is out in the light; and a stair's
+        // roof behind its shut door, whose room under it is not seen: the map is read from above, so the roof took its dark)
+        if z.is_some_and(|z| z > e.floor + under(e, u.max(0.0), v.clamp(-e.width / 2.0, e.width / 2.0)) + 0.35) || roofed(e, u) {
             continue;
         }
         let smooth = |a: f32, b: f32, t: f32| {
@@ -1285,6 +1347,17 @@ mod tests {
         assert_eq!(format!("{:.4} {:.4} {:.4} {:.4}", lip(&e, 0.5), under_mid, top_mid, top_back), "-0.4495 2.8969 3.5969 4.5433");
     }
 
+    #[test]
+    fn a_stairs_roof_behind_its_shut_door_is_out_of_its_rooms_dark() {
+        // (js/entrance.js's darkness the same)
+        let e = read(serde_json::json!({ "x": 10, "y": 10, "dir": 0, "width": 1.6, "depth": 1.5, "floor": 0, "kind": "stairwell" }));
+        assert!(roofed(&e, 1.0) && !roofed(&e, -0.2));
+        let bars = read(
+            serde_json::json!({ "x": 10, "y": 10, "dir": 0, "width": 1.6, "depth": 1.5, "floor": 0, "kind": "stairwell", "closure": "bars" }),
+        );
+        assert!(!roofed(&bars, 1.0));
+    }
+
     /// Entrance `j` (area-file JSON) as the engine reads it.
     fn read(j: serde_json::Value) -> Entrance {
         heightmap::entrances_of(&serde_json::json!([j])).unwrap().remove(0)
@@ -1347,14 +1420,19 @@ mod tests {
         );
         assert_eq!(
             signature(base(serde_json::json!({ "kind": "stairwell", "width": 2.4, "depth": 2.5, "rise": 3 }))),
-            "steps:100,walls:116 rock:116 sum:49800 | "
+            "steps:100,walls:156 rock:116 sum:56170 | "
+        );
+        // (a stair as a new one is, its stock door taller than its roof: a stone head over it)
+        assert_eq!(
+            signature(base(serde_json::json!({ "kind": "stairwell", "width": 1.6, "depth": 1.5, "rise": 2.4 }))),
+            "steps:80,walls:150 rock:72 sum:45440 | "
         );
         assert_eq!(signature(base(serde_json::json!({ "kind": "choked", "closure": "vines" }))), "vines:76 rock:220 sum:47150 | ");
         // (a waterfall's rock lip, a sinkhole's rope inside its rim)
         assert_eq!(signature(base(serde_json::json!({ "kind": "waterfall" }))), " rock:340 sum:54400 | ");
         assert_eq!(
             signature(base(serde_json::json!({ "kind": "sinkhole", "width": 3, "depth": 1.5, "rise": 4, "dressing": ["rope"] }))),
-            " rock:96 sum:15130 | px2_d03@18.50,31.95,0.00"
+            " rock:96 sum:14910 | px2_d03@18.50,31.45,0.00"
         );
     }
 
