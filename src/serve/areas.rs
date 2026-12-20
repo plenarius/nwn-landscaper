@@ -405,8 +405,8 @@ pub(super) fn save_area(name: &str, body: &[u8], new: bool, replace: bool, base:
 ///
 /// What it has goes as follows; the area's name is free again at once, and it no longer counts as one of the workspace's areas
 /// ([`crate::quota`]):
-/// - its working copy (`areas/<name>.json`, and its underlay `areas/<name>.underlay`) and its import (`exports/<name>.import/`
-///   and its picture) are moved, as they are,
+/// - its working copy (`areas/<name>.json`, and its underlay `areas/<name>.underlay`), its import (`exports/<name>.import/`
+///   and its picture) and its record of hand-overs (a new area of that name is no one else's) are moved, as they are,
 ///   into a folder of their own in `deleted/` (`<name>-<Unix seconds>/`, see [`crate::workspace::deleted_dir`]), for an admin
 ///   to bring back. On a team server, the newest 3 deleted copies of each name stay, and they count towards the 5 GB.
 /// - what can be made again from them is removed: the copy before the last save (`.bak`), the last export (its header,
@@ -449,11 +449,11 @@ fn delete_area(name: &str, base: Option<&str>) -> Result<String> {
         .with_context(|| format!("no folder for {name} in {}", deleted.display()))?;
     let pictures =
         super::underlay::pictures_in(&areas, name).into_iter().map(|id| (super::underlay::picture_path(&areas, name, &id), "areas"));
-    for (from, dir) in [(path.clone(), "areas")]
-        .into_iter()
-        .chain(pictures)
-        .chain([(import, "exports"), (exports.join(format!("{name}.import.view.png")), "exports")])
-    {
+    for (from, dir) in [(path.clone(), "areas")].into_iter().chain(pictures).chain([
+        (import, "exports"),
+        (exports.join(format!("{name}.import.view.png")), "exports"),
+        (crate::publish::handover_record(name), "exports"),
+    ]) {
         if from.exists() {
             let to = aside.join(dir);
             std::fs::create_dir_all(&to)?;

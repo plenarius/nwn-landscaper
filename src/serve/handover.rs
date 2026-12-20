@@ -9,8 +9,8 @@
 //! What moves, from the old workspace to the same place in the new one (found as export and publish find their inputs):
 //! - the working copy (`areas/<name>.json`, its `.bak` and underlay pictures);
 //! - everything of the area's in `exports/` (`<name>.json`, `.f32`, `.materials`, `.blend`, the import `<name>.import/` with
-//!   its `source.json`, which makes a publish a rework, the import's pictures, the toolset round trip's files): every entry
-//!   named `<name>.<anything>`, so a record kept there later moves too;
+//!   its `source.json`, which makes a publish a rework, the import's pictures, the toolset round trip's files, and
+//!   `<name>.handover.json`, who it was handed over from, which a publish sends): every entry named `<name>.<anything>`;
 //! - its hak (`nwn/hak/<name>.hak`), which with the export's header makes the export id a publish sends;
 //! - the module the export installed (`nwn/modules/<module>.mod`), which publish reads the area from; copied instead when
 //!   other areas of the old workspace are exported into it.
@@ -166,9 +166,30 @@ fn hand_over(me: &Identity, owner: Option<&str>, name: &str, to: &str, dry: bool
         let why = format!("{to} owns {name} now");
         let _ = super::session::end_and_remove(&from, name, &to, &why, || crate::invites::revoke(&from, name, Some(&to), &me.user));
     }
+    let noted = in_workspace(&to, || record(name, &from));
     in_workspace(&from, crate::quota::forget);
     in_workspace(&to, crate::quota::forget);
+    noted.map_err(|e| {
+        no(
+            500,
+            format!(
+                "{name} was handed over, but the note that it came from {from} couldn't be written ({e:#}): its publish may be refused"
+            ),
+        )
+    })?;
     Ok(summary(&plan, Some(&shown)))
+}
+
+/// Adds `from` to the record of who area `name` (now in this workspace) was handed over from ([`crate::publish::handed_from`]),
+/// which came along with the area's other `exports/<name>.*`.
+fn record(name: &str, from: &str) -> Result<()> {
+    let mut handed = crate::publish::handed_from(name);
+    if !handed.iter().any(|u| u == from) {
+        handed.push(from.to_string());
+    }
+    let path = crate::publish::handover_record(name);
+    std::fs::create_dir_all(path.parent().context("a folder")?)?;
+    crate::atomic::write(&path, json!({ "handed_from": handed }).to_string().as_bytes())
 }
 
 /// What the answer (and, as `log`, the activity log) says of `plan`: done once `aside` (the old owner's deleted copy) is given.
