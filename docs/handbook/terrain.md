@@ -150,7 +150,8 @@ The kinds:
 - **Barrow**: a long grassy mound over two upright slabs and a capstone, a stone door, standing stones before it.
 - **Stairwell down**: a stair cut into the ground between stone walls, a low wall round its top, a wooden door at the bottom.
   Click flat ground; it runs away from the camera.
-- **Sinkhole**: a round pit 6 m across, its floor a slope of fallen ground from the far rim down to a cave mouth at the bottom, a rope at its rim.
+- **Sinkhole**: a round pit 6 m across, its floor a slope of fallen ground from the far rim down to a cave mouth at the
+  bottom, a rope down its wall.
   Click where the pit's middle goes.
 - **Sea cave**: a cave mouth with its floor 0.2 m over the water below it, so the water runs in.
 - **Behind a waterfall**: a cave mouth with water pouring over its lip in front of it (the game's own animated waterfall, and
