@@ -6,6 +6,22 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.27.2
+
+- On a team server, an area's owner, or an admin for anyone's, can hand the area over to another builder
+  (`POST /api/areas/handover?area=&to=[&owner=][&dry=1]`): it moves to their workspace with its export, hak, module, import
+  and the assignment its rework needs, so they export and publish it as their own. The old owner keeps a copy in `deleted/`.
+- An area handed over keeps a record of who it came from (`exports/<name>.handover.json`, every earlier owner in order), and its
+  publish, module publish and Try on dev send it (`handed_from`), so the review service takes the earlier owners' published tiles
+  as the new owner's and lets the publish of a live area through as a rework.
+- Publish, Try on dev and the package download build the shared texture hak (`ls_textures.hak`) again first when it is behind
+  the texture library or the shaders, as an export does, so they never send an old copy over the newer one every area shares.
+  When it can't be built, they stop and say to export again.
+- Each `hak/` folder's shared texture hak (`ls_textures.hak`) keeps its own stamp beside it (`ls_textures.stamp`), so on a team
+  server every builder's copy is rebuilt when the library or the shaders change. The one stamp in the data folder made a
+  builder's old copy count as current once any other builder's was rebuilt, and their export shipped old shaders and textures.
+  The first export after updating builds each copy once.
+
 ## 0.27.1
 
 - The scenery past the edge is shared among the tiles along the edge, at most 100,000 triangles of it a tile, so a busy corner
