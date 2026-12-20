@@ -122,6 +122,22 @@ fn short_texts(area: &Value) -> std::collections::BTreeSet<String> {
     out
 }
 
+/// The builder's own blueprints and conversations ((resref, extension, GFF JSON)) and scripts ((resref, source)) of the current
+/// workspace that area `area` names, as Publish finds them: the names in the area as if each were a blueprint's, and what those
+/// name in turn.
+pub fn own_files(area: &Value) -> (Vec<(String, String, String)>, Vec<(String, String)>) {
+    let names: Vec<Value> = short_texts(area).into_iter().map(|n| json!({ "TemplateResRef": { "value": n } })).collect();
+    let (mut blueprints, mut scripts) = (Vec::new(), Vec::new());
+    for (file, text) in crate::newbp::used_by(&[&Value::Array(names)]) {
+        if let Some(resref) = file.strip_suffix(".nss") {
+            scripts.push((resref.to_string(), text));
+        } else if let Some((resref, ext)) = file.strip_suffix(".json").and_then(|f| f.split_once('.')) {
+            blueprints.push((resref.to_string(), ext.to_string(), text));
+        }
+    }
+    (blueprints, scripts)
+}
+
 impl AreaFile {
     /// The area file of area `area` (its JSON, as the editor saves it) with its underlay picture, from the current workspace and
     /// library: the textures it paints with, the imports it uses and the builder's own blueprints, conversations and scripts it names.
@@ -143,16 +159,7 @@ impl AreaFile {
                 Import { name, area, from }
             })
             .collect();
-        // (As Publish finds them: the names in the area as if each were a blueprint's, and what those name in turn.)
-        let names: Vec<Value> = short_texts(&v).into_iter().map(|n| json!({ "TemplateResRef": { "value": n } })).collect();
-        let (mut blueprints, mut scripts) = (Vec::new(), Vec::new());
-        for (file, text) in crate::newbp::used_by(&[&Value::Array(names)]) {
-            if let Some(resref) = file.strip_suffix(".nss") {
-                scripts.push((resref.to_string(), text));
-            } else if let Some((resref, ext)) = file.strip_suffix(".json").and_then(|f| f.split_once('.')) {
-                blueprints.push((resref.to_string(), ext.to_string(), text));
-            }
-        }
+        let (blueprints, scripts) = own_files(&v);
         Ok(AreaFile {
             area,
             textures: carry.textures,

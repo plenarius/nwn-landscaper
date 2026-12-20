@@ -43,7 +43,8 @@ own workspace, never there. Two things are worth knowing:
   "Back to mine" button. The engine holds that too: while the cookie names another workspace, it answers 403 ("`<user>`'s
   workspace is read-only here: nothing was changed") to every request but reads (`GET`, `HEAD`), going back (`POST
   /api/view-as`), checking paths (`POST /api/check`, `POST /api/canvas-check`) and inviting to that workspace's areas (`POST
-  /api/invites`, `/api/invites/revoke`, which change the team's invites, not the workspace), whatever client sends it. Admins also read
+  /api/invites`, `/api/invites/revoke`, which change the team's invites, not the workspace) and handing an area over (`POST
+  /api/areas/handover`, which names its owner), whatever client sends it. Admins also read
   the activity log, manage assignments, and may write scripts.
 
 ## Requests from other sites
@@ -148,6 +149,41 @@ The builder then opens it and exports it, which builds its export again. An area
 changed) comes back with its import alone: the builder imports it again from the Open list (**Re-import**). On your own
 machine the same folder is `deleted/` in the data folder (`~/.local/share/landscaper/deleted/`), and every deleted copy stays
 until you remove it.
+
+### Handing an area over
+
+An area's owner, or an admin for anyone's, hands it over to another builder with **File, Hand over…** (`POST
+/api/areas/handover?area=<name>&to=<user>[&owner=<user>][&dry=1]`; `owner` defaults to the one asking, and only an admin may
+name another). It is a move: from then on the area is the new owner's alone, to edit, export, package and publish, and the old
+owner no longer has it. An admin's read-only view of a workspace allows it, since the route names the owner itself. `dry=1`
+answers what would move without moving it (the editor's confirmation shows that).
+
+- **Moved,** to the same places in the new workspace, as export and publish read them: the working copy (`areas/<name>.json`,
+  its `.bak` and underlay pictures), every entry of `exports/` named `<name>.<anything>` (the last export's header, heights and
+  paint, the import `<name>.import/` with its `source.json`, which makes a publish a rework, the import's pictures, the toolset
+  round trip's files), the hak `nwn/hak/<name>.hak` (with the header, it makes the export id a publish sends, so the new owner
+  can publish the export as it is) and the module the export installed (`nwn/modules/<module>.mod`, which publish reads the area
+  from). The module is copied instead when other areas of the old workspace are exported into it.
+- **Copied,** being the old owner's other areas' too: the other imports the area paints or places from, the builder's own
+  blueprints, conversations and scripts it names (what Publish sends with it), the uploaded file its import came from, and the
+  texture library's and skies' haks (`ls_textures.hak`, `ls_skies.hak`) when the new workspace has none or older ones.
+- **The old owner's copy** goes to their `deleted/<name>-<Unix seconds>/` as a delete leaves one (working copy, underlay, import
+  and its picture), with `handed-over.json` saying to whom, by whom and when. What only the old owner's Check left is removed.
+- **Assignments:** an area imported from the module needs its assignment to export and publish. The new owner is given one of
+  each module area it is built from (its own import, and the imports it uses), ending when the old owner's does, so a rework
+  publish still works; none is given when they hold one already. An owner whose assignment has ended can't hand the area over
+  (403, as an export is refused). An admin can, and the new owner's assignment then has no end. The old owner's assignments
+  stay: they give the production area, not this copy.
+- **Refused, with nothing changed:** the new owner has an area, import or canvas of that name, or another file the area would
+  take (`exports/<name>.*`, `nwn/hak/<name>.hak`, the module, a blueprint or script of the same name with other contents) (409,
+  `exists` for the name); the area is in a live session (409, `live`); someone other than the new owner is invited to it (409,
+  `invited` names them: revoke their invites first); other areas of the old workspace use its import (409, `used_by`); an
+  export of it is under way, or it is being published or tried on dev (409); the new workspace has no room (413). A publish
+  that starts while a hand-over runs is refused. The new owner's own invite to the area ends with the hand-over.
+- **The activity log** records `handover` with who handed which area from whom to whom, and what moved, and sends a notice
+  where `LANDSCAPER_DISCORD_WEBHOOK` is set.
+- A save from a tab the old owner still has open is refused (409, saved since), since the copy it started from is gone.
+  Versions saved to Gitea (`build/<user>/<name>`) stay under the old owner's name; the new owner's start afresh.
 
 ### While the review service is down
 
@@ -296,7 +332,7 @@ the tiles (`docs/DESIGN-round-trip.md`); `POST /api/round-trip?name=[&undo=<n>]`
 
 - **Audit log:** one JSON line per event in `audit/<year>-<month>.jsonl`: when, who, the client address (the last
   `X-Forwarded-For` entry), what, which area, allowed or refused, and a few words. It records searches, imports, exports,
-  assignments, packages and publishes, an admin viewing a workspace, invites (`invite`, `uninvite`), joins of a live session
+  assignments, packages and publishes, an admin viewing a workspace, invites (`invite`, `uninvite`), hand-overs (`handover`), joins of a live session
   (`join`), problem reports (`report`, with the report's number and title), refusals, and an invitee's refused requests
   (`shared`, once a minute per user, owner and route). Admins read it
   with `GET /api/audit` and the **Activity** button. A request without the proxy secret is logged with the address it

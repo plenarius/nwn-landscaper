@@ -478,7 +478,7 @@ fn delete_area(name: &str, base: Option<&str>) -> Result<String> {
 
 /// The other areas of the workspace that use area `name`'s import (`@import:<name>` in their paint or objects): working copies
 /// and exports, by name. Only what [`imports_in`] reads of each file is kept, not its heights.
-fn import_users(name: &str) -> Vec<String> {
+pub(super) fn import_users(name: &str) -> Vec<String> {
     #[derive(serde::Deserialize)]
     struct Uses {
         #[serde(default)]

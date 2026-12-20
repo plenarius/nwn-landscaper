@@ -42,6 +42,9 @@ the game first. **Keep it longer** holds it there; **Release** puts the server's
 - **File > Save version** keeps a version of the area in the team's history. Autosave doesn't.
 - **File > Activity** (admins) lists who searched, imported and exported what.
 - An admin can limit who may import which of the module's areas.
+- **File > Hand over…** gives the open area to another builder of the team, to finish and publish as theirs: its export,
+  import and module go with it, and you keep a copy only in your deleted areas. The owner can do this, and an admin for
+  anyone's area. Someone else invited to it, or a live session on it, has to end first.
 
 Setting up the server, the sign-in proxy and the review service: [The team server](../TEAM-SERVER.md),
 [The review service](../REVIEW-SERVICE.md).

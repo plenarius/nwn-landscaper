@@ -111,11 +111,15 @@ fn expiry(t: u64, days: Option<u64>) -> Result<Option<u64>> {
 /// Gives `user` the area (for `days` days if given, at most [`MAX_DAYS`]). Granting one that is
 /// already active renews its end instead of adding another row.
 pub fn grant(user: &str, area: &str, by: &str, days: Option<u64>, note: Option<String>) -> Result<Assignment> {
+    grant_until(user, area, by, expiry(now(), days)?, note)
+}
+
+/// [`grant`] ending at `expires_at` (Unix seconds; None: no end): a hand-over gives the new owner the old owner's end.
+pub fn grant_until(user: &str, area: &str, by: &str, expires_at: Option<u64>, note: Option<String>) -> Result<Assignment> {
     let _g = LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut list = read()?;
     let t = now();
     let area = area.to_ascii_lowercase();
-    let expires_at = expiry(t, days)?;
     if let Some(a) = list.iter_mut().find(|a| a.user == user && a.area == area && a.active_at(t)) {
         a.expires_at = expires_at;
         a.note = note.or(a.note.take());
