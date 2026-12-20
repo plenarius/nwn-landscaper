@@ -6,7 +6,7 @@
 //! minimaps, shadow maps); the shared one is listed after it.
 //!
 //! It lives beside the area haks in the NWN user `hak/` folder and is
-//! rebuilt when the library changes (a stamp of its catalog and files).
+//! rebuilt when the library changes (a stamp of its catalog and files, kept beside each hak).
 
 use std::hash::{Hash, Hasher};
 use std::path::Path;
@@ -91,7 +91,7 @@ pub fn ensure(hak_dir: &Path) -> Result<bool> {
     }
     std::fs::create_dir_all(hak_dir)?;
     crate::atomic::write(&path, &hak.to_bytes()?)?;
-    std::fs::write(stamp_path(), &stamp)?;
+    std::fs::write(stamp_path(hak_dir), &stamp)?;
     println!("shared hak: {} ({} library textures, {} turned, {with_normal} normal maps)", path.display(), ids.len(), turns.len());
     Ok(true)
 }
@@ -136,15 +136,19 @@ pub fn want_turns(palette: &[String]) -> Result<()> {
     crate::atomic::write(&turns_path(), turns.iter().map(|t| format!("{t}\n")).collect::<String>().as_bytes())
 }
 
-/// The file that says which library the last shared hak was built from: the data folder's, whichever `hak/` it went into.
-pub fn stamp_path() -> std::path::PathBuf {
-    paint::data_dir().join(format!("{HAK}.stamp"))
+/// The file that says which library `hak_dir`'s shared hak was built from, beside it: each workspace's `hak/` has its own.
+pub fn stamp_path(hak_dir: &Path) -> std::path::PathBuf {
+    hak_dir.join(format!("{HAK}.stamp"))
 }
 
 /// Whether `hak_dir`'s shared hak is the library as it is now: [`ensure`] would leave it as it is.
 pub fn current(hak_dir: &Path) -> Result<bool> {
-    let stamp = stamp()?;
-    Ok(hak_dir.join(format!("{HAK}.hak")).exists() && std::fs::read_to_string(stamp_path()).is_ok_and(|s| s.trim() == stamp))
+    Ok(built_from(hak_dir, &stamp()?))
+}
+
+/// Whether `hak_dir` holds a shared hak whose own stamp is `stamp` (one with no stamp of its own is not).
+fn built_from(hak_dir: &Path, stamp: &str) -> bool {
+    hak_dir.join(format!("{HAK}.hak")).exists() && std::fs::read_to_string(stamp_path(hak_dir)).is_ok_and(|s| s.trim() == stamp)
 }
 
 /// Every texture id in the library's catalog.
@@ -964,6 +968,26 @@ mod tests {
         let starter: serde_json::Value = serde_json::from_str(include_str!("starter_textures.json")).unwrap();
         let ids = starter["textures"].as_array().unwrap().iter().filter_map(|t| t["id"].as_str());
         assert_eq!(drawn_clash(ids).unwrap(), None);
+    }
+
+    #[test]
+    fn each_hak_folder_is_current_by_its_own_stamp() {
+        let root = std::env::temp_dir().join(format!("landscaper-shared-stamp-{}", std::process::id()));
+        let (a, b, old) = (root.join("a"), root.join("b"), root.join("old"));
+        for d in [&a, &b, &old] {
+            std::fs::create_dir_all(d).unwrap();
+            std::fs::write(d.join(format!("{HAK}.hak")), b"HAK ").unwrap();
+        }
+        std::fs::write(stamp_path(&a), "1").unwrap();
+        std::fs::write(stamp_path(&b), "1").unwrap();
+        // (The library changed and only `a` was built again: `b` is behind.)
+        std::fs::write(stamp_path(&a), "2").unwrap();
+        assert!(built_from(&a, "2"));
+        assert!(!built_from(&b, "2"), "another folder's build doesn't make this one current");
+        // (An install from before stamps were per hak: the hak, no stamp beside it.)
+        assert!(!built_from(&old, "2"));
+        assert!(!built_from(&root.join("none"), "2"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
