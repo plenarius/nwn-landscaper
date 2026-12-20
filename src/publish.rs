@@ -500,8 +500,23 @@ fn own_files(files: Vec<(String, Vec<u8>)>, copied: &std::collections::HashSet<S
 }
 
 /// The shared texture library the exports carry (the review service sends it on only if the module's haks lack it).
-fn library() -> Option<Arc<Pack>> {
-    packed(&crate::workspace::nwn_folder("hak")?.join(format!("{}.hak", crate::shared::HAK)), 0, |f| f).ok()
+fn library() -> Result<Option<Arc<Pack>>> {
+    let Some(dir) = crate::workspace::nwn_folder("hak") else { return Ok(None) };
+    library_in(&dir, crate::shared::current, crate::shared::ensure)
+}
+
+/// [`library`] from `dir`: built again first when it is behind the library and shaders, as an export would, so a publish never
+/// sends an old copy over the newer one every area shares.
+fn library_in(dir: &Path, current: impl Fn(&Path) -> Result<bool>, ensure: impl Fn(&Path) -> Result<bool>) -> Result<Option<Arc<Pack>>> {
+    let path = dir.join(format!("{}.hak", crate::shared::HAK));
+    if !path.is_file() {
+        return Ok(None);
+    }
+    if !current(dir)? {
+        ensure(dir)
+            .with_context(|| format!("{}.hak is out of date and could not be built again: export again first", crate::shared::HAK))?;
+    }
+    packed(&path, 0, |f| f).map(Some)
 }
 
 /// [`skies`] for the areas `with_sky` (by name) that have a Landscaper sky.
@@ -669,7 +684,7 @@ pub fn publish(name: &str, note: &str, dry_run: bool) -> Result<Value> {
     crate::review::config().context("publishing isn't set up on this server (the review service)")?;
     let _sending = sending(&[name.to_string()])?;
     let a = pack_area(name)?;
-    let lib = library();
+    let lib = library()?;
     let sky = skies(&[&a])?;
     let mut fields = vec![
         ("user", crate::workspace::acting_user()),
@@ -760,7 +775,7 @@ fn module_form_of(names: &[String], note: &str, listed: bool) -> Result<(Form, V
         files.push(tiles_part(&format!("hak_{}", a.name), &format!("hakmanifest_{}", a.name), "tiles", &a.tiles, listed)?);
         packs.push(a.tiles.clone());
     }
-    if let Some(lib) = library() {
+    if let Some(lib) = library()? {
         files.push(tiles_part("library_files", "library_manifest", "library", &lib, listed)?);
         packs.push(lib);
     }
@@ -842,7 +857,8 @@ pub fn package(names: &[String]) -> Result<(Vec<(String, Vec<u8>)>, Value)> {
             new_areas.push(a.target.clone());
         }
     }
-    if let Some(lib) = library() {
+    let lib = library()?;
+    if let Some(lib) = &lib {
         for (f, b) in &lib.files {
             files.insert(format!("haks/{}/{f}", crate::shared::HAK), b.clone());
         }
@@ -902,7 +918,7 @@ pub fn package(names: &[String]) -> Result<(Vec<(String, Vec<u8>)>, Value)> {
     let plan = json!({
         "area": areas.join(", "), "areas": areas, "new": new_areas.len() == areas.len(),
         "module_files": files.keys().filter(|k| !k.starts_with("haks/") && *k != "MANIFEST.md").collect::<Vec<_>>(),
-        "hak_files": tile_files, "library": library().is_some(), "skies": sky.is_some(), "warnings": notes, "review": "",
+        "hak_files": tile_files, "library": lib.is_some(), "skies": sky.is_some(), "warnings": notes, "review": "",
     });
     Ok((files.into_iter().collect(), plan))
 }
@@ -1008,6 +1024,38 @@ mod tests {
         // `printf hello | git hash-object --stdin`
         assert_eq!(blob_sha(b"hello"), "b6fc4c620b67d95f953a5c1c1230aaab5db5a1b0");
         assert_eq!(blob_sha(b""), "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391");
+    }
+
+    #[test]
+    fn an_out_of_date_shared_hak_is_built_again_before_it_is_sent() {
+        let dir = std::env::temp_dir().join(format!("ls-publish-lib-{}-{}", std::process::id(), fastrand::u32(..)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |text: &[u8]| {
+            let mut w = mg_erf::ErfWriter::new(*b"HAK ");
+            w.add(mg_core::ResRef::from_str("ls_tp_fs").unwrap(), ResType::SHD, text).unwrap();
+            std::fs::write(dir.join(format!("{}.hak", crate::shared::HAK)), w.to_bytes().unwrap()).unwrap();
+        };
+        let shader = |p: &Pack| serde_json::from_slice::<Value>(&p.manifest()).unwrap()["ls_tp_fs.shd"].clone();
+        // (No shared hak: nothing to send, nothing built.)
+        let none = library_in(&dir, |_| panic!("not asked"), |_| panic!("not built")).unwrap();
+        assert!(none.is_none());
+        write(b"old");
+        let current = library_in(&dir, |_| Ok(true), |_| panic!("a current hak is not built again")).unwrap().unwrap();
+        assert_eq!(shader(&current), json!([blob_sha(b"old"), 3]));
+        let rebuilt = library_in(
+            &dir,
+            |_| Ok(false),
+            |_| {
+                write(b"newer");
+                Ok(true)
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(shader(&rebuilt), json!([blob_sha(b"newer"), 5]), "the rebuilt hak is sent, not the old one");
+        let failed = library_in(&dir, |_| Ok(false), |_| anyhow::bail!("no texture library")).err().expect("an error");
+        assert!(format!("{failed:#}").contains("export again first"), "{failed:#}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
