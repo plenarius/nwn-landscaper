@@ -332,8 +332,8 @@ the tiles (`docs/DESIGN-round-trip.md`); `POST /api/round-trip?name=[&undo=<n>]`
 
 - **Audit log:** one JSON line per event in `audit/<year>-<month>.jsonl`: when, who, the client address (the last
   `X-Forwarded-For` entry), what, which area, allowed or refused, and a few words. It records searches, imports, exports,
-  assignments, packages and publishes, an admin viewing a workspace, invites (`invite`, `uninvite`), hand-overs (`handover`), joins of a live session
-  (`join`), problem reports (`report`, with the report's number and title), refusals, and an invitee's refused requests
+  assignments, packages and publishes, an admin viewing a workspace, invites (`invite`, `uninvite`), hand-overs (`handover`),
+  joins of a live session (`join`), problem reports (`report`, with the report's number and title), refusals, and an invitee's refused requests
   (`shared`, once a minute per user, owner and route). Admins read it
   with `GET /api/audit` and the **Activity** button. A request without the proxy secret is logged with the address it
   connected from and no user: its `X-Forwarded-For` and user header are its sender's choice. Refusals are logged once a minute

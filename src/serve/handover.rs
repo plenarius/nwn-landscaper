@@ -153,7 +153,7 @@ fn hand_over(me: &Identity, owner: Option<&str>, name: &str, to: &str, dry: bool
     let _saves = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let plan = plan(&from, &to, name)?;
     let aside = carry(&plan)?;
-    let shown = in_workspace(&from, || crate::workspace::shown(&aside));
+    let shown = in_workspace(&from, || crate::workspace::shown(&aside)).replace('\\', "/");
     let mut granted = Vec::new();
     for (area, until) in &plan.grants {
         let note = format!("came with {name}, handed over from {from} by {}", me.user);
