@@ -742,8 +742,9 @@ fn water_cells(hm: &heightmap::Heightmap, tx: usize, ty: usize, base: f32) -> Op
 pub(super) fn surfaced(w: &Walk, tx: usize, ty: usize, painter: Option<&Painter>) -> Walk {
     let split = split_by_band(w, tx, ty);
     surfaced_with(split.as_ref().unwrap_or(w), tx, ty, |x, y| {
-        // (an entrance's floor: its kind's footsteps, or its own)
-        entrance::floor_surface(x, y).unwrap_or_else(|| painter.map_or(MAT_GRASS, |p| p.textures[p.nearest(x, y) as usize].surface))
+        // (an entrance's floor: its kind's footsteps, or its own; never the rock's unwalkable row it is painted in)
+        let painted = painter.map_or(MAT_GRASS, |p| p.textures[p.nearest(x, y) as usize].surface);
+        entrance::floor_surface(x, y, painted).unwrap_or(painted)
     })
 }
 

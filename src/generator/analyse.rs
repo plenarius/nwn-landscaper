@@ -51,9 +51,11 @@ pub(super) fn carried_walks(walks: &[super::Walk]) -> (Vec<super::Walk>, Vec<sup
     let hm = heightmap::current();
     let painted = hm.as_ref().filter(|h| h.painted()).and_then(|h| crate::paint::library_surfaces(&h.palette).ok().map(|s| (h, s)));
     let ground = |x: f32, y: f32| {
-        painted
+        let row = painted
             .as_ref()
-            .map_or(super::MAT_GRASS, |(h, s)| s[h.material((x / h.spacing).round() as i64, (y / h.spacing).round() as i64) as usize])
+            .map_or(super::MAT_GRASS, |(h, s)| s[h.material((x / h.spacing).round() as i64, (y / h.spacing).round() as i64) as usize]);
+        // (an entrance's floor as the export gives it: tile::surfaced)
+        super::entrance::floor_surface(x, y, row).unwrap_or(row)
     };
     // The game walks a face only where surfacemat.2da says so: deep water left on row 17 in a module that doesn't walk it blocks.
     let unwalked = unwalked_rows();
@@ -859,6 +861,32 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
             })
             .collect()
     };
+    // Each entrance walked from where its approach starts (the foot of its steps, the head of its stair, a sinkhole's
+    // rim) to 0.8 m before its door.
+    let entrances: Vec<serde_json::Value> = {
+        let ends: Vec<((f32, f32), (f32, f32))> = hm.entrances.iter().map(|e| (e.outside(), e.before_door())).collect();
+        let walked = simulate_clicks(&area, digest, &ends);
+        hm.entrances
+            .iter()
+            .zip(ends.iter().zip(walked))
+            .map(|(e, ((from, to), r))| {
+                let short = (r.end.0 - to.0).hypot(r.end.1 - to.1);
+                let reached = short < 1.5;
+                if !reached {
+                    let why = format!(
+                        "the game's pathfinding can't walk from outside entrance {} to its door: it stops {short:.1} m short, at \
+                         ({:.1}, {:.1}). Clear what stands in its mouth, make it wider, or give it a gentler approach",
+                        e.id, r.end.0, r.end.1
+                    );
+                    warnings.push(serde_json::json!({
+                        "kind": "entrance_not_reached", "entrance": e.id, "from": [from.0, from.1], "to": [to.0, to.1],
+                        "stops_at": [r.end.0, r.end.1], "why": why,
+                    }));
+                }
+                serde_json::json!({ "id": e.id, "from": [from.0, from.1], "to": [to.0, to.1], "reached": reached })
+            })
+            .collect()
+    };
     let fixed = fixed_routes(&hm, &area, digest, &wide, &conn, aw, ah);
     lap("fixed places");
     // One warning per tile with crossings over the limit: its worst, how many, and what that one costs the server in full.
@@ -922,6 +950,7 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
         "long_routes": long_routes,
         "checked_routes": checked,
         "bridges": bridges,
+        "entrances": entrances,
         "fixed": fixed,
         "start": start_point(),
         "warnings": warnings,

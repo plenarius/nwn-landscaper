@@ -250,12 +250,16 @@ impl Dress {
 pub const STEP_RISE: f32 = 0.3;
 /// A step's tread (m).
 pub const STEP_TREAD: f32 = 0.6;
+/// A stair down's tread (m): shorter, so the stair and the room it leads to fit in one tile.
+pub const STAIR_TREAD: f32 = 0.45;
 /// Where the floor's level apron in front of the mouth ends (u): the steps or the stair start there.
 pub const APRON: f32 = -1.5;
 /// Where a square-cut opening's face is (u).
 pub const FACE: f32 = -0.3;
 /// A sinkhole's radius (m): its pit's middle is this far before the mouth (the editor carves it).
 pub const SINK_RADIUS: f32 = 5.0;
+/// Half the width of a sinkhole's ramp (m).
+const SINK_RAMP: f32 = 1.2;
 
 /// The shape of a natural cave mouth (the editor's js/entrance.js has the same; keep them in step). Heights are over the entrance's
 /// floor; u and v in its own frame.
@@ -389,23 +393,73 @@ impl Entrance {
         })
     }
 
+    /// Where its approach starts, in area metres: 2 m before the foot of its steps or the head of its stair, past a sinkhole's
+    /// far rim, else on the ramp before its apron.
+    pub fn outside(&self) -> (f32, f32) {
+        let u = match self.approach {
+            Approach::Steps => APRON - steps(self) as f32 * STEP_TREAD - 2.0,
+            Approach::Down => APRON - steps(self) as f32 * STAIR_TREAD - 2.0,
+            Approach::Spiral => -2.0 * SINK_RADIUS - 1.5,
+            Approach::Level => APRON - 2.5,
+        };
+        self.at(u, 0.0)
+    }
+
+    /// A step before its door, in area metres: where a creature walking in stands to use it.
+    pub fn before_door(&self) -> (f32, f32) {
+        let ([x, y, _], _) = self.door();
+        let (a, _) = self.axes();
+        (x - a[0] * 0.8, y - a[1] * 0.8)
+    }
+
     /// Whether (u, v) is on its floor: the notch, the apron and its steps or stair.
     pub fn on_floor(&self, u: f32, v: f32) -> bool {
         let flight = match self.approach {
-            Approach::Steps | Approach::Down => steps(self) as f32 * STEP_TREAD,
+            Approach::Steps => steps(self) as f32 * STEP_TREAD,
+            Approach::Down => steps(self) as f32 * STAIR_TREAD,
             _ => 0.0,
         };
         v.abs() <= self.width / 2.0 + 0.3 && u >= APRON - flight && u <= self.depth
     }
 }
 
-/// The surface the floor of an entrance at (x, y) gives its walkmesh there, if one does.
-pub fn floor_surface(x: f32, y: f32) -> Option<u32> {
+/// The surface the floor of an entrance at (x, y) gives its walkmesh there, if one does: its own, else stone where the
+/// texture `painted` there (a cave's rock) is not walked.
+pub fn floor_surface(x: f32, y: f32, painted: u32) -> Option<u32> {
     let hm = heightmap::current()?;
     hm.entrances.iter().find_map(|e| {
         let (u, v) = e.local(x, y);
-        e.floor_surface().filter(|_| e.on_floor(u, v))
+        if !e.on_floor(u, v) {
+            return None;
+        }
+        e.floor_surface().or((painted == super::MAT_NONWALK).then_some(4))
     })
+}
+
+/// The floor's height in an entrance's mouth at (x, y), if (x, y) is in one: level from side to side, so the walkmesh walks
+/// its whole width, not only what the ground's 1 m samples leave between its walls.
+/// The apron before it is level too, and a sinkhole's ledge rises as the editor carves it.
+pub fn floor_at(x: f32, y: f32) -> Option<f32> {
+    let hm = heightmap::current()?;
+    hm.entrances.iter().find_map(|e| {
+        let (u, v) = e.local(x, y);
+        if e.approach == Approach::Spiral && u < APRON {
+            return pit(e, u, v).map(|s| e.floor + s);
+        }
+        (v.abs() <= e.width / 2.0 && (APRON..=e.depth).contains(&u)).then_some(e.floor)
+    })
+}
+
+/// A sinkhole's pit at (u, v), if there: the height over the floor of its straight ramp down from the far rim to the mouth,
+/// else its floor (js/entrance.js `pit`, the same).
+fn pit(e: &Entrance, u: f32, v: f32) -> Option<f32> {
+    if (u + SINK_RADIUS).hypot(v) > SINK_RADIUS {
+        return None;
+    }
+    if v.abs() > SINK_RAMP {
+        return Some(0.0);
+    }
+    Some(e.rise * ((APRON - u) / (APRON + 2.0 * SINK_RADIUS)).clamp(0.0, 1.0))
 }
 
 /// Triangles of a quad a, b, c, d, turned to face `up` (z) or else outward from the cave (-u).
@@ -616,11 +670,11 @@ fn frame(e: &Entrance, sc: &mut Scenery) {
             // A stair down from the ground to the apron between walls, a low wall round its top, a face over the opening.
             let n = steps(e);
             let r = e.rise / n as f32;
-            let len = n as f32 * STEP_TREAD;
+            let len = n as f32 * STAIR_TREAD;
             let start = APRON - len;
             for k in 0..n {
-                let u0 = start + k as f32 * STEP_TREAD;
-                cuboid(e, sc.part("steps"), [u0, -hw - 0.05, -0.4], [u0 + STEP_TREAD, hw + 0.05, e.rise - (k + 1) as f32 * r + 0.02]);
+                let u0 = start + k as f32 * STAIR_TREAD;
+                cuboid(e, sc.part("steps"), [u0, -hw - 0.05, -0.4], [u0 + STAIR_TREAD, hw + 0.05, e.rise - (k + 1) as f32 * r + 0.02]);
             }
             let wall = hw + 0.3;
             let top = e.rise + 0.8;
@@ -710,7 +764,7 @@ impl Entrance {
     }
 
     /// Where its door stands and its bearing (the door's width across the notch), or where the toolset put it: an invisible
-    /// door 0.15 m in front of the back wall, a visible one in the opening, just inside its face (or a cave's lip).
+    /// door 0.15 m in front of the back wall, a visible one in the opening, 0.45 m inside its face (or a cave's lip).
     pub fn door(&self) -> ([f32; 3], f32) {
         if let Some(d) = self.door {
             return d;
@@ -758,7 +812,7 @@ impl Entrance {
                         .map(|t| (p.clone(), t.to_ascii_lowercase()))
                 })
                 .collect(),
-            surface: j["surface"].as_u64().filter(|s| *s <= u64::from(heightmap::MAX_SURFACE)).map(|s| s as u32),
+            surface: j["surface"].as_u64().filter(|s| *s <= heightmap::MAX_SURFACE).map(|s| s as u32),
         }
     }
 }
@@ -782,18 +836,15 @@ pub fn dressing(e: &Entrance) -> Vec<Object> {
     let mut out: Vec<Piece> = Vec::new();
     let p = |model, u, v, z, turn, scale, solid| Piece { model, u, v, z, turn, scale, solid };
     let mouth = if e.kind.square() { FACE } else { LIP };
-    match e.closure {
-        Closure::Rubble => {
-            // Boulders either side of the mouth and low heaps across it, a gap in the middle to climb through.
-            let s = (e.width / 4.0).clamp(0.5, 2.0);
-            out.push(p("plc_c05", 0.3, hw * 0.7, -0.3, 0.3, s * 0.8, true));
-            out.push(p("plc_c05", 0.1, -hw * 0.72, -0.3, 2.1, s * 0.7, true));
-            out.push(p("plc_l02", 0.8, hw * 0.2, -0.05, 1.2, s * 1.2, false));
-            out.push(p("plc_l02", -0.2, -hw * 0.35, -0.05, 4.0, s, false));
-            out.push(p("plc_rock01", -0.6, hw * 0.45, 0.0, 0.7, 1.0, false));
-            out.push(p("plc_rock03", -0.4, -hw * 0.15, 0.0, 2.5, 1.0, false));
-        }
-        _ => {}
+    if e.closure == Closure::Rubble {
+        // Boulders either side of the mouth and low heaps across it, a gap in the middle to climb through.
+        let s = (e.width / 4.0).clamp(0.5, 2.0);
+        out.push(p("plc_c05", 0.3, hw * 0.7, -0.3, 0.3, s * 0.8, true));
+        out.push(p("plc_c05", 0.1, -hw * 0.72, -0.3, 2.1, s * 0.7, true));
+        out.push(p("plc_l02", 0.8, hw * 0.2, -0.05, 1.2, s * 1.2, false));
+        out.push(p("plc_l02", -0.2, -hw * 0.35, -0.05, 4.0, s, false));
+        out.push(p("plc_rock01", -0.6, hw * 0.45, 0.0, 0.7, 1.0, false));
+        out.push(p("plc_rock03", -0.4, -hw * 0.15, 0.0, 2.5, 1.0, false));
     }
     for d in &e.dressing {
         match d {
@@ -832,7 +883,7 @@ pub fn dressing(e: &Entrance) -> Vec<Object> {
                 out.push(p("plc_x0_tim", APRON - 0.5, -(hw + 1.3), 0.0, 1.3, 1.0, false));
             }
             Dress::Rope => {
-                out.push(p("px2_d03", -2.0 * SINK_RADIUS + 0.4, 0.0, 0.0, 0.0, 1.0, false));
+                out.push(p("px2_d03", -2.0 * SINK_RADIUS + 0.6, SINK_RAMP + 0.6, 0.0, 0.0, 1.0, false));
             }
             Dress::Pillars | Dress::Rails => {}
         }
@@ -1061,7 +1112,7 @@ mod tests {
         );
         assert_eq!(
             signature(base(serde_json::json!({ "kind": "stairwell", "width": 2.4, "depth": 2.5, "rise": 3 }))),
-            "steps:100,walls:74 rock:116 sum:43220 | "
+            "steps:100,walls:66 rock:116 sum:42410 | "
         );
         assert_eq!(signature(base(serde_json::json!({ "kind": "choked", "closure": "vines" }))), "vines:76 rock:220 sum:47150 | ");
     }

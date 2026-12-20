@@ -4,3 +4,6 @@
   stock placeables round it (statues, rubble, vines, standing stones), a visible door in the opening where it has one (wood,
   iron, stone, the great double door, a portcullis or bars), and its floor's footsteps. An entrance saved before is the cave
   it was.
+- Check paths walks to every entrance's door from outside it and warns where the game can't, saying where it stops. The
+  walkmesh now walks a mouth's whole floor: a narrow cave's floor and apron were too narrow for the walkmesh's samples and
+  its rock-painted floor was a surface the game doesn't walk, so a creature stopped at the lip.

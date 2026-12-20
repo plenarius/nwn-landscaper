@@ -1603,15 +1603,22 @@ pub(super) fn walkmesh_on(
     let decks: Vec<bool> =
         (0..m * m).map(|k| deck(ox + ((k % m) as f32 - PAD as f32) * step, oy + ((k / m) as f32 - PAD as f32) * step)).collect();
     let on_deck = |i: f32, j: f32| decks[(j as isize + PAD as isize) as usize * m + (i as isize + PAD as isize) as usize];
+    let floors: Vec<bool> = (0..m * m)
+        .map(|k| super::entrance::floor_at(ox + ((k % m) as f32 - PAD as f32) * step, oy + ((k / m) as f32 - PAD as f32) * step).is_some())
+        .collect();
+    let on_floor = |i: f32, j: f32| floors[(j as isize + PAD as isize) as usize * m + (i as isize + PAD as isize) as usize];
     let mut heights = Vec::with_capacity(n * n);
     let mut walkable = Vec::with_capacity(n * n);
     let max_rise = step * (1.0 - WALKABLE_NZ * WALKABLE_NZ).sqrt() / WALKABLE_NZ;
     const N4: [(f32, f32); 4] = [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)];
     // Walkable if no neighbour (one sample away, even across the tile edge) is steeper than the slope limit. A deck's samples
     // heed only the deck's: the drop at its sides would take a sample off each, and the opening below the rest of a narrow one.
+    // An entrance's floor likewise heeds only its own, and keeps its edges: its walls are rock, not a ledge.
     let raw = |fi: f32, fj: f32| -> bool {
-        let (z, d) = (h(fi, fj), on_deck(fi, fj));
-        !N4.iter().any(|(di, dj)| (!d || on_deck(fi + di, fj + dj)) && (h(fi + di, fj + dj) - z).abs() > max_rise) && !at(fi, fj).1
+        let (z, d) = (h(fi, fj), on_deck(fi, fj) || on_floor(fi, fj));
+        !N4.iter()
+            .any(|(di, dj)| (!d || on_deck(fi + di, fj + dj) || on_floor(fi + di, fj + dj)) && (h(fi + di, fj + dj) - z).abs() > max_rise)
+            && !at(fi, fj).1
     };
     // Morphological opening (erode, then dilate, by one sample): removes bridges and spurs under ~2 samples wide. A one-sample ledge
     // across a cliff is no use to a creature, and sends the engine's in-tile search exploring for millions of steps. Computed on the
@@ -1622,7 +1629,11 @@ pub(super) fn walkmesh_on(
         for i in 0..n {
             let (fi, fj) = (i as f32, j as f32);
             heights.push(h(fi, fj));
-            let w = if open { raw(fi, fj) && (eroded(fi, fj) || N4.iter().any(|(di, dj)| eroded(fi + di, fj + dj))) } else { raw(fi, fj) };
+            let w = if open && !on_floor(fi, fj) {
+                raw(fi, fj) && (eroded(fi, fj) || N4.iter().any(|(di, dj)| eroded(fi + di, fj + dj)))
+            } else {
+                raw(fi, fj)
+            };
             walkable.push(w);
         }
     }
