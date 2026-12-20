@@ -16,7 +16,7 @@ mod analyse;
 mod cards;
 mod ceiling;
 mod edge;
-mod entrance;
+pub mod entrance;
 pub(crate) mod falls;
 mod foot_cut;
 mod generate;
@@ -149,6 +149,10 @@ fn ambience_plan(fly: bool) -> crate::ambience::Plan {
     // Spray at the foot of each fall (falls.rs), as the Ambience tool's waterfall kind.
     for ([x, y, z], bearing, scale) in falls::spray_points() {
         list.push(crate::ambience::Placement { kind: "waterfall".into(), x, y, z, scale, bearing, seed: 0 });
+    }
+    // And foam where water hides an entrance's mouth.
+    for ([x, y, z], bearing) in entrance::spray() {
+        list.push(crate::ambience::Placement { kind: "waterfall".into(), x, y, z, scale: 0.8, bearing, seed: 0 });
     }
     let base = |tx: usize, ty: usize| tile_level(tx, ty) as f32 * transition();
     let pack = crate::ambience::installed();

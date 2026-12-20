@@ -94,7 +94,8 @@ pub(crate) fn walk_point(x: f32, y: f32, step: f32) -> (f32, bool) {
     match on_top(x, y, step) {
         Some((z, wall, true)) => (z, wall || in_void(x, y) || objects::scene().is_some_and(|s| s.blocks(x, y))),
         Some((z, wall, false)) => (z, wall || blocked(x, y)),
-        None => (walk_ground(x, y), blocked(x, y)),
+        // (an entrance's floor level to its sides, whatever the ground's samples there between it and its walls)
+        None => (super::entrance::floor_at(x, y).unwrap_or_else(|| walk_ground(x, y)), blocked(x, y)),
     }
 }
 

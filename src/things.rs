@@ -808,8 +808,15 @@ pub fn fall_sounds(game: &GameData, own: &[[f32; 2]]) -> Result<Vec<Struct>> {
     let item = |r: ResRef| blueprint(game, ResType::UTI, &r.to_string()).ok().flatten();
     let placing = mg_module::instances::Placing { game, item: &item };
     let groups = crate::generator::falls::groups();
-    crate::generator::falls::sounds(&groups, hm.spacing, own)
-        .into_iter()
+    let mut list = crate::generator::falls::sounds(&groups, hm.spacing, own);
+    // (an entrance behind falling water: the small fall's sound at the foot of its sheet, unless one is there already)
+    for e in hm.entrances.iter().filter(|e| e.closure == crate::generator::entrance::Closure::Water) {
+        let (x, y) = e.at(-1.2, 0.0);
+        if !own.iter().any(|o| (o[0] - x).hypot(o[1] - y) < 3.0) {
+            list.push(("waterfallsmal", [x, y, e.floor]));
+        }
+    }
+    list.into_iter()
         .map(|(resref, at)| {
             let mut bp = blueprint(game, ResType::UTS, resref)?.with_context(|| format!("no sound blueprint {resref} in the game"))?;
             bp.set("TemplateResRef", Value::resref(ResRef::from_str(resref)?));

@@ -53,17 +53,17 @@ const BULGE: f32 = 0.22;
 /// Rows of a column.
 pub const ROWS: usize = 40;
 /// The flow texture: metres across a repeat, and how its coordinate runs down (repeats per square-root metre fallen).
-const FLOW_ACROSS: f32 = 3.0;
-const FLOW_DOWN: f32 = 0.8;
+pub(super) const FLOW_ACROSS: f32 = 3.0;
+pub(super) const FLOW_DOWN: f32 = 0.8;
 /// How wide (m) the fringe fading out each side of a fall is.
-const FRINGE: f32 = 0.9;
+pub(super) const FRINGE: f32 = 0.9;
 /// One spray placement every this many metres along a lip.
 const SPRAY_EVERY: f32 = 2.5;
 /// The spray's scale where a fall lands on dry ground: full size, its splash on grass read as grey shrubs; less, none showed.
 const DRY_SPRAY: f32 = 0.7;
 /// The second texture coordinate's first over the upper water, behind a fall's lip, and how far on it starts from each edge
 /// after the brink (`ls_flf_fs` reads it).
-const BACK: f32 = -20.0;
+pub(super) const BACK: f32 = -20.0;
 const LEDGE_LIP: f32 = 3.0;
 /// A fall at least this wide (m) gets the large stock sound.
 const LARGE_SOUND: f32 = 4.0;
@@ -598,7 +598,14 @@ pub struct Curtain {
 
 /// Quads between two lines of points, `a` and `b` (in that order they face out from the rock, or up), each corner's coordinates
 /// from `uv` (whether it is on `a`, its row); both sides when `two`.
-fn strip(out: &mut Mesh, a: &[[f32; 3]], b: &[[f32; 3]], uv: &dyn Fn(bool, usize) -> ([f32; 2], [f32; 2]), origin: [f32; 3], two: bool) {
+pub(super) fn strip(
+    out: &mut Mesh,
+    a: &[[f32; 3]],
+    b: &[[f32; 3]],
+    uv: &dyn Fn(bool, usize) -> ([f32; 2], [f32; 2]),
+    origin: [f32; 3],
+    two: bool,
+) {
     // Each row's normal from the rows either side of it, so the light changes smoothly where the water bends over a ledge.
     let last = a.len() - 1;
     let normals: Vec<[f32; 3]> = (0..=last)

@@ -427,7 +427,35 @@ pub(super) fn tile_model(
             let top = grid(&sc.top);
             // In a cave the roof's top is in the void: black like it.
             let hill = if hm.underground { ENTRANCE_DARK.to_string() } else { hill };
-            trimesh_with(&mut s, &format!("{name}_e{k}top"), name, &hill, "", &top, &top.tris, flat);
+            if shadow && e.kind == entrance::Kind::Sinkhole && !hm.underground {
+                // A sinkhole's roof is the ground over its mouth: shaded as the open ground a metre behind it (the shadow map under
+                // the roof is the mouth's dark), so it is the ground round it, not a lighter slab
+                let behind = |v: [f32; 3]| {
+                    let (_, w) = e.local(v[0] + ox, v[1] + oy);
+                    let (x, y) = e.at(e.depth + 1.0, w);
+                    square([x - ox, y - oy, 0.0])
+                };
+                // (and drawn by the ground's own material: the blend shader evens and varies its paints' brightness)
+                let text = match (&blend, painter) {
+                    (Some((_, text)), _) => text.clone(),
+                    (None, Some(p)) => {
+                        let (bx, by) = e.at(e.depth + 2.0, 0.0);
+                        tile_mtr(&hill, Some(&shadow_map), Some(p.repeat(p.nearest(bx, by))))
+                    }
+                    (None, None) => tile_mtr(&hill, Some(&shadow_map), None),
+                };
+                let mat = mtr_name(name, mtrs.len());
+                mtrs.push((mat.clone(), text));
+                let props = format!("  materialname {mat}\n");
+                // (with the ground's own normals, so its edges are lit as the ground beside them)
+                let verts: Vec<[f32; 3]> = top.verts.clone();
+                let uvs: Vec<[f32; 2]> = verts.iter().map(|&v| flat(v)).collect();
+                let normals: Vec<[f32; 3]> = verts.iter().map(|v| ground_normal(v[0] + ox, v[1] + oy)).collect();
+                let uvs1: Vec<[f32; 2]> = verts.iter().map(|&v| behind(v)).collect();
+                mdl::trimesh_listed(&mut s, &format!("{name}_e{k}top"), name, &hill, &props, &verts, &uvs, Some(&normals), Some(&uvs1));
+            } else {
+                trimesh_with(&mut s, &format!("{name}_e{k}top"), name, &hill, "", &top, &top.tris, flat);
+            }
             let rk = grid(&sc.rock);
             if shadow {
                 let mat = mtr_name(name, mtrs.len());
@@ -448,6 +476,71 @@ pub(super) fn tile_model(
             }
             let back = grid(&sc.back);
             trimesh_with(&mut s, &format!("{name}_e{k}dark"), name, ENTRANCE_DARK, "", &back, &back.tris, |v| [v[0], v[1]]);
+            // Water falling over a mouth closed by it: a drawn fall's sheet and fringe, both sides drawn.
+            let c = entrance::curtain(e, &height, [ox, oy, base]);
+            // (tinted as the area's own falls are)
+            let tint = crate::atmosphere::water_look(hm.atmosphere.as_ref())
+                .ok()
+                .flatten()
+                .and_then(|w| super::water::own(w.texture.as_deref(), w.tint).map_or(w.tint, |o| Some(o.fall_tint())));
+            let props = super::falls::props(tint);
+            for (mesh, node, bitmap) in [(&c.main, "fall", super::falls::FLOW_MTR), (&c.fringe, "falf", super::falls::FRINGE_MTR)] {
+                if !mesh.corners.is_empty() {
+                    let node = format!("{name}_e{k}{node}");
+                    mdl::trimesh_listed(
+                        &mut s,
+                        &node,
+                        name,
+                        bitmap,
+                        &props,
+                        &mesh.corners,
+                        &mesh.uvs,
+                        Some(&mesh.normals),
+                        Some(&mesh.uvs1),
+                    );
+                }
+            }
+            // The built parts, each in its texture (the face's, the rock's), box mapped a texture to 2 m and shadowed as the rock.
+            for (part, tris) in &sc.parts {
+                let bitmap = e.texture(part).unwrap_or_else(|| rock.clone());
+                let g = grid(tris);
+                // (each face mapped from the side it faces most: an upright one along its run, a flat one from above)
+                let mut by_side: [Vec<[u32; 3]>; 3] = Default::default();
+                for f in &g.tris {
+                    let n = face_normal(f.map(|i| g.verts[i as usize]));
+                    let side = if n[2].abs() > 0.7 {
+                        2
+                    } else if n[0].abs() > n[1].abs() {
+                        0
+                    } else {
+                        1
+                    };
+                    by_side[side].push(*f);
+                }
+                for (side, faces) in by_side.iter().enumerate().filter(|(_, f)| !f.is_empty()) {
+                    let uv = move |v: [f32; 3]| {
+                        let (x, y, z) = (v[0] + ox, v[1] + oy, v[2] + base);
+                        match side {
+                            0 => [y / 2.0, z / 2.0],
+                            1 => [x / 2.0, z / 2.0],
+                            _ => [x / 2.0, y / 2.0],
+                        }
+                    };
+                    let node = format!("{name}_e{k}{}{side}", &part[..3]);
+                    // (vines are leaves with holes: see-through, and lit as they are, not shadowed)
+                    if *part == "vines" {
+                        trimesh_full(&mut s, &node, name, &bitmap, "  transparencyhint 1\n", &g, faces, &uv, None);
+                        continue;
+                    }
+                    if shadow {
+                        let mat = mtr_name(name, mtrs.len());
+                        mtrs.push((mat.clone(), tile_mtr(&bitmap, Some(&shadow_map), None)));
+                        trimesh_full(&mut s, &node, name, &bitmap, &format!("  materialname {mat}\n"), &g, faces, &uv, Some(&shadow_uv));
+                    } else {
+                        trimesh_full(&mut s, &node, name, &bitmap, "", &g, faces, &uv, None);
+                    }
+                }
+            }
         }
     }
     // Baked objects: their triangles in this tile, one node a look.
@@ -468,7 +561,7 @@ pub(super) fn tile_model(
         let seen = std::cell::RefCell::new(std::collections::HashMap::<(usize, [u32; 3]), f32>::new());
         let at = |i: usize, p: [f32; 3]| {
             *seen.borrow_mut().entry((i, p.map(f32::to_bits))).or_insert_with(|| {
-                crate::shade::object_vertex(scene.occluders(), p, i, strength, sun, &ground) * entrance::darkness(p[0], p[1])
+                crate::shade::object_vertex(scene.occluders(), p, i, strength, sun, &ground) * entrance::darkness(p[0], p[1], Some(p[2]))
             })
         };
         let shading = shaded.map(|m| (m, &at as &dyn Fn(usize, [f32; 3]) -> f32));
@@ -681,7 +774,11 @@ fn water_cells(hm: &heightmap::Heightmap, tx: usize, ty: usize, base: f32) -> Op
 /// deep-water surface where it walks deep water (crate::export_settings::Settings::deep_water_surface), wading water where walkable ground is, else the painted texture's (grass unpainted).
 pub(super) fn surfaced(w: &Walk, tx: usize, ty: usize, painter: Option<&Painter>) -> Walk {
     let split = split_by_band(w, tx, ty);
-    surfaced_with(split.as_ref().unwrap_or(w), tx, ty, |x, y| painter.map_or(MAT_GRASS, |p| p.textures[p.nearest(x, y) as usize].surface))
+    surfaced_with(split.as_ref().unwrap_or(w), tx, ty, |x, y| {
+        // (an entrance's floor: its kind's footsteps, or its own; never the rock's unwalkable row it is painted in)
+        let painted = painter.map_or(MAT_GRASS, |p| p.textures[p.nearest(x, y) as usize].surface);
+        entrance::floor_surface(x, y, painted).unwrap_or(painted)
+    })
 }
 
 /// Where the area walks a short swimmers' band at swim depth, `w` with its faces split where the row would change: on a bed of

@@ -134,6 +134,47 @@ it or across it. Shift-drag fills it in again, the ground as it was.
 
 ## Cave mouths
 
-**Entrance** (`7`): click a slope or a cave wall to carve an entrance, as wide as the brush; Shift-click one to remove it. Each
-entrance has a door. Pick where it leads (an entrance door in the same module), or link it in the toolset. See
-[Caves and interiors](caves.md) for the door's tag.
+**Entrance** (`7`): pick a **Kind** in the panel, then click a slope or a cave wall to carve that entrance there; Shift-click
+one to remove it. Each entrance has a door. Pick where it leads (an entrance door in the same module), or link it in the
+toolset. See [Caves and interiors](caves.md) for the door's tag.
+
+The kinds:
+
+- **Cave mouth**: a rough rock arch. **Crawl**, **Person**, **Wagon** and **Maw** set its width, height and depth to a crawl
+  hole (1.4 by 1.2 m), a person's height (2.5 by 2.9 m), a wagon's width (5 by 4 m) or a cavern maw (15 by 9 m).
+- **Choked cave**: a cave mouth with rubble heaped either side of it, or vines hanging over it; a gap is left to walk through.
+- **Great carved gate**: a flat face of dressed stone 4 m past each side of a square opening, a ledge along its top, pillars
+  either side carrying a lintel, statues, the great double door in the opening, and steps up to it from the ground before
+  it (3 to 10 steps, as the slope gives), the ground beside them falling with them.
+- **Mine adit**: a square cut with timber sets at its mouth and halfway in, rails running into the dark, and a spoil heap and
+  fallen timber beside it.
+- **Barrow**: a long grassy mound over two upright slabs and a capstone, a stone door, standing stones before it.
+- **Stairwell down**: a stair cut into the ground between stone walls that stand a hand over the grass under a coping, a
+  wooden door at the bottom.
+  Click flat ground; it runs away from the camera.
+- **Sinkhole**: a ragged round pit 6 m across, rock round its rim, its floor a slope of fallen ground from the far rim down to
+  a cave mouth at the bottom (the ground's own paint down its middle, so the way down shows), a rope down its wall.
+  Click where the pit's middle goes.
+- **Sea cave**: a cave mouth with its floor 0.2 m over the water below it, so the water runs in.
+- **Behind a waterfall**: a cave mouth with water pouring over the hill above it and hiding it, wider than the mouth (the
+  game's own animated waterfall, foam and its sound at the foot); walk through the water to go in.
+
+The fields under the kind set the next entrance, or change the open one:
+
+- **Width**, **Height**, **Depth** (metres): the opening, and how far in it goes.
+- **Closure**: open and dark (an invisible door at the back), a wooden, iron or stone door, the great double door, a
+  portcullis or bars (each in the opening), rubble, hanging vines, or a waterfall. Locks, keys and traps are the door's own:
+  set them in the toolset; the next export keeps them.
+- **Approach**: level, steps up, a stair down, or a slope down a pit.
+- **Dressing**: pillars, statues, rune stones, skulls, cobwebs, moss, rails, a spoil heap, standing stones, a rope. They are
+  the game's own placeable models, baked into the tiles.
+- **Textures**: each built part of it (a gate's **Face**, **Pillars**, **Lintel** and **Steps**, a mine's **Timbers** and
+  **Rails**, a barrow's **Slabs**, a stair's **Walls**) shows its texture; click one to pick another, as a bridge's
+  ([Bridges](draw.md#bridges)). **×** puts the kind's own back. A gate's face is dressed stone unless you pick another.
+- **Footsteps**: the floor's walkmesh surface. A built kind's floor is stone, a mine's dirt; a cave's takes its paint's.
+
+Click an entrance to open it: its fields then change it at once, carving it again as it now is (the ground it was carved
+from is kept with it, so a narrower one leaves no trace of the wider). Each change is one Ctrl+Z, and is shared in a live
+session. Escape closes it.
+
+Check paths walks to every entrance's door from outside it.

@@ -124,7 +124,7 @@ pub(super) fn trees(strength: f32) -> Option<(objects::TreeShades, Vec<(String, 
     let fitted = super::in_parallel(&list, |i| {
         let o = &scene.objects[i];
         fit(&o.positions, o.min[2], o.max[2], |p| {
-            crate::shade::object_vertex(scene.occluders(), p, i, strength, sun, &ground) * super::entrance::darkness(p[0], p[1])
+            crate::shade::object_vertex(scene.occluders(), p, i, strength, sun, &ground) * super::entrance::darkness(p[0], p[1], Some(p[2]))
         })
     });
     for (&i, shade) in list.iter().zip(fitted) {

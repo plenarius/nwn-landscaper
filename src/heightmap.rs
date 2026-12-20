@@ -90,6 +90,22 @@ pub struct Entrance {
     pub door: Option<([f32; 3], f32)>,
     /// Its door was deleted in the toolset (`door: false`): the export makes none.
     pub no_door: bool,
+    /// What it is (docs/DESIGN-entrances.md): a natural cave mouth unless the area file says otherwise.
+    pub kind: crate::generator::entrance::Kind,
+    /// Its opening's height over its floor (m).
+    pub height: f32,
+    /// What closes it: the door's look, or what chokes the mouth.
+    pub closure: crate::generator::entrance::Closure,
+    /// How it is reached.
+    pub approach: crate::generator::entrance::Approach,
+    /// How far its floor is over the ground before it (steps up) or under it (down, a sinkhole's depth), m.
+    pub rise: f32,
+    /// What stands round it.
+    pub dressing: Vec<crate::generator::entrance::Dress>,
+    /// Its parts' own textures, by part (generator::entrance::PARTS): the rest are the kind's.
+    pub textures: Vec<(String, String)>,
+    /// Its floor's walkmesh surface (a surfacemat.2da row); None: its kind's.
+    pub surface: Option<u32>,
 }
 
 /// How a bridge is built (bridge.rs): what it is made of and what holds it up.
@@ -585,6 +601,7 @@ pub fn entrances_of(list: &serde_json::Value) -> Result<Vec<Entrance>> {
                 Some(([g("x")?, g("y")?, g("z")?], g("bearing")?))
             })(),
             no_door: e["door"] == false,
+            ..Entrance::options(e)
         });
     }
     Ok(out)

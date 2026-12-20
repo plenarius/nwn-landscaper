@@ -149,14 +149,18 @@ static SCENE: RwLock<Option<Arc<Scene>>> = RwLock::new(None);
 /// The objects of the loaded terrain (built once per load).
 pub fn scene() -> Option<Arc<Scene>> {
     let hm = crate::heightmap::current()?;
-    if hm.objects.is_empty() && hm.bridges.is_empty() {
+    // (an entrance's dressing after the area's own objects, so they keep their places: the generator matches them by index)
+    let dressing: Vec<Object> = hm.entrances.iter().flat_map(crate::generator::entrance::dressing).collect();
+    if hm.objects.is_empty() && hm.bridges.is_empty() && dressing.is_empty() {
         return None;
     }
     if let Some(s) = SCENE.read().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().filter(|s| s.serial == hm.serial) {
         return Some(s.clone());
     }
     let ground = |x: f32, y: f32| (!hm.in_chasm(x, y)).then(|| hm.at(x, y));
-    let mut built = build(&hm.objects, hm.serial, area_of(&hm), hm.halo.is_some(), hm.export_settings().tree_placeables, &ground);
+    let list: std::borrow::Cow<'_, [Object]> =
+        if dressing.is_empty() { (&hm.objects[..]).into() } else { [&hm.objects[..], &dressing[..]].concat().into() };
+    let mut built = build(&list, hm.serial, area_of(&hm), hm.halo.is_some(), hm.export_settings().tree_placeables, &ground);
     if !hm.bridges.is_empty() {
         add_bridges(&mut built, &hm.bridges, &|x, y| (!hm.in_chasm(x, y)).then(|| hm.at(x, y)), area_of(&hm));
     }
