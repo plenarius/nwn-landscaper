@@ -220,7 +220,10 @@ Building the kinds against it taught these, each now in the engine or the editor
   the mouth), its room 1.5 m deep, the whole of it and the ground over its room in the middle of one tile: a pit 1 m longer
   pushed the room's rock 0.45 m over the tile's edge, and a route across the next tile failed. The slope down its middle is
   painted earth (`dirt`, walked; rock is not), its wall and a sample round its rim rock, so the wall is rock to the top, not
-  blended into the grass; the shadow map darkens it with depth.
+  blended into the grass. The shadow map is read from above, so an upright wall's whole height takes the few texels inside
+  the rim: lit by the map alone, the sunlit wall was bright rock at eye height and its rim a pale line from above. Its wall
+  and the rock round the rim are shaded in `entrance::darkness` instead, darker the deeper they go, and the slope down its
+  middle darker with depth.
 - **A sinkhole's roof is the ground, not a slab.** The roof over its mouth is at ground level, so it is drawn as the ground:
   by the tile's own ground material (the blend shader evens and varies its paints' brightness), its shadow map read at the
   open ground a metre behind it (under the roof the map is the mouth's dark), and the ground's own normals (they lean into the
@@ -245,11 +248,23 @@ Building the kinds against it taught these, each now in the engine or the editor
   (`LS_DEBUG_TILE=<tile>` on a check shows it: the stair's exit is a region of its own, then none.) The ground now runs
   under the treads as one even slope through their front edges, so no tread is covered, and beside the stair's top 1.5 m it
   slopes down with it, a riser and a half a sample out, inside the walls' footprint.
+- **A ramp over a slope's foot slopes off at its sides.** A crawl hole on a 45-degree slope stands its ramp up to 2.2 m over
+  the slope's foot, a causeway with cliffs for sides, and the outcrop's rock ran down beside it to within a metre of the
+  tile's edge: the ramp met the rest of its tile only across that edge, and the planner pruned it (`LS_CHECK_MAP` showed the
+  route stop at the ramp's foot). Its sides now slope 1:1 down to the ground for 2.5 m, and the outcrop stays 1.5 m (two
+  walkmesh samples) off the tile's edges across the ramp's way where it would stand lower than the floor before the mouth.
+- **A gate's steps slope off at their sides.** The ground beside a gate's steps fell with them, then stopped in a 1.7 m
+  cliff to the ground past it. The ground before the face's end was a pocket of the next tile whose only ways in ran through
+  other tiles, and the game's tile route (a depth-first search from the goal, 100 calls) ran out of tries for a route into it
+  from the other side. It failed in some exports and not others because Check paths' random routes are drawn over the
+  walkable ground, so any change to the ground draws different ones; the same file gives the same routes every time. The
+  side now slopes 1:1 down to the ground past it.
 
-Still open after batch 1:
+Still open:
 
-- A crawl hole on a 45-degree slope: its ramp is longer than a tile and meets open ground only across the tile's edge, where
-  the planner prunes it. Check paths says so; steps or a gentler slope walk.
-- A sinkhole's and a stairwell's tiles cost the in-tile search two to five times its limit for some crossings round them
-  (Check paths flags the tile; the routes it walks still work). Each fills most of its tile; a smaller pit, or a stair
-  leaving more of the tile to walk round it, would bring it under.
+- A sinkhole's and a stairwell's tiles cost the in-tile search two to twenty times its limit for some crossings round them
+  (Check paths flags the tile; most routes still walk, a crossing of the sinkhole's tile through its middle runs out of
+  calls). Each fills about 80% of its tile along its axis, a walled pocket down its middle, so a crossing goes round it
+  through the strips at the tile's edges, and the search's line tests over the many small faces there pass the limit. A
+  smaller pit (radius 2.2 m) halves the worst, but nothing tried brought both under it while keeping their look; a smaller
+  footprint, or the entrance moved off the tile's middle line, is a design choice.

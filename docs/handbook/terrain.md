@@ -142,18 +142,20 @@ The kinds:
 
 - **Cave mouth**: a rough rock arch. **Crawl**, **Person**, **Wagon** and **Maw** set its width, height and depth to a crawl
   hole (1.4 by 1.2 m), a person's height (2.5 by 2.9 m), a wagon's width (5 by 4 m) or a cavern maw (15 by 9 m).
+  On a steep slope, a ramp standing over the slope's foot slopes down at its sides to the ground beside it.
 - **Choked cave**: a cave mouth with rubble heaped either side of it, or vines hanging over it; a gap is left to walk through.
 - **Great carved gate**: a flat face of dressed stone 4 m past each side of a square opening, a ledge along its top, pillars
   either side carrying a lintel, statues, the great double door in the opening, and steps up to it from the ground before
-  it (3 to 10 steps, as the slope gives), the ground beside them falling with them.
+  it (3 to 10 steps, as the slope gives), the ground beside them falling with them and sloping off to the ground past them.
 - **Mine adit**: a square cut with timber sets at its mouth and halfway in, rails running into the dark, and a spoil heap and
   fallen timber beside it.
 - **Barrow**: a long grassy mound over two upright slabs and a capstone, a stone door, standing stones before it.
 - **Stairwell down**: a stair cut into the ground between stone walls that stand a hand over the grass under a coping, a
   wooden door at the bottom.
   Click flat ground; it runs away from the camera.
-- **Sinkhole**: a ragged round pit 6 m across, rock round its rim, its floor a slope of fallen ground from the far rim down to
-  a cave mouth at the bottom (the ground's own paint down its middle, so the way down shows), a rope down its wall.
+- **Sinkhole**: a ragged round pit 6 m across, its wall shaded rock going down into the dark, its floor a slope of fallen
+  ground from the far rim down to a cave mouth at the bottom (the ground's own paint down its middle, so the way down
+  shows), a rope down its wall.
   Click where the pit's middle goes.
 - **Sea cave**: a cave mouth with its floor 0.2 m over the water below it, so the water runs in.
 - **Behind a waterfall**: a cave mouth with water pouring over the hill above it and hiding it, wider than the mouth (the
