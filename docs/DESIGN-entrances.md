@@ -227,6 +227,9 @@ Building the kinds against it taught these, each now in the engine or the editor
 
 Still open after batch 1:
 
+- Seen from above, a barrow shows a dark rim round the slot cut through its mound for the chamber (at eye height it reads
+  as it should).
+
 - A crawl hole on a 45-degree slope: its ramp is longer than a tile and meets open ground only across the tile's edge, where
   the planner prunes it. Check paths says so; steps or a gentler slope walk.
 - A sinkhole's and a stairwell's tiles cost the in-tile search two to five times its limit for some crossings round them

@@ -269,6 +269,12 @@ pub const SINK_RADIUS: f32 = 3.0;
 const LIP: f32 = -0.6;
 /// How far the roof reaches past the opening's sides (into the walls).
 const SIDE: f32 = 0.3;
+
+/// How far the roof reaches past the opening's sides (m): a barrow's over the whole slot cut through its mound for the chamber,
+/// whose walls would show round it from above.
+fn side(e: &Entrance) -> f32 {
+    if e.kind == Kind::Barrow { 1.2 } else { SIDE }
+}
 /// The roof's least thickness.
 const THICK: f32 = 0.7;
 /// How far out beside and behind the opening the ground is read for the roof.
@@ -310,7 +316,7 @@ fn facade_top(e: &Entrance) -> f32 {
 
 /// The roof's top over the floor at (u, v), from the ground `height` (area metres to height) round the opening.
 pub fn top(e: &Entrance, u: f32, v: f32, height: &dyn Fn(f32, f32) -> f32) -> f32 {
-    let vr = e.width / 2.0 + SIDE;
+    let vr = e.width / 2.0 + side(e);
     let (u0, u1) = (if e.kind.square() { FACE } else { LIP }, e.depth);
     let s = ((u - u0) / (u1 - u0)).clamp(0.0, 1.0);
     let t = ((v + vr) / (2.0 * vr)).clamp(0.0, 1.0);
@@ -320,9 +326,15 @@ pub fn top(e: &Entrance, u: f32, v: f32, height: &dyn Fn(f32, f32) -> f32) -> f3
     };
     let along = |s: f32| u0 + s * (u1 - u0);
     let across = |t: f32| -vr + t * 2.0 * vr;
-    // (a cave lower than the old 2.9 m keeps their lip's top: a thicker lip, not a trough in the hill)
-    let front =
-        |t: f32| if e.kind == Kind::Gate { facade_top(e) } else { under(e, u0, across(t)) + THICK + (CAVE_HEIGHT - e.height).max(0.0) };
+    // (a cave lower than the old 2.9 m keeps their lip's top: a thicker lip, not a trough in the hill; a barrow's roof is the
+    // mound over it: its front at the mound's height beside it)
+    let thicker = if e.kind == Kind::Barrow { 0.0 } else { (CAVE_HEIGHT - e.height).max(0.0) };
+    let mound = |t: f32| (1.0 - t) * ground(u0, -(vr + READ_OUT)) + t * ground(u0, vr + READ_OUT);
+    let front = |t: f32| match e.kind {
+        Kind::Gate => facade_top(e),
+        Kind::Barrow => (under(e, u0, across(t)) + THICK).max(mound(t)),
+        _ => under(e, u0, across(t)) + THICK + thicker,
+    };
     let back = |t: f32| ground(e.depth + READ_OUT, across(t));
     let left = |s: f32| ground(along(s), -(vr + READ_OUT));
     let right = |s: f32| ground(along(s), vr + READ_OUT);
@@ -470,8 +482,8 @@ fn quad(out: &mut Vec<[[f32; 3]; 3]>, q: [[f32; 3]; 4], facing: [f32; 3]) {
 
 /// The scenery of entrance `e` on the ground `height` gives: the roof follows the slope it cuts into.
 pub fn scenery(e: &Entrance, height: &dyn Fn(f32, f32) -> f32) -> Scenery {
-    let (nu, nv) = (((e.depth - LIP) / 0.5).ceil() as usize, ((e.width + 2.0 * SIDE) / 0.5).ceil() as usize);
-    let vr = e.width / 2.0 + SIDE;
+    let (nu, nv) = (((e.depth - LIP) / 0.5).ceil() as usize, ((e.width + 2.0 * side(e)) / 0.5).ceil() as usize);
+    let vr = e.width / 2.0 + side(e);
     let (a, _) = e.axes();
     let out = [-a[0], -a[1], 0.0];
     let world = |u: f32, v: f32, z: f32| {
