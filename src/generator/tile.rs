@@ -448,6 +448,38 @@ pub(super) fn tile_model(
             }
             let back = grid(&sc.back);
             trimesh_with(&mut s, &format!("{name}_e{k}dark"), name, ENTRANCE_DARK, "", &back, &back.tris, |v| [v[0], v[1]]);
+            // The built frame, in stock dressed stone and timber, box mapped a texture to 2 m and shadowed as the rock.
+            for (part, bitmap, tris) in [("stn", entrance::STONE, &sc.stone), ("tim", entrance::TIMBER, &sc.timber)] {
+                if tris.is_empty() {
+                    continue;
+                }
+                let g = grid(tris);
+                // (each face mapped from the side it faces most: an upright one along its run, a flat one from above)
+                let mut by_side: [Vec<[u32; 3]>; 3] = Default::default();
+                for f in &g.tris {
+                    let n = face_normal(f.map(|i| g.verts[i as usize]));
+                    let side = if n[2].abs() > 0.7 { 2 } else if n[0].abs() > n[1].abs() { 0 } else { 1 };
+                    by_side[side].push(*f);
+                }
+                for (side, faces) in by_side.iter().enumerate().filter(|(_, f)| !f.is_empty()) {
+                    let uv = move |v: [f32; 3]| {
+                        let (x, y, z) = (v[0] + ox, v[1] + oy, v[2] + base);
+                        match side {
+                            0 => [y / 2.0, z / 2.0],
+                            1 => [x / 2.0, z / 2.0],
+                            _ => [x / 2.0, y / 2.0],
+                        }
+                    };
+                    let node = format!("{name}_e{k}{part}{side}");
+                    if shadow {
+                        let mat = mtr_name(name, mtrs.len());
+                        mtrs.push((mat.clone(), tile_mtr(bitmap, Some(&shadow_map), None)));
+                        trimesh_full(&mut s, &node, name, bitmap, &format!("  materialname {mat}\n"), &g, faces, &uv, Some(&shadow_uv));
+                    } else {
+                        trimesh_full(&mut s, &node, name, bitmap, "", &g, faces, &uv, None);
+                    }
+                }
+            }
         }
     }
     // Baked objects: their triangles in this tile, one node a look.

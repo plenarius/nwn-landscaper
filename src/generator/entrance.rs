@@ -1,23 +1,277 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Entrances: cave mouths for area transitions. The editor carves each one's notch into the heights (a flat floor into the slope, rock
-//! walls and a rim round it) and records it; here it gets what a heightfield can't have: a rock hood over the mouth and a black
-//! backdrop at the back (scenery only), its inside darkened in the shadow map, and a door at the back to link: doortypes.2da's
-//! RuralCave transition (invisible, as BioWare's rural cave tiles use).
+//! Entrances: ways into the hillside for area transitions, of many kinds (docs/DESIGN-entrances.md). The editor carves each one's
+//! notch into the heights (a flat floor into the slope, rock walls and a rim round it, and its approach) and records it; here it
+//! gets what a heightfield can't have: a hood over the mouth (a rough rock arch, or a square-cut opening), a black backdrop at the
+//! back, the kind's frame (a carved facade, pillars and a lintel, a timber frame, standing slabs, stair walls and steps), its inside
+//! darkened in the shadow map, its dressing (stock models, baked), and a door to link: invisible (doortypes.2da's RuralCave, as
+//! BioWare's rural cave tiles use) or a visible one in the opening.
 //!
 //! An entrance's own frame: u into the slope along `dir`, v across it (to the left of u), from the middle of the mouth on the floor.
 
 use super::{TILE, heightmap, tiles_x, tiles_y};
-use crate::heightmap::Entrance;
+pub use crate::heightmap::{Entrance, Object};
+
+/// What an entrance is: a preset of its shape, frame, closure and dressing (docs/DESIGN-entrances.md). The editor's js/entrance.js
+/// has the same list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Kind {
+    /// A natural cave mouth, as entrances always were.
+    #[default]
+    Cave,
+    /// A cave mouth choked by rubble or vines, a gap left to pass.
+    Choked,
+    /// A great gate carved into a cliff: a flat-cut face, pillars, a lintel, stone doors and steps up.
+    Gate,
+    /// A mine adit: a square cut, a timber frame, rails into the dark.
+    Adit,
+    /// A barrow or tomb: standing slabs and a capstone in a long mound.
+    Barrow,
+    /// A walled stairwell down to a door under the ground.
+    Stairwell,
+    /// A cave mouth at the bottom of a round pit, a ledge spiralling down to it.
+    Sinkhole,
+    /// A cave mouth at the water's edge.
+    SeaCave,
+    /// A cave mouth behind a waterfall.
+    Waterfall,
+}
+
+impl Kind {
+    /// The name the area file keeps.
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Cave => "cave",
+            Kind::Choked => "choked",
+            Kind::Gate => "gate",
+            Kind::Adit => "adit",
+            Kind::Barrow => "barrow",
+            Kind::Stairwell => "stairwell",
+            Kind::Sinkhole => "sinkhole",
+            Kind::SeaCave => "seacave",
+            Kind::Waterfall => "waterfall",
+        }
+    }
+
+    /// The kind named `s`, or None.
+    pub fn parse(s: &str) -> Option<Kind> {
+        [
+            Kind::Cave,
+            Kind::Choked,
+            Kind::Gate,
+            Kind::Adit,
+            Kind::Barrow,
+            Kind::Stairwell,
+            Kind::Sinkhole,
+            Kind::SeaCave,
+            Kind::Waterfall,
+        ]
+        .into_iter()
+        .find(|k| k.name() == s)
+    }
+
+    /// Its opening is cut square (a built way in), not a rough rock arch.
+    pub fn square(self) -> bool {
+        matches!(self, Kind::Gate | Kind::Adit | Kind::Barrow | Kind::Stairwell)
+    }
+
+    /// Its opening's height when the area file gives none (m): the cave's 2.9 is what every entrance had before kinds.
+    pub fn height(self) -> f32 {
+        match self {
+            Kind::Gate => 4.2,
+            Kind::Adit => 2.6,
+            Kind::Barrow => 2.2,
+            Kind::Stairwell => 2.6,
+            _ => 2.9,
+        }
+    }
+
+    /// Its closure when the area file gives none.
+    pub fn closure(self) -> Closure {
+        match self {
+            Kind::Choked => Closure::Rubble,
+            Kind::Gate => Closure::Double,
+            Kind::Barrow => Closure::Stone,
+            Kind::Stairwell => Closure::Wood,
+            Kind::Waterfall => Closure::Water,
+            _ => Closure::Open,
+        }
+    }
+
+    /// Its approach when the area file gives none.
+    pub fn approach(self) -> Approach {
+        match self {
+            Kind::Gate => Approach::Steps,
+            Kind::Stairwell => Approach::Down,
+            Kind::Sinkhole => Approach::Spiral,
+            _ => Approach::Level,
+        }
+    }
+
+    /// Its dressing when the area file gives none.
+    pub fn dressing(self) -> Vec<Dress> {
+        match self {
+            Kind::Gate => vec![Dress::Pillars, Dress::Statues],
+            Kind::Adit => vec![Dress::Rails, Dress::Spoil],
+            Kind::Barrow => vec![Dress::Stones, Dress::Skulls],
+            Kind::Sinkhole => vec![Dress::Rope],
+            Kind::SeaCave => vec![Dress::Moss],
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// What closes an entrance: the door's look, or what is across the mouth.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Closure {
+    /// Open and dark: an invisible door at the back.
+    #[default]
+    Open,
+    /// A wooden door in the opening.
+    Wood,
+    /// An iron door.
+    Iron,
+    /// A stone door.
+    Stone,
+    /// A great double door.
+    Double,
+    /// A portcullis.
+    Portcullis,
+    /// Bars.
+    Bars,
+    /// Rubble across the mouth, a gap to pass; the door invisible at the back.
+    Rubble,
+    /// Vines hanging over the mouth; the door invisible at the back.
+    Vines,
+    /// A waterfall in front of the mouth (the editor's fall); the door invisible at the back.
+    Water,
+}
+
+impl Closure {
+    /// The names the area file keeps, in order.
+    pub const NAMES: [(&'static str, Closure); 10] = [
+        ("open", Closure::Open),
+        ("wood", Closure::Wood),
+        ("iron", Closure::Iron),
+        ("stone", Closure::Stone),
+        ("double", Closure::Double),
+        ("portcullis", Closure::Portcullis),
+        ("bars", Closure::Bars),
+        ("rubble", Closure::Rubble),
+        ("vines", Closure::Vines),
+        ("water", Closure::Water),
+    ];
+
+    /// The closure named `s`, or None.
+    pub fn parse(s: &str) -> Option<Closure> {
+        Self::NAMES.iter().find(|(n, _)| *n == s).map(|(_, c)| *c)
+    }
+
+    /// The door's look: (doortypes.2da row, genericdoors.2da row when the first is 0, the generic one). None: invisible.
+    pub fn door(self) -> Option<(u32, u32)> {
+        match self {
+            Closure::Wood => Some((0, 0)),
+            Closure::Iron => Some((0, 5)),
+            Closure::Stone => Some((0, 7)),
+            Closure::Double => Some((DOUBLE_DOOR, 0)),
+            Closure::Portcullis => Some((0, 2)),
+            Closure::Bars => Some((0, 3)),
+            _ => None,
+        }
+    }
+}
+
+/// doortypes.2da's great double door (`CastleDoor1*CN`, `TCN_UDoor_07`).
+pub const DOUBLE_DOOR: u32 = 44;
+
+/// How an entrance is reached.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Approach {
+    /// An apron and a ramp blended into the ground before it.
+    #[default]
+    Level,
+    /// Its floor raised over the ground before it, a flight of steps up.
+    Steps,
+    /// Its floor under the ground, a stair down along it between walls.
+    Down,
+    /// At the bottom of a round pit, a ledge spiralling down its wall.
+    Spiral,
+}
+
+impl Approach {
+    /// The names the area file keeps.
+    pub const NAMES: [(&'static str, Approach); 4] =
+        [("level", Approach::Level), ("steps", Approach::Steps), ("down", Approach::Down), ("spiral", Approach::Spiral)];
+
+    /// The approach named `s`, or None.
+    pub fn parse(s: &str) -> Option<Approach> {
+        Self::NAMES.iter().find(|(n, _)| *n == s).map(|(_, a)| *a)
+    }
+}
+
+/// What may stand round an entrance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dress {
+    /// Square pillars carrying a lintel (built kinds).
+    Pillars,
+    /// Statues either side.
+    Statues,
+    /// Rune stones either side.
+    Runes,
+    /// Skulls at the mouth.
+    Skulls,
+    /// Cobwebs in the opening's upper corners.
+    Cobwebs,
+    /// Moss on the floor by the walls.
+    Moss,
+    /// Rails into the dark.
+    Rails,
+    /// A spoil heap and fallen timber beside it.
+    Spoil,
+    /// Standing stones before it.
+    Stones,
+    /// A rope at the edge (a sinkhole's rim).
+    Rope,
+}
+
+impl Dress {
+    /// The names the area file keeps.
+    pub const NAMES: [(&'static str, Dress); 10] = [
+        ("pillars", Dress::Pillars),
+        ("statues", Dress::Statues),
+        ("runes", Dress::Runes),
+        ("skulls", Dress::Skulls),
+        ("cobwebs", Dress::Cobwebs),
+        ("moss", Dress::Moss),
+        ("rails", Dress::Rails),
+        ("spoil", Dress::Spoil),
+        ("stones", Dress::Stones),
+        ("rope", Dress::Rope),
+    ];
+
+    /// The dressing named `s`, or None.
+    pub fn parse(s: &str) -> Option<Dress> {
+        Self::NAMES.iter().find(|(n, _)| *n == s).map(|(_, d)| *d)
+    }
+}
+
+/// The steps' rise and tread (m).
+pub const STEP_RISE: f32 = 0.3;
+/// A step's tread (m).
+pub const STEP_TREAD: f32 = 0.6;
+/// Where the floor's level apron in front of the mouth ends (u): the steps or the stair start there.
+pub const APRON: f32 = -1.5;
+/// Where a square-cut opening's face is (u).
+pub const FACE: f32 = -0.3;
 
 /// The shape of a natural cave mouth (the editor's js/entrance.js has the same; keep them in step). Heights are over the entrance's
 /// floor; u and v in its own frame.
 ///
 /// The hill is drawn on over the cave: the roof's top blends the slope's surface across the opening (a Coons patch of the ground
 /// beside and behind it and the lip in front), so the paint runs on to the lip. Its underside is a rough arch. (The editor's carve
-/// raises lower ground round a cave to ROOF, 4.5 m over its floor, as a rocky outcrop, so there is a hill to draw on.) Where the lip
-/// is (u), on average.
+/// raises lower ground round a cave to its roof, the opening's height and 1.6 m over its floor, as a rocky outcrop, so there is a
+/// hill to draw on.) Where the lip is (u), on average.
 const LIP: f32 = -0.6;
 /// How far the roof reaches past the opening's sides (into the walls).
 const SIDE: f32 = 0.3;
@@ -25,31 +279,45 @@ const SIDE: f32 = 0.3;
 const THICK: f32 = 0.7;
 /// How far out beside and behind the opening the ground is read for the roof.
 const READ_OUT: f32 = 1.2;
+/// The height every cave mouth had before kinds: its arch's numbers are as they were at this height.
+const CAVE_HEIGHT: f32 = 2.9;
 
 fn seed(e: &Entrance) -> f32 {
     e.x * 0.37 + e.y * 0.61
 }
 
-/// u of the lip's edge at v: ragged.
+/// u of the lip's edge at v: ragged; a square-cut opening's is straight, at its face.
 pub fn lip(e: &Entrance, v: f32) -> f32 {
+    if e.kind.square() {
+        return FACE;
+    }
     let s = seed(e);
     LIP + 0.22 * (2.3 * v + s).sin() + 0.13 * (5.1 * v + 2.0 * s).sin()
 }
 
-/// The arch's underside over the floor at (u, v): walls to about 1 m, an
-/// arch to about 2.9 m in the middle, a little rough, drooping at the lip.
+/// The underside over the floor at (u, v). A cave's: walls to about a third of its height, an arch to its height in the middle
+/// (1 m and 2.9 m as every cave had), a little rough, drooping at the lip. A square-cut opening's: flat at its height.
 pub fn under(e: &Entrance, u: f32, v: f32) -> f32 {
+    if e.kind.square() {
+        return e.height;
+    }
+    let k = e.height / CAVE_HEIGHT;
     let t = (v / (e.width / 2.0)).clamp(-1.0, 1.0);
-    let arch = 1.0 + 1.9 * (1.0 - t * t).max(0.0).sqrt();
-    let rough = 0.12 * (3.7 * v + 1.3 * u + seed(e)).sin();
-    let droop = 0.25 * ((0.4 - u) / 1.0).clamp(0.0, 1.0);
+    let arch = k * (1.0 + 1.9 * (1.0 - t * t).max(0.0).sqrt());
+    let rough = k * 0.12 * (3.7 * v + 1.3 * u + seed(e)).sin();
+    let droop = k * 0.25 * ((0.4 - u) / 1.0).clamp(0.0, 1.0);
     arch + rough - droop
+}
+
+/// The top of a gate's carved face over the floor (m).
+fn facade_top(e: &Entrance) -> f32 {
+    e.height + 1.8
 }
 
 /// The roof's top over the floor at (u, v), from the ground `height` (area metres to height) round the opening.
 pub fn top(e: &Entrance, u: f32, v: f32, height: &dyn Fn(f32, f32) -> f32) -> f32 {
     let vr = e.width / 2.0 + SIDE;
-    let (u0, u1) = (LIP, e.depth);
+    let (u0, u1) = (if e.kind.square() { FACE } else { LIP }, e.depth);
     let s = ((u - u0) / (u1 - u0)).clamp(0.0, 1.0);
     let t = ((v + vr) / (2.0 * vr)).clamp(0.0, 1.0);
     let ground = |u: f32, v: f32| {
@@ -58,7 +326,7 @@ pub fn top(e: &Entrance, u: f32, v: f32, height: &dyn Fn(f32, f32) -> f32) -> f3
     };
     let along = |s: f32| u0 + s * (u1 - u0);
     let across = |t: f32| -vr + t * 2.0 * vr;
-    let front = |t: f32| under(e, u0, across(t)) + THICK;
+    let front = |t: f32| if e.kind == Kind::Gate { facade_top(e) } else { under(e, u0, across(t)) + THICK };
     let back = |t: f32| ground(e.depth + READ_OUT, across(t));
     let left = |s: f32| ground(along(s), -(vr + READ_OUT));
     let right = |s: f32| ground(along(s), vr + READ_OUT);
@@ -69,15 +337,25 @@ pub fn top(e: &Entrance, u: f32, v: f32, height: &dyn Fn(f32, f32) -> f32) -> f3
     coons.max(under(e, u, v) + THICK)
 }
 
-/// An entrance's scenery, in area metres (x, y, z): the roof's top (the hill's paint), its rock (underside and lip) and the dark back.
+/// An entrance's scenery, in area metres (x, y, z): the roof's top (the hill's paint), its rock (underside and lip), the dark back,
+/// and the built frame: dressed stone and timber.
 pub struct Scenery {
     /// The roof's top, painted as the hill around it.
     pub top: Vec<[[f32; 3]; 3]>,
-    /// The rock: the roof's underside and its lip.
+    /// The rock: the roof's underside and its lip, a square opening's jambs, a gate's cut face.
     pub rock: Vec<[[f32; 3]; 3]>,
     /// The dark back, which hides that the cave ends there.
     pub back: Vec<[[f32; 3]; 3]>,
+    /// Dressed stone: pillars, lintels, slabs, steps, stair walls ([`STONE`]).
+    pub stone: Vec<[[f32; 3]; 3]>,
+    /// Timber: a mine's frame and rails ([`TIMBER`]).
+    pub timber: Vec<[[f32; 3]; 3]>,
 }
+
+/// The stock texture of an entrance's dressed stone.
+pub const STONE: &str = "tni02_stone01";
+/// The stock texture of its timber.
+pub const TIMBER: &str = "tcm02_wood01";
 
 /// Triangles of a quad a, b, c, d, turned to face `up` (z) or else outward from the cave (-u).
 fn quad(out: &mut Vec<[[f32; 3]; 3]>, q: [[f32; 3]; 4], facing: [f32; 3]) {
@@ -109,7 +387,7 @@ pub fn scenery(e: &Entrance, height: &dyn Fn(f32, f32) -> f32) -> Scenery {
         let l = lip(e, v);
         (l + i as f32 * (e.depth - l) / nu as f32, v)
     };
-    let mut sc = Scenery { top: Vec::new(), rock: Vec::new(), back: Vec::new() };
+    let mut sc = Scenery { top: Vec::new(), rock: Vec::new(), back: Vec::new(), stone: Vec::new(), timber: Vec::new() };
     for i in 0..nu {
         for j in 0..nv {
             let c = [uv_at(i, j), uv_at(i + 1, j), uv_at(i + 1, j + 1), uv_at(i, j + 1)];
@@ -137,7 +415,160 @@ pub fn scenery(e: &Entrance, height: &dyn Fn(f32, f32) -> f32) -> Scenery {
         let q = [world(ub, v0, -0.1), world(ub, v1, -0.1), world(ub, v1, under(e, ub, v1)), world(ub, v0, under(e, ub, v0))];
         quad(&mut sc.back, q, out);
     }
+    frame(e, &mut sc);
     sc
+}
+
+/// A box from (u0, v0, z0) to (u1, v1, z1) in entrance `e`'s frame (z over its floor), its faces outward; no bottom.
+fn cuboid(e: &Entrance, out: &mut Vec<[[f32; 3]; 3]>, [u0, v0, z0]: [f32; 3], [u1, v1, z1]: [f32; 3]) {
+    let (a, b) = e.axes();
+    let w = |u: f32, v: f32, z: f32| {
+        let (x, y) = e.at(u, v);
+        [x, y, e.floor + z]
+    };
+    let dir = |du: f32, dv: f32| [a[0] * du + b[0] * dv, a[1] * du + b[1] * dv, 0.0];
+    quad(out, [w(u0, v0, z1), w(u1, v0, z1), w(u1, v1, z1), w(u0, v1, z1)], [0.0, 0.0, 1.0]);
+    quad(out, [w(u0, v0, z0), w(u0, v1, z0), w(u0, v1, z1), w(u0, v0, z1)], dir(-1.0, 0.0));
+    quad(out, [w(u1, v0, z0), w(u1, v1, z0), w(u1, v1, z1), w(u1, v0, z1)], dir(1.0, 0.0));
+    quad(out, [w(u0, v0, z0), w(u1, v0, z0), w(u1, v0, z1), w(u0, v0, z1)], dir(0.0, -1.0));
+    quad(out, [w(u0, v1, z0), w(u1, v1, z0), w(u1, v1, z1), w(u0, v1, z1)], dir(0.0, 1.0));
+}
+
+/// An upright quad in entrance `e`'s frame across v (at u), from v0 to v1 and z0 to z1, facing `facing` (u direction, -1 out).
+fn across(e: &Entrance, out: &mut Vec<[[f32; 3]; 3]>, u: f32, [v0, v1]: [f32; 2], [z0, z1]: [f32; 2], facing: f32) {
+    let (a, _) = e.axes();
+    let w = |v: f32, z: f32| {
+        let (x, y) = e.at(u, v);
+        [x, y, e.floor + z]
+    };
+    quad(out, [w(v0, z0), w(v1, z0), w(v1, z1), w(v0, z1)], [a[0] * facing, a[1] * facing, 0.0]);
+}
+
+/// An upright quad along u (at v), from u0 to u1, from the heights `z0(u)` to `z1(u)`, facing `facing` (v direction).
+fn along(e: &Entrance, out: &mut Vec<[[f32; 3]; 3]>, v: f32, [u0, u1]: [f32; 2], z: &dyn Fn(f32) -> [f32; 2], facing: f32) {
+    let (_, b) = e.axes();
+    let n = ((u1 - u0) / 0.6).ceil().max(1.0) as usize;
+    for i in 0..n {
+        let (ua, ub) = (u0 + (u1 - u0) * i as f32 / n as f32, u0 + (u1 - u0) * (i + 1) as f32 / n as f32);
+        let w = |u: f32, z: f32| {
+            let (x, y) = e.at(u, v);
+            [x, y, e.floor + z]
+        };
+        let ([a0, a1], [b0, b1]) = (z(ua), z(ub));
+        quad(out, [w(ua, a0), w(ub, b0), w(ub, b1), w(ua, a1)], [b[0] * facing, b[1] * facing, 0.0]);
+    }
+}
+
+/// How many steps an entrance's flight has: its rise in steps of about [`STEP_RISE`].
+pub fn steps(e: &Entrance) -> usize {
+    (e.rise / STEP_RISE).round().max(1.0) as usize
+}
+
+/// The built frame of entrance `e`: a square opening's jambs, and its kind's facade, pillars, lintel, timber, slabs, steps and
+/// stair walls.
+fn frame(e: &Entrance, sc: &mut Scenery) {
+    let (hw, h) = (e.width / 2.0, e.height);
+    if e.kind.square() {
+        // The jambs: the opening's sides cut upright, over the carve's slope from floor to wall.
+        across_jamb(e, &mut sc.rock, hw, h);
+    }
+    if e.kind == Kind::Gate {
+        // The face cut flat, beyond the opening either side and over it, its top and ends closed.
+        let (fw, top) = (hw + 2.2, facade_top(e));
+        across(e, &mut sc.rock, FACE, [hw, fw], [-0.4, top], -1.0);
+        across(e, &mut sc.rock, FACE, [-fw, -hw], [-0.4, top], -1.0);
+        across(e, &mut sc.rock, FACE, [-hw, hw], [h, top], -1.0);
+        cuboid(e, &mut sc.rock, [FACE, -fw, top - 0.4], [FACE + 1.4, fw, top]);
+        for s in [-1.0, 1.0] {
+            along(e, &mut sc.rock, s * fw, [FACE, FACE + 1.4], &|_| [-0.4, top], s);
+        }
+    }
+    if e.dressing.contains(&Dress::Pillars) || e.kind == Kind::Gate {
+        // Square pillars either side, on bases and under capitals, carrying a lintel.
+        let (u0, u1) = (FACE - 0.9, FACE - 0.1);
+        for s in [-1.0f32, 1.0] {
+            let (va, vb) = (s * (hw + 0.25), s * (hw + 1.05));
+            let (v0, v1) = (va.min(vb), va.max(vb));
+            cuboid(e, &mut sc.stone, [u0 - 0.1, v0 - 0.1, -0.3], [u1 + 0.1, v1 + 0.1, 0.35]);
+            cuboid(e, &mut sc.stone, [u0, v0, 0.35], [u1, v1, h - 0.3]);
+            cuboid(e, &mut sc.stone, [u0 - 0.1, v0 - 0.1, h - 0.3], [u1 + 0.1, v1 + 0.1, h]);
+        }
+        cuboid(e, &mut sc.stone, [u0 - 0.15, -(hw + 1.35), h], [u1 + 0.1, hw + 1.35, h + 0.8]);
+    }
+    if e.kind == Kind::Adit {
+        // Timber sets: posts and a cap at the mouth and halfway in, lagging over the roof between them.
+        let t = 0.26;
+        for u in [FACE + 0.05, e.depth * 0.5] {
+            for s in [-1.0f32, 1.0] {
+                let v = s * (hw - t / 2.0);
+                cuboid(e, &mut sc.timber, [u, v - t / 2.0, -0.05], [u + t, v + t / 2.0, h - t]);
+            }
+            cuboid(e, &mut sc.timber, [u - 0.05, -(hw + 0.15), h - t], [u + t + 0.05, hw + 0.15, h]);
+        }
+    }
+    if e.dressing.contains(&Dress::Rails) {
+        // Two rails on sleepers, from before the mouth into the dark.
+        let (u0, u1) = (APRON - 1.0, e.depth - 0.2);
+        let mut u = u0;
+        while u < u1 {
+            cuboid(e, &mut sc.timber, [u, -0.65, -0.02], [u + 0.18, 0.65, 0.06]);
+            u += 0.6;
+        }
+        for s in [-1.0f32, 1.0] {
+            cuboid(e, &mut sc.timber, [u0, s * 0.45 - 0.04, 0.06], [u1, s * 0.45 + 0.04, 0.14]);
+        }
+    }
+    if e.kind == Kind::Barrow {
+        // Two upright slabs and a capstone.
+        for s in [-1.0f32, 1.0] {
+            let (va, vb) = (s * hw, s * (hw + 0.55));
+            cuboid(e, &mut sc.stone, [FACE - 0.35, va.min(vb), -0.3], [FACE + 0.35, va.max(vb), h]);
+        }
+        cuboid(e, &mut sc.stone, [FACE - 0.5, -(hw + 0.85), h], [FACE + 0.5, hw + 0.85, h + 0.55]);
+    }
+    match e.approach {
+        Approach::Steps => {
+            // A flight down from the apron to the ground: each step a block from below the ground to its tread.
+            let n = steps(e);
+            let r = e.rise / n as f32;
+            let vw = hw + 0.4;
+            cuboid(e, &mut sc.stone, [APRON, -vw, -e.rise - 0.3], [FACE - 0.05, vw, 0.02]);
+            for k in 1..n {
+                let u1 = APRON - (k - 1) as f32 * STEP_TREAD;
+                cuboid(e, &mut sc.stone, [u1 - STEP_TREAD, -vw, -e.rise - 0.3], [u1, vw, 0.02 - k as f32 * r]);
+            }
+        }
+        Approach::Down => {
+            // A stair down from the ground to the apron between walls, a low wall round its top, a face over the opening.
+            let n = steps(e);
+            let r = e.rise / n as f32;
+            let len = n as f32 * STEP_TREAD;
+            let start = APRON - len;
+            for k in 0..n {
+                let u0 = start + k as f32 * STEP_TREAD;
+                cuboid(e, &mut sc.stone, [u0, -hw - 0.05, -0.4], [u0 + STEP_TREAD, hw + 0.05, e.rise - (k + 1) as f32 * r + 0.02]);
+            }
+            let wall = hw + 0.3;
+            let top = e.rise + 0.8;
+            for s in [-1.0f32, 1.0] {
+                // (the stair side of each wall, from the treads' line up past the ground, and the parapet on it)
+                along(e, &mut sc.stone, s * wall, [start, FACE], &|u| [(e.rise * (APRON - u) / len).clamp(0.0, e.rise) - 0.3, top], -s);
+                let (va, vb) = (s * wall, s * (wall + 0.45));
+                cuboid(e, &mut sc.stone, [start - 0.45, va.min(vb), e.rise - 0.6], [FACE, va.max(vb), top]);
+            }
+            across(e, &mut sc.stone, FACE, [-(wall + 0.45), -hw], [-0.4, top], -1.0);
+            across(e, &mut sc.stone, FACE, [hw, wall + 0.45], [-0.4, top], -1.0);
+            across(e, &mut sc.stone, FACE, [-hw, hw], [h, top], -1.0);
+        }
+        _ => {}
+    }
+}
+
+/// A square opening's jambs: from its face to the back, upright, the floor to its height.
+fn across_jamb(e: &Entrance, out: &mut Vec<[[f32; 3]; 3]>, hw: f32, h: f32) {
+    for s in [-1.0f32, 1.0] {
+        along(e, out, s * hw, [FACE, e.depth], &|_| [-0.1, h], -s);
+    }
 }
 
 /// The doortypes.2da row of the door.
@@ -170,15 +601,149 @@ impl Entrance {
         (((self.x / TILE).max(0.0) as usize).min(tiles_x() - 1), ((self.y / TILE).max(0.0) as usize).min(tiles_y() - 1))
     }
 
-    /// Where its door stands (0.15 m in front of the back wall) and its bearing (the door's width across the notch), or where the
-    /// toolset put it.
+    /// Where its door stands and its bearing (the door's width across the notch), or where the toolset put it: an invisible
+    /// door 0.15 m in front of the back wall, a visible one in the opening, just inside its face (or a cave's lip).
     pub fn door(&self) -> ([f32; 3], f32) {
         if let Some(d) = self.door {
             return d;
         }
-        let (x, y) = self.at(self.depth - 0.15, 0.0);
+        let u = if self.closure.door().is_some() { if self.kind.square() { FACE + 0.45 } else { 0.5 } } else { self.depth - 0.15 };
+        let (x, y) = self.at(u, 0.0);
         ([x, y, self.floor], self.dir + std::f32::consts::FRAC_PI_2)
     }
+
+    /// The options of the entrance in area-file object `j` (kind, height, closure, approach, rise, dressing), each its kind's
+    /// default where `j` has none: an entrance saved before kinds is the cave it was. The rest of the entrance is left empty.
+    pub fn options(j: &serde_json::Value) -> Entrance {
+        let kind = j["kind"].as_str().and_then(Kind::parse).unwrap_or_default();
+        let num = |k: &str| j[k].as_f64().map(|v| v as f32).filter(|v| v.is_finite());
+        Entrance {
+            id: 0,
+            x: 0.0,
+            y: 0.0,
+            dir: 0.0,
+            width: 0.0,
+            depth: 0.0,
+            floor: 0.0,
+            rock: None,
+            link: None,
+            door: None,
+            no_door: false,
+            kind,
+            height: num("height").filter(|h| *h > 0.3).unwrap_or(kind.height()),
+            closure: j["closure"].as_str().and_then(Closure::parse).unwrap_or(kind.closure()),
+            approach: j["approach"].as_str().and_then(Approach::parse).unwrap_or(kind.approach()),
+            rise: num("rise").map_or(0.0, f32::abs),
+            dressing: match j["dressing"].as_array() {
+                Some(list) => list.iter().filter_map(|d| d.as_str().and_then(Dress::parse)).collect(),
+                None => kind.dressing(),
+            },
+        }
+    }
+}
+
+/// A stock model placed by an entrance (u, v over its floor at z, facing `turn` radians from looking out of it, scaled `scale`),
+/// solid or not.
+struct Piece {
+    model: &'static str,
+    u: f32,
+    v: f32,
+    z: f32,
+    turn: f32,
+    scale: f32,
+    solid: bool,
+}
+
+/// The stock models standing round entrance `e`, as baked objects in area metres: its closure's rubble or vines and its dressing.
+/// Added after the area's own objects (objects.rs), as bridges are. js/entrance.js `dressing` gives the same.
+pub fn dressing(e: &Entrance) -> Vec<Object> {
+    let hw = e.width / 2.0;
+    let mut out: Vec<Piece> = Vec::new();
+    let p = |model, u, v, z, turn, scale, solid| Piece { model, u, v, z, turn, scale, solid };
+    let mouth = if e.kind.square() { FACE } else { LIP };
+    match e.closure {
+        Closure::Rubble => {
+            // Heaps either side of the mouth and one low across the back of it, a gap in the middle to climb through.
+            let s = (e.width / 3.0).clamp(0.6, 2.5);
+            out.push(p("plc_rbl_006", 0.4, hw * 0.6, 0.0, 0.3, s, true));
+            out.push(p("plc_rbl_006", 0.2, -hw * 0.62, 0.0, 2.1, s, true));
+            out.push(p("plc_l02", 0.9, 0.0, -0.1, 1.2, s * 0.7, false));
+        }
+        Closure::Vines => {
+            // Ivy hanging from the lip across the opening.
+            let n = (e.width / 1.2).ceil().max(2.0) as usize;
+            for k in 0..n {
+                let v = -hw + e.width * (k as f32 + 0.5) / n as f32;
+                out.push(p("plc_x0_ivy", mouth + 0.15, v, under(e, mouth + 0.15, v) - 0.2, 0.0, 1.0, false));
+            }
+        }
+        _ => {}
+    }
+    for d in &e.dressing {
+        match d {
+            Dress::Statues => {
+                for (s, m) in [(1.0, "plc_l09"), (-1.0, "plc_l10")] {
+                    out.push(p(m, mouth - 1.6, s * (hw + 2.0), 0.0, 0.0, 1.0, true));
+                }
+            }
+            Dress::Runes => {
+                for (s, m) in [(1.0, "plc_x0_rs1"), (-1.0, "plc_x0_rs2")] {
+                    out.push(p(m, mouth - 1.2, s * (hw + 1.0), 0.0, 0.0, 1.0, true));
+                }
+            }
+            Dress::Stones => {
+                for (s, m) in [(1.0, "plc_x0_rs1"), (-1.0, "plc_x0_rs2")] {
+                    out.push(p(m, mouth - 3.0, s * (hw + 1.4), 0.0, s * 0.2, 1.2, true));
+                }
+            }
+            Dress::Skulls => {
+                out.push(p("plc_k05", mouth + 0.6, hw - 0.5, 0.0, 0.5, 1.0, false));
+            }
+            Dress::Cobwebs => {
+                for s in [-1.0f32, 1.0] {
+                    let v = s * (hw - 0.4);
+                    out.push(p("px2_g02", mouth + 0.4, v, under(e, mouth + 0.4, v) - 0.9, 0.0, 1.0, false));
+                }
+            }
+            Dress::Moss => {
+                for (u, s) in [(1.0, 1.0), (2.2, -1.0), (0.2, -1.0)] {
+                    out.push(p("plc_x0_mss", u, s * (hw - 0.3), 0.0, u, 1.0, false));
+                }
+            }
+            Dress::Spoil => {
+                out.push(p("plc_rbl_006", APRON - 1.0, hw + 2.2, 0.0, 0.7, 1.6, true));
+                out.push(p("plc_x0_tim", APRON - 0.5, -(hw + 1.3), 0.0, 1.3, 1.0, false));
+            }
+            Dress::Rope => {
+                out.push(p("px2_d03", mouth - 0.3, hw + 0.6, 0.0, 0.0, 1.0, false));
+            }
+            Dress::Pillars | Dress::Rails => {}
+        }
+    }
+    let ground = |u: f32| match e.approach {
+        // (before a raised floor the ground is the rise lower; the stair's top is the rise higher)
+        Approach::Steps if u < APRON => -e.rise,
+        Approach::Down if u < APRON => e.rise,
+        _ => 0.0,
+    };
+    out.into_iter()
+        .map(|q| {
+            let (x, y) = e.at(q.u, q.v);
+            Object {
+                model: q.model.to_string(),
+                x,
+                y,
+                z: e.floor + q.z + if q.z == 0.0 { ground(q.u) } else { 0.0 },
+                bearing: e.dir + std::f32::consts::PI + q.turn,
+                scale: q.scale,
+                solid: q.solid,
+                baked: true,
+                appearance: None,
+                id: None,
+                top: None,
+            }
+        })
+        .collect()
 }
 
 /// How much darker the shadow map is at (x, y) inside an entrance: the mouth already in shade, the back darker still. 1 outside.
@@ -232,13 +797,17 @@ pub fn doors(game: &mg_rules::GameData) -> anyhow::Result<Vec<mg_gff::Struct>> {
             mg_module::instances::instance(&placing, mg_core::ResType::UTD, &blueprint.root, at, &[]).context("placing the door")?;
         door.set("Tag", mg_gff::Value::String(door_tag(e.id).into_bytes()));
         crate::things::add_var(&mut door, DOOR_MARK, &serde_json::json!({ "type": "int", "value": e.id }));
-        // The doortypes.2da row, in the field's own type.
-        let appearance = match door.get("Appearance") {
-            Some(mg_gff::Value::Byte(_)) => mg_gff::Value::Byte(DOOR_TYPE as u8),
-            Some(mg_gff::Value::Int(_)) => mg_gff::Value::Int(DOOR_TYPE as i32),
-            _ => mg_gff::Value::Dword(DOOR_TYPE),
-        };
-        door.set("Appearance", appearance);
+        // The doortypes.2da row (0 for a generic door, genericdoors.2da's row then its look), each in the field's own type.
+        let (row, generic) = e.closure.door().unwrap_or((DOOR_TYPE, 0));
+        for (field, v) in [("Appearance", row), ("GenericType_New", generic), ("GenericType", generic)] {
+            let value = match door.get(field) {
+                Some(mg_gff::Value::Byte(_)) => mg_gff::Value::Byte(v as u8),
+                Some(mg_gff::Value::Int(_)) => mg_gff::Value::Int(v as i32),
+                None if field == "GenericType" => continue,
+                _ => mg_gff::Value::Dword(v),
+            };
+            door.set(field, value);
+        }
         // Linked to another entrance's door (1: a door).
         if let Some(link) = &e.link {
             door.set("LinkedTo", mg_gff::Value::String(link.clone().into_bytes()));
@@ -278,6 +847,7 @@ mod tests {
             link: None,
             door: None,
             no_door: false,
+            ..Entrance::options(&serde_json::json!({}))
         };
         let (x, y) = e.at(2.0, -1.0);
         let (u, v) = e.local(x, y);
@@ -303,6 +873,7 @@ mod tests {
             link: None,
             door: None,
             no_door: false,
+            ..Entrance::options(&serde_json::json!({}))
         };
         let h = |x: f32, _y: f32| (x - 20.0).max(0.0);
         let (under_mid, top_mid, top_back) = (under(&e, 2.0, 0.0), top(&e, 2.0, 0.0, &h), top(&e, 3.9, 0.0, &h));

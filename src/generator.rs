@@ -16,7 +16,7 @@ mod analyse;
 mod cards;
 mod ceiling;
 mod edge;
-mod entrance;
+pub mod entrance;
 pub(crate) mod falls;
 mod foot_cut;
 mod generate;
