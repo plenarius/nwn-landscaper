@@ -72,7 +72,8 @@ impl Kind {
             Kind::Gate => 4.2,
             Kind::Adit => 2.6,
             Kind::Barrow => 2.2,
-            Kind::Stairwell => 2.4,
+            Kind::Stairwell => 1.8,
+            Kind::Sinkhole => 1.9,
             _ => 2.9,
         }
     }
@@ -256,8 +257,6 @@ pub const STAIR_TREAD: f32 = 0.45;
 pub const APRON: f32 = -1.5;
 /// Where a square-cut opening's face is (u).
 pub const FACE: f32 = -0.3;
-/// A sinkhole's radius (m): its pit's middle is this far before the mouth (the editor carves it).
-pub const SINK_RADIUS: f32 = 3.0;
 
 /// The shape of a natural cave mouth (the editor's js/entrance.js has the same; keep them in step). Heights are over the entrance's
 /// floor; u and v in its own frame.
@@ -416,7 +415,7 @@ impl Entrance {
         let u = match self.approach {
             Approach::Steps => APRON - steps(self) as f32 * STEP_TREAD - 2.0,
             Approach::Down => APRON - steps(self) as f32 * STAIR_TREAD - 2.0,
-            Approach::Spiral => SINK_START - 1.0,
+            Approach::Spiral => sink_start(self) - 1.0,
             Approach::Level => APRON - 2.5,
         };
         self.at(u, 0.0)
@@ -473,8 +472,24 @@ pub fn floor_at(x: f32, y: f32) -> Option<f32> {
     })
 }
 
-/// Where a sinkhole's way down starts (u): a cut through its far rim, so its wall drops upright all round.
-const SINK_START: f32 = -2.0 * SINK_RADIUS - 0.5;
+/// A sinkhole's pit's radius (m): 0.7 of its mouth's width, so a wider sinkhole has a wider pit (js/entrance.js `sinkRadius`).
+fn sink_radius(e: &Entrance) -> f32 {
+    (0.7 * e.width).clamp(1.2, 6.0)
+}
+
+/// The steepest a sinkhole's way down slopes (rise a metre): walkable.
+const SINK_SLOPE: f32 = 0.95;
+
+/// Where a sinkhole's way down starts (u): a cut through its far rim, so its wall drops upright all round, as far out as its
+/// slope needs to stay walkable.
+fn sink_start(e: &Entrance) -> f32 {
+    APRON - (2.0 * sink_radius(e) - 1.0).max(e.rise / SINK_SLOPE)
+}
+
+/// Whether (u, v) is in the cut through a sinkhole's far rim where its way down starts.
+fn sink_cut(e: &Entrance, u: f32, v: f32) -> bool {
+    (sink_start(e)..-sink_radius(e)).contains(&u) && v.abs() <= 1.4 + 0.15 * (2.1 * u + seed(e)).sin()
+}
 
 /// A sinkhole's rim's radius at angle `a` round its middle (0: towards the mouth): ragged, and wider on the mouth's side, so the
 /// pit's wall runs into the mouth's sides (js/entrance.js `sinkRim`, the same).
@@ -482,21 +497,22 @@ fn sink_rim(e: &Entrance, a: f32) -> f32 {
     let s = seed(e);
     let m = a.cos().max(0.0).powi(2);
     let ragged = 0.07 * (3.0 * a + s).sin() + 0.05 * (5.0 * a + 2.0 * s).sin() + 0.03 * (9.0 * a + 3.0 * s).sin();
-    SINK_RADIUS * (0.9 + ragged * (1.0 - m)) + 0.5 * m
+    sink_radius(e) * (0.9 + ragged * (1.0 - m)) + 0.5 * m
 }
 
 /// How far (m) (u, v) in a sinkhole's pit is inside its rim.
 fn pit_rim(e: &Entrance, u: f32, v: f32) -> f32 {
-    sink_rim(e, v.atan2(u + SINK_RADIUS)) - (u + SINK_RADIUS).hypot(v)
+    let r = sink_radius(e);
+    sink_rim(e, v.atan2(u + r)) - (u + r).hypot(v)
 }
 
 /// A sinkhole's pit at (u, v), if there: its floor's height over the mouth's, one slope from a cut through the far rim down to
 /// the mouth, its wall upright all round (js/entrance.js `pit`, the same).
 fn pit(e: &Entrance, u: f32, v: f32) -> Option<f32> {
-    let cut = (SINK_START..-SINK_RADIUS).contains(&u) && v.abs() <= 1.4 + 0.15 * (2.1 * u + seed(e)).sin();
+    let cut = sink_cut(e, u, v);
     let inside = pit_rim(e, u, v) >= 0.0;
     // (not past the lip: under the roof the room is its own cut, no wider than the roof)
-    (u <= LIP && (cut || inside)).then(|| e.rise * ((APRON - u) / (APRON - SINK_START)).clamp(0.0, 1.0))
+    (u <= LIP && (cut || inside)).then(|| e.rise * ((APRON - u) / (APRON - sink_start(e))).clamp(0.0, 1.0))
 }
 
 /// How far out from a sinkhole's rim its rock is shaded (m): the ring of rock paint round the rim, lit, was a pale line.
@@ -512,8 +528,7 @@ fn smoothstep(a: f32, b: f32, t: f32) -> f32 {
 fn sink_darkness(e: &Entrance, u: f32, v: f32, z: Option<f32>) -> f32 {
     let depth = z.map_or(0.0, |z| ((e.floor + e.rise - z) / e.rise.max(1.0)).clamp(0.0, 1.0));
     let mut f = if pit(e, u, v).is_some() { 1.0 - 0.7 * depth.powf(0.7) } else { 1.0 };
-    let cut = (SINK_START..-SINK_RADIUS).contains(&u) && v.abs() <= 1.4 + 0.15 * (2.1 * u + seed(e)).sin();
-    if !cut && u <= LIP {
+    if !sink_cut(e, u, v) && u <= LIP {
         // (r: how far inside the rim; the wall stands within a sample of it, the floor at its foot takes some of its shade)
         // (the shadow map is read from above, so an upright wall's whole height takes the few texels inside the rim: shaded as a
         // wall in shadow, not by the height the ground there is read at)
@@ -1151,7 +1166,7 @@ fn pieces(e: &Entrance) -> Vec<Piece> {
             }
             Dress::Rope => {
                 // (down the pit's wall beside the mouth, where it is deepest: the 6 m rope from the floor to the rim, 0.3 m in from it)
-                let mut v = 2.0 * SINK_RADIUS;
+                let mut v = 2.0 * sink_radius(e);
                 while v > 0.0 && pit_rim(e, APRON, v) < 0.3 {
                     v -= 0.05;
                 }
@@ -1371,14 +1386,14 @@ mod tests {
         );
         assert_eq!(
             signature(base(serde_json::json!({ "kind": "stairwell", "width": 2.4, "depth": 2.5, "rise": 3 }))),
-            "steps:100,walls:116 rock:116 sum:49800 | "
+            "steps:100,walls:116 rock:116 sum:49610 | "
         );
         assert_eq!(signature(base(serde_json::json!({ "kind": "choked", "closure": "vines" }))), "vines:76 rock:220 sum:47150 | ");
         // (a waterfall's rock lip, a sinkhole's rope inside its rim)
         assert_eq!(signature(base(serde_json::json!({ "kind": "waterfall" }))), " rock:340 sum:54400 | ");
         assert_eq!(
             signature(base(serde_json::json!({ "kind": "sinkhole", "width": 3, "depth": 1.5, "rise": 4, "dressing": ["rope"] }))),
-            " rock:96 sum:15130 | px2_d03@18.50,31.95,0.00"
+            " rock:96 sum:14910 | px2_d03@18.50,31.45,0.00"
         );
     }
 

@@ -215,8 +215,10 @@ Building the kinds against it taught these, each now in the engine or the editor
   in-tile search's limit. Its mound is now walkable all over, cut steep only at its front.
 - **No winding path in one tile, and no pit in one tile and its mouth in the next.** A ledge spiralling round a sinkhole's
   wall cost the in-tile search five times its limit, and a ramp down a pit with the floor beside it wound round the ramp. A
-  10 m pit and the mouth below it spanned two tiles, and the game closed the crossing. The sinkhole is now 6 m across, its
-  floor one slope from a cut 0.5 m through the far rim down to the mouth (so its wall drops upright all round, not only by
+  10 m pit and the mouth below it spanned two tiles, and the game closed the crossing. The sinkhole's pit is 1.4 times its
+  mouth's width across (a new one's about 3.5 m; it was 6 m whatever the mouth), its
+  floor one slope from a cut through the far rim down to the mouth (as steep as walking allows, 0.95 m a metre, so it
+  starts past the rim when the pit is deep for its width) (so its wall drops upright all round, not only by
   the mouth), its room 1.5 m deep, the whole of it and the ground over its room in the middle of one tile: a pit 1 m longer
   pushed the room's rock 0.45 m over the tile's edge, and a route across the next tile failed. The slope down its middle is
   painted earth (`dirt`, walked; rock is not), its wall and a sample round its rim rock, so the wall is rock to the top, not
@@ -260,11 +262,21 @@ Building the kinds against it taught these, each now in the engine or the editor
   walkable ground, so any change to the ground draws different ones; the same file gives the same routes every time. The
   side now slopes 1:1 down to the ground past it.
 
+- **A sinkhole or a stairwell leaves its tile a clear lane beside it and past its end.** Each filled about 80% of its tile
+  along its way, a walled dead end down the middle of it, and a route across the tile went round it through strips 0.6 to
+  2 m wide: the in-tile search cost up to 19 times its limit. A new one is smaller (a sinkhole's mouth 2.5 by 1.9 m, its pit
+  about 3.5 m across and 3 m deep; a stairwell 1.6 by 1.8 m, eight steps) and sits in a corner of its tile: the start of
+  its way down against one edge (a sinkhole's first half metre and a stair's top tread may lie over it), and off the middle
+  across it. Check paths' map shows 3.5 m walkable beside each and 3 to 3.5 m past its end, and a walk straight along either
+  lane is a direct line. A stairwell's room has no rock raised round it (its roof is the ground, as a sinkhole's is): that
+  rim walled in the lane behind it.
+
 Still open:
 
-- A sinkhole's and a stairwell's tiles cost the in-tile search two to twenty times its limit for some crossings round them
-  (Check paths flags the tile; most routes still walk, a crossing of the sinkhole's tile through its middle runs out of
-  calls). Each fills about 80% of its tile along its axis, a walled pocket down its middle, so a crossing goes round it
-  through the strips at the tile's edges, and the search's line tests over the many small faces there pass the limit. A
-  smaller pit (radius 2.2 m) halves the worst, but nothing tried brought both under it while keeping their look; a smaller
-  footprint, or the entrance moved off the tile's middle line, is a design choice.
+- **Smaller is not enough for the in-tile search.** On 40 placements of each on flat ground (random tiles, points and
+  facings), every sinkhole and 36 stairwells still have a crossing over the limit: a stairwell's worst 2.3 times it (it was
+  up to 18 times; 33 of 40 then), a sinkhole's 1.4 to 19 times (its mean 8 times, 9 before). Routes that failed fell from 19
+  to 8. The costly crossings start or end at a tile exit beside the walkable dead end, the sinkhole's way down or the stair,
+  and the search wanders down it; size and lane width change little, and a rounder rim (a third of its raggedness) only 7%.
+  Making that dead end cheaper for the search (its way down starting away from the tile's exits, or a simpler walkmesh in
+  it) is the next thing to try.
