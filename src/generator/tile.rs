@@ -448,25 +448,29 @@ pub(super) fn tile_model(
             }
             let back = grid(&sc.back);
             trimesh_with(&mut s, &format!("{name}_e{k}dark"), name, ENTRANCE_DARK, "", &back, &back.tris, |v| [v[0], v[1]]);
-            // Water falling over a mouth closed by it: the stock fall's animated sheet, both sides drawn.
-            let (corners, uvs) = entrance::curtain(e, &height);
-            if !corners.is_empty() {
-                let local: Vec<[f32; 3]> = corners.iter().map(|v| [v[0] - ox, v[1] - oy, v[2] - base]).collect();
-                let both: Vec<[f32; 3]> = local.chunks(3).flat_map(|t| [t[0], t[1], t[2], t[0], t[2], t[1]]).collect();
-                let buv: Vec<[f32; 2]> = uvs.chunks(3).flat_map(|t| [t[0], t[1], t[2], t[0], t[2], t[1]]).collect();
-                // (dimmer and part see-through: the stock sheet at full strength read as a bright panel in the rock)
-                let props = super::falls::props(Some([0.45, 0.52, 0.56])) + "  alpha 0.6\n";
-                mdl::trimesh_listed(
-                    &mut s,
-                    &format!("{name}_e{k}fall"),
-                    name,
-                    super::falls::STOCK_TEXTURE,
-                    &props,
-                    &both,
-                    &buv,
-                    None,
-                    None,
-                );
+            // Water falling over a mouth closed by it: a drawn fall's sheet and fringe, both sides drawn.
+            let c = entrance::curtain(e, &height, [ox, oy, base]);
+            // (tinted as the area's own falls are)
+            let tint = crate::atmosphere::water_look(hm.atmosphere.as_ref())
+                .ok()
+                .flatten()
+                .and_then(|w| super::water::own(w.texture.as_deref(), w.tint).map_or(w.tint, |o| Some(o.fall_tint())));
+            let props = super::falls::props(tint);
+            for (mesh, node, bitmap) in [(&c.main, "fall", super::falls::FLOW_MTR), (&c.fringe, "falf", super::falls::FRINGE_MTR)] {
+                if !mesh.corners.is_empty() {
+                    let node = format!("{name}_e{k}{node}");
+                    mdl::trimesh_listed(
+                        &mut s,
+                        &node,
+                        name,
+                        bitmap,
+                        &props,
+                        &mesh.corners,
+                        &mesh.uvs,
+                        Some(&mesh.normals),
+                        Some(&mesh.uvs1),
+                    );
+                }
             }
             // The built parts, each in its texture (the face's, the rock's), box mapped a texture to 2 m and shadowed as the rock.
             for (part, tris) in &sc.parts {

@@ -10,7 +10,7 @@
 //!
 //! An entrance's own frame: u into the slope along `dir`, v across it (to the left of u), from the middle of the mouth on the floor.
 
-use super::{TILE, heightmap, tiles_x, tiles_y};
+use super::{TILE, falls, heightmap, tiles_x, tiles_y};
 pub use crate::heightmap::{Entrance, Object};
 
 /// What an entrance is: a preset of its shape, frame, closure and dressing (docs/DESIGN-entrances.md). The editor's js/entrance.js
@@ -105,7 +105,7 @@ impl Kind {
             Kind::Gate => vec![Dress::Pillars, Dress::Statues],
             Kind::Adit => vec![Dress::Rails, Dress::Spoil],
             Kind::Barrow => vec![Dress::Stones, Dress::Skulls],
-            Kind::Sinkhole => vec![Dress::Rope],
+            Kind::Sinkhole => vec![],
             Kind::SeaCave => vec![Dress::Moss],
             _ => Vec::new(),
         }
@@ -309,6 +309,11 @@ pub fn under(e: &Entrance, u: f32, v: f32) -> f32 {
     arch + rough - droop
 }
 
+/// A gate's wing walls: how many blocks at most past each end of its face (out to where the hill behind is down to its floor), and
+/// each one's width (m).
+const WING_BLOCKS: usize = 10;
+const WING_BLOCK: f32 = 0.5;
+
 /// The top of a gate's carved face over the floor (m).
 fn facade_top(e: &Entrance) -> f32 {
     e.height + 1.8
@@ -411,7 +416,7 @@ impl Entrance {
         let u = match self.approach {
             Approach::Steps => APRON - steps(self) as f32 * STEP_TREAD - 2.0,
             Approach::Down => APRON - steps(self) as f32 * STAIR_TREAD - 2.0,
-            Approach::Spiral => -2.0 * SINK_RADIUS - 1.5,
+            Approach::Spiral => SINK_START - 1.0,
             Approach::Level => APRON - 2.5,
         };
         self.at(u, 0.0)
@@ -459,7 +464,8 @@ pub fn floor_at(x: f32, y: f32) -> Option<f32> {
             if let Some(s) = pit(e, u, v) {
                 return Some(e.floor + s);
             }
-            if u < APRON {
+            // (beside the pit its mouth's floor starts at the lip: the pit's wall runs into the mouth's sides)
+            if u < LIP {
                 return None;
             }
         }
@@ -467,13 +473,29 @@ pub fn floor_at(x: f32, y: f32) -> Option<f32> {
     })
 }
 
-/// A sinkhole's pit at (u, v), if there: its floor's height over the mouth's, a slope of fallen ground from the far rim down
-/// to the mouth (js/entrance.js `pit`, the same).
+/// Where a sinkhole's way down starts (u): a cut through its far rim, so its wall drops upright all round.
+const SINK_START: f32 = -2.0 * SINK_RADIUS - 0.5;
+
+/// A sinkhole's rim's radius at angle `a` round its middle (0: towards the mouth): ragged, and wider on the mouth's side, so the
+/// pit's wall runs into the mouth's sides (js/entrance.js `sinkRim`, the same).
+fn sink_rim(e: &Entrance, a: f32) -> f32 {
+    let s = seed(e);
+    let m = a.cos().max(0.0).powi(2);
+    let ragged = 0.07 * (3.0 * a + s).sin() + 0.05 * (5.0 * a + 2.0 * s).sin() + 0.03 * (9.0 * a + 3.0 * s).sin();
+    SINK_RADIUS * (0.9 + ragged * (1.0 - m)) + 0.9 * m
+}
+
+/// How far (m) (u, v) in a sinkhole's pit is inside its rim.
+fn pit_rim(e: &Entrance, u: f32, v: f32) -> f32 {
+    sink_rim(e, v.atan2(u + SINK_RADIUS)) - (u + SINK_RADIUS).hypot(v)
+}
+
+/// A sinkhole's pit at (u, v), if there: its floor's height over the mouth's, one slope from a cut through the far rim down to
+/// the mouth, its wall upright all round (js/entrance.js `pit`, the same).
 fn pit(e: &Entrance, u: f32, v: f32) -> Option<f32> {
-    // (its rim ragged: a fall of ground, not a drilled hole)
-    let a = v.atan2(u + SINK_RADIUS);
-    let r = SINK_RADIUS * (0.88 + 0.06 * (3.0 * a + seed(e)).sin() + 0.06 * (5.0 * a + 2.0 * seed(e)).sin());
-    ((u + SINK_RADIUS).hypot(v) <= r).then(|| e.rise * ((APRON - u) / (APRON + 2.0 * SINK_RADIUS)).clamp(0.0, 1.0))
+    let cut = (SINK_START..-SINK_RADIUS).contains(&u) && v.abs() <= 1.4 + 0.15 * (2.1 * u + seed(e)).sin();
+    let inside = pit_rim(e, u, v) >= 0.0;
+    (cut || inside).then(|| e.rise * ((APRON - u) / (APRON - SINK_START)).clamp(0.0, 1.0))
 }
 
 /// Triangles of a quad a, b, c, d, turned to face `up` (z) or else outward from the cave (-u).
@@ -534,7 +556,10 @@ pub fn scenery(e: &Entrance, height: &dyn Fn(f32, f32) -> f32) -> Scenery {
         let q = [world(ub, v0, -0.1), world(ub, v1, -0.1), world(ub, v1, under(e, ub, v1)), world(ub, v0, under(e, ub, v0))];
         quad(&mut sc.back, q, out);
     }
-    frame(e, &mut sc);
+    frame(e, &mut sc, height);
+    if e.closure == Closure::Water {
+        water_lip(e, &mut sc.rock, height);
+    }
     sc
 }
 
@@ -585,7 +610,7 @@ pub fn steps(e: &Entrance) -> usize {
 
 /// The built frame of entrance `e`: a square opening's jambs, and its kind's facade, pillars, lintel, timber, slabs, steps and
 /// stair walls.
-fn frame(e: &Entrance, sc: &mut Scenery) {
+fn frame(e: &Entrance, sc: &mut Scenery, height: &dyn Fn(f32, f32) -> f32) {
     let (hw, h) = (e.width / 2.0, e.height);
     if e.kind.square() {
         // The jambs: the opening's sides cut upright, over the carve's slope from floor to wall.
@@ -604,6 +629,23 @@ fn frame(e: &Entrance, sc: &mut Scenery) {
             along(e, face, s * fw, [FACE, FACE + 1.4], &|_| [-0.4, top], s);
         }
         cuboid(e, sc.part("lintel"), [FACE - 0.35, -fw - 0.2, top - 0.3], [FACE + 0.1, fw + 0.2, top + 0.1]);
+        // Wing walls past its ends, blocks stepping down with the hill behind them to where it is down to the floor, so the
+        // hill's slanted rock shows nowhere beside the face (js/entrance.js the same).
+        let ground = |u: f32, v: f32| {
+            let (x, y) = e.at(u, v);
+            height(x, y) - e.floor
+        };
+        let cap = top - 0.4;
+        for s in [-1.0f32, 1.0] {
+            for k in 0..WING_BLOCKS {
+                let (va, vb) = (s * (fw + k as f32 * WING_BLOCK), s * (fw + (k + 1) as f32 * WING_BLOCK));
+                let hill = ground(FACE + 1.0, (va + vb) / 2.0);
+                if hill < 0.3 {
+                    continue;
+                }
+                cuboid(e, sc.part("face"), [FACE, va.min(vb), -0.4], [FACE + 1.4, va.max(vb), (hill + 0.5).min(cap)]);
+            }
+        }
     }
     if e.dressing.contains(&Dress::Pillars) || e.kind == Kind::Gate {
         // Square pillars either side, on bases and under capitals, carrying a lintel.
@@ -719,44 +761,131 @@ fn frame(e: &Entrance, sc: &mut Scenery) {
     }
 }
 
-/// The sheet of falling water in front of a mouth closed by water: from over its lip down to the apron, wider than the mouth,
-/// as triangles in area metres with each corner's texture coordinates (u across, v down the drop: the stock fall's flipbook
-/// runs down it).
-pub fn curtain(e: &Entrance, height: &dyn Fn(f32, f32) -> f32) -> (Vec<[f32; 3]>, Vec<[f32; 2]>) {
+/// The sheet of falling water in front of a mouth closed by water, drawn as a drawn fall is (falls.rs, its flow look): one sheet
+/// from a spill back over its lip down to a little into the apron, wider than the mouth, its top ragged, its sides fading out
+/// (the fringe), each corner's coordinates as a fall's (across and down the scrolling texture; metres from the brink and to the
+/// landing, for the foam). Tile-centred by `origin`. (The stock fall's flipbook, in overlapping streams, read as stripes.)
+pub fn curtain(e: &Entrance, height: &dyn Fn(f32, f32) -> f32, origin: [f32; 3]) -> falls::Curtain {
+    let mut c = falls::Curtain::default();
     if e.closure != Closure::Water {
-        return (Vec::new(), Vec::new());
+        return c;
     }
     let (hw, n) = curtain_span(e);
-    let u = (if e.kind.square() { FACE } else { LIP }) - 0.6;
-    // (one level top, over the highest of the lip's: water spilling off the hill, not the mouth's outline)
-    let lip = (0..=n).map(|j| top(e, LIP, (-hw + 2.0 * hw * j as f32 / n as f32).clamp(-e.width / 2.0, e.width / 2.0), height));
-    let t = lip.fold(f32::MIN, f32::max) + 0.5;
-    let mut corners = Vec::new();
-    let mut uvs = Vec::new();
-    for j in 0..=n {
-        // Overlapping streams 1.1 m wide every 0.5 m, each the stock fall's whole width: their see-through sides blend into
-        // one sheet with soft edges. Each falls from a short spill back over the lip, down to a little into the apron.
+    let u = drop_u(e);
+    let t = spill_top(e, height);
+    // Each line down the sheet, j of n across: its points and their distance along it, the brink its second.
+    let line = |j: usize, out: f32| -> (Vec<[f32; 3]>, Vec<f32>) {
         let c = -hw + 2.0 * hw * j as f32 / n as f32;
-        let (v0, v1) = (c - 0.55, c + 0.55);
-        let du = if j % 2 == 0 { 0.0 } else { -0.03 };
-        // (each stream's top its own, lower to the sides: a ragged spill, not a ruled edge; js/entrance.js the same)
-        let ef = c.abs() / hw;
-        let tj = t - 0.8 * ef * ef + 0.1 * (2.3 * j as f32 + seed(e)).sin();
+        let tj = spill_at(e, t, hw, j);
         let at = |uu: f32, v: f32, z: f32| {
-            let (x, y) = e.at(uu + du, v);
+            let (x, y) = e.at(uu, v);
             [x, y, e.floor + z]
         };
-        let spill = [at(u + 0.8, v0, tj + 0.35), at(u + 0.8, v1, tj + 0.35), at(u, v1, tj), at(u, v0, tj)];
-        let drop = [at(u, v0, tj), at(u, v1, tj), at(u, v1, -0.2), at(u, v0, -0.2)];
-        for (q, [w0, w1]) in [(spill, [0.0, 0.12]), (drop, [0.12, 1.0])] {
-            let w = [[0.0, w0], [1.0, w0], [1.0, w1], [0.0, w1]];
-            for k in [0, 1, 2, 0, 2, 3] {
-                corners.push(q[k]);
-                uvs.push(w[k]);
-            }
+        let v = c + out;
+        let mut pts = vec![at(u + 0.8, v, tj + 0.35), at(u, v, tj)];
+        for r in 1..=6 {
+            let s = r as f32 / 6.0;
+            // (bulging a little out as it falls)
+            pts.push(at(u - 0.18 * (std::f32::consts::PI * s).sin() * (1.0 - 0.4 * s), v, tj + s * (-0.2 - tj)));
+        }
+        let mut along = vec![0.0f32];
+        for k in 1..pts.len() {
+            let (p, q) = (pts[k - 1], pts[k]);
+            along.push(along[k - 1] + ((q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2) + (q[2] - p[2]).powi(2)).sqrt());
+        }
+        let brink = along[1];
+        (pts, along.into_iter().map(|d| d - brink).collect())
+    };
+    let coords = |lateral: f32, along: &[f32], row: usize, fringe: Option<bool>| -> ([f32; 2], [f32; 2]) {
+        let a = along[row];
+        let land = along[along.len() - 1] - a;
+        let down = -(a.max(0.0) + 0.25).sqrt() * falls::FLOW_DOWN;
+        let lip = if a < 0.0 { falls::BACK + a } else { a };
+        match fringe {
+            None => ([lateral / falls::FLOW_ACROSS, down], [lip, land]),
+            // (no foam on the fringe: stretched across it, the foam's noise drew sideways smears)
+            Some(outer) => ([if outer { 0.02 } else { 0.98 }, down], [lip, land + 3.0]),
+        }
+    };
+    let lines: Vec<_> = (0..=n).map(|j| line(j, 0.0)).collect();
+    let lateral = |j: usize| -hw + 2.0 * hw * j as f32 / n as f32;
+    for j in 0..n {
+        let ((pa, la), (pb, lb)) = (&lines[j], &lines[j + 1]);
+        falls::strip(
+            &mut c.main,
+            pa,
+            pb,
+            &|on_a, row| if on_a { coords(lateral(j), la, row, None) } else { coords(lateral(j + 1), lb, row, None) },
+            origin,
+            true,
+        );
+    }
+    // Its sides: a fringe fading out, a little wider lower down.
+    for (j, k) in [(0usize, -1.0f32), (n, 1.0)] {
+        let (inner, along) = &lines[j];
+        let (_, b) = e.axes();
+        let outer: Vec<[f32; 3]> = inner
+            .iter()
+            .enumerate()
+            .map(|(r, p)| {
+                let w = k * falls::FRINGE * (0.7 + 0.45 * r as f32 / (inner.len() - 1) as f32);
+                [p[0] + b[0] * w, p[1] + b[1] * w, p[2]]
+            })
+            .collect();
+        let fuv = |is_outer: bool, row: usize| coords(0.0, along, row, Some(is_outer));
+        if k > 0.0 {
+            falls::strip(&mut c.fringe, inner, &outer, &|on_a, row| fuv(!on_a, row), origin, true);
+        } else {
+            falls::strip(&mut c.fringe, &outer, inner, &fuv, origin, true);
         }
     }
-    (corners, uvs)
+    c
+}
+
+/// Where the water over a mouth closed by it falls (u).
+fn drop_u(e: &Entrance) -> f32 {
+    (if e.kind.square() { FACE } else { LIP }) - 0.6
+}
+
+/// The water's level top over the mouth's floor: over the highest of the lip's (water spilling off the hill, not the mouth's
+/// outline).
+fn spill_top(e: &Entrance, height: &dyn Fn(f32, f32) -> f32) -> f32 {
+    let (hw, n) = curtain_span(e);
+    let lip = (0..=n).map(|j| top(e, LIP, (-hw + 2.0 * hw * j as f32 / n as f32).clamp(-e.width / 2.0, e.width / 2.0), height));
+    lip.fold(f32::MIN, f32::max) + 0.5
+}
+
+/// The water's top at line j of n across: lower to the sides, a ragged spill, not a ruled edge (js/entrance.js the same).
+fn spill_at(e: &Entrance, t: f32, hw: f32, j: usize) -> f32 {
+    let n = curtain_span(e).1;
+    let c = -hw + 2.0 * hw * j as f32 / n as f32;
+    let ef = c.abs() / hw;
+    t - 0.8 * ef * ef + 0.1 * (2.3 * j as f32 + seed(e)).sin()
+}
+
+/// The rock lip the water pours over: a ragged ledge of blocks across the sheet, their tops just under its brink, standing out
+/// from the hill over the mouth (js/entrance.js the same).
+fn water_lip(e: &Entrance, rock: &mut Vec<[[f32; 3]; 3]>, height: &dyn Fn(f32, f32) -> f32) {
+    let (hw, n) = curtain_span(e);
+    let (u, t, s) = (drop_u(e), spill_top(e, height), seed(e));
+    let (a, b) = e.axes();
+    let ub = LIP + 0.4;
+    for j in 0..n {
+        let (v0, v1) = (-hw + 2.0 * hw * j as f32 / n as f32, -hw + 2.0 * hw * (j + 1) as f32 / n as f32);
+        // (its top sloping with the water's from side to side, not stepped; its front and its depth ragged)
+        let (za, zb) = (spill_at(e, t, hw, j) - 0.05, spill_at(e, t, hw, j + 1) - 0.05);
+        let u0 = u + 0.1 + 0.12 * (2.7 * j as f32 + s).sin();
+        let d = 0.55 + 0.25 * (1.9 * j as f32 + 2.0 * s).sin().abs();
+        let w = |uu: f32, v: f32, z: f32| {
+            let (x, y) = e.at(uu, v);
+            [x, y, e.floor + z]
+        };
+        quad(rock, [w(u0, v0, za), w(ub, v0, za), w(ub, v1, zb), w(u0, v1, zb)], [0.0, 0.0, 1.0]);
+        quad(rock, [w(u0, v0, za - d), w(u0, v1, zb - d), w(u0, v1, zb), w(u0, v0, za)], [-a[0], -a[1], 0.0]);
+        quad(rock, [w(u0, v0, za - d), w(ub, v0, za - d), w(ub, v1, zb - d), w(u0, v1, zb - d)], [0.0, 0.0, -1.0]);
+        quad(rock, [w(u0, v0, za - d), w(ub, v0, za - d), w(ub, v0, za), w(u0, v0, za)], [-b[0], -b[1], 0.0]);
+        quad(rock, [w(u0, v1, zb - d), w(ub, v1, zb - d), w(ub, v1, zb), w(u0, v1, zb)], [b[0], b[1], 0.0]);
+    }
 }
 
 /// Half the width of the water over a mouth closed by it, and how many streams across it less one.
@@ -994,8 +1123,11 @@ fn pieces(e: &Entrance) -> Vec<Piece> {
                 out.push(p("plc_rock03", APRON - 0.9, -(hw + 1.3), 0.0, 1.3, 1.0, false));
             }
             Dress::Rope => {
-                // (down the pit's wall beside the mouth, where it is deepest: the 6 m rope from the floor to the rim)
-                let v = (SINK_RADIUS * SINK_RADIUS - (APRON + SINK_RADIUS).powi(2)).sqrt() - 0.3;
+                // (down the pit's wall beside the mouth, where it is deepest: the 6 m rope from the floor to the rim, 0.3 m in from it)
+                let mut v = 2.0 * SINK_RADIUS;
+                while v > 0.0 && pit_rim(e, APRON, v) < 0.3 {
+                    v -= 0.05;
+                }
                 let rise = if e.rise > 0.0 { e.rise } else { 4.0 };
                 out.push(p("px2_d03", APRON, v, 0.0, 0.0, (rise / 6.0).max(0.3), false));
             }
@@ -1012,6 +1144,11 @@ pub fn darkness(x: f32, y: f32, z: Option<f32>) -> f32 {
     let mut f = 1.0f32;
     for e in &hm.entrances {
         let (u, v) = e.local(x, y);
+        // (a sinkhole's pit darker the deeper it is: a hole, not a dip)
+        if e.approach == Approach::Spiral && u < 0.0 && pit(e, u, v).is_some() {
+            let depth = z.map_or(0.0, |z| (e.floor + e.rise - z) / e.rise.max(1.0));
+            f = f.min(1.0 - 0.7 * depth.clamp(0.0, 1.0).powf(0.7));
+        }
         if u < -1.0 || u > e.depth + 1.5 || v.abs() > e.width / 2.0 + 1.5 {
             continue;
         }
@@ -1201,7 +1338,7 @@ mod tests {
         // js/entrance.js gives the same (tests/entrance.test.js): keep them in step.
         assert_eq!(
             signature(base(serde_json::json!({ "kind": "gate", "width": 4.4, "rise": 1.5 }))),
-            "face:28,lintel:20,pillars:60,steps:50 rock:252 sum:66200 | plc_l09@18.75,34.00,0.00 plc_l10@18.75,26.00,0.00"
+            "face:228,lintel:20,pillars:60,steps:50 rock:252 sum:96770 | plc_l09@18.75,34.00,0.00 plc_l10@18.75,26.00,0.00"
         );
         assert_eq!(
             signature(base(serde_json::json!({ "kind": "adit", "width": 3 }))),
@@ -1212,5 +1349,28 @@ mod tests {
             "steps:100,walls:116 rock:116 sum:49800 | "
         );
         assert_eq!(signature(base(serde_json::json!({ "kind": "choked", "closure": "vines" }))), "vines:76 rock:220 sum:47150 | ");
+        // (a waterfall's rock lip, a sinkhole's rope inside its rim)
+        assert_eq!(signature(base(serde_json::json!({ "kind": "waterfall" }))), " rock:340 sum:54400 | ");
+        assert_eq!(
+            signature(base(serde_json::json!({ "kind": "sinkhole", "width": 3, "depth": 1.5, "rise": 4, "dressing": ["rope"] }))),
+            " rock:96 sum:15130 | px2_d03@18.50,32.10,0.00"
+        );
+    }
+
+    #[test]
+    fn a_waterfalls_water_is_a_drawn_falls_sheet_with_its_sides_fading_out() {
+        let e = read(serde_json::json!({ "id": 1, "x": 20, "y": 30, "dir": 0, "width": 4, "depth": 4, "floor": 0, "kind": "waterfall" }));
+        let h = |x: f32, _y: f32| (x - 20.0).max(0.0);
+        let c = curtain(&e, &h, [0.0; 3]);
+        assert!(!c.main.corners.is_empty() && !c.fringe.corners.is_empty());
+        for m in [&c.main, &c.fringe] {
+            assert!(m.uvs.len() == m.corners.len() && m.uvs1.len() == m.corners.len() && m.normals.len() == m.corners.len());
+        }
+        // (the foam's distances: from before the brink, over the lip, to the landing at its foot)
+        assert!(c.main.uvs1.iter().any(|t| t[0] < -19.0) && c.main.uvs1.iter().any(|t| t[1].abs() < 1e-4));
+        // (its water falls in front of the rock lip it pours over)
+        let lip = scenery(&e, &h).rock.iter().flatten().map(|p| p[0]).fold(f32::MAX, f32::min);
+        let water = c.main.corners.iter().filter(|p| p[2] < 1.0).map(|p| p[0]).fold(f32::MAX, f32::min);
+        assert!(water < lip, "the water at x {water}, the lip's front at {lip}");
     }
 }

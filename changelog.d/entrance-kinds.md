@@ -16,3 +16,9 @@
   a stairwell's walls stand a hand over the grass under a coping; a barrow's mound is lit over its roof; a sinkhole is a
   ragged rock pit, its mouth in the far wall; a cave darkens with depth; a 15 m maw's walls are rock; a waterfall's water
   spills over the hill above the mouth, ragged along its top, with foam at its foot.
+- A sinkhole reads as a hole from eye height and from above: a ragged pit 6 m across whose wall drops upright all round, its
+  floor one slope from a cut through the far rim down to the mouth, darker the deeper it is, its mouth's room hidden under the
+  ground over it (no rock rim round it), and no rope unless one is asked for (it stands inside the rim). A gate's face runs
+  on past its ends in dressed-stone wing walls stepping down with the hill, so the hill's slanted rock doesn't show beside it.
+  A waterfall's water is drawn as a drawn fall's (the scrolling sheet, foam where it leaves the lip and where it lands, its
+  sides fading out) instead of the stock fall's striped streams, and pours over a ragged rock lip.

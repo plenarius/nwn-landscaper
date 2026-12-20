@@ -216,7 +216,11 @@ Building the kinds against it taught these, each now in the engine or the editor
 - **No winding path in one tile, and no pit in one tile and its mouth in the next.** A ledge spiralling round a sinkhole's
   wall cost the in-tile search five times its limit, and a ramp down a pit with the floor beside it wound round the ramp. A
   10 m pit and the mouth below it spanned two tiles, and the game closed the crossing. The sinkhole is now 6 m across, its
-  floor one slope from the far rim down to the mouth, its room 1.5 m deep, the whole of it in the middle of one tile.
+  floor one slope from a cut 0.5 m through the far rim down to the mouth (so its wall drops upright all round, not only by
+  the mouth), its room 1.5 m deep, the whole of it and the ground over its room in the middle of one tile: a pit 1 m longer
+  pushed the room's rock 0.45 m over the tile's edge, and a route across the next tile failed. Repainting the pit doesn't
+  make it read deeper (the slope down its middle must stay a walked paint); its upright wall and the shadow map's darkening
+  with depth do.
 - **Dressing stands on the ground where it is.** Pieces beside a ramp floated at the floor's height.
 - **A door faces out of the cave.** The game lands a creature coming through a door 2 m in front of it (its jump to a door,
   which the default transition script makes). Facing in, an entrance's door landed it behind the back wall, on the hill over
@@ -228,14 +232,17 @@ Building the kinds against it taught these, each now in the engine or the editor
 - **A built face needs the ground level a sample behind it.** The ground's samples are 0.625 m apart, so a slope up to the
   rock behind a face leans 0.625 m out: cut at the face, it stood in front of a gate's face and hid it. The gate's level
   ground runs a sample behind its face, and the face's ledge covers the gap.
-- **A stair's ground stays at its treads.** Cut lower under them (a riser, or a ramp through their front edges), so the
-  ground between samples never shows over a tread, or cut a sample wider than its walls, and Check paths stopped at the
-  stair's head. Only the landing before its door reaches under the walls, so no slope rises inside them there; between
-  samples the ground still shows over parts of the treads.
+- **A walled-in stair must join the ground beside it in its own tile.** The game's path nodes give each tile a few regions,
+  each joined to exits on the tile's edges; a region whose only way out crosses the tile's edge (a stair walled in on both
+  sides, its head over the edge) gets no node, and nothing routes into it. Terraced treads happened to join the ground beside
+  them over their top two samples (drops of 0.3 and 0.6 m, under the walkmesh's 0.75 m a sample); the ground lowered under
+  the treads dropped more than that beside the second, and Check paths stopped at the stair's head, however wide the cut.
+  (`LS_DEBUG_TILE=<tile>` on a check shows it: the stair's exit is a region of its own, then none.) The ground now runs
+  under the treads as one even slope through their front edges, so no tread is covered, and beside the stair's top 1.5 m it
+  slopes down with it, a riser and a half a sample out, inside the walls' footprint.
 
 Still open after batch 1:
 
-- A waterfall's water is the stock fall's flipbook in overlapping streams: from the front its streaks still show.
 - A crawl hole on a 45-degree slope: its ramp is longer than a tile and meets open ground only across the tile's edge, where
   the planner prunes it. Check paths says so; steps or a gentler slope walk.
 - A sinkhole's and a stairwell's tiles cost the in-tile search two to five times its limit for some crossings round them
