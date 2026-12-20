@@ -454,7 +454,8 @@ pub(super) fn tile_model(
                 let local: Vec<[f32; 3]> = corners.iter().map(|v| [v[0] - ox, v[1] - oy, v[2] - base]).collect();
                 let both: Vec<[f32; 3]> = local.chunks(3).flat_map(|t| [t[0], t[1], t[2], t[0], t[2], t[1]]).collect();
                 let buv: Vec<[f32; 2]> = uvs.chunks(3).flat_map(|t| [t[0], t[1], t[2], t[0], t[2], t[1]]).collect();
-                let props = super::falls::props(None);
+                // (dimmer and part see-through: the stock sheet at full strength read as a bright panel in the rock)
+                let props = super::falls::props(Some([0.45, 0.52, 0.56])) + "  alpha 0.6\n";
                 mdl::trimesh_listed(
                     &mut s,
                     &format!("{name}_e{k}fall"),
