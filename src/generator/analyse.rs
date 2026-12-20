@@ -554,7 +554,7 @@ pub(crate) fn export(json: &std::path::Path, before: &super::install::Before) ->
     report["seconds"] = ((clock.elapsed().as_secs_f64() * 10.0).round() / 10.0).into();
     ends.0 = true;
     if let Some(m) = report["installed_module"].as_str() {
-        println!("  installed {m}");
+        eprintln!("  installed {m}");
     }
     Ok(report)
 }
@@ -969,7 +969,7 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
         return Ok(report);
     }
     std::fs::write(out.join("report.json"), serde_json::to_string_pretty(&report)?)?;
-    println!(
+    eprintln!(
         "export {}: {}x{} tiles, routes {ok}/{total}{}, coverage {:.1}%, {} warnings -> {}",
         hm.name,
         tiles_x(),
@@ -980,7 +980,7 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
         out.join("report.json").display()
     );
     if let Some(line) = crate::keep::unread_line(&report) {
-        println!("  {line}");
+        eprintln!("  {line}");
     }
     Ok(report)
 }

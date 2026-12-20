@@ -1698,7 +1698,7 @@ fn print_path_nodes(nodes: &[(char, u8)]) {
                 .join(" ")
         })
         .collect();
-    println!("path nodes (north row first): {}", rows.join(" | "));
+    eprintln!("path nodes (north row first): {}", rows.join(" | "));
 }
 
 /// Chooses each tile's layout from its walkmesh; with `prune`, also makes non-walkable the border-touching regions no chosen node
