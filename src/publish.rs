@@ -595,10 +595,61 @@ fn part_of(field: &str, file: &str, data: Arc<Vec<u8>>) -> (String, String, Arc<
     (field.to_string(), file.to_string(), data)
 }
 
+/// The areas being published, or handed over, now, by their export header's path: a publish reads the export's files over
+/// seconds without the heavy jobs' turn, so a hand-over (serve/handover.rs) must not move them meanwhile. A count of the
+/// publishes of each (a module publish names its areas again for its form), or [`MOVING`].
+fn in_flight() -> std::sync::MutexGuard<'static, HashMap<std::path::PathBuf, isize>> {
+    static NOW: std::sync::LazyLock<std::sync::Mutex<HashMap<std::path::PathBuf, isize>>> = std::sync::LazyLock::new(Default::default);
+    NOW.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// An area being handed over, in [`in_flight`].
+const MOVING: isize = -1;
+
+/// Areas marked in [`in_flight`] until dropped.
+pub(crate) struct InFlight(Vec<std::path::PathBuf>);
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        let mut now = in_flight();
+        for p in &self.0 {
+            if let Some(n) = now.get_mut(p) {
+                *n = if *n == MOVING { 0 } else { *n - 1 };
+                if *n == 0 {
+                    now.remove(p);
+                }
+            }
+        }
+    }
+}
+
+/// Marks `names` of this workspace as being published; refused for one being handed over.
+fn sending(names: &[String]) -> Result<InFlight> {
+    let mut now = in_flight();
+    let paths: Vec<_> = names.iter().map(|n| crate::workspace::exports_dir().join(format!("{n}.json"))).collect();
+    if let Some(i) = paths.iter().position(|p| now.get(p) == Some(&MOVING)) {
+        anyhow::bail!("{} is being handed over to another builder: nothing was sent", names[i]);
+    }
+    for p in &paths {
+        *now.entry(p.clone()).or_default() += 1;
+    }
+    Ok(InFlight(paths))
+}
+
+/// Marks area `name` of this workspace as being handed over: refused while it is being published.
+pub(crate) fn moving(name: &str) -> Result<InFlight> {
+    let mut now = in_flight();
+    let p = crate::workspace::exports_dir().join(format!("{name}.json"));
+    anyhow::ensure!(!now.contains_key(&p), "{name} is being published (or tried on dev) now: hand it over once that is done");
+    now.insert(p.clone(), MOVING);
+    Ok(InFlight(vec![p]))
+}
+
 /// Packs `name`'s last export and sends it to the review service. With `dry_run`, the review service only checks
 /// it and says what the PRs would hold (sent the tile files' names and blob ids, not the files).
 pub fn publish(name: &str, note: &str, dry_run: bool) -> Result<Value> {
     crate::review::config().context("publishing isn't set up on this server (the review service)")?;
+    let _sending = sending(&[name.to_string()])?;
     let a = pack_area(name)?;
     let lib = library();
     let sky = skies(&[&a])?;
@@ -661,6 +712,7 @@ pub(crate) fn module_form(names: &[String], note: &str) -> Result<Form> {
 fn module_form_of(names: &[String], note: &str, listed: bool) -> Result<(Form, Vec<Arc<Pack>>)> {
     crate::review::config().context("publishing isn't set up on this server (the review service)")?;
     anyhow::ensure!(!names.is_empty(), "no areas to publish");
+    let _sending = sending(names)?;
     let mut meta = Vec::new();
     let mut files = Vec::new();
     let mut packs = Vec::new();

@@ -405,6 +405,11 @@ pub(super) fn job_label(label: &str) {
     }
 }
 
+/// Whether `user`'s export job is on area `area` and not finished (waiting for its turn, or under way).
+pub(super) fn export_running(user: &str, area: &str) -> bool {
+    export_jobs().get(user).is_some_and(|j| j.running && j.area == area)
+}
+
 /// Each builder's export job, by user.
 fn export_jobs() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, ExportJob>> {
     static JOBS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, ExportJob>>> =
@@ -899,7 +904,7 @@ pub(super) fn guarded_export(name: &str) -> Result<serde_json::Value> {
 }
 
 /// Every area exported into `module`, sorted by name: an area's module is its header's `module`, else its own name.
-fn areas_in_module(module: &str) -> Vec<String> {
+pub(super) fn areas_in_module(module: &str) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     for e in std::fs::read_dir(exports_dir()).into_iter().flatten().flatten() {
         let file = e.file_name().to_string_lossy().into_owned();

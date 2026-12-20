@@ -111,6 +111,19 @@ pub fn user() -> Option<String> {
     USER.with(|u| u.borrow().clone())
 }
 
+/// Runs `f` in `who`'s workspace, then goes back to this request's: a hand-over (serve/handover.rs) reads and checks two.
+pub fn in_workspace<T>(who: &str, f: impl FnOnce() -> T) -> T {
+    struct Back(Option<String>);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            set_user(self.0.take());
+        }
+    }
+    let _back = Back(user());
+    set_user(Some(who.to_string()));
+    f()
+}
+
 /// Where workspaces of everyone are (team mode).
 pub fn workspaces_dir() -> PathBuf {
     paint::data_dir().join("workspaces")

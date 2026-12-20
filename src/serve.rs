@@ -18,6 +18,7 @@ mod files;
 mod geomorphs;
 mod glb;
 mod haks;
+mod handover;
 mod import;
 mod invites;
 mod look;
@@ -835,9 +836,10 @@ struct Ask<'a> {
 
 /// The API's areas, asked in turn: each answers the requests that are its own and returns `None` for the rest. No two
 /// match the same request; anything left is a file of the editor (GET) or refused with 405.
-const ROUTES: [fn(&mut Ask<'_>) -> Option<Answer>; 19] = [
+const ROUTES: [fn(&mut Ask<'_>) -> Option<Answer>; 20] = [
     team::route,
     invites::route,
+    handover::route,
     session::route,
     app::route,
     haks::route,
@@ -936,8 +938,8 @@ fn meta_policy(html: &str) -> Option<String> {
 /// What the editor may send while an admin views another builder's workspace (the `ls_as` cookie): reads, going back to their
 /// own workspace (`/api/view-as`), checking paths (`/api/check` and `/api/canvas-check`, which install nothing) and what the game
 /// will make of an area (`/api/game-check`, which writes nothing), and inviting
-/// others to the area on show or revoking that (`/api/invites`, which changes the team's invites, not the workspace), and
-/// reporting a problem (`/api/report`, which changes nothing here). The editor's `api()` sends nothing else then; anything else
+/// others to the area on show or revoking that (`/api/invites`, which changes the team's invites, not the workspace), handing
+/// it over (`/api/areas/handover`, which names its owner and checks who may), and reporting a problem (`/api/report`, which changes nothing here). The editor's `api()` sends nothing else then; anything else
 /// is refused with 403.
 fn read_only_allows(method: &Method, path: &str) -> bool {
     matches!(method, Method::Get | Method::Head)
@@ -950,6 +952,7 @@ fn read_only_allows(method: &Method, path: &str) -> bool {
                     | "/api/canvas-check"
                     | "/api/invites"
                     | "/api/invites/revoke"
+                    | "/api/areas/handover"
                     | "/api/report"
             ))
 }
