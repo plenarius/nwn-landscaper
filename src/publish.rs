@@ -17,7 +17,7 @@
 
 use std::collections::HashMap;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
@@ -143,7 +143,7 @@ impl Pack {
 /// What a hak's [`Pack`] was made from: the file as it was, and anything else that chose its files.
 #[derive(PartialEq, Eq, Clone)]
 struct PackKey {
-    path: std::path::PathBuf,
+    path: PathBuf,
     modified: Option<std::time::SystemTime>,
     len: u64,
     other: u64,
@@ -244,7 +244,7 @@ struct Exported {
     res: mg_core::ResRef,
     target: String,
     rework: bool,
-    hak_dir: std::path::PathBuf,
+    hak_dir: PathBuf,
 }
 
 fn exported(name: &str) -> Result<Exported> {
@@ -598,8 +598,8 @@ fn part_of(field: &str, file: &str, data: Arc<Vec<u8>>) -> (String, String, Arc<
 /// The areas being published, or handed over, now, by their export header's path: a publish reads the export's files over
 /// seconds without the heavy jobs' turn, so a hand-over (serve/handover.rs) must not move them meanwhile. A count of the
 /// publishes of each (a module publish names its areas again for its form), or [`MOVING`].
-fn in_flight() -> std::sync::MutexGuard<'static, HashMap<std::path::PathBuf, isize>> {
-    static NOW: std::sync::LazyLock<std::sync::Mutex<HashMap<std::path::PathBuf, isize>>> = std::sync::LazyLock::new(Default::default);
+fn in_flight() -> std::sync::MutexGuard<'static, HashMap<PathBuf, isize>> {
+    static NOW: std::sync::LazyLock<std::sync::Mutex<HashMap<PathBuf, isize>>> = std::sync::LazyLock::new(Default::default);
     NOW.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
@@ -607,7 +607,7 @@ fn in_flight() -> std::sync::MutexGuard<'static, HashMap<std::path::PathBuf, isi
 const MOVING: isize = -1;
 
 /// Areas marked in [`in_flight`] until dropped.
-pub(crate) struct InFlight(Vec<std::path::PathBuf>);
+pub(crate) struct InFlight(Vec<PathBuf>);
 
 impl Drop for InFlight {
     fn drop(&mut self) {
@@ -645,6 +645,24 @@ pub(crate) fn moving(name: &str) -> Result<InFlight> {
     Ok(InFlight(vec![p]))
 }
 
+/// Where `name`'s record of its hand-overs is kept (`exports/<name>.handover.json`): it moves with the area's other `exports/<name>.*`.
+pub(crate) fn handover_record(name: &str) -> PathBuf {
+    crate::workspace::exports_dir().join(format!("{name}.handover.json"))
+}
+
+/// Who `name` was handed over from, earliest first (none: always this builder's). A publish sends them as `handed_from`, so the
+/// review service takes the earlier owners' published tiles of the area as this builder's own.
+pub(crate) fn handed_from(name: &str) -> Vec<String> {
+    crate::atomic::read(&handover_record(name))
+        .ok()
+        .and_then(|d| serde_json::from_slice::<Value>(&d).ok())
+        .and_then(|v| v["handed_from"].as_array().cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|u| u.as_str().map(str::to_string))
+        .collect()
+}
+
 /// Packs `name`'s last export and sends it to the review service. With `dry_run`, the review service only checks
 /// it and says what the PRs would hold (sent the tile files' names and blob ids, not the files).
 pub fn publish(name: &str, note: &str, dry_run: bool) -> Result<Value> {
@@ -653,7 +671,7 @@ pub fn publish(name: &str, note: &str, dry_run: bool) -> Result<Value> {
     let a = pack_area(name)?;
     let lib = library();
     let sky = skies(&[&a])?;
-    let fields = vec![
+    let mut fields = vec![
         ("user", crate::workspace::acting_user()),
         ("name", name.to_string()),
         ("area", a.target.clone()),
@@ -662,6 +680,10 @@ pub fn publish(name: &str, note: &str, dry_run: bool) -> Result<Value> {
         ("note", note.chars().take(300).collect()),
         ("dry_run", dry_run.to_string()),
     ];
+    let handed = handed_from(name);
+    if !handed.is_empty() {
+        fields.push(("handed_from", serde_json::to_string(&handed)?));
+    }
     let form = |listed: bool| -> Result<Form> {
         let mut files = vec![
             part("module_files", "module.zip", zip_of(&a.module_files)?),
@@ -726,6 +748,10 @@ fn module_form_of(names: &[String], note: &str, listed: bool) -> Result<(Form, V
         }
         let mut entry = module_entry(&a, &area_folder(&a.target));
         entry["export"] = crate::export_id::export_id(n)?.into();
+        let handed = handed_from(n);
+        if !handed.is_empty() {
+            entry["handed_from"] = json!(handed);
+        }
         meta.push(entry);
         files.push(part(&format!("module_{}", a.name), "module.zip", zip_of(&a.module_files)?));
         if let Some((file, b)) = &a.source {

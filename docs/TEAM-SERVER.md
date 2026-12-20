@@ -180,6 +180,10 @@ answers what would move without moving it (the editor's confirmation shows that)
   `invited` names them: revoke their invites first); other areas of the old workspace use its import (409, `used_by`); an
   export of it is under way, or it is being published or tried on dev (409); the new workspace has no room (413). A publish
   that starts while a hand-over runs is refused. The new owner's own invite to the area ends with the hand-over.
+- **Who it came from:** `exports/<name>.handover.json` lists every earlier owner, earliest first, and moves on with the area.
+  Publish, module publish and Try on dev send the list (`handed_from`): the review service publishes a live area its Forge made
+  again as a rework only for the builder whose Forge published its tiles, and takes those of the earlier owners as the new
+  owner's. A delete sets the list aside with the area, so a new area of that name starts with none.
 - **The activity log** records `handover` with who handed which area from whom to whom, and what moved, and sends a notice
   where `LANDSCAPER_DISCORD_WEBHOOK` is set.
 - A save from a tab the old owner still has open is refused (409, saved since), since the copy it started from is gone.

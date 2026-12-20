@@ -351,6 +351,44 @@ fn an_admin_hands_over_anyones_area_and_nobody_else_can() {
     assert!(s.log().lines().any(|l| l.contains(r#""user":"alice""#) && l.contains("dave's keep to carol")));
 }
 
+/// Who `user`'s area `name` was handed over from, as its record says (None: no record).
+fn handed_from(s: &Server, user: &str, name: &str) -> Option<Value> {
+    let d = std::fs::read(s.ws(user).join(format!("exports/{name}.handover.json"))).ok()?;
+    Some(serde_json::from_slice::<Value>(&d).unwrap()["handed_from"].clone())
+}
+
+#[test]
+fn the_area_keeps_who_it_was_handed_over_from_through_every_hand_over() {
+    let root = scratch("chain", &["bob", "carol", "dave"]);
+    let data = root.join("xdg/landscaper");
+    reworked(&data, "bob", "bay", "town");
+    assign(&data, &[("bob", "town")]);
+    let s = start(root, &[]);
+    assert_eq!(handed_from(&s, "bob", "bay"), None);
+
+    let (status, done) = s.ask("bob", "POST", "/api/areas/handover?area=bay&to=carol", b"");
+    assert_eq!(status, 200, "{done}");
+    assert_eq!(handed_from(&s, "carol", "bay"), Some(json!(["bob"])));
+    let (status, done) = s.ask("carol", "POST", "/api/areas/handover?area=bay&to=dave", b"");
+    assert_eq!(status, 200, "{done}");
+    assert_eq!(handed_from(&s, "dave", "bay"), Some(json!(["bob", "carol"])), "in order, earliest first");
+    assert_eq!(handed_from(&s, "carol", "bay"), None, "it moved with the area");
+    // Back to bob: listed once.
+    let (status, done) = s.ask("dave", "POST", "/api/areas/handover?area=bay&to=bob", b"");
+    assert_eq!(status, 200, "{done}");
+    assert_eq!(handed_from(&s, "bob", "bay"), Some(json!(["bob", "carol", "dave"])));
+
+    // Deleted, the record goes with the area into deleted/: a new area of that name is no one else's.
+    let saved = std::fs::read(s.ws("bob").join("areas/bay.json")).unwrap();
+    let base = format!("{:016x}", saved.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)));
+    let (status, out) = s.ask("bob", "DELETE", &format!("/api/area?name=bay&base={base}"), b"");
+    assert_eq!(status, 200, "{out}");
+    assert_eq!(handed_from(&s, "bob", "bay"), None);
+    let kept =
+        std::fs::read_dir(s.ws("bob").join("deleted")).unwrap().flatten().any(|e| e.path().join("exports/bay.handover.json").is_file());
+    assert!(kept, "the record is in bob's deleted copy");
+}
+
 #[test]
 fn a_name_the_new_owner_has_an_invite_or_a_live_session_stops_it_and_nothing_moves() {
     let root = scratch("clash", &["bob", "carol", "dave"]);
@@ -514,6 +552,16 @@ fn a_real_export_handed_over_is_published_and_exported_again_by_its_new_owner() 
         (field(&sent.1, "export").as_deref(), field(&sent.1, "user").as_deref(), field(&sent.1, "new").as_deref()),
         (Some(id.as_str()), Some("carol"), Some("true"))
     );
+    // It says whose it was, so the review service takes bob's published tiles of fga as carol's to publish again.
+    assert_eq!(field(&sent.1, "handed_from").as_deref(), Some(r#"["bob"]"#));
+    // So do a module publish and Try on dev (one form), in the area's entry.
+    let _ = s.ask("carol", "POST", "/api/publish-module?module=fga&dry=0&note=mine+now", b"");
+    let _ = s.ask("carol", "POST", "/api/dev-trial?name=fga", b"");
+    for path in ["/api/v1/areas/publish-module", "/api/v1/dev/trial"] {
+        let sent = seen.lock().unwrap().iter().rev().find(|(p, _)| p == path).cloned().unwrap_or_else(|| panic!("{path} sent"));
+        let areas: Value = serde_json::from_str(&field(&sent.1, "areas").expect("areas")).unwrap();
+        assert_eq!(areas[0]["handed_from"], json!(["bob"]), "{path}: {areas}");
+    }
     // bob can't: it isn't his any more.
     let (status, _) = s.ask("bob", "POST", "/api/publish?name=fga&dry=1", b"");
     assert_eq!(status, 400);
