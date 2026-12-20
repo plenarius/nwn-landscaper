@@ -450,13 +450,18 @@ pub fn floor_surface(x: f32, y: f32, painted: u32) -> Option<u32> {
 
 /// The floor's height in an entrance's mouth at (x, y), if (x, y) is in one: level from side to side, so the walkmesh walks
 /// its whole width, not only what the ground's 1 m samples leave between its walls.
-/// The apron before it is level too, and a sinkhole's ledge rises as the editor carves it.
+/// The apron before it is level too, and a sinkhole's pit (which reaches its lip) rises as the editor carves it.
 pub fn floor_at(x: f32, y: f32) -> Option<f32> {
     let hm = heightmap::current()?;
     hm.entrances.iter().find_map(|e| {
         let (u, v) = e.local(x, y);
-        if e.approach == Approach::Spiral && u < APRON {
-            return pit(e, u, v).map(|s| e.floor + s);
+        if e.approach == Approach::Spiral && u < 0.0 {
+            if let Some(s) = pit(e, u, v) {
+                return Some(e.floor + s);
+            }
+            if u < APRON {
+                return None;
+            }
         }
         (v.abs() <= e.width / 2.0 && (APRON..=e.depth).contains(&u)).then_some(e.floor)
     })
@@ -691,7 +696,16 @@ fn frame(e: &Entrance, sc: &mut Scenery) {
             let top = e.rise + 0.15;
             for s in [-1.0f32, 1.0] {
                 // (the stair side of each wall, from the treads' line up to a hand over the grass, and a coping stone along it)
-                along(e, sc.part("walls"), s * wall, [start, FACE], &|u| [(e.rise * (APRON - u) / len).clamp(0.0, e.rise) - 0.3, top], -s);
+                along(e, sc.part("walls"), s * wall, [start, FACE], &|u| [(e.rise * (APRON - u) / len).clamp(0.0, e.rise) - 0.7, top], -s);
+                // (and its outer side, over the ground cut a sample past it)
+                along(
+                    e,
+                    sc.part("walls"),
+                    s * (wall + 0.55),
+                    [start, FACE],
+                    &|u| [(e.rise * (APRON - u) / len).clamp(0.0, e.rise) - 0.7, top],
+                    s,
+                );
                 let (va, vb) = (s * (wall - 0.1), s * (wall + 0.55));
                 cuboid(e, sc.part("walls"), [start, va.min(vb), top], [FACE + 0.3, va.max(vb), top + 0.18]);
             }
@@ -725,12 +739,15 @@ pub fn curtain(e: &Entrance, height: &dyn Fn(f32, f32) -> f32) -> (Vec<[f32; 3]>
         let c = -hw + 2.0 * hw * j as f32 / n as f32;
         let (v0, v1) = (c - 0.55, c + 0.55);
         let du = if j % 2 == 0 { 0.0 } else { -0.03 };
+        // (each stream's top its own, lower to the sides: a ragged spill, not a ruled edge; js/entrance.js the same)
+        let ef = c.abs() / hw;
+        let tj = t - 0.8 * ef * ef + 0.1 * (2.3 * j as f32 + seed(e)).sin();
         let at = |uu: f32, v: f32, z: f32| {
             let (x, y) = e.at(uu + du, v);
             [x, y, e.floor + z]
         };
-        let spill = [at(u + 0.8, v0, t + 0.35), at(u + 0.8, v1, t + 0.35), at(u, v1, t), at(u, v0, t)];
-        let drop = [at(u, v0, t), at(u, v1, t), at(u, v1, -0.2), at(u, v0, -0.2)];
+        let spill = [at(u + 0.8, v0, tj + 0.35), at(u + 0.8, v1, tj + 0.35), at(u, v1, tj), at(u, v0, tj)];
+        let drop = [at(u, v0, tj), at(u, v1, tj), at(u, v1, -0.2), at(u, v0, -0.2)];
         for (q, [w0, w1]) in [(spill, [0.0, 0.12]), (drop, [0.12, 1.0])] {
             let w = [[0.0, w0], [1.0, w0], [1.0, w1], [0.0, w1]];
             for k in [0, 1, 2, 0, 2, 3] {
@@ -1184,7 +1201,7 @@ mod tests {
         // js/entrance.js gives the same (tests/entrance.test.js): keep them in step.
         assert_eq!(
             signature(base(serde_json::json!({ "kind": "gate", "width": 4.4, "rise": 1.5 }))),
-            "face:28,pillars:60,lintel:10,steps:50 rock:252 sum:64480 | plc_l09@18.75,34.00,0.00 plc_l10@18.75,26.00,0.00"
+            "face:28,lintel:20,pillars:60,steps:50 rock:252 sum:66200 | plc_l09@18.75,34.00,0.00 plc_l10@18.75,26.00,0.00"
         );
         assert_eq!(
             signature(base(serde_json::json!({ "kind": "adit", "width": 3 }))),
@@ -1192,7 +1209,7 @@ mod tests {
         );
         assert_eq!(
             signature(base(serde_json::json!({ "kind": "stairwell", "width": 2.4, "depth": 2.5, "rise": 3 }))),
-            "steps:100,walls:66 rock:116 sum:42410 | "
+            "steps:100,walls:116 rock:116 sum:49800 | "
         );
         assert_eq!(signature(base(serde_json::json!({ "kind": "choked", "closure": "vines" }))), "vines:76 rock:220 sum:47150 | ");
     }

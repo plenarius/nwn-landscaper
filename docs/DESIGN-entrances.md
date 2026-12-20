@@ -225,11 +225,16 @@ Building the kinds against it taught these, each now in the engine or the editor
   pruned. Its treads are 0.45 m (0.6 for steps up), and the editor fits the flight and the room in one tile, the top tread
   over the edge where it must be (it is shallow enough to join the ground beside it).
 
+- **A built face needs the ground level a sample behind it.** The ground's samples are 0.625 m apart, so a slope up to the
+  rock behind a face leans 0.625 m out: cut at the face, it stood in front of a gate's face and hid it. The gate's level
+  ground runs a sample behind its face, and the face's ledge covers the gap.
+- **A stair's ground stays at its treads.** Cut a riser under them, so the ground between samples never shows over a
+  tread, the stair's head was too steep for the game's walk and the stair was pruned. Its walls hide the ground beside it
+  instead: the cut reaches a sample past them, so no slope rises inside them.
+
 Still open after batch 1:
 
-- Seen from above, a barrow shows a dark rim round the slot cut through its mound for the chamber (at eye height it reads
-  as it should).
-
+- A waterfall's water is the stock fall's flipbook in overlapping streams: from the front its streaks still show.
 - A crawl hole on a 45-degree slope: its ramp is longer than a tile and meets open ground only across the tile's edge, where
   the planner prunes it. Check paths says so; steps or a gentler slope walk.
 - A sinkhole's and a stairwell's tiles cost the in-tile search two to five times its limit for some crossings round them
