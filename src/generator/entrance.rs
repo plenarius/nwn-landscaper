@@ -627,6 +627,36 @@ fn frame(e: &Entrance, sc: &mut Scenery) {
     }
 }
 
+/// The sheet of falling water in front of a mouth closed by water: from over its lip down to the apron, wider than the mouth,
+/// as triangles in area metres with each corner's texture coordinates (u across, v down the drop: the stock fall's flipbook
+/// runs down it).
+pub fn curtain(e: &Entrance, height: &dyn Fn(f32, f32) -> f32) -> (Vec<[f32; 3]>, Vec<[f32; 2]>) {
+    if e.closure != Closure::Water {
+        return (Vec::new(), Vec::new());
+    }
+    let hw = e.width / 2.0 + 0.8;
+    let u = (if e.kind.square() { FACE } else { LIP }) - 0.6;
+    let n = (2.0 * hw / 0.5).ceil() as usize;
+    let mut corners = Vec::new();
+    let mut uvs = Vec::new();
+    // (its top a little over the lip's top, its foot a little into the apron)
+    let at = |v: f32, z: f32| {
+        let (x, y) = e.at(u, v);
+        [x, y, e.floor + z]
+    };
+    for j in 0..n {
+        let (v0, v1) = (-hw + 2.0 * hw * j as f32 / n as f32, -hw + 2.0 * hw * (j + 1) as f32 / n as f32);
+        let (t0, t1) = (top(e, LIP, v0.clamp(-e.width / 2.0, e.width / 2.0), height) + 0.2, top(e, LIP, v1.clamp(-e.width / 2.0, e.width / 2.0), height) + 0.2);
+        let q = [at(v0, -0.2), at(v1, -0.2), at(v1, t1), at(v0, t0)];
+        let w = [[v0 / 2.0, 1.0], [v1 / 2.0, 1.0], [v1 / 2.0, 0.0], [v0 / 2.0, 0.0]];
+        for k in [0, 1, 2, 0, 2, 3] {
+            corners.push(q[k]);
+            uvs.push(w[k]);
+        }
+    }
+    (corners, uvs)
+}
+
 /// A square opening's jambs: from its face to the back, upright, the floor to its height.
 fn across_jamb(e: &Entrance, out: &mut Vec<[[f32; 3]; 3]>, hw: f32, h: f32) {
     for s in [-1.0f32, 1.0] {

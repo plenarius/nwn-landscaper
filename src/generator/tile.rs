@@ -448,6 +448,15 @@ pub(super) fn tile_model(
             }
             let back = grid(&sc.back);
             trimesh_with(&mut s, &format!("{name}_e{k}dark"), name, ENTRANCE_DARK, "", &back, &back.tris, |v| [v[0], v[1]]);
+            // Water falling over a mouth closed by it: the stock fall's animated sheet, both sides drawn.
+            let (corners, uvs) = entrance::curtain(e, &height);
+            if !corners.is_empty() {
+                let local: Vec<[f32; 3]> = corners.iter().map(|v| [v[0] - ox, v[1] - oy, v[2] - base]).collect();
+                let both: Vec<[f32; 3]> = local.chunks(3).flat_map(|t| [t[0], t[1], t[2], t[0], t[2], t[1]]).collect();
+                let buv: Vec<[f32; 2]> = uvs.chunks(3).flat_map(|t| [t[0], t[1], t[2], t[0], t[2], t[1]]).collect();
+                let props = super::falls::props(None);
+                mdl::trimesh_listed(&mut s, &format!("{name}_e{k}fall"), name, super::falls::STOCK_TEXTURE, &props, &both, &buv, None, None);
+            }
             // The built parts, each in its texture (the face's, the rock's), box mapped a texture to 2 m and shadowed as the rock.
             for (part, tris) in &sc.parts {
                 let bitmap = e.texture(part).unwrap_or_else(|| rock.clone());
