@@ -863,7 +863,7 @@ fn spill_at(e: &Entrance, t: f32, hw: f32, j: usize) -> f32 {
     t - 0.8 * ef * ef + 0.1 * (2.3 * j as f32 + seed(e)).sin()
 }
 
-/// The rock lip the water pours over: a ragged ledge of blocks across the sheet, their tops just under its brink, standing out
+/// The rock lip the water pours over: a ragged ledge of blocks across the sheet, their tops 5 cm under its brink, standing out
 /// from the hill over the mouth (js/entrance.js the same).
 fn water_lip(e: &Entrance, rock: &mut Vec<[[f32; 3]; 3]>, height: &dyn Fn(f32, f32) -> f32) {
     let (hw, n) = curtain_span(e);
