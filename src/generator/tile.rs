@@ -427,7 +427,35 @@ pub(super) fn tile_model(
             let top = grid(&sc.top);
             // In a cave the roof's top is in the void: black like it.
             let hill = if hm.underground { ENTRANCE_DARK.to_string() } else { hill };
-            trimesh_with(&mut s, &format!("{name}_e{k}top"), name, &hill, "", &top, &top.tris, flat);
+            if shadow && e.kind == entrance::Kind::Sinkhole && !hm.underground {
+                // A sinkhole's roof is the ground over its mouth: shaded as the open ground a metre behind it (the shadow map under
+                // the roof is the mouth's dark), so it is the ground round it, not a lighter slab
+                let behind = |v: [f32; 3]| {
+                    let (_, w) = e.local(v[0] + ox, v[1] + oy);
+                    let (x, y) = e.at(e.depth + 1.0, w);
+                    square([x - ox, y - oy, 0.0])
+                };
+                // (and drawn by the ground's own material: the blend shader evens and varies its paints' brightness)
+                let text = match (&blend, painter) {
+                    (Some((_, text)), _) => text.clone(),
+                    (None, Some(p)) => {
+                        let (bx, by) = e.at(e.depth + 2.0, 0.0);
+                        tile_mtr(&hill, Some(&shadow_map), Some(p.repeat(p.nearest(bx, by))))
+                    }
+                    (None, None) => tile_mtr(&hill, Some(&shadow_map), None),
+                };
+                let mat = mtr_name(name, mtrs.len());
+                mtrs.push((mat.clone(), text));
+                let props = format!("  materialname {mat}\n");
+                // (with the ground's own normals, so its edges are lit as the ground beside them)
+                let verts: Vec<[f32; 3]> = top.verts.clone();
+                let uvs: Vec<[f32; 2]> = verts.iter().map(|&v| flat(v)).collect();
+                let normals: Vec<[f32; 3]> = verts.iter().map(|v| ground_normal(v[0] + ox, v[1] + oy)).collect();
+                let uvs1: Vec<[f32; 2]> = verts.iter().map(|&v| behind(v)).collect();
+                mdl::trimesh_listed(&mut s, &format!("{name}_e{k}top"), name, &hill, &props, &verts, &uvs, Some(&normals), Some(&uvs1));
+            } else {
+                trimesh_with(&mut s, &format!("{name}_e{k}top"), name, &hill, "", &top, &top.tris, flat);
+            }
             let rk = grid(&sc.rock);
             if shadow {
                 let mat = mtr_name(name, mtrs.len());

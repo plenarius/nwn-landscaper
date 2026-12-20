@@ -218,9 +218,14 @@ Building the kinds against it taught these, each now in the engine or the editor
   10 m pit and the mouth below it spanned two tiles, and the game closed the crossing. The sinkhole is now 6 m across, its
   floor one slope from a cut 0.5 m through the far rim down to the mouth (so its wall drops upright all round, not only by
   the mouth), its room 1.5 m deep, the whole of it and the ground over its room in the middle of one tile: a pit 1 m longer
-  pushed the room's rock 0.45 m over the tile's edge, and a route across the next tile failed. Repainting the pit doesn't
-  make it read deeper (the slope down its middle must stay a walked paint); its upright wall and the shadow map's darkening
-  with depth do.
+  pushed the room's rock 0.45 m over the tile's edge, and a route across the next tile failed. The slope down its middle is
+  painted earth (`dirt`, walked; rock is not), its wall and a sample round its rim rock, so the wall is rock to the top, not
+  blended into the grass; the shadow map darkens it with depth.
+- **A sinkhole's roof is the ground, not a slab.** The roof over its mouth is at ground level, so it is drawn as the ground:
+  by the tile's own ground material (the blend shader evens and varies its paints' brightness), its shadow map read at the
+  open ground a metre behind it (under the roof the map is the mouth's dark), and the ground's own normals (they lean into the
+  cut beside the pit, and flat ones lit it as a lighter slab with straight edges). Drawn in the rock instead, it was a pale rock
+  plate; the ground round it painted rock closed a route behind it.
 - **Dressing stands on the ground where it is.** Pieces beside a ramp floated at the floor's height.
 - **A door faces out of the cave.** The game lands a creature coming through a door 2 m in front of it (its jump to a door,
   which the default transition script makes). Facing in, an entrance's door landed it behind the back wall, on the hill over
