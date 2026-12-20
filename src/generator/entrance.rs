@@ -82,7 +82,7 @@ impl Kind {
             Kind::Gate => 4.2,
             Kind::Adit => 2.6,
             Kind::Barrow => 2.2,
-            Kind::Stairwell => 2.6,
+            Kind::Stairwell => 2.4,
             _ => 2.9,
         }
     }
@@ -956,5 +956,75 @@ mod tests {
         assert!(top_mid > under_mid + 0.69 && top_back > top_mid);
         // js/entrance.js gives the same: keep them in step.
         assert_eq!(format!("{:.4} {:.4} {:.4} {:.4}", lip(&e, 0.5), under_mid, top_mid, top_back), "-0.4495 2.8969 3.5969 4.5433");
+    }
+
+    /// Entrance `j` (area-file JSON) as the engine reads it.
+    fn read(j: serde_json::Value) -> Entrance {
+        heightmap::entrances_of(&serde_json::json!([j])).unwrap().remove(0)
+    }
+
+    #[test]
+    fn an_entrance_from_before_kinds_is_the_cave_it_was() {
+        let e = read(serde_json::json!({ "x": 10, "y": 10, "dir": 0, "width": 4, "depth": 4, "floor": 0 }));
+        assert_eq!((e.kind, e.closure, e.approach), (Kind::Cave, Closure::Open, Approach::Level));
+        assert!(e.height == 2.9 && e.dressing.is_empty() && e.textures.is_empty() && e.floor_surface().is_none());
+        // (its invisible door at the back, as before)
+        let ([x, _, _], _) = e.door();
+        assert!((x - 13.85).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_gates_door_is_the_great_double_door_in_its_opening_and_its_floor_is_stone() {
+        let e = read(serde_json::json!({ "x": 10, "y": 10, "dir": 0, "width": 4.4, "depth": 4, "floor": 0, "kind": "gate", "rise": 1.5 }));
+        assert_eq!(e.closure.door(), Some((DOUBLE_DOOR, 0)));
+        let ([x, _, _], _) = e.door();
+        assert!((x - (10.0 + FACE + 0.45)).abs() < 1e-4);
+        assert_eq!(e.floor_surface(), Some(4));
+        // On its floor, its steps, not beside them.
+        assert!(e.on_floor(-2.5, 0.0) && !e.on_floor(-2.5, 4.0));
+        // A part's own texture is used; a name the game can't have is left to the kind's.
+        let t = read(serde_json::json!({ "x": 10, "y": 10, "dir": 0, "width": 4, "depth": 4, "floor": 0, "kind": "gate",
+            "textures": { "pillars": "tcm02_flrslabs01", "steps": "not a name!", "nopart": "x" } }));
+        assert_eq!(t.texture("pillars").as_deref(), Some("tcm02_flrslabs01"));
+        assert_eq!(t.texture("steps").as_deref(), Some("tni02_stone01"));
+        assert_eq!(t.texture("face"), None);
+    }
+
+    /// Its parts and their triangles, the rock's, the sum of every corner of them (to the metre) and its dressing, as
+    /// js/entrance.js's test prints them.
+    fn signature(j: serde_json::Value) -> String {
+        let e = read(j);
+        let h = |x: f32, _y: f32| (x - 20.0).max(0.0);
+        let sc = scenery(&e, &h);
+        let parts: Vec<String> = sc.parts.iter().map(|(p, t)| format!("{p}:{}", t.len())).collect();
+        let sum: f64 = sc.parts.iter().flat_map(|(_, t)| t.iter()).chain(sc.rock.iter()).flatten().flatten().map(|v| f64::from(*v)).sum();
+        let d: Vec<String> = dressing(&e).iter().map(|o| format!("{}@{:.2},{:.2},{:.2}", o.model, o.x, o.y, o.z)).collect();
+        format!("{} rock:{} sum:{:.0} | {}", parts.join(","), sc.rock.len(), sum, d.join(" "))
+    }
+
+    #[test]
+    fn the_kinds_shapes_and_dressing_are_the_editors() {
+        let base = |more: serde_json::Value| {
+            let mut j = serde_json::json!({ "id": 1, "x": 20, "y": 30, "dir": 0, "width": 4, "depth": 4, "floor": 0 });
+            j.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            j
+        };
+        // js/entrance.js gives the same (tests/entrance.test.js): keep them in step.
+        assert_eq!(
+            signature(base(serde_json::json!({ "kind": "gate", "width": 4.4, "rise": 1.5 }))),
+            "face:28,pillars:60,lintel:10,steps:50 rock:252 sum:64479 | plc_l09@18.75,34.00,0.00 plc_l10@18.75,26.00,0.00"
+        );
+        assert_eq!(
+            signature(base(serde_json::json!({ "kind": "adit", "width": 3 }))),
+            "timbers:60,rails:130 rock:208 sum:63007 | plc_rbl_006@17.50,33.70,0.00 plc_x0_tim@18.00,27.20,0.00"
+        );
+        assert_eq!(
+            signature(base(serde_json::json!({ "kind": "stairwell", "width": 2.4, "depth": 2.5, "rise": 3 }))),
+            "steps:100,walls:74 rock:116 sum:43218 | "
+        );
+        assert_eq!(
+            signature(base(serde_json::json!({ "kind": "choked", "closure": "vines" }))),
+            " rock:220 sum:35498 | plc_x0_ivy@19.70,28.50,0.00 plc_x0_ivy@19.70,29.50,0.00 plc_x0_ivy@19.70,30.50,0.00 plc_x0_ivy@19.70,31.50,0.00"
+        );
     }
 }
