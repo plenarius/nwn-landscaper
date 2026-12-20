@@ -228,9 +228,10 @@ Building the kinds against it taught these, each now in the engine or the editor
 - **A built face needs the ground level a sample behind it.** The ground's samples are 0.625 m apart, so a slope up to the
   rock behind a face leans 0.625 m out: cut at the face, it stood in front of a gate's face and hid it. The gate's level
   ground runs a sample behind its face, and the face's ledge covers the gap.
-- **A stair's ground stays at its treads.** Cut a riser under them, so the ground between samples never shows over a
-  tread, the stair's head was too steep for the game's walk and the stair was pruned. Its walls hide the ground beside it
-  instead: the cut reaches a sample past them, so no slope rises inside them.
+- **A stair's ground stays at its treads.** Cut lower under them (a riser, or a ramp through their front edges), so the
+  ground between samples never shows over a tread, or cut a sample wider than its walls, and Check paths stopped at the
+  stair's head. Only the landing before its door reaches under the walls, so no slope rises inside them there; between
+  samples the ground still shows over parts of the treads.
 
 Still open after batch 1:
 
