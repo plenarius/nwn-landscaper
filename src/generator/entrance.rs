@@ -499,6 +499,32 @@ fn pit(e: &Entrance, u: f32, v: f32) -> Option<f32> {
     (u <= LIP && (cut || inside)).then(|| e.rise * ((APRON - u) / (APRON - SINK_START)).clamp(0.0, 1.0))
 }
 
+/// How far out from a sinkhole's rim its rock is shaded (m): the ring of rock paint round the rim, lit, was a pale line.
+const RIM_SHADE: f32 = 0.9;
+
+fn smoothstep(a: f32, b: f32, t: f32) -> f32 {
+    let s = ((t - a) / (b - a)).clamp(0.0, 1.0);
+    s * s * (3.0 - 2.0 * s)
+}
+
+/// How much darker the shadow map is at (u, v) (height `z`) round and in a sinkhole's pit: the slope down it darker the deeper it
+/// is, and its wall shaded rock from the rim down into the dark (the sunlit wall read as a bright cliff), with its rim.
+fn sink_darkness(e: &Entrance, u: f32, v: f32, z: Option<f32>) -> f32 {
+    let depth = z.map_or(0.0, |z| ((e.floor + e.rise - z) / e.rise.max(1.0)).clamp(0.0, 1.0));
+    let mut f = if pit(e, u, v).is_some() { 1.0 - 0.7 * depth.powf(0.7) } else { 1.0 };
+    let cut = (SINK_START..-SINK_RADIUS).contains(&u) && v.abs() <= 1.4 + 0.15 * (2.1 * u + seed(e)).sin();
+    if !cut && u <= LIP {
+        // (r: how far inside the rim; the wall stands within a sample of it, the floor at its foot takes some of its shade)
+        // (the shadow map is read from above, so an upright wall's whole height takes the few texels inside the rim: shaded as a
+        // wall in shadow, not by the height the ground there is read at)
+        let r = pit_rim(e, u, v);
+        let wall = smoothstep(-RIM_SHADE, 0.0, r) * (1.0 - smoothstep(0.7, 1.3, r));
+        let shaded = 0.4 - 0.25 * depth.powf(0.6);
+        f = f.min(1.0 - wall * (1.0 - shaded));
+    }
+    f
+}
+
 /// Triangles of a quad a, b, c, d, turned to face `up` (z) or else outward from the cave (-u).
 fn quad(out: &mut Vec<[[f32; 3]; 3]>, q: [[f32; 3]; 4], facing: [f32; 3]) {
     for t in [[q[0], q[1], q[2]], [q[0], q[2], q[3]]] {
@@ -1145,10 +1171,8 @@ pub fn darkness(x: f32, y: f32, z: Option<f32>) -> f32 {
     let mut f = 1.0f32;
     for e in &hm.entrances {
         let (u, v) = e.local(x, y);
-        // (a sinkhole's pit darker the deeper it is: a hole, not a dip)
-        if e.approach == Approach::Spiral && u < 0.0 && pit(e, u, v).is_some() {
-            let depth = z.map_or(0.0, |z| (e.floor + e.rise - z) / e.rise.max(1.0));
-            f = f.min(1.0 - 0.7 * depth.clamp(0.0, 1.0).powf(0.7));
+        if e.approach == Approach::Spiral && u < 0.0 {
+            f = f.min(sink_darkness(e, u, v, z));
         }
         if u < -1.0 || u > e.depth + 1.5 || v.abs() > e.width / 2.0 + 1.5 {
             continue;
