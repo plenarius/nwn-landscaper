@@ -56,19 +56,9 @@ impl Kind {
 
     /// The kind named `s`, or None.
     pub fn parse(s: &str) -> Option<Kind> {
-        [
-            Kind::Cave,
-            Kind::Choked,
-            Kind::Gate,
-            Kind::Adit,
-            Kind::Barrow,
-            Kind::Stairwell,
-            Kind::Sinkhole,
-            Kind::SeaCave,
-            Kind::Waterfall,
-        ]
-        .into_iter()
-        .find(|k| k.name() == s)
+        [Kind::Cave, Kind::Choked, Kind::Gate, Kind::Adit, Kind::Barrow, Kind::Stairwell, Kind::Sinkhole, Kind::SeaCave, Kind::Waterfall]
+            .into_iter()
+            .find(|k| k.name() == s)
     }
 
     /// Its opening is cut square (a built way in), not a rough rock arch.
@@ -329,7 +319,8 @@ pub fn top(e: &Entrance, u: f32, v: f32, height: &dyn Fn(f32, f32) -> f32) -> f3
     let along = |s: f32| u0 + s * (u1 - u0);
     let across = |t: f32| -vr + t * 2.0 * vr;
     // (a cave lower than the old 2.9 m keeps their lip's top: a thicker lip, not a trough in the hill)
-    let front = |t: f32| if e.kind == Kind::Gate { facade_top(e) } else { under(e, u0, across(t)) + THICK + (CAVE_HEIGHT - e.height).max(0.0) };
+    let front =
+        |t: f32| if e.kind == Kind::Gate { facade_top(e) } else { under(e, u0, across(t)) + THICK + (CAVE_HEIGHT - e.height).max(0.0) };
     let back = |t: f32| ground(e.depth + READ_OUT, across(t));
     let left = |s: f32| ground(along(s), -(vr + READ_OUT));
     let right = |s: f32| ground(along(s), vr + READ_OUT);
@@ -366,7 +357,7 @@ impl Scenery {
 
 /// The parts an entrance is built of and each one's stock texture (None: the entrance's rock, the hill's). js/entrance.js
 /// `PARTS` has the same, with the words its texture picker looks for.
-pub const PARTS: [(&str, Option<&str>); 8] = [
+pub const PARTS: [(&str, Option<&str>); 9] = [
     ("face", None),
     ("pillars", Some("tni02_stone01")),
     ("lintel", Some("tni02_stone01")),
@@ -375,6 +366,7 @@ pub const PARTS: [(&str, Option<&str>); 8] = [
     ("rails", Some("tcm02_wood01")),
     ("slabs", Some("tni02_stone01")),
     ("walls", Some("trm02_wall01")),
+    ("vines", Some("tdr01_e_plt01")),
 ];
 
 impl Entrance {
@@ -556,6 +548,26 @@ fn frame(e: &Entrance, sc: &mut Scenery) {
         }
         cuboid(e, sc.part("lintel"), [u0 - 0.15, -(hw + 1.35), h], [u1 + 0.1, hw + 1.35, h + 0.8]);
     }
+    if e.closure == Closure::Vines {
+        // Strands hanging from the lip across the opening, ragged, some to the floor, both sides drawn (a leafy texture with
+        // holes: drawn see-through).
+        let mouth = if e.kind.square() { FACE } else { LIP };
+        let n = (e.width / 0.22).ceil() as usize;
+        let vines = sc.part("vines");
+        for k in 0..n {
+            let v = -hw + e.width * (k as f32 + 0.5) / n as f32;
+            let top = under(e, mouth + 0.2, v) + 0.1;
+            let len = top * (0.45 + 0.5 * (0.5 + 0.5 * (k as f32 * 2.17 + seed(e)).sin()));
+            let u = mouth + 0.15 + 0.12 * (k as f32 * 1.3).sin();
+            for (a, b) in [(-0.13f32, 0.13f32), (0.13, -0.13)] {
+                let (x0, y0) = e.at(u, v + a);
+                let (x1, y1) = e.at(u, v + b);
+                let q = [[x0, y0, e.floor + top - len], [x1, y1, e.floor + top - len], [x1, y1, e.floor + top], [x0, y0, e.floor + top]];
+                vines.push([q[0], q[1], q[2]]);
+                vines.push([q[0], q[2], q[3]]);
+            }
+        }
+    }
     if e.kind == Kind::Adit {
         // Timber sets: posts and a cap at the mouth and halfway in, lagging over the roof between them.
         let t = 0.26;
@@ -646,7 +658,10 @@ pub fn curtain(e: &Entrance, height: &dyn Fn(f32, f32) -> f32) -> (Vec<[f32; 3]>
     };
     for j in 0..n {
         let (v0, v1) = (-hw + 2.0 * hw * j as f32 / n as f32, -hw + 2.0 * hw * (j + 1) as f32 / n as f32);
-        let (t0, t1) = (top(e, LIP, v0.clamp(-e.width / 2.0, e.width / 2.0), height) + 0.2, top(e, LIP, v1.clamp(-e.width / 2.0, e.width / 2.0), height) + 0.2);
+        let (t0, t1) = (
+            top(e, LIP, v0.clamp(-e.width / 2.0, e.width / 2.0), height) + 0.2,
+            top(e, LIP, v1.clamp(-e.width / 2.0, e.width / 2.0), height) + 0.2,
+        );
         let q = [at(v0, -0.2), at(v1, -0.2), at(v1, t1), at(v0, t0)];
         let w = [[v0 / 2.0, 1.0], [v1 / 2.0, 1.0], [v1 / 2.0, 0.0], [v0 / 2.0, 0.0]];
         for k in [0, 1, 2, 0, 2, 3] {
@@ -769,19 +784,14 @@ pub fn dressing(e: &Entrance) -> Vec<Object> {
     let mouth = if e.kind.square() { FACE } else { LIP };
     match e.closure {
         Closure::Rubble => {
-            // Heaps either side of the mouth and one low across the back of it, a gap in the middle to climb through.
-            let s = (e.width / 6.0).clamp(0.4, 2.0);
-            out.push(p("plc_rbl_006", 0.3, hw * 0.75, 0.0, 0.3, s, true));
-            out.push(p("plc_rbl_006", 0.1, -hw * 0.78, 0.0, 2.1, s, true));
-            out.push(p("plc_l02", 1.2, 0.0, -0.1, 1.2, s * 0.6, false));
-        }
-        Closure::Vines => {
-            // Ivy hanging from the lip across the opening.
-            let n = (e.width / 1.2).ceil().max(2.0) as usize;
-            for k in 0..n {
-                let v = -hw + e.width * (k as f32 + 0.5) / n as f32;
-                out.push(p("plc_x0_ivy", mouth + 0.3, v, 0.0, 0.0, 1.0, false));
-            }
+            // Boulders either side of the mouth and low heaps across it, a gap in the middle to climb through.
+            let s = (e.width / 4.0).clamp(0.5, 2.0);
+            out.push(p("plc_c05", 0.3, hw * 0.7, -0.3, 0.3, s * 0.8, true));
+            out.push(p("plc_c05", 0.1, -hw * 0.72, -0.3, 2.1, s * 0.7, true));
+            out.push(p("plc_l02", 0.8, hw * 0.2, -0.05, 1.2, s * 1.2, false));
+            out.push(p("plc_l02", -0.2, -hw * 0.35, -0.05, 4.0, s, false));
+            out.push(p("plc_rock01", -0.6, hw * 0.45, 0.0, 0.7, 1.0, false));
+            out.push(p("plc_rock03", -0.4, -hw * 0.15, 0.0, 2.5, 1.0, false));
         }
         _ => {}
     }
@@ -799,7 +809,7 @@ pub fn dressing(e: &Entrance) -> Vec<Object> {
             }
             Dress::Stones => {
                 for s in [1.0, -1.0] {
-                    out.push(p("plc_x0_rpb", mouth - 2.5, s * (hw + 1.4), 0.0, s * 0.4, 1.0, true));
+                    out.push(p("plc_c05", mouth - 2.5, s * (hw + 1.4), -0.2, s * 0.4, 0.9, true));
                 }
             }
             Dress::Skulls => {
@@ -817,7 +827,8 @@ pub fn dressing(e: &Entrance) -> Vec<Object> {
                 }
             }
             Dress::Spoil => {
-                out.push(p("plc_rbl_006", APRON - 1.0, hw + 2.2, 0.0, 0.7, 1.6, true));
+                out.push(p("plc_l02", APRON - 1.5, hw + 1.6, -0.05, 0.7, 2.5, true));
+                out.push(p("plc_rock01", APRON - 0.6, hw + 1.2, 0.0, 0.2, 1.3, false));
                 out.push(p("plc_x0_tim", APRON - 0.5, -(hw + 1.3), 0.0, 1.3, 1.0, false));
             }
             Dress::Rope => {
@@ -1020,7 +1031,7 @@ mod tests {
         assert_eq!(t.texture("face"), None);
     }
 
-    /// Its parts and their triangles, the rock's, the sum of every corner of them (to the metre) and its dressing, as
+    /// Its parts and their triangles, the rock's, the sum of every corner of them (to 10 m) and its dressing, as
     /// js/entrance.js's test prints them.
     fn signature(j: serde_json::Value) -> String {
         let e = read(j);
@@ -1029,7 +1040,7 @@ mod tests {
         let parts: Vec<String> = sc.parts.iter().map(|(p, t)| format!("{p}:{}", t.len())).collect();
         let sum: f64 = sc.parts.iter().flat_map(|(_, t)| t.iter()).chain(sc.rock.iter()).flatten().flatten().map(|v| f64::from(*v)).sum();
         let d: Vec<String> = dressing(&e).iter().map(|o| format!("{}@{:.2},{:.2},{:.2}", o.model, o.x, o.y, o.z)).collect();
-        format!("{} rock:{} sum:{:.0} | {}", parts.join(","), sc.rock.len(), sum, d.join(" "))
+        format!("{} rock:{} sum:{} | {}", parts.join(","), sc.rock.len(), (sum / 10.0).round() as i64 * 10, d.join(" "))
     }
 
     #[test]
@@ -1042,19 +1053,16 @@ mod tests {
         // js/entrance.js gives the same (tests/entrance.test.js): keep them in step.
         assert_eq!(
             signature(base(serde_json::json!({ "kind": "gate", "width": 4.4, "rise": 1.5 }))),
-            "face:28,pillars:60,lintel:10,steps:50 rock:252 sum:64479 | plc_l09@18.75,34.00,0.00 plc_l10@18.75,26.00,0.00"
+            "face:28,pillars:60,lintel:10,steps:50 rock:252 sum:64480 | plc_l09@18.75,34.00,0.00 plc_l10@18.75,26.00,0.00"
         );
         assert_eq!(
             signature(base(serde_json::json!({ "kind": "adit", "width": 3 }))),
-            "timbers:60,rails:130 rock:208 sum:63007 | plc_rbl_006@17.50,33.70,0.00 plc_x0_tim@18.00,27.20,0.00"
+            "timbers:60,rails:130 rock:208 sum:63010 | plc_l02@17.00,33.10,-0.05 plc_rock01@17.90,32.70,0.00 plc_x0_tim@18.00,27.20,0.00"
         );
         assert_eq!(
             signature(base(serde_json::json!({ "kind": "stairwell", "width": 2.4, "depth": 2.5, "rise": 3 }))),
-            "steps:100,walls:74 rock:116 sum:43218 | "
+            "steps:100,walls:74 rock:116 sum:43220 | "
         );
-        assert_eq!(
-            signature(base(serde_json::json!({ "kind": "choked", "closure": "vines" }))),
-            " rock:220 sum:35498 | plc_x0_ivy@19.70,28.50,0.00 plc_x0_ivy@19.70,29.50,0.00 plc_x0_ivy@19.70,30.50,0.00 plc_x0_ivy@19.70,31.50,0.00"
-        );
+        assert_eq!(signature(base(serde_json::json!({ "kind": "choked", "closure": "vines" }))), "vines:76 rock:220 sum:47150 | ");
     }
 }

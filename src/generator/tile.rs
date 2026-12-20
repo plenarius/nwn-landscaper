@@ -455,7 +455,17 @@ pub(super) fn tile_model(
                 let both: Vec<[f32; 3]> = local.chunks(3).flat_map(|t| [t[0], t[1], t[2], t[0], t[2], t[1]]).collect();
                 let buv: Vec<[f32; 2]> = uvs.chunks(3).flat_map(|t| [t[0], t[1], t[2], t[0], t[2], t[1]]).collect();
                 let props = super::falls::props(None);
-                mdl::trimesh_listed(&mut s, &format!("{name}_e{k}fall"), name, super::falls::STOCK_TEXTURE, &props, &both, &buv, None, None);
+                mdl::trimesh_listed(
+                    &mut s,
+                    &format!("{name}_e{k}fall"),
+                    name,
+                    super::falls::STOCK_TEXTURE,
+                    &props,
+                    &both,
+                    &buv,
+                    None,
+                    None,
+                );
             }
             // The built parts, each in its texture (the face's, the rock's), box mapped a texture to 2 m and shadowed as the rock.
             for (part, tris) in &sc.parts {
@@ -465,7 +475,13 @@ pub(super) fn tile_model(
                 let mut by_side: [Vec<[u32; 3]>; 3] = Default::default();
                 for f in &g.tris {
                     let n = face_normal(f.map(|i| g.verts[i as usize]));
-                    let side = if n[2].abs() > 0.7 { 2 } else if n[0].abs() > n[1].abs() { 0 } else { 1 };
+                    let side = if n[2].abs() > 0.7 {
+                        2
+                    } else if n[0].abs() > n[1].abs() {
+                        0
+                    } else {
+                        1
+                    };
                     by_side[side].push(*f);
                 }
                 for (side, faces) in by_side.iter().enumerate().filter(|(_, f)| !f.is_empty()) {
@@ -478,6 +494,11 @@ pub(super) fn tile_model(
                         }
                     };
                     let node = format!("{name}_e{k}{}{side}", &part[..3]);
+                    // (vines are leaves with holes: see-through, and lit as they are, not shadowed)
+                    if *part == "vines" {
+                        trimesh_full(&mut s, &node, name, &bitmap, "  transparencyhint 1\n", &g, faces, &uv, None);
+                        continue;
+                    }
                     if shadow {
                         let mat = mtr_name(name, mtrs.len());
                         mtrs.push((mat.clone(), tile_mtr(&bitmap, Some(&shadow_map), None)));
