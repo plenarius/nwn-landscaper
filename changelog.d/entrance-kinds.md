@@ -13,6 +13,6 @@
 - An entrance's door faces out of the cave: a creature coming through it lands in the room (or before a visible door), not
   2 m behind the back wall, on the hill over the cave, as before.
 - How the kinds look, from a player's eye: a gate's face is flat dressed stone round its frame, the hill kept out of its way;
-  a stairwell's walls stand just over the grass under a coping; a barrow's mound is lit over its roof; a sinkhole is a
+  a stairwell's walls stand a hand over the grass under a coping; a barrow's mound is lit over its roof; a sinkhole is a
   ragged rock pit, its mouth in the far wall; a cave darkens with depth; a 15 m maw's walls are rock; a waterfall's water
   spills over the hill above the mouth, ragged along its top, with foam at its foot.
