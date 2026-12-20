@@ -102,6 +102,10 @@ pub struct Entrance {
     pub rise: f32,
     /// What stands round it.
     pub dressing: Vec<crate::generator::entrance::Dress>,
+    /// Its parts' own textures, by part (generator::entrance::PARTS): the rest are the kind's.
+    pub textures: Vec<(String, String)>,
+    /// Its floor's walkmesh surface (a surfacemat.2da row); None: its kind's.
+    pub surface: Option<u32>,
 }
 
 /// How a bridge is built (bridge.rs): what it is made of and what holds it up.

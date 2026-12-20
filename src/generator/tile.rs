@@ -448,11 +448,9 @@ pub(super) fn tile_model(
             }
             let back = grid(&sc.back);
             trimesh_with(&mut s, &format!("{name}_e{k}dark"), name, ENTRANCE_DARK, "", &back, &back.tris, |v| [v[0], v[1]]);
-            // The built frame, in stock dressed stone and timber, box mapped a texture to 2 m and shadowed as the rock.
-            for (part, bitmap, tris) in [("stn", entrance::STONE, &sc.stone), ("tim", entrance::TIMBER, &sc.timber)] {
-                if tris.is_empty() {
-                    continue;
-                }
+            // The built parts, each in its texture (the face's, the rock's), box mapped a texture to 2 m and shadowed as the rock.
+            for (part, tris) in &sc.parts {
+                let bitmap = e.texture(part).unwrap_or_else(|| rock.clone());
                 let g = grid(tris);
                 // (each face mapped from the side it faces most: an upright one along its run, a flat one from above)
                 let mut by_side: [Vec<[u32; 3]>; 3] = Default::default();
@@ -470,13 +468,13 @@ pub(super) fn tile_model(
                             _ => [x / 2.0, y / 2.0],
                         }
                     };
-                    let node = format!("{name}_e{k}{part}{side}");
+                    let node = format!("{name}_e{k}{}{side}", &part[..3]);
                     if shadow {
                         let mat = mtr_name(name, mtrs.len());
-                        mtrs.push((mat.clone(), tile_mtr(bitmap, Some(&shadow_map), None)));
-                        trimesh_full(&mut s, &node, name, bitmap, &format!("  materialname {mat}\n"), &g, faces, &uv, Some(&shadow_uv));
+                        mtrs.push((mat.clone(), tile_mtr(&bitmap, Some(&shadow_map), None)));
+                        trimesh_full(&mut s, &node, name, &bitmap, &format!("  materialname {mat}\n"), &g, faces, &uv, Some(&shadow_uv));
                     } else {
-                        trimesh_full(&mut s, &node, name, bitmap, "", &g, faces, &uv, None);
+                        trimesh_full(&mut s, &node, name, &bitmap, "", &g, faces, &uv, None);
                     }
                 }
             }
@@ -713,7 +711,10 @@ fn water_cells(hm: &heightmap::Heightmap, tx: usize, ty: usize, base: f32) -> Op
 /// deep-water surface where it walks deep water (crate::export_settings::Settings::deep_water_surface), wading water where walkable ground is, else the painted texture's (grass unpainted).
 pub(super) fn surfaced(w: &Walk, tx: usize, ty: usize, painter: Option<&Painter>) -> Walk {
     let split = split_by_band(w, tx, ty);
-    surfaced_with(split.as_ref().unwrap_or(w), tx, ty, |x, y| painter.map_or(MAT_GRASS, |p| p.textures[p.nearest(x, y) as usize].surface))
+    surfaced_with(split.as_ref().unwrap_or(w), tx, ty, |x, y| {
+        // (an entrance's floor: its kind's footsteps, or its own)
+        entrance::floor_surface(x, y).unwrap_or_else(|| painter.map_or(MAT_GRASS, |p| p.textures[p.nearest(x, y) as usize].surface))
+    })
 }
 
 /// Where the area walks a short swimmers' band at swim depth, `w` with its faces split where the row would change: on a bed of

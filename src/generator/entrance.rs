@@ -264,6 +264,8 @@ pub const STEP_TREAD: f32 = 0.6;
 pub const APRON: f32 = -1.5;
 /// Where a square-cut opening's face is (u).
 pub const FACE: f32 = -0.3;
+/// A sinkhole's radius (m): its pit's middle is this far before the mouth (the editor carves it).
+pub const SINK_RADIUS: f32 = 5.0;
 
 /// The shape of a natural cave mouth (the editor's js/entrance.js has the same; keep them in step). Heights are over the entrance's
 /// floor; u and v in its own frame.
@@ -326,7 +328,8 @@ pub fn top(e: &Entrance, u: f32, v: f32, height: &dyn Fn(f32, f32) -> f32) -> f3
     };
     let along = |s: f32| u0 + s * (u1 - u0);
     let across = |t: f32| -vr + t * 2.0 * vr;
-    let front = |t: f32| if e.kind == Kind::Gate { facade_top(e) } else { under(e, u0, across(t)) + THICK };
+    // (a cave lower than the old 2.9 m keeps their lip's top: a thicker lip, not a trough in the hill)
+    let front = |t: f32| if e.kind == Kind::Gate { facade_top(e) } else { under(e, u0, across(t)) + THICK + (CAVE_HEIGHT - e.height).max(0.0) };
     let back = |t: f32| ground(e.depth + READ_OUT, across(t));
     let left = |s: f32| ground(along(s), -(vr + READ_OUT));
     let right = |s: f32| ground(along(s), vr + READ_OUT);
@@ -338,24 +341,80 @@ pub fn top(e: &Entrance, u: f32, v: f32, height: &dyn Fn(f32, f32) -> f32) -> f3
 }
 
 /// An entrance's scenery, in area metres (x, y, z): the roof's top (the hill's paint), its rock (underside and lip), the dark back,
-/// and the built frame: dressed stone and timber.
+/// and its kind's built parts, each in its own texture ([`PARTS`]).
 pub struct Scenery {
     /// The roof's top, painted as the hill around it.
     pub top: Vec<[[f32; 3]; 3]>,
-    /// The rock: the roof's underside and its lip, a square opening's jambs, a gate's cut face.
+    /// The rock: the roof's underside and its lip, a square opening's jambs.
     pub rock: Vec<[[f32; 3]; 3]>,
     /// The dark back, which hides that the cave ends there.
     pub back: Vec<[[f32; 3]; 3]>,
-    /// Dressed stone: pillars, lintels, slabs, steps, stair walls ([`STONE`]).
-    pub stone: Vec<[[f32; 3]; 3]>,
-    /// Timber: a mine's frame and rails ([`TIMBER`]).
-    pub timber: Vec<[[f32; 3]; 3]>,
+    /// The built parts, by name ([`PARTS`]), in the order they are first made.
+    pub parts: Vec<(&'static str, Vec<[[f32; 3]; 3]>)>,
 }
 
-/// The stock texture of an entrance's dressed stone.
-pub const STONE: &str = "tni02_stone01";
-/// The stock texture of its timber.
-pub const TIMBER: &str = "tcm02_wood01";
+impl Scenery {
+    /// The triangles of part `name`.
+    fn part(&mut self, name: &'static str) -> &mut Vec<[[f32; 3]; 3]> {
+        let k = self.parts.iter().position(|(n, _)| *n == name).unwrap_or_else(|| {
+            self.parts.push((name, Vec::new()));
+            self.parts.len() - 1
+        });
+        &mut self.parts[k].1
+    }
+}
+
+/// The parts an entrance is built of and each one's stock texture (None: the entrance's rock, the hill's). js/entrance.js
+/// `PARTS` has the same, with the words its texture picker looks for.
+pub const PARTS: [(&str, Option<&str>); 8] = [
+    ("face", None),
+    ("pillars", Some("tni02_stone01")),
+    ("lintel", Some("tni02_stone01")),
+    ("steps", Some("tni02_stone01")),
+    ("timbers", Some("tcm02_wood01")),
+    ("rails", Some("tcm02_wood01")),
+    ("slabs", Some("tni02_stone01")),
+    ("walls", Some("trm02_wall01")),
+];
+
+impl Entrance {
+    /// The texture of its part `part`: its own (`textures`), else the part's stock one; None: its rock.
+    pub fn texture(&self, part: &str) -> Option<String> {
+        self.textures
+            .iter()
+            .find(|(p, _)| p == part)
+            .map(|(_, t)| t.clone())
+            .or_else(|| PARTS.iter().find(|(p, _)| *p == part).and_then(|(_, t)| t.map(str::to_string)))
+    }
+
+    /// Its floor's walkmesh surface (a surfacemat.2da row): its own, else its kind's (stone for a built one, dirt for a mine);
+    /// None: the paint's, as a cave's.
+    pub fn floor_surface(&self) -> Option<u32> {
+        self.surface.or(match self.kind {
+            Kind::Gate | Kind::Barrow | Kind::Stairwell => Some(4),
+            Kind::Adit => Some(1),
+            _ => None,
+        })
+    }
+
+    /// Whether (u, v) is on its floor: the notch, the apron and its steps or stair.
+    pub fn on_floor(&self, u: f32, v: f32) -> bool {
+        let flight = match self.approach {
+            Approach::Steps | Approach::Down => steps(self) as f32 * STEP_TREAD,
+            _ => 0.0,
+        };
+        v.abs() <= self.width / 2.0 + 0.3 && u >= APRON - flight && u <= self.depth
+    }
+}
+
+/// The surface the floor of an entrance at (x, y) gives its walkmesh there, if one does.
+pub fn floor_surface(x: f32, y: f32) -> Option<u32> {
+    let hm = heightmap::current()?;
+    hm.entrances.iter().find_map(|e| {
+        let (u, v) = e.local(x, y);
+        e.floor_surface().filter(|_| e.on_floor(u, v))
+    })
+}
 
 /// Triangles of a quad a, b, c, d, turned to face `up` (z) or else outward from the cave (-u).
 fn quad(out: &mut Vec<[[f32; 3]; 3]>, q: [[f32; 3]; 4], facing: [f32; 3]) {
@@ -387,7 +446,7 @@ pub fn scenery(e: &Entrance, height: &dyn Fn(f32, f32) -> f32) -> Scenery {
         let l = lip(e, v);
         (l + i as f32 * (e.depth - l) / nu as f32, v)
     };
-    let mut sc = Scenery { top: Vec::new(), rock: Vec::new(), back: Vec::new(), stone: Vec::new(), timber: Vec::new() };
+    let mut sc = Scenery { top: Vec::new(), rock: Vec::new(), back: Vec::new(), parts: Vec::new() };
     for i in 0..nu {
         for j in 0..nv {
             let c = [uv_at(i, j), uv_at(i + 1, j), uv_at(i + 1, j + 1), uv_at(i, j + 1)];
@@ -475,12 +534,13 @@ fn frame(e: &Entrance, sc: &mut Scenery) {
     if e.kind == Kind::Gate {
         // The face cut flat, beyond the opening either side and over it, its top and ends closed.
         let (fw, top) = (hw + 2.2, facade_top(e));
-        across(e, &mut sc.rock, FACE, [hw, fw], [-0.4, top], -1.0);
-        across(e, &mut sc.rock, FACE, [-fw, -hw], [-0.4, top], -1.0);
-        across(e, &mut sc.rock, FACE, [-hw, hw], [h, top], -1.0);
-        cuboid(e, &mut sc.rock, [FACE, -fw, top - 0.4], [FACE + 1.4, fw, top]);
+        let face = sc.part("face");
+        across(e, face, FACE, [hw, fw], [-0.4, top], -1.0);
+        across(e, face, FACE, [-fw, -hw], [-0.4, top], -1.0);
+        across(e, face, FACE, [-hw, hw], [h, top], -1.0);
+        cuboid(e, face, [FACE, -fw, top - 0.4], [FACE + 1.4, fw, top]);
         for s in [-1.0, 1.0] {
-            along(e, &mut sc.rock, s * fw, [FACE, FACE + 1.4], &|_| [-0.4, top], s);
+            along(e, face, s * fw, [FACE, FACE + 1.4], &|_| [-0.4, top], s);
         }
     }
     if e.dressing.contains(&Dress::Pillars) || e.kind == Kind::Gate {
@@ -489,11 +549,12 @@ fn frame(e: &Entrance, sc: &mut Scenery) {
         for s in [-1.0f32, 1.0] {
             let (va, vb) = (s * (hw + 0.25), s * (hw + 1.05));
             let (v0, v1) = (va.min(vb), va.max(vb));
-            cuboid(e, &mut sc.stone, [u0 - 0.1, v0 - 0.1, -0.3], [u1 + 0.1, v1 + 0.1, 0.35]);
-            cuboid(e, &mut sc.stone, [u0, v0, 0.35], [u1, v1, h - 0.3]);
-            cuboid(e, &mut sc.stone, [u0 - 0.1, v0 - 0.1, h - 0.3], [u1 + 0.1, v1 + 0.1, h]);
+            let pillars = sc.part("pillars");
+            cuboid(e, pillars, [u0 - 0.1, v0 - 0.1, -0.3], [u1 + 0.1, v1 + 0.1, 0.35]);
+            cuboid(e, pillars, [u0, v0, 0.35], [u1, v1, h - 0.3]);
+            cuboid(e, pillars, [u0 - 0.1, v0 - 0.1, h - 0.3], [u1 + 0.1, v1 + 0.1, h]);
         }
-        cuboid(e, &mut sc.stone, [u0 - 0.15, -(hw + 1.35), h], [u1 + 0.1, hw + 1.35, h + 0.8]);
+        cuboid(e, sc.part("lintel"), [u0 - 0.15, -(hw + 1.35), h], [u1 + 0.1, hw + 1.35, h + 0.8]);
     }
     if e.kind == Kind::Adit {
         // Timber sets: posts and a cap at the mouth and halfway in, lagging over the roof between them.
@@ -501,9 +562,9 @@ fn frame(e: &Entrance, sc: &mut Scenery) {
         for u in [FACE + 0.05, e.depth * 0.5] {
             for s in [-1.0f32, 1.0] {
                 let v = s * (hw - t / 2.0);
-                cuboid(e, &mut sc.timber, [u, v - t / 2.0, -0.05], [u + t, v + t / 2.0, h - t]);
+                cuboid(e, sc.part("timbers"), [u, v - t / 2.0, -0.05], [u + t, v + t / 2.0, h - t]);
             }
-            cuboid(e, &mut sc.timber, [u - 0.05, -(hw + 0.15), h - t], [u + t + 0.05, hw + 0.15, h]);
+            cuboid(e, sc.part("timbers"), [u - 0.05, -(hw + 0.15), h - t], [u + t + 0.05, hw + 0.15, h]);
         }
     }
     if e.dressing.contains(&Dress::Rails) {
@@ -511,20 +572,20 @@ fn frame(e: &Entrance, sc: &mut Scenery) {
         let (u0, u1) = (APRON - 1.0, e.depth - 0.2);
         let mut u = u0;
         while u < u1 {
-            cuboid(e, &mut sc.timber, [u, -0.65, -0.02], [u + 0.18, 0.65, 0.06]);
+            cuboid(e, sc.part("rails"), [u, -0.65, -0.02], [u + 0.18, 0.65, 0.06]);
             u += 0.6;
         }
         for s in [-1.0f32, 1.0] {
-            cuboid(e, &mut sc.timber, [u0, s * 0.45 - 0.04, 0.06], [u1, s * 0.45 + 0.04, 0.14]);
+            cuboid(e, sc.part("rails"), [u0, s * 0.45 - 0.04, 0.06], [u1, s * 0.45 + 0.04, 0.14]);
         }
     }
     if e.kind == Kind::Barrow {
         // Two upright slabs and a capstone.
         for s in [-1.0f32, 1.0] {
             let (va, vb) = (s * hw, s * (hw + 0.55));
-            cuboid(e, &mut sc.stone, [FACE - 0.35, va.min(vb), -0.3], [FACE + 0.35, va.max(vb), h]);
+            cuboid(e, sc.part("slabs"), [FACE - 0.35, va.min(vb), -0.3], [FACE + 0.35, va.max(vb), h]);
         }
-        cuboid(e, &mut sc.stone, [FACE - 0.5, -(hw + 0.85), h], [FACE + 0.5, hw + 0.85, h + 0.55]);
+        cuboid(e, sc.part("slabs"), [FACE - 0.5, -(hw + 0.85), h], [FACE + 0.5, hw + 0.85, h + 0.55]);
     }
     match e.approach {
         Approach::Steps => {
@@ -532,10 +593,11 @@ fn frame(e: &Entrance, sc: &mut Scenery) {
             let n = steps(e);
             let r = e.rise / n as f32;
             let vw = hw + 0.4;
-            cuboid(e, &mut sc.stone, [APRON, -vw, -e.rise - 0.3], [FACE - 0.05, vw, 0.02]);
+            let steps = sc.part("steps");
+            cuboid(e, steps, [APRON, -vw, -e.rise - 0.3], [FACE - 0.05, vw, 0.02]);
             for k in 1..n {
                 let u1 = APRON - (k - 1) as f32 * STEP_TREAD;
-                cuboid(e, &mut sc.stone, [u1 - STEP_TREAD, -vw, -e.rise - 0.3], [u1, vw, 0.02 - k as f32 * r]);
+                cuboid(e, steps, [u1 - STEP_TREAD, -vw, -e.rise - 0.3], [u1, vw, 0.02 - k as f32 * r]);
             }
         }
         Approach::Down => {
@@ -546,19 +608,20 @@ fn frame(e: &Entrance, sc: &mut Scenery) {
             let start = APRON - len;
             for k in 0..n {
                 let u0 = start + k as f32 * STEP_TREAD;
-                cuboid(e, &mut sc.stone, [u0, -hw - 0.05, -0.4], [u0 + STEP_TREAD, hw + 0.05, e.rise - (k + 1) as f32 * r + 0.02]);
+                cuboid(e, sc.part("steps"), [u0, -hw - 0.05, -0.4], [u0 + STEP_TREAD, hw + 0.05, e.rise - (k + 1) as f32 * r + 0.02]);
             }
             let wall = hw + 0.3;
             let top = e.rise + 0.8;
             for s in [-1.0f32, 1.0] {
                 // (the stair side of each wall, from the treads' line up past the ground, and the parapet on it)
-                along(e, &mut sc.stone, s * wall, [start, FACE], &|u| [(e.rise * (APRON - u) / len).clamp(0.0, e.rise) - 0.3, top], -s);
+                along(e, sc.part("walls"), s * wall, [start, FACE], &|u| [(e.rise * (APRON - u) / len).clamp(0.0, e.rise) - 0.3, top], -s);
                 let (va, vb) = (s * wall, s * (wall + 0.45));
-                cuboid(e, &mut sc.stone, [start - 0.45, va.min(vb), e.rise - 0.6], [FACE, va.max(vb), top]);
+                cuboid(e, sc.part("walls"), [start - 0.45, va.min(vb), e.rise - 0.6], [FACE, va.max(vb), top]);
             }
-            across(e, &mut sc.stone, FACE, [-(wall + 0.45), -hw], [-0.4, top], -1.0);
-            across(e, &mut sc.stone, FACE, [hw, wall + 0.45], [-0.4, top], -1.0);
-            across(e, &mut sc.stone, FACE, [-hw, hw], [h, top], -1.0);
+            let walls = sc.part("walls");
+            across(e, walls, FACE, [-(wall + 0.45), -hw], [-0.4, top], -1.0);
+            across(e, walls, FACE, [hw, wall + 0.45], [-0.4, top], -1.0);
+            across(e, walls, FACE, [-hw, hw], [h, top], -1.0);
         }
         _ => {}
     }
@@ -633,11 +696,24 @@ impl Entrance {
             height: num("height").filter(|h| *h > 0.3).unwrap_or(kind.height()),
             closure: j["closure"].as_str().and_then(Closure::parse).unwrap_or(kind.closure()),
             approach: j["approach"].as_str().and_then(Approach::parse).unwrap_or(kind.approach()),
-            rise: num("rise").map_or(0.0, f32::abs),
+            rise: num("rise").map_or(0.0, f32::abs).min(20.0),
             dressing: match j["dressing"].as_array() {
                 Some(list) => list.iter().filter_map(|d| d.as_str().and_then(Dress::parse)).collect(),
                 None => kind.dressing(),
             },
+            // (a part's texture: a texture's name as the game's are; anything else is left to the kind's)
+            textures: j["textures"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter(|(p, _)| PARTS.iter().any(|(q, _)| q == p))
+                .filter_map(|(p, t)| {
+                    t.as_str()
+                        .filter(|n| (1..=16).contains(&n.len()) && n.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'))
+                        .map(|t| (p.clone(), t.to_ascii_lowercase()))
+                })
+                .collect(),
+            surface: j["surface"].as_u64().filter(|s| *s <= u64::from(heightmap::MAX_SURFACE)).map(|s| s as u32),
         }
     }
 }
@@ -664,17 +740,17 @@ pub fn dressing(e: &Entrance) -> Vec<Object> {
     match e.closure {
         Closure::Rubble => {
             // Heaps either side of the mouth and one low across the back of it, a gap in the middle to climb through.
-            let s = (e.width / 3.0).clamp(0.6, 2.5);
-            out.push(p("plc_rbl_006", 0.4, hw * 0.6, 0.0, 0.3, s, true));
-            out.push(p("plc_rbl_006", 0.2, -hw * 0.62, 0.0, 2.1, s, true));
-            out.push(p("plc_l02", 0.9, 0.0, -0.1, 1.2, s * 0.7, false));
+            let s = (e.width / 6.0).clamp(0.4, 2.0);
+            out.push(p("plc_rbl_006", 0.3, hw * 0.75, 0.0, 0.3, s, true));
+            out.push(p("plc_rbl_006", 0.1, -hw * 0.78, 0.0, 2.1, s, true));
+            out.push(p("plc_l02", 1.2, 0.0, -0.1, 1.2, s * 0.6, false));
         }
         Closure::Vines => {
             // Ivy hanging from the lip across the opening.
             let n = (e.width / 1.2).ceil().max(2.0) as usize;
             for k in 0..n {
                 let v = -hw + e.width * (k as f32 + 0.5) / n as f32;
-                out.push(p("plc_x0_ivy", mouth + 0.15, v, under(e, mouth + 0.15, v) - 0.2, 0.0, 1.0, false));
+                out.push(p("plc_x0_ivy", mouth + 0.3, v, 0.0, 0.0, 1.0, false));
             }
         }
         _ => {}
@@ -683,7 +759,7 @@ pub fn dressing(e: &Entrance) -> Vec<Object> {
         match d {
             Dress::Statues => {
                 for (s, m) in [(1.0, "plc_l09"), (-1.0, "plc_l10")] {
-                    out.push(p(m, mouth - 1.6, s * (hw + 2.0), 0.0, 0.0, 1.0, true));
+                    out.push(p(m, APRON + 0.25, s * (hw + 1.8), 0.0, 0.0, 1.0, true));
                 }
             }
             Dress::Runes => {
@@ -692,8 +768,8 @@ pub fn dressing(e: &Entrance) -> Vec<Object> {
                 }
             }
             Dress::Stones => {
-                for (s, m) in [(1.0, "plc_x0_rs1"), (-1.0, "plc_x0_rs2")] {
-                    out.push(p(m, mouth - 3.0, s * (hw + 1.4), 0.0, s * 0.2, 1.2, true));
+                for s in [1.0, -1.0] {
+                    out.push(p("plc_x0_rpb", mouth - 2.5, s * (hw + 1.4), 0.0, s * 0.4, 1.0, true));
                 }
             }
             Dress::Skulls => {
@@ -715,7 +791,7 @@ pub fn dressing(e: &Entrance) -> Vec<Object> {
                 out.push(p("plc_x0_tim", APRON - 0.5, -(hw + 1.3), 0.0, 1.3, 1.0, false));
             }
             Dress::Rope => {
-                out.push(p("px2_d03", mouth - 0.3, hw + 0.6, 0.0, 0.0, 1.0, false));
+                out.push(p("px2_d03", -2.0 * SINK_RADIUS + 0.4, 0.0, 0.0, 0.0, 1.0, false));
             }
             Dress::Pillars | Dress::Rails => {}
         }
@@ -723,7 +799,7 @@ pub fn dressing(e: &Entrance) -> Vec<Object> {
     let ground = |u: f32| match e.approach {
         // (before a raised floor the ground is the rise lower; the stair's top is the rise higher)
         Approach::Steps if u < APRON => -e.rise,
-        Approach::Down if u < APRON => e.rise,
+        Approach::Down | Approach::Spiral if u < APRON => e.rise,
         _ => 0.0,
     };
     out.into_iter()

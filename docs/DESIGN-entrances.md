@@ -17,27 +17,74 @@ there is today, the plan for every kind, and what batch 1 built (`generator/entr
   (`door: false`). `cut.rs` passes each entrance's whole JSON object into the piece its mouth is in, so new fields survive a cut
   with no change there.
 
-## One tool, many kinds
+## One tool, many kinds, built like bridges
 
-One Entrance tool, with a **kind** picker and shared options under it, not a tool per kind. A kind is a preset: it sets the
-options below to its own defaults, and picks the shape of the hood, the frame round the opening and the dressing. The builder
-can change any option after picking a kind (a carved gate with a portcullis, a mine adit with no rails).
+One Entrance tool, with a **kind** picker and shared options under it, not a tool per kind. It works the way the Bridge tool
+does (handbook [Bridges](handbook/draw.md#bridges)), so every later kind is a set of parts and defaults, not a tool of its own:
 
-Each entrance in the area file gains these fields. All are optional; a missing one is the kind's default, so an old area's
-entrance (no `kind`) loads as `kind: "cave"` at its saved width, 2.9 m high, open, level: exactly as before (the hood's numbers
-are unchanged, and a test checks the engine and the editor still agree on them).
+- **Built from parts.** A kind is generated geometry made of named parts, each with its own texture: a carved gate's
+  **Face**, **Pillars**, **Lintel** and **Steps**; a mine's **Timbers** and **Rails**; a barrow's **Slabs**; a stairwell's
+  **Walls** and **Steps**. The **Textures** rows are the bridge's: a swatch per part, a picker of thumbnails of the game's
+  and the haks' textures, those the part is likely made of first, a search, and **×** back to the kind's own. The kind sets
+  the defaults; the export builds each part in its texture. The hood is not a part: it is the hill's rock, as today
+  (`rock`, the slope's own).
+- **Free dimensions.** Width, height and depth are typed, within ranges (width 1 to 16 m, height 1 to 10 m, depth 2 to 10
+  m). A cave's sizes (crawl, person, wagon, maw) are quick presets over them.
+- **Opening an entrance edits it**, like an open bridge: a click on one with the Entrance tool opens it in the panel; its
+  fields apply at once, each change is one Ctrl+Z, and changes are shared in a live session (they are edit commands, as a
+  bridge's are). A change of size, kind or approach carves again: the ground the entrance was carved from is kept with it
+  (`was`, the samples its carving changed), put back, and carved anew, so a narrower mouth leaves no trace of the wider one.
+- **Footsteps** (`surface`): the floor's walkmesh surface (`surfacemat.2da` row), by kind (stone for built kinds, dirt for a
+  mine; a cave's floor keeps its paint's), and any of the game's walkable surfaces instead.
+- **Check paths** walks to every entrance's door from outside it (the door's route, as today), and warns with the reason
+  when it can't.
+
+Still to come, in the same model (batch 2): a placed model's keys and handles on an open entrance (`G` or the arrows move
+it, `R` or the ring turns it, `Q` and `E` 15 degrees, `S` its width, `H` its height, typed numbers exact); bend points on an
+approach (Shift+click a ramp, steps or ledge path to bend it, as bridge bends); clearing small objects from its way (and
+Ctrl+Z bringing them back); and **entrance kits**.
+
+### Entrance kits
+
+A server's own doorways and gates, listed in `entrance_kits.json` beside `bridge_kits.json` (or the file
+`LANDSCAPER_ENTRANCE_KITS` names), each a frame model and a door:
+
+```json
+[{
+  "id": "dwarfgate", "name": "Dwarven gate", "kind": "gate",
+  "frame": { "model": "my_dwgate", "width": 5, "height": 6 },
+  "door": { "doortype": 44 }
+}]
+```
+
+- `kind`: the built-in kind it stands in for: its carve and approach, and what an area naming a kit this server hasn't got
+  builds instead.
+- `frame`: a placeable model baked into the tile at the mouth, facing out, its opening `width` by `height`, which the
+  entrance takes (Width and Height greyed out, as a bridge kit's Width).
+- `door`: the door's look, a `doortypes.2da` row or a `genericdoors.2da` one (`generic`).
+
+Its area-file form is `kind: "kit:<id>"`, as a bridge's `style`.
+
+### Fields in the area file
+
+Each entrance gains these fields. All are optional; a missing one is the kind's default, so an old area's entrance (no
+`kind`) loads as `kind: "cave"` at its saved width, 2.9 m high, open, level: exactly as before (the hood's numbers are
+unchanged, and a test checks the engine and the editor still agree on them).
 
 | Field | Values | Default |
 |---|---|---|
 | `kind` | see the kinds below | `cave` |
 | `height` | the opening's height over its floor, m | the kind's (cave: 2.9) |
-| `closure` | `open`, `wood`, `iron`, `stone`, `double`, `portcullis`, `bars`, `rubble`, `vines`, `water`, `secret` | the kind's |
-| `approach` | `level`, `steps`, `down`, `bridge`, `ledge` | `level` |
-| `dressing` | a list: `braziers`, `torches`, `statues`, `pillars`, `runes`, `banners`, `skulls`, `cobwebs`, `moss`, `icicles`, `glow`, `dark` | the kind's |
-| `inside` | `alcove` (as today) or `tunnel` (bends out of sight) | `alcove` |
-| `sound` | `none`, `wind`, `drips`, `echo` | the kind's |
+| `closure` | `open`, `wood`, `iron`, `stone`, `double`, `portcullis`, `bars`, `rubble`, `vines`, `water` (`secret` in batch 2) | the kind's |
+| `approach` | `level`, `steps`, `down`, `spiral` (`bridge`, `ledge` in batch 2) | the kind's |
+| `rise` | how far the floor is over the ground before it (steps) or under it (a stair down, a sinkhole), m | 0 |
+| `dressing` | a list: `pillars`, `statues`, `runes`, `skulls`, `cobwebs`, `moss`, `rails`, `spoil`, `stones`, `rope` | the kind's |
+| `textures` | `{ part: texture }`, each a game or hak texture's name | the kind's |
+| `surface` | the floor's footsteps, a `surfacemat.2da` row | the kind's |
+| `was` | the ground its carving changed, to carve it again (the editor's; the engine ignores it) | |
+| `inside`, `sound` | `alcove` or `tunnel`; `wind`, `drips`, `echo` (batch 2) | |
 
-`width` and `depth` stay as they are. Width is the brush's size when the kind has no size of its own.
+`width` and `depth` stay as they are.
 
 ### What the engine makes, in three layers
 
