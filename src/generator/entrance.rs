@@ -333,6 +333,8 @@ pub fn top(e: &Entrance, u: f32, v: f32, height: &dyn Fn(f32, f32) -> f32) -> f3
     let front = |t: f32| match e.kind {
         Kind::Gate => facade_top(e),
         Kind::Barrow => (under(e, u0, across(t)) + THICK).max(mound(t)),
+        // (a sinkhole's lip is the ground's edge round the pit)
+        Kind::Sinkhole => e.rise.max(under(e, u0, across(t)) + 0.3),
         _ => under(e, u0, across(t)) + THICK + thicker,
     };
     let back = |t: f32| ground(e.depth + READ_OUT, across(t));
@@ -372,7 +374,7 @@ impl Scenery {
 /// The parts an entrance is built of and each one's stock texture (None: the entrance's rock, the hill's). js/entrance.js
 /// `PARTS` has the same, with the words its texture picker looks for.
 pub const PARTS: [(&str, Option<&str>); 9] = [
-    ("face", None),
+    ("face", Some("trm02_wall01")),
     ("pillars", Some("tni02_stone01")),
     ("lintel", Some("tni02_stone01")),
     ("steps", Some("tni02_stone01")),
@@ -463,7 +465,10 @@ pub fn floor_at(x: f32, y: f32) -> Option<f32> {
 /// A sinkhole's pit at (u, v), if there: its floor's height over the mouth's, a slope of fallen ground from the far rim down
 /// to the mouth (js/entrance.js `pit`, the same).
 fn pit(e: &Entrance, u: f32, v: f32) -> Option<f32> {
-    ((u + SINK_RADIUS).hypot(v) <= SINK_RADIUS).then(|| e.rise * ((APRON - u) / (APRON + 2.0 * SINK_RADIUS)).clamp(0.0, 1.0))
+    // (its rim ragged: a fall of ground, not a drilled hole)
+    let a = v.atan2(u + SINK_RADIUS);
+    let r = SINK_RADIUS * (0.88 + 0.06 * (3.0 * a + seed(e)).sin() + 0.06 * (5.0 * a + 2.0 * seed(e)).sin());
+    ((u + SINK_RADIUS).hypot(v) <= r).then(|| e.rise * ((APRON - u) / (APRON + 2.0 * SINK_RADIUS)).clamp(0.0, 1.0))
 }
 
 /// Triangles of a quad a, b, c, d, turned to face `up` (z) or else outward from the cave (-u).
@@ -582,8 +587,9 @@ fn frame(e: &Entrance, sc: &mut Scenery) {
         across_jamb(e, &mut sc.rock, hw, h);
     }
     if e.kind == Kind::Gate {
-        // The face cut flat, beyond the opening either side and over it, its top and ends closed.
-        let (fw, top) = (hw + 2.2, facade_top(e));
+        // The face cut flat and dressed across the whole rock (js/entrance.js carves the rock upright behind it), its top and
+        // ends closed, under a cornice.
+        let (fw, top) = (hw + 4.0, facade_top(e) + 0.6);
         let face = sc.part("face");
         across(e, face, FACE, [hw, fw], [-0.4, top], -1.0);
         across(e, face, FACE, [-fw, -hw], [-0.4, top], -1.0);
@@ -592,6 +598,7 @@ fn frame(e: &Entrance, sc: &mut Scenery) {
         for s in [-1.0, 1.0] {
             along(e, face, s * fw, [FACE, FACE + 1.4], &|_| [-0.4, top], s);
         }
+        cuboid(e, sc.part("lintel"), [FACE - 0.35, -fw - 0.2, top - 0.3], [FACE + 0.1, fw + 0.2, top + 0.1]);
     }
     if e.dressing.contains(&Dress::Pillars) || e.kind == Kind::Gate {
         // Square pillars either side, on bases and under capitals, carrying a lintel.
@@ -681,14 +688,15 @@ fn frame(e: &Entrance, sc: &mut Scenery) {
                 cuboid(e, sc.part("steps"), [u0, -hw - 0.05, -0.4], [u0 + STAIR_TREAD, hw + 0.05, e.rise - (k + 1) as f32 * r + 0.02]);
             }
             let wall = hw + 0.3;
-            let top = e.rise + 0.8;
+            let top = e.rise + 0.15;
             for s in [-1.0f32, 1.0] {
-                // (the stair side of each wall, from the treads' line up past the ground, and the parapet on it)
+                // (the stair side of each wall, from the treads' line up to a hand over the grass, and a coping stone along it)
                 along(e, sc.part("walls"), s * wall, [start, FACE], &|u| [(e.rise * (APRON - u) / len).clamp(0.0, e.rise) - 0.3, top], -s);
-                let (va, vb) = (s * wall, s * (wall + 0.45));
-                cuboid(e, sc.part("walls"), [start - 0.45, va.min(vb), e.rise - 0.6], [FACE, va.max(vb), top]);
+                let (va, vb) = (s * (wall - 0.1), s * (wall + 0.55));
+                cuboid(e, sc.part("walls"), [start, va.min(vb), top], [FACE + 0.3, va.max(vb), top + 0.18]);
             }
             let walls = sc.part("walls");
+            cuboid(e, walls, [FACE - 0.1, -(wall + 0.55), top], [FACE + 0.3, wall + 0.55, top + 0.18]);
             across(e, walls, FACE, [-(wall + 0.45), -hw], [-0.4, top], -1.0);
             across(e, walls, FACE, [hw, wall + 0.45], [-0.4, top], -1.0);
             across(e, walls, FACE, [-hw, hw], [h, top], -1.0);
@@ -704,32 +712,56 @@ pub fn curtain(e: &Entrance, height: &dyn Fn(f32, f32) -> f32) -> (Vec<[f32; 3]>
     if e.closure != Closure::Water {
         return (Vec::new(), Vec::new());
     }
-    let hw = e.width / 2.0 + 0.8;
+    let (hw, n) = curtain_span(e);
     let u = (if e.kind.square() { FACE } else { LIP }) - 0.6;
-    let n = (2.0 * hw / 0.5).ceil() as usize;
+    // (one level top, over the highest of the lip's: water spilling off the hill, not the mouth's outline)
+    let lip = (0..=n).map(|j| top(e, LIP, (-hw + 2.0 * hw * j as f32 / n as f32).clamp(-e.width / 2.0, e.width / 2.0), height));
+    let t = lip.fold(f32::MIN, f32::max) + 0.5;
     let mut corners = Vec::new();
     let mut uvs = Vec::new();
-    // (its top a little over the lip's top, its foot a little into the apron)
-    let at = |v: f32, z: f32| {
-        let (x, y) = e.at(u, v);
-        [x, y, e.floor + z]
-    };
-    for j in 0..n {
-        let (v0, v1) = (-hw + 2.0 * hw * j as f32 / n as f32, -hw + 2.0 * hw * (j + 1) as f32 / n as f32);
-        let (t0, t1) = (
-            top(e, LIP, v0.clamp(-e.width / 2.0, e.width / 2.0), height) + 0.2,
-            top(e, LIP, v1.clamp(-e.width / 2.0, e.width / 2.0), height) + 0.2,
-        );
-        let q = [at(v0, -0.2), at(v1, -0.2), at(v1, t1), at(v0, t0)];
-        // (the stock fall is one stream, see-through at its sides: each metre takes its opaque middle, 0.15 to 0.85 across)
-        let (s0, s1) = if j % 2 == 0 { (0.15, 0.5) } else { (0.5, 0.85) };
-        let w = [[s0, 1.0], [s1, 1.0], [s1, 0.0], [s0, 0.0]];
-        for k in [0, 1, 2, 0, 2, 3] {
-            corners.push(q[k]);
-            uvs.push(w[k]);
+    for j in 0..=n {
+        // Overlapping streams 1.1 m wide every 0.5 m, each the stock fall's whole width: their see-through sides blend into
+        // one sheet with soft edges. Each falls from a short spill back over the lip, down to a little into the apron.
+        let c = -hw + 2.0 * hw * j as f32 / n as f32;
+        let (v0, v1) = (c - 0.55, c + 0.55);
+        let du = if j % 2 == 0 { 0.0 } else { -0.03 };
+        let at = |uu: f32, v: f32, z: f32| {
+            let (x, y) = e.at(uu + du, v);
+            [x, y, e.floor + z]
+        };
+        let spill = [at(u + 0.8, v0, t + 0.35), at(u + 0.8, v1, t + 0.35), at(u, v1, t), at(u, v0, t)];
+        let drop = [at(u, v0, t), at(u, v1, t), at(u, v1, -0.2), at(u, v0, -0.2)];
+        for (q, [w0, w1]) in [(spill, [0.0, 0.12]), (drop, [0.12, 1.0])] {
+            let w = [[0.0, w0], [1.0, w0], [1.0, w1], [0.0, w1]];
+            for k in [0, 1, 2, 0, 2, 3] {
+                corners.push(q[k]);
+                uvs.push(w[k]);
+            }
         }
     }
     (corners, uvs)
+}
+
+/// Half the width of the water over a mouth closed by it, and how many streams across it less one.
+fn curtain_span(e: &Entrance) -> (f32, usize) {
+    let hw = e.width / 2.0 + 1.0;
+    (hw, (2.0 * hw / 0.5).ceil() as usize)
+}
+
+/// Foam at the foot of the water over each mouth closed by it: (point, bearing), one every 1.5 m across.
+pub fn spray() -> Vec<([f32; 3], f32)> {
+    let Some(hm) = heightmap::current() else { return Vec::new() };
+    let mut out = Vec::new();
+    for e in hm.entrances.iter().filter(|e| e.closure == Closure::Water) {
+        let (hw, _) = curtain_span(e);
+        let u = (if e.kind.square() { FACE } else { LIP }) - 0.9;
+        let n = (2.0 * hw / 1.5).ceil() as usize;
+        for j in 0..=n {
+            let (x, y) = e.at(u, -hw + 2.0 * hw * j as f32 / n as f32);
+            out.push(([x, y, e.floor], e.dir + std::f32::consts::PI));
+        }
+    }
+    out
 }
 
 /// A square opening's jambs: from its face to the back, upright, the floor to its height.
@@ -957,19 +989,25 @@ fn pieces(e: &Entrance) -> Vec<Piece> {
 }
 
 /// How much darker the shadow map is at (x, y) inside an entrance: the mouth already in shade, the back darker still. 1 outside.
-pub fn darkness(x: f32, y: f32) -> f32 {
+pub fn darkness(x: f32, y: f32, z: Option<f32>) -> f32 {
     let Some(hm) = heightmap::current() else { return 1.0 };
+    let z = z.or_else(|| heightmap::sample(x, y));
     let mut f = 1.0f32;
     for e in &hm.entrances {
         let (u, v) = e.local(x, y);
         if u < -1.0 || u > e.depth + 1.5 || v.abs() > e.width / 2.0 + 1.5 {
             continue;
         }
+        // (what stands over the roof, the hood's top and the ground of a mound or hill over it, is out in the light)
+        if z.is_some_and(|z| z > e.floor + under(e, u.max(0.0), v.clamp(-e.width / 2.0, e.width / 2.0)) + 0.35) {
+            continue;
+        }
         let smooth = |a: f32, b: f32, t: f32| {
             let s = ((t - a) / (b - a)).clamp(0.0, 1.0);
             s * s * (3.0 - 2.0 * s)
         };
-        let inside = 1.0 - 0.45 * smooth(-0.8, 0.4, u) - 0.25 * (u / e.depth).clamp(0.0, 1.0);
+        // (falling off with depth to near the dark back's black, not a lit room ending at a black wall)
+        let inside = 1.0 - 0.45 * smooth(-0.8, 0.4, u) - 0.45 * (u / e.depth).clamp(0.0, 1.0).powf(0.8);
         f = f.min(inside);
     }
     f
@@ -1121,7 +1159,7 @@ mod tests {
             "textures": { "pillars": "tcm02_flrslabs01", "steps": "not a name!", "nopart": "x" } }));
         assert_eq!(t.texture("pillars").as_deref(), Some("tcm02_flrslabs01"));
         assert_eq!(t.texture("steps").as_deref(), Some("tni02_stone01"));
-        assert_eq!(t.texture("face"), None);
+        assert_eq!(t.texture("face").as_deref(), Some("trm02_wall01"));
     }
 
     /// Its parts and their triangles, the rock's, the sum of every corner of them (to 10 m) and its dressing, as

@@ -1186,7 +1186,7 @@ fn draw_shadow_map(tx: i64, ty: i64, size: u32, strength: f32) -> mg_image::Rgba
             }
             None => {}
         }
-        let v = values[(py * size + px) as usize] * entrance::darkness(x, y);
+        let v = values[(py * size + px) as usize] * entrance::darkness(x, y, None);
         [v, v, v]
     })
 }

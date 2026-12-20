@@ -528,7 +528,7 @@ pub(super) fn tile_model(
         let seen = std::cell::RefCell::new(std::collections::HashMap::<(usize, [u32; 3]), f32>::new());
         let at = |i: usize, p: [f32; 3]| {
             *seen.borrow_mut().entry((i, p.map(f32::to_bits))).or_insert_with(|| {
-                crate::shade::object_vertex(scene.occluders(), p, i, strength, sun, &ground) * entrance::darkness(p[0], p[1])
+                crate::shade::object_vertex(scene.occluders(), p, i, strength, sun, &ground) * entrance::darkness(p[0], p[1], Some(p[2]))
             })
         };
         let shading = shaded.map(|m| (m, &at as &dyn Fn(usize, [f32; 3]) -> f32));
