@@ -218,6 +218,9 @@ Building the kinds against it taught these, each now in the engine or the editor
   10 m pit and the mouth below it spanned two tiles, and the game closed the crossing. The sinkhole is now 6 m across, its
   floor one slope from the far rim down to the mouth, its room 1.5 m deep, the whole of it in the middle of one tile.
 - **Dressing stands on the ground where it is.** Pieces beside a ramp floated at the floor's height.
+- **A door faces out of the cave.** The game lands a creature coming through a door 2 m in front of it (its jump to a door,
+  which the default transition script makes). Facing in, an entrance's door landed it behind the back wall, on the hill over
+  the cave; a run walking a creature up a gate's steps, through its door and out of the adit it leads to showed it.
 - **A stair down fits in a tile with its room.** Its walls leave it no other way out, so a stair across a tile's edge was
   pruned. Its treads are 0.45 m (0.6 for steps up), and the editor fits the flight and the room in one tile, the top tread
   over the edge where it must be (it is shallow enough to join the ground beside it).

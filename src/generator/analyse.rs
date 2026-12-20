@@ -1004,7 +1004,7 @@ fn fixed_places(hm: &heightmap::Heightmap, aw: f32, ah: f32) -> Vec<(String, (f3
         }
     }
     for e in &hm.entrances {
-        out.push((super::entrance::door_tag(e.id), (e.x - 2.0 * e.dir.cos(), e.y - 2.0 * e.dir.sin())));
+        out.push((super::entrance::door_tag(e.id), e.arrival()));
     }
     // (Where the module starts, if this is its first area: a canvas's check walks from there.)
     let s = start_point();

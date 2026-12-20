@@ -757,15 +757,25 @@ impl Entrance {
         (((self.x / TILE).max(0.0) as usize).min(tiles_x() - 1), ((self.y / TILE).max(0.0) as usize).min(tiles_y() - 1))
     }
 
-    /// Where its door stands and its bearing (the door's width across the notch), or where the toolset put it: an invisible
-    /// door 0.15 m in front of the back wall, a visible one in the opening, 0.45 m inside its face (or a cave's lip).
+    /// Where its door stands and its bearing (the door's width across the notch, facing out of the cave), or where the toolset
+    /// put it: an invisible door 0.15 m in front of the back wall, a visible one in the opening, 0.45 m inside its face (or a
+    /// cave's lip). The game lands a creature coming through it 2 m in front of it: in the room, or before a visible door.
     pub fn door(&self) -> ([f32; 3], f32) {
         if let Some(d) = self.door {
             return d;
         }
         let u = if self.closure.door().is_some() { if self.kind.square() { FACE + 0.45 } else { 0.5 } } else { self.depth - 0.15 };
         let (x, y) = self.at(u, 0.0);
-        ([x, y, self.floor], self.dir + std::f32::consts::FRAC_PI_2)
+        ([x, y, self.floor], self.dir - std::f32::consts::FRAC_PI_2)
+    }
+
+    /// Where a creature coming through its door lands, in area metres: 2 m in front of it (the game's jump to a door, which its
+    /// default transition script makes; seen in a game run). Facing into the cave, the door landed it 2 m behind the back
+    /// wall, on the hill over the cave.
+    pub fn arrival(&self) -> (f32, f32) {
+        let ([x, y, _], _) = self.door();
+        let (a, _) = self.axes();
+        (x - 2.0 * a[0], y - 2.0 * a[1])
     }
 
     /// The options of the entrance in area-file object `j` (kind, height, closure, approach, rise, dressing), each its kind's
@@ -918,12 +928,15 @@ fn pieces(e: &Entrance) -> Vec<Piece> {
                 }
             }
             Dress::Spoil => {
-                out.push(p("plc_l02", APRON - 1.5, hw + 1.6, -0.05, 0.7, 1.8, true));
+                out.push(p("plc_rock03", APRON - 1.5, hw + 1.6, -0.1, 0.7, 1.8, true));
                 out.push(p("plc_rock01", APRON - 0.6, hw + 1.2, 0.0, 0.2, 1.3, false));
                 out.push(p("plc_rock03", APRON - 0.9, -(hw + 1.3), 0.0, 1.3, 1.0, false));
             }
             Dress::Rope => {
-                out.push(p("px2_d03", -2.0 * SINK_RADIUS + 0.4, 0.0, 0.0, 0.0, 1.0, false));
+                // (down the pit's wall beside the mouth, where it is deepest: the 6 m rope from the floor to the rim)
+                let v = (SINK_RADIUS * SINK_RADIUS - (APRON + SINK_RADIUS).powi(2)).sqrt() - 0.3;
+                let rise = if e.rise > 0.0 { e.rise } else { 4.0 };
+                out.push(p("px2_d03", APRON, v, 0.0, 0.0, (rise / 6.0).max(0.3), false));
             }
             Dress::Pillars | Dress::Rails => {}
         }
@@ -1040,7 +1053,7 @@ mod tests {
         let ([dx, dy, dz], bearing) = e.door();
         let (u, v) = e.local(dx, dy);
         assert!((u - 3.85).abs() < 1e-4 && v.abs() < 1e-4 && dz == 5.0);
-        assert!((bearing - 0.7 - std::f32::consts::FRAC_PI_2).abs() < 1e-6);
+        assert!((bearing - 0.7 + std::f32::consts::FRAC_PI_2).abs() < 1e-6);
     }
 
     #[test]
@@ -1125,7 +1138,7 @@ mod tests {
         );
         assert_eq!(
             signature(base(serde_json::json!({ "kind": "adit", "width": 3 }))),
-            "timbers:60,rails:130 rock:208 sum:63010 | plc_l02@17.00,33.10,-0.05 plc_rock01@17.90,32.70,0.00 plc_rock03@17.60,27.20,0.00"
+            "timbers:60,rails:130 rock:208 sum:63010 | plc_rock03@17.00,33.10,-0.10 plc_rock01@17.90,32.70,0.00 plc_rock03@17.60,27.20,0.00"
         );
         assert_eq!(
             signature(base(serde_json::json!({ "kind": "stairwell", "width": 2.4, "depth": 2.5, "rise": 3 }))),

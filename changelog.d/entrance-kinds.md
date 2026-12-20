@@ -10,3 +10,5 @@
 - A sinkhole is 6 m across, its floor one slope from the far rim down to its mouth; a stair down's treads are 0.45 m; an
   entrance's stock pieces stand on the ground where they are, not at its floor's height; water closing a mouth is one curtain,
   not two streams with a gap.
+- An entrance's door faces out of the cave: a creature coming through it lands in the room (or before a visible door), not
+  2 m behind the back wall, on the hill over the cave, as before.
