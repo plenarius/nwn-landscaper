@@ -257,9 +257,7 @@ pub const APRON: f32 = -1.5;
 /// Where a square-cut opening's face is (u).
 pub const FACE: f32 = -0.3;
 /// A sinkhole's radius (m): its pit's middle is this far before the mouth (the editor carves it).
-pub const SINK_RADIUS: f32 = 5.0;
-/// Half the width of a sinkhole's ramp (m).
-const SINK_RAMP: f32 = 1.2;
+pub const SINK_RADIUS: f32 = 3.0;
 
 /// The shape of a natural cave mouth (the editor's js/entrance.js has the same; keep them in step). Heights are over the entrance's
 /// floor; u and v in its own frame.
@@ -450,16 +448,10 @@ pub fn floor_at(x: f32, y: f32) -> Option<f32> {
     })
 }
 
-/// A sinkhole's pit at (u, v), if there: the height over the floor of its straight ramp down from the far rim to the mouth,
-/// else its floor (js/entrance.js `pit`, the same).
+/// A sinkhole's pit at (u, v), if there: its floor's height over the mouth's, a slope of fallen ground from the far rim down
+/// to the mouth (js/entrance.js `pit`, the same).
 fn pit(e: &Entrance, u: f32, v: f32) -> Option<f32> {
-    if (u + SINK_RADIUS).hypot(v) > SINK_RADIUS {
-        return None;
-    }
-    if v.abs() > SINK_RAMP {
-        return Some(0.0);
-    }
-    Some(e.rise * ((APRON - u) / (APRON + 2.0 * SINK_RADIUS)).clamp(0.0, 1.0))
+    ((u + SINK_RADIUS).hypot(v) <= SINK_RADIUS).then(|| e.rise * ((APRON - u) / (APRON + 2.0 * SINK_RADIUS)).clamp(0.0, 1.0))
 }
 
 /// Triangles of a quad a, b, c, d, turned to face `up` (z) or else outward from the cave (-u).
@@ -717,7 +709,9 @@ pub fn curtain(e: &Entrance, height: &dyn Fn(f32, f32) -> f32) -> (Vec<[f32; 3]>
             top(e, LIP, v1.clamp(-e.width / 2.0, e.width / 2.0), height) + 0.2,
         );
         let q = [at(v0, -0.2), at(v1, -0.2), at(v1, t1), at(v0, t0)];
-        let w = [[v0 / 2.0, 1.0], [v1 / 2.0, 1.0], [v1 / 2.0, 0.0], [v0 / 2.0, 0.0]];
+        // (the stock fall is one stream, see-through at its sides: each metre takes its opaque middle, 0.15 to 0.85 across)
+        let (s0, s1) = if j % 2 == 0 { (0.15, 0.5) } else { (0.5, 0.85) };
+        let w = [[s0, 1.0], [s1, 1.0], [s1, 0.0], [s0, 0.0]];
         for k in [0, 1, 2, 0, 2, 3] {
             corners.push(q[k]);
             uvs.push(w[k]);
@@ -832,6 +826,52 @@ struct Piece {
 /// The stock models standing round entrance `e`, as baked objects in area metres: its closure's rubble or vines and its dressing.
 /// Added after the area's own objects (objects.rs), as bridges are. js/entrance.js `dressing` gives the same.
 pub fn dressing(e: &Entrance) -> Vec<Object> {
+    // Each piece on the ground where it stands, the ground beside a ramp or steps being lower than the floor.
+    let floor = at_floor(e);
+    let rel: Vec<(f32, f32, f32)> = pieces(e).iter().map(|q| (q.u, q.v, q.z)).collect();
+    floor
+        .into_iter()
+        .zip(rel)
+        .map(|(mut o, (_, _, dz))| {
+            if let Some(g) = heightmap::sample(o.x, o.y) {
+                o.z = g + dz;
+            }
+            o
+        })
+        .collect()
+}
+
+/// [`dressing`] at the heights its kind gives over the floor, whatever the ground there (the editor's `dressing`, the same).
+fn at_floor(e: &Entrance) -> Vec<Object> {
+    pieces(e)
+        .into_iter()
+        .map(|q| {
+            let (x, y) = e.at(q.u, q.v);
+            let ground = match e.approach {
+                // (before a raised floor the ground is the rise lower; the stair's top is the rise higher)
+                Approach::Steps if q.u < APRON => -e.rise,
+                Approach::Down | Approach::Spiral if q.u < APRON => e.rise,
+                _ => 0.0,
+            };
+            Object {
+                model: q.model.to_string(),
+                x,
+                y,
+                z: e.floor + q.z + if q.z == 0.0 { ground } else { 0.0 },
+                bearing: e.dir + std::f32::consts::PI + q.turn,
+                scale: q.scale,
+                solid: q.solid,
+                baked: true,
+                appearance: None,
+                id: None,
+                top: None,
+            }
+        })
+        .collect()
+}
+
+/// The pieces dressing entrance `e`: its closure's (rubble) and its dressing's, in its frame.
+fn pieces(e: &Entrance) -> Vec<Piece> {
     let hw = e.width / 2.0;
     let mut out: Vec<Piece> = Vec::new();
     let p = |model, u, v, z, turn, scale, solid| Piece { model, u, v, z, turn, scale, solid };
@@ -878,40 +918,17 @@ pub fn dressing(e: &Entrance) -> Vec<Object> {
                 }
             }
             Dress::Spoil => {
-                out.push(p("plc_l02", APRON - 1.5, hw + 1.6, -0.05, 0.7, 2.5, true));
+                out.push(p("plc_l02", APRON - 1.5, hw + 1.6, -0.05, 0.7, 1.8, true));
                 out.push(p("plc_rock01", APRON - 0.6, hw + 1.2, 0.0, 0.2, 1.3, false));
-                out.push(p("plc_x0_tim", APRON - 0.5, -(hw + 1.3), 0.0, 1.3, 1.0, false));
+                out.push(p("plc_rock03", APRON - 0.9, -(hw + 1.3), 0.0, 1.3, 1.0, false));
             }
             Dress::Rope => {
-                out.push(p("px2_d03", -2.0 * SINK_RADIUS + 0.6, SINK_RAMP + 0.6, 0.0, 0.0, 1.0, false));
+                out.push(p("px2_d03", -2.0 * SINK_RADIUS + 0.4, 0.0, 0.0, 0.0, 1.0, false));
             }
             Dress::Pillars | Dress::Rails => {}
         }
     }
-    let ground = |u: f32| match e.approach {
-        // (before a raised floor the ground is the rise lower; the stair's top is the rise higher)
-        Approach::Steps if u < APRON => -e.rise,
-        Approach::Down | Approach::Spiral if u < APRON => e.rise,
-        _ => 0.0,
-    };
-    out.into_iter()
-        .map(|q| {
-            let (x, y) = e.at(q.u, q.v);
-            Object {
-                model: q.model.to_string(),
-                x,
-                y,
-                z: e.floor + q.z + if q.z == 0.0 { ground(q.u) } else { 0.0 },
-                bearing: e.dir + std::f32::consts::PI + q.turn,
-                scale: q.scale,
-                solid: q.solid,
-                baked: true,
-                appearance: None,
-                id: None,
-                top: None,
-            }
-        })
-        .collect()
+    out
 }
 
 /// How much darker the shadow map is at (x, y) inside an entrance: the mouth already in shade, the back darker still. 1 outside.
@@ -1090,7 +1107,7 @@ mod tests {
         let sc = scenery(&e, &h);
         let parts: Vec<String> = sc.parts.iter().map(|(p, t)| format!("{p}:{}", t.len())).collect();
         let sum: f64 = sc.parts.iter().flat_map(|(_, t)| t.iter()).chain(sc.rock.iter()).flatten().flatten().map(|v| f64::from(*v)).sum();
-        let d: Vec<String> = dressing(&e).iter().map(|o| format!("{}@{:.2},{:.2},{:.2}", o.model, o.x, o.y, o.z)).collect();
+        let d: Vec<String> = at_floor(&e).iter().map(|o| format!("{}@{:.2},{:.2},{:.2}", o.model, o.x, o.y, o.z)).collect();
         format!("{} rock:{} sum:{} | {}", parts.join(","), sc.rock.len(), (sum / 10.0).round() as i64 * 10, d.join(" "))
     }
 
@@ -1108,7 +1125,7 @@ mod tests {
         );
         assert_eq!(
             signature(base(serde_json::json!({ "kind": "adit", "width": 3 }))),
-            "timbers:60,rails:130 rock:208 sum:63010 | plc_l02@17.00,33.10,-0.05 plc_rock01@17.90,32.70,0.00 plc_x0_tim@18.00,27.20,0.00"
+            "timbers:60,rails:130 rock:208 sum:63010 | plc_l02@17.00,33.10,-0.05 plc_rock01@17.90,32.70,0.00 plc_rock03@17.60,27.20,0.00"
         );
         assert_eq!(
             signature(base(serde_json::json!({ "kind": "stairwell", "width": 2.4, "depth": 2.5, "rise": 3 }))),

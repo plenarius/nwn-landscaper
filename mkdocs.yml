@@ -139,6 +139,7 @@ nav:
       - Normal maps for the ground: DESIGN-normal-maps.md
       - Shared editing: DESIGN-shared-editing.md
       - Geomorphs: DESIGN-geomorphs.md
+      - Entrances of many kinds: DESIGN-entrances.md
       - An area from a 3D model: DESIGN-glb-import.md
       - Falling water: DESIGN-falling-water.md
       - The water pass: DESIGN-water-pass.md

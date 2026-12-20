@@ -150,7 +150,7 @@ The kinds:
 - **Barrow**: a long grassy mound over two upright slabs and a capstone, a stone door, standing stones before it.
 - **Stairwell down**: a stair cut into the ground between stone walls, a low wall round its top, a wooden door at the bottom.
   Click flat ground; it runs away from the camera.
-- **Sinkhole**: a round pit 10 m across, a ramp down it from the far rim to a cave mouth at the bottom, a rope at its rim.
+- **Sinkhole**: a round pit 6 m across, its floor a slope of fallen ground from the far rim down to a cave mouth at the bottom, a rope at its rim.
   Click where the pit's middle goes.
 - **Sea cave**: a cave mouth with its floor 0.2 m over the water below it, so the water runs in.
 - **Behind a waterfall**: a cave mouth with water pouring over its lip in front of it (the game's own animated waterfall, and
@@ -162,7 +162,7 @@ The fields under the kind set the next entrance, or change the open one:
 - **Closure**: open and dark (an invisible door at the back), a wooden, iron or stone door, the great double door, a
   portcullis or bars (each in the opening), rubble, hanging vines, or a waterfall. Locks, keys and traps are the door's own:
   set them in the toolset; the next export keeps them.
-- **Approach**: level, steps up, a stair down, or a ramp down a pit.
+- **Approach**: level, steps up, a stair down, or a slope down a pit.
 - **Dressing**: pillars, statues, rune stones, skulls, cobwebs, moss, rails, a spoil heap, standing stones, a rope. They are
   the game's own placeable models, baked into the tiles.
 - **Textures**: each built part of it (a gate's **Face**, **Pillars**, **Lintel** and **Steps**, a mine's **Timbers** and

@@ -7,3 +7,6 @@
 - Check paths walks to every entrance's door from outside it and warns where the game can't, saying where it stops. The
   walkmesh now walks a mouth's whole floor: a narrow cave's floor and apron were too narrow for the walkmesh's samples and
   its rock-painted floor was a surface the game doesn't walk, so a creature stopped at the lip.
+- A sinkhole is 6 m across, its floor one slope from the far rim down to its mouth; a stair down's treads are 0.45 m; an
+  entrance's stock pieces stand on the ground where they are, not at its floor's height; water closing a mouth is one curtain,
+  not two streams with a gap.
