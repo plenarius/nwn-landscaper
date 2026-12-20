@@ -242,14 +242,14 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
     super::area_plan();
     let layers = super::stack::layers();
     if let Some(l) = &layers {
-        println!("{}", super::stack::describe(l));
+        eprintln!("{}", super::stack::describe(l));
     }
     let stacked = |tx: usize, ty: usize| layers.as_ref().and_then(|l| l.tiles.iter().position(|&i| i == ty * tiles_x() + tx));
     // The particle placements, by tile.
     let ambience = super::ambience_plan(true);
     let pack = crate::ambience::installed().ok();
     if ambience.placements > 0 {
-        println!("{}", ambience.summary());
+        eprintln!("{}", ambience.summary());
         for s in &ambience.skipped {
             eprintln!(
                 "  ambience at ({:.1}, {:.1}){}: {}",
@@ -490,7 +490,7 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
             }
             owned.push((ResRef::from_str(&name)?, t, data));
         }
-        println!("edge scenery pictures: {} bytes (materials {} bytes)", halo_bytes[0], halo_bytes[1]);
+        eprintln!("edge scenery pictures: {} bytes (materials {} bytes)", halo_bytes[0], halo_bytes[1]);
         let (mtrs, txis, atlases) = o.materials();
         for (name, mtr) in mtrs {
             owned.push((ResRef::from_str(&name)?, ResType::MTR, mtr.into_bytes()));
@@ -503,7 +503,7 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
         }
         let c = &o.counts;
         let get = |a: &std::sync::atomic::AtomicUsize| a.load(std::sync::atomic::Ordering::Relaxed);
-        println!(
+        eprintln!(
             "edge scenery: {} triangles past the edge (ground {}, water {}, {} trees as models {}, {} as cards {})",
             get(&c.ground) + get(&c.water) + get(&c.trees) + get(&c.cards),
             get(&c.ground),
@@ -533,9 +533,9 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
         let mut used: Vec<u8> = p.hm.materials.clone();
         used.sort_unstable();
         used.dedup();
-        println!("textures: {} from the library (shared hak), {baked} tiles baked at {} px", used.len(), bake_size());
-        println!("tiles by paints mixed: {paints_hist:?}");
-        println!(
+        eprintln!("textures: {} from the library (shared hak), {baked} tiles baked at {} px", used.len(), bake_size());
+        eprintln!("tiles by paints mixed: {paints_hist:?}");
+        eprintln!(
             "ground: {}, {blended} tiles blended ({blend_bytes} bytes of score maps), download {}",
             p.hm.ground().name(),
             if p.hm.smaller_download() { "smaller" } else { "standard" }
@@ -629,18 +629,18 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
     }
     let levels: Vec<String> =
         (0..tiles_y()).rev().map(|ty| (0..tiles_x()).map(|tx| tile_level(tx, ty).to_string()).collect::<Vec<_>>().join("")).collect();
-    println!("tile levels (north row first): {}", levels.join(" "));
+    eprintln!("tile levels (north row first): {}", levels.join(" "));
     let (columns, falls) = super::falls::counts();
-    println!("falls: {columns} columns in {falls} falls");
-    println!(
+    eprintln!("falls: {columns} columns in {falls} falls");
+    eprintln!(
         "hak: {} ({} tiles, {walk_faces} walkmesh faces (at most {most} a tile), {render_bytes} bytes of models)",
         hak_path.display(),
         tiles_x() * tiles_y() - kept
     );
     if let Some(k) = crate::keep::plan() {
-        println!("original tiles: {kept} kept as the {} tileset's own, {} rebuilt", k.tileset, tiles_x() * tiles_y() - kept);
+        eprintln!("original tiles: {kept} kept as the {} tileset's own, {} rebuilt", k.tileset, tiles_x() * tiles_y() - kept);
         for n in &k.notes {
-            println!("  {n}");
+            eprintln!("  {n}");
         }
     }
 
@@ -698,7 +698,7 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
         }
         std::fs::write(out_dir.join(format!("{}.mod", hak_name())), m.to_archive_bytes()?)?;
         let names: Vec<String> = grid.tiles.iter().map(|p| ttr.tiles.get(p.tile as usize).map_or_default(|t| t.model.clone())).collect();
-        println!("control module (ttr01 + water): {}", names.join(" "));
+        eprintln!("control module (ttr01 + water): {}", names.join(" "));
         return Ok(());
     }
     let area = add_area_of(&mut m, game, &spec, &tileset, &mut rng)?;
@@ -928,7 +928,7 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
     }
     let mod_path = out_dir.join(format!("{}.mod", hak_name()));
     std::fs::write(&mod_path, m.to_archive_bytes()?)?;
-    println!("module: {} (area {area})", mod_path.display());
+    eprintln!("module: {} (area {area})", mod_path.display());
     if let Some(p) = &painter {
         let hak_bytes = std::fs::metadata(&hak_path).map_or(0, |m| m.len());
         *GROUND.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(serde_json::json!({

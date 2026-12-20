@@ -92,7 +92,7 @@ pub fn ensure(hak_dir: &Path) -> Result<bool> {
     std::fs::create_dir_all(hak_dir)?;
     crate::atomic::write(&path, &hak.to_bytes()?)?;
     std::fs::write(stamp_path(hak_dir), &stamp)?;
-    println!("shared hak: {} ({} library textures, {} turned, {with_normal} normal maps)", path.display(), ids.len(), turns.len());
+    eprintln!("shared hak: {} ({} library textures, {} turned, {with_normal} normal maps)", path.display(), ids.len(), turns.len());
     Ok(true)
 }
 
