@@ -135,11 +135,11 @@ it or across it. Shift-drag fills it in again, the ground as it was.
 ## Cave mouths
 
 **Entrance** (`7`): pick a **Kind** in the panel, then click a slope or a cave wall to carve that entrance there; Shift-click
-one to remove it. A cave clicked on a wall, or just before it, is cut at the wall's foot, its floor the ground there (at a
-pool, just over the water). The game needs the cave itself inside one 10 m tile: the editor slides it along the wall up to
-1 m for that, and where that isn't enough it places nothing and marks in green the nearest spots along the wall where it fits.
-A waterfall drawn over a cave runs over its hood and lands in front of the mouth. Each entrance has a door. Pick where it leads (an entrance door in the same module), or link it in the
-toolset. See [Caves and interiors](caves.md) for the door's tag.
+one to remove it. A cave clicked on a wall, or less than 6 m before it, is cut at the wall's foot, its floor the ground there
+(at a pool, 0.2 m over the water). The game needs the cave itself inside one 10 m tile: the editor slides it along the wall up
+to 1 m for that, and where that isn't enough it places nothing and marks in green the nearest spots along the wall where it
+fits. A waterfall drawn over a cave runs over its hood and lands in front of the mouth. Each entrance has a door. Pick where it
+leads (an entrance door in the same module), or link it in the toolset. See [Caves and interiors](caves.md) for the door's tag.
 
 The kinds:
 
