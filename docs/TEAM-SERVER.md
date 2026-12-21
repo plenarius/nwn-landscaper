@@ -363,11 +363,13 @@ send a report to the team's reports hub instead of opening the public report pag
   without the two settings, 400 for a report without a title, 502 when the hub is down or refuses (its own words for a 4xx), and
   429 when the hub says the reporter sent too many. It is allowed in an admin's read-only view of a workspace: it changes none.
 - The engine sends `POST $LANDSCAPER_REPORTS_URL/api/v1/reports` with `Authorization: Bearer $LANDSCAPER_REPORTS_KEY`, as
-  `{ type: "bug", area: "landscaper", title, text, source: "forge", reporter_account, private_context }`, and waits 15 s at most.
+  `{ type: "bug", area: "landscaper", title, text, source: "forge", reporter_account, private_context, audience: "team" }`,
+  and waits 15 s at most.
+  `audience: "team"`: a team server's reporters are its builders, so the hub discusses the report among the team.
   The address is the setting's alone: nothing the page sends goes into it. The page never sees the key.
 - Every field is capped (title 200 characters, text 8,000, each context field 120, 10 errors of 300, the body 64 KB) and has its
   control characters taken out. The engine's version in the context is its own, not the page's; the context also names the user
-  (`user`). The hub keeps the context for the team.
+  (`user`) and the browser's `User-Agent` (`user_agent`, 300 characters). The hub keeps the context for the team.
 - `reporter_account`: with `LANDSCAPER_ACCOUNT_HEADER` set (for Authentik, `X-authentik-uid`, the same id as the `sub` its sign-in
   gives a website), the value of that header, so the report is the user's own on the hub's site. Set it only when the proxy always
   sets that header itself: a forward-auth proxy passes on the headers it doesn't set, so a builder could otherwise send another

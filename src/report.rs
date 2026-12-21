@@ -33,6 +33,7 @@ const MAX_FIELD: usize = 120;
 const MAX_ERRORS: usize = 10;
 const MAX_ERROR: usize = 300;
 const MAX_ACCOUNT: usize = 200;
+const MAX_AGENT: usize = 300;
 const TIMEOUT: Duration = Duration::from_secs(15);
 
 /// The hub's address (no trailing `/`) and key, if both are set.
@@ -60,9 +61,9 @@ fn one_line(v: &Value, max: usize) -> Option<String> {
 }
 
 /// The hub's report from the editor's `body` (`{ title, text, context: { editor, platform, browser, errors, area_name } }`), with
-/// every field capped, the engine's version its own, and `user` (the signed-in name) in the private context. `account`: the
-/// reporter's account id from the proxy. An error says what is wrong with `body`.
-pub fn hub_report(body: &[u8], user: &str, account: Option<&str>) -> Result<Value, String> {
+/// every field capped, the engine's version its own, and `user` (the signed-in name) and `agent` (the browser's User-Agent) in
+/// the private context. `account`: the reporter's account id from the proxy. An error says what is wrong with `body`.
+pub fn hub_report(body: &[u8], user: &str, account: Option<&str>, agent: Option<&str>) -> Result<Value, String> {
     let v: Value = serde_json::from_slice(body).map_err(|_| "the report isn't JSON".to_string())?;
     let title = one_line(&v["title"], MAX_TITLE).ok_or("give the report a title")?;
     let text = v["text"].as_str().map_or_default(|t| clean(t, MAX_TEXT));
@@ -80,6 +81,10 @@ pub fn hub_report(body: &[u8], user: &str, account: Option<&str>) -> Result<Valu
         context.insert("errors".into(), errors.into());
     }
     context.insert("user".into(), user.into());
+    if let Some(a) = agent.and_then(|a| one_line(&Value::from(a), MAX_AGENT)) {
+        context.insert("user_agent".into(), a.into());
+    }
+    // A team server's reporters are its builders: the hub keeps the report's discussion among the team.
     Ok(json!({
         "type": "bug",
         "area": AREA,
@@ -88,6 +93,7 @@ pub fn hub_report(body: &[u8], user: &str, account: Option<&str>) -> Result<Valu
         "source": SOURCE,
         "reporter_account": account.and_then(account_id),
         "private_context": context,
+        "audience": "team",
     }))
 }
 
@@ -168,17 +174,19 @@ mod tests {
                          "errors": errors, "area_name": "town", "extra": "dropped" },
             "reporter_account": "someone-else",
         });
-        let r = hub_report(&serde_json::to_vec(&body).unwrap(), "alice", Some("ab12")).unwrap();
+        let r = hub_report(&serde_json::to_vec(&body).unwrap(), "alice", Some("ab12"), Some("Mozilla/5.0\n(X11)")).unwrap();
         assert_eq!((r["type"].as_str(), r["area"].as_str(), r["source"].as_str()), (Some("bug"), Some("landscaper"), Some("forge")));
         assert!(r["title"].as_str().unwrap().starts_with("Paint breaks"));
         assert_eq!(r["title"].as_str().unwrap().chars().count(), MAX_TITLE);
         assert_eq!(r["text"].as_str().unwrap().chars().count(), MAX_TEXT);
         assert!(!r["text"].as_str().unwrap().contains('\r'));
         assert_eq!(r["reporter_account"], "ab12");
+        assert_eq!(r["audience"], "team");
         let c = &r["private_context"];
         assert_eq!(c["engine"], crate::version::text());
         assert_eq!((c["editor"].as_str(), c["user"].as_str(), c["area_name"].as_str()), (Some("0.10.1"), Some("alice"), Some("town")));
         assert!(c.get("browser").is_none() && c.get("extra").is_none());
+        assert_eq!(c["user_agent"], "Mozilla/5.0 (X11)");
         let errors = c["errors"].as_array().unwrap();
         assert_eq!(errors.len(), MAX_ERRORS);
         assert!(errors.iter().all(|e| e.as_str().unwrap().chars().count() == MAX_ERROR));
@@ -186,11 +194,11 @@ mod tests {
 
     #[test]
     fn a_report_needs_a_title_and_a_clean_account() {
-        assert_eq!(hub_report(br#"{"title":"  ","text":"t"}"#, "a", None), Err("give the report a title".into()));
-        assert!(hub_report(b"not json", "a", None).is_err());
-        let r = hub_report(br#"{"title":"t"}"#, "a", Some("has space")).unwrap();
+        assert_eq!(hub_report(br#"{"title":"  ","text":"t"}"#, "a", None, None), Err("give the report a title".into()));
+        assert!(hub_report(b"not json", "a", None, None).is_err());
+        let r = hub_report(br#"{"title":"t"}"#, "a", Some("has space"), None).unwrap();
         assert!(r["reporter_account"].is_null() && r["text"] == "");
-        assert!(hub_report(br#"{"title":"t"}"#, "a", Some(&"a".repeat(201))).unwrap()["reporter_account"].is_null());
+        assert!(hub_report(br#"{"title":"t"}"#, "a", Some(&"a".repeat(201)), None).unwrap()["reporter_account"].is_null());
     }
 
     /// A stand-in hub on a free port that answers one request with `status` and `body`, and hands back what it was sent:
@@ -213,12 +221,13 @@ mod tests {
     #[test]
     fn sends_to_the_hub_with_its_key_and_links_the_page() {
         let (url, rx) = hub(200, r#"{"id": 42, "title": "t"}"#);
-        let report = hub_report(br#"{"title":"t","text":"x"}"#, "alice", None).unwrap();
+        let report = hub_report(br#"{"title":"t","text":"x"}"#, "alice", None, None).unwrap();
         let sent = send(&url, "the-key", Some("https://www.example.org/feedback/{id}"), &report).unwrap();
         assert_eq!(sent, Sent { id: 42, url: Some("https://www.example.org/feedback/42".into()) });
         let (path, auth, body) = rx.recv().unwrap();
         assert_eq!((path.as_str(), auth.as_str()), ("/api/v1/reports", "Bearer the-key"));
         assert_eq!(body, report);
+        assert_eq!(body["audience"], "team");
         // Without a page, or with one that has no `{id}`: the number alone.
         let (url, _rx) = hub(200, r#"{"id": 7}"#);
         assert_eq!(send(&url, "k", Some("https://x/"), &report).unwrap(), Sent { id: 7, url: None });
@@ -226,7 +235,7 @@ mod tests {
 
     #[test]
     fn says_why_the_hub_refused() {
-        let report = hub_report(br#"{"title":"t"}"#, "a", None).unwrap();
+        let report = hub_report(br#"{"title":"t"}"#, "a", None, None).unwrap();
         let (url, _rx) = hub(429, r#"{"detail":"You have filed a lot of reports in the last hour."}"#);
         assert_eq!(send(&url, "k", None, &report), Err(failed(429, "You have filed a lot of reports in the last hour.")));
         let (url, _rx) = hub(400, r#"{"detail":"Unknown area: 'landscaper'."}"#);

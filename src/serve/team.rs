@@ -147,7 +147,8 @@ fn report(cx: &mut Ask<'_>) -> Answer {
     let account = crate::config::setting(crate::report::ACCOUNT_HEADER).and_then(|name| {
         cx.req.headers().iter().find(|h| h.field.as_str().as_str().eq_ignore_ascii_case(name.trim())).map(|h| h.value.to_string())
     });
-    let report = match crate::report::hub_report(&body, &cx.me.user, account.as_deref()) {
+    let agent = cx.req.headers().iter().find(|h| h.field.equiv("User-Agent")).map(|h| h.value.to_string());
+    let report = match crate::report::hub_report(&body, &cx.me.user, account.as_deref(), agent.as_deref()) {
         Ok(r) => r,
         Err(why) => return refuse(400, &why),
     };
