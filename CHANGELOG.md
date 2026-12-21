@@ -6,6 +6,11 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.28.1
+
+- A team server's report goes to the hub with `audience: "team"`, so the hub discusses it among the team, and its private
+  context carries the browser's User-Agent (docs/TEAM-SERVER.md, "Reports").
+
 ## 0.28.0
 
 - `landscaper check --json` (and `canvas-export`) prints only its report on standard output, so a script can read it as JSON
