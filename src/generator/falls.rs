@@ -273,9 +273,13 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
                     }
                 }
                 None => {
-                    // On rock or a ledge: a rise it can't climb holds it back; over its edge it falls again.
+                    // On rock or a ledge: a rise it can't climb holds it back (a cave's hood standing out of the rock it runs
+                    // down, it runs over); over its edge it falls again.
                     if g + OFF_ROCK > z + BANK {
-                        return None;
+                        if !t.hood(x, y) {
+                            return None;
+                        }
+                        z = g + OFF_ROCK;
                     }
                     let f = floor(d, z);
                     let steep = z - f > STEP;
