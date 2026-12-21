@@ -75,7 +75,8 @@ single thin strand (a tri## Decisions
   or one drop with ledges and no pools between, falls step by step.
 - **Drawn falls** (`falls` in the area header, the editor's Draw > Waterfall): the lip, resampled a sample apart, falls to the
   side whose ground is lower, from the water's level there or 4 cm over the ground, down to level ground (1 m within a
-  quarter metre of level) or its `height`.
+  quarter metre of level) or its `height`. A cave's hood is rock to it (`entrance::hood_top`): it runs over the hood, never
+  lands on it, and falls from its lip before the mouth, not down inside the cave (issue #436).
 - **Stepped streams** (the editor's `streams.js`): a stream section's own water level is a step at its point. Down a fall's
   face it cuts a groove its depth deep, not a canyon to its water; the first ground past the step stands 2 cm over the water
   above, so each level's water stays its own; the found falls do the rest.

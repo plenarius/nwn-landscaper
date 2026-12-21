@@ -141,6 +141,10 @@ pub trait Terrain {
     fn drawn(&self, x: f32, y: f32) -> f32 {
         self.ground(x, y)
     }
+    /// Whether (x, y) is on a cave's hood, part of [`Terrain::ground`] but no ground a fall lands on: it runs on off its lip.
+    fn hood(&self, _x: f32, _y: f32) -> bool {
+        false
+    }
 }
 
 /// The ground as a tile's mesh draws it (mdl.rs `grid`): a vertex every [`super::RENDER_STEP`] at the ground's height, each
@@ -177,8 +181,16 @@ fn peak(t: &dyn Terrain, a: [f32; 2], b: [f32; 2]) -> f32 {
 }
 
 impl Terrain for heightmap::Heightmap {
+    /// The ground, and a cave's hood over it as rock (the water runs over the hood, not down inside the cave).
     fn ground(&self, x: f32, y: f32) -> f32 {
-        self.at(x, y)
+        let g = self.at(x, y);
+        if self.entrances.is_empty() {
+            return g;
+        }
+        super::entrance::hood_top(&self.entrances, x, y, &|x, y| self.at(x, y)).map_or(g, |h| h.max(g))
+    }
+    fn hood(&self, x: f32, y: f32) -> bool {
+        !self.entrances.is_empty() && super::entrance::hood_top(&self.entrances, x, y, &|x, y| self.at(x, y)).is_some()
     }
     fn water(&self, x: f32, y: f32) -> Option<f32> {
         self.surface_at(x, y)
@@ -187,7 +199,7 @@ impl Terrain for heightmap::Heightmap {
         Some(self.spacing)
     }
     fn drawn(&self, x: f32, y: f32) -> f32 {
-        self.at(x, y).max(mesh_ground(self, x, y))
+        Terrain::ground(self, x, y).max(mesh_ground(self, x, y))
     }
 }
 
@@ -281,11 +293,13 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
                             launches.push(d);
                         }
                     }
-                    // A level stretch: a ledge (found falls), or where a drawn fall lands.
-                    if steep && (ahead - g).abs() < STEP * 0.5 && lower.is_none() {
+                    // A level stretch: a ledge (found falls), or where a drawn fall lands. (A cave's hood is neither: the water
+                    // runs on over it and off its lip.)
+                    let hood = t.hood(x, y);
+                    if steep && (ahead - g).abs() < STEP * 0.5 && lower.is_none() && !hood {
                         ledges.push(d);
                     }
-                    if (ahead - g).abs() < LAND_LEVEL * STEP {
+                    if (ahead - g).abs() < LAND_LEVEL * STEP && !hood {
                         ledge += STEP;
                         level_run += STEP;
                     } else {
@@ -1306,7 +1320,7 @@ mod tests {
                 None
             }
             fn drawn(&self, x: f32, y: f32) -> f32 {
-                self.ground(x, y).max(mesh_ground(self, x, y))
+                Terrain::ground(self, x, y).max(mesh_ground(self, x, y))
             }
         }
         assert!(mesh_ground(&Mesh, 2.0, 13.8) > Mesh.ground(2.0, 13.8) + 0.2);
@@ -1328,6 +1342,59 @@ mod tests {
         assert!(pts.iter().all(|(_, n, _)| n[1] < -0.99), "falls south, to the lower side");
         let fall = heightmap::Fall { lip: vec![[3.0, 0.0], [0.0, 0.0]], ..fall };
         assert!(lip_points(&T(ground, |_, _| None), &fall, 0.625).iter().all(|(_, n, _)| n[1] < -0.99));
+    }
+
+    #[test]
+    fn a_fall_drawn_over_a_cave_runs_over_its_hood_and_lands_before_its_mouth() {
+        // A 12 m cliff facing west, its foot at x 22.5, a cave cut into it there (its floor and apron level at 0) and a fall drawn
+        // along the cliff's top over it (js/falls.js's test: the same numbers).
+        let (s, n) = (0.625f32, 97usize);
+        let e = heightmap::Entrance {
+            id: 1,
+            x: 22.5,
+            y: 25.0,
+            dir: 0.0,
+            width: 2.5,
+            depth: 4.0,
+            floor: 0.0,
+            rock: None,
+            link: None,
+            door: None,
+            no_door: false,
+            ..heightmap::Entrance::options(&serde_json::json!({ "kind": "waterfall" }))
+        };
+        let mut data = vec![0.0; n * n];
+        for j in 0..n {
+            for i in 0..n {
+                let (x, y) = (i as f32 * s, j as f32 * s);
+                let (u, v) = e.local(x, y);
+                let cut = v.abs() <= 1.25 && (-1.5..=4.0).contains(&u);
+                data[j * n + i] = if cut { 0.0 } else { (6.0 * (x - 22.5)).clamp(0.0, 12.0) };
+            }
+        }
+        let hm = heightmap::Heightmap {
+            spacing: s,
+            width: n,
+            height: n,
+            data,
+            water: vec![f32::NAN; n * n],
+            entrances: vec![e.clone()],
+            ..heightmap::tests::plain()
+        };
+        let fall = heightmap::Fall { lip: vec![[25.0, 21.0], [25.0, 29.0]], height: 0.0, sound: true };
+        // (the columns from the lip over the mouth: each falls, and lands before it)
+        let over: Vec<Option<Column>> =
+            drawn(&hm, &fall, s).into_iter().filter(|(p, _)| (p[1] - e.y).abs() < 1.25).map(|(_, c)| c).collect();
+        assert!(over.len() >= 3, "{} columns over the mouth", over.len());
+        for c in &over {
+            let c = c.as_ref().expect("falls");
+            let (u, _) = e.local(c.foot[0], c.foot[1]);
+            assert!(u < 0.0, "lands at u {u}, inside the cave");
+            assert!(c.points.iter().all(|p| {
+                let (u, v) = e.local(p[0], p[1]);
+                !(u > 0.0 && u < e.depth && v.abs() < 1.25 && p[2] < e.floor + crate::generator::entrance::under(&e, u, v))
+            }));
+        }
     }
 
     #[test]

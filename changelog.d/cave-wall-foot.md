@@ -1,0 +1,1 @@
+- A drawn waterfall runs over a cave's hood and lands in front of its mouth, not down inside the cave (#436).

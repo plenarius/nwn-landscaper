@@ -134,8 +134,17 @@ A visible door stands in the opening (u = 0.2), across it; it must fit the openi
 - `bridge`: a chasm cut before the mouth and a bridge across it (the Bridge tool's record, made with the entrance). Batch 2.
 - `ledge`: a ledge path cut into the cliff, climbing to the mouth. Batch 2.
 
-The ramp and steps stay walkable: no slope over the walkmesh's limit, and the mouth plus 3 m before it stay in one tile
-(`fitInTile`), the rule the route simulator found.
+The ramp and steps stay walkable: no slope over the walkmesh's limit. A gate's steps, a stair down and a sinkhole keep the
+mouth plus 3 m before it in one tile (`fitInTile`), the rule the route simulator found.
+
+A mouth cut into a wall (`level`, issue #436) is placed at the wall's foot instead: from the click the editor walks along the
+mouth's way out down the wall to where it stops (or to the water's edge), or in from a click before the wall to where it
+starts, and takes the floor from the ground there (`wallFoot`). Behind a waterfall and a sea cave at water sit 0.2 m over it.
+It is never moved into the wall or out of it to fit a tile: moved 3.8 m along its way, a mouth landed 2 to 4 m up a cliff, on
+an earth ramp out into a pool. The cave itself, mouth to back wall, stays in one tile (`caveFits`; its approach may cross the
+edge, and the door is still reached): the editor slides the mouth along the wall up to 1 m for that, else refuses it and marks
+the nearest spots along the wall where it fits. Under water the carve fills no ramp: the bed stays as it was, and the apron
+over it is a rock ledge.
 
 ### The other side
 
