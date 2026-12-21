@@ -45,7 +45,7 @@ pub(super) fn top_view(
     let ours = &haks[..haks.len().min(2)];
     ensure!(!game.missing_haks().iter().any(|h| ours.contains(h)), "haks not found: {}", game.missing_haks().join(", "));
     if !game.missing_haks().is_empty() {
-        eprintln!("  the minimaps leave out what is in the haks not found: {}", game.missing_haks().join(", "));
+        progress!("  the minimaps leave out what is in the haks not found: {}", game.missing_haks().join(", "));
     }
     let files = AreaFiles { resref: area.to_ascii_lowercase(), are, git };
     let mut scene = nwn_bake::area::scene(&game, &files, &SceneOptions { objects: true, threads: crate::config::export_threads() })?;
@@ -54,7 +54,7 @@ pub(super) fn top_view(
     scene.triangles.retain(|t| !looks_down(t.p));
     let size = scene.size();
     if std::env::var_os("LS_TIMING").is_some() {
-        eprintln!("  minimap: game opened {t_open:.1}s, scene {:.1}s", t0.elapsed().as_secs_f32() - t_open);
+        progress!("  minimap: game opened {t_open:.1}s, scene {:.1}s", t0.elapsed().as_secs_f32() - t_open);
     }
     let o = IsoOptions {
         views: vec![View::Top],

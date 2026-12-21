@@ -609,7 +609,7 @@ fn warn_unlisted(path: &std::path::Path, why: &str) -> bool {
     let mut said = SAID.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let first = said.get_or_insert_with(Default::default).insert((path.to_path_buf(), why.to_string()));
     if first {
-        eprintln!("warning: {} isn't in the area list: {why}", path.display());
+        progress!("warning: {} isn't in the area list: {why}", path.display());
     }
     first
 }

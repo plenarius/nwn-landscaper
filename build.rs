@@ -6,6 +6,8 @@
 //! waiting in changelog.d/ for the next release (scripts/changelog.sh), for the engine's version (src/version.rs): a build
 //! with any says `+dev`. And digests the source, for the files kept between exports (src/generator/painter/kept.rs).
 
+#![expect(clippy::disallowed_macros, reason = "a build script talks to Cargo on standard output")]
+
 use std::fmt::Write as _;
 use std::hash::Hasher as _;
 use std::path::{Path, PathBuf};

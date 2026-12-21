@@ -251,6 +251,7 @@ pub fn import_bytes(bytes: &[u8], opts: Options) -> Result<Imported> {
 
 /// `landscaper import glb`: the area file `<name>.json`, its features `<name>.features.json` and its reference pictures, written
 /// to `dir` (the exports folder when not given).
+#[expect(clippy::disallowed_macros, reason = "the command's output: the imported area's file")]
 pub fn run(model: &Path, name: &str, dir: Option<&Path>, opts: Options) -> Result<()> {
     // (as the editor's names: they prefix every resref of the export)
     anyhow::ensure!(
@@ -274,7 +275,7 @@ pub fn run(model: &Path, name: &str, dir: Option<&Path>, opts: Options) -> Resul
         crate::atomic::write(&dir.join(format!("{name}.{file}.png")), &png)?;
     }
     let s = &imp.scan;
-    eprintln!(
+    progress!(
         "{name}: {} triangles, {} by {} tiles ({:.2} m a model unit), smoothing {}, {:.1} m of relief, {:.1}% of the ground under \
          trees or roofs, {:.2}% of it off the model, {} colour groups ({}), {:.1} s",
         s.triangles,

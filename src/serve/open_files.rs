@@ -18,13 +18,13 @@ const ENOUGH: u64 = 2048;
 pub(super) fn raise_limit() {
     #[cfg(unix)]
     match rlimit::increase_nofile_limit(u64::MAX) {
-        Ok(n) if n < ENOUGH => eprintln!(
+        Ok(n) if n < ENOUGH => progress!(
             "WARNING: the server may only have {n} files open at once (RLIMIT_NOFILE, at its hard limit), and each connection is \
              one: past that it drops new connections until some close. Raise the hard limit (Docker: --ulimit \
              nofile=65536:65536)."
         ),
         Ok(_) => {}
-        Err(e) => eprintln!("WARNING: raising the limit on open files (RLIMIT_NOFILE): {e}"),
+        Err(e) => progress!("WARNING: raising the limit on open files (RLIMIT_NOFILE): {e}"),
     }
 }
 
@@ -46,7 +46,7 @@ impl log::Log for TinyHttpWarnings {
 
     fn log(&self, record: &log::Record<'_>) {
         if self.enabled(record.metadata()) {
-            eprintln!("{}", record.args());
+            progress!("{}", record.args());
         }
     }
 
@@ -176,6 +176,7 @@ mod tests {
 
     /// The child's side: a server on [`LIMIT`] files, which takes every file left when the parent says `fill` and closes them
     /// when it says `release`.
+    #[expect(clippy::disallowed_macros, reason = "the child tells the parent its port and state on standard output")]
     fn serve_out_of_files() {
         super::log_connection_drops();
         let (_, hard) = rlimit::Resource::NOFILE.get().unwrap();

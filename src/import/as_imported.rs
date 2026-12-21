@@ -111,7 +111,7 @@ pub fn as_imported(name: &str) -> Option<Arc<AsImported>> {
                 Ok(AsImported::of(&super::import(&game.data, &read_are(&dir)?.root)?))
             })()
         };
-        found.map_err(|e| eprintln!("{name}: the area as imported can't be found again ({e:#})")).ok().map(Arc::new)
+        found.map_err(|e| progress!("{name}: the area as imported can't be found again ({e:#})")).ok().map(Arc::new)
     })
 }
 

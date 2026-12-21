@@ -523,7 +523,7 @@ fn build_with(
             Ok(f) => f,
             Err(e) => {
                 if missing.insert(o.model.clone()) {
-                    eprintln!("{}: model not readable, so it blocks nothing and isn't baked ({e:#})", o.model);
+                    progress!("{}: model not readable, so it blocks nothing and isn't baked ({e:#})", o.model);
                 }
                 Arc::new(Flat::default())
             }

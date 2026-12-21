@@ -553,7 +553,7 @@ pub fn installed() -> Result<(Vec<Value>, Vec<Value>)> {
 pub fn is_skys_row(row: u8) -> bool {
     rows_in(&sky_dir()).map_or_else(
         |e| {
-            eprintln!("{e:#}: taking skyboxes.2da row {row} as a Landscaper sky's if it is {FIRST_ROW} or more");
+            progress!("{e:#}: taking skyboxes.2da row {row} as a Landscaper sky's if it is {FIRST_ROW} or more");
             usize::from(row) >= FIRST_ROW
         },
         |rows| rows.contains(&usize::from(row)),
@@ -852,7 +852,7 @@ pub fn prepare(id: &str, hak_dir: &Path) -> Result<u8> {
         bail!("{}", hidden_by(&h));
     }
     if !haks.is_empty() && !haks.iter().any(|h| h.eq_ignore_ascii_case(HAK)) {
-        eprintln!("note: the module's haks don't list {HAK}: the exported module does, but the module this area goes into needs it too");
+        progress!("note: the module's haks don't list {HAK}: the exported module does, but the module this area goes into needs it too");
     }
     prepare_in(&sky_dir(), id, &module_table(game)?, game.codepage(), hak_dir)
 }
@@ -912,7 +912,7 @@ fn prepare_in(dir: &Path, id: &str, table: &mg_2da::TwoDa, codepage: mg_core::Co
         std::fs::create_dir_all(hak_dir)?;
         crate::atomic::write(&path, &hak.to_bytes()?)?;
         std::fs::write(&stamp_path, &stamp)?;
-        println!("skies hak: {} ({} skies)", path.display(), library.skies.len());
+        progress!("skies hak: {} ({} skies)", path.display(), library.skies.len());
     }
     u8::try_from(row).context("a sky's row is over 255")
 }
@@ -1110,13 +1110,14 @@ fn make_with(list: &Path, out: &Path, index: Option<&Path>, has: Option<&dyn Fn(
 }
 
 /// `landscaper skies`.
+#[expect(clippy::disallowed_macros, reason = "the skies command's output (listings, what it installed)")]
 pub fn run(command: crate::cli::Skies) -> Result<()> {
     use crate::cli::Skies;
     match command {
         Skies::Get { pack, index } => {
             let progress = |step: &'static str, done: u64, total: u64| {
                 if step == "downloading" && total > 0 {
-                    eprint!("\r  downloading {} of {} KB   ", done >> 10, total >> 10);
+                    progress_part!("\r  downloading {} of {} KB   ", done >> 10, total >> 10);
                 }
             };
             let (source, expect) = if Source::given(&pack) {
@@ -1126,7 +1127,7 @@ pub fn run(command: crate::cli::Skies) -> Result<()> {
                 crate::packs::find_in_index(&crate::packs::fetch_index(&url, Kind::Sky)?, &pack)?
             };
             let r = install(&source, &expect, &progress)?;
-            eprintln!();
+            progress!();
             if r.unchanged {
                 println!("{} {} is installed already", r.name, r.version);
             } else {
@@ -1174,14 +1175,14 @@ pub fn run(command: crate::cli::Skies) -> Result<()> {
                         );
                     }
                 }
-                Err(e) => eprintln!("the list of packs ({url}) could not be read: {e:#}"),
+                Err(e) => progress!("the list of packs ({url}) could not be read: {e:#}"),
             }
         }
         Skies::RemovePack { id, force } => {
             let r = remove(&id, force)?;
             println!("removed {}: {} skies", r.name, r.skies);
             if !r.left_in.is_empty() {
-                eprintln!("  these areas use them and won't export until it is installed again: {}", r.left_in.join(", "));
+                progress!("  these areas use them and won't export until it is installed again: {}", r.left_in.join(", "));
             }
         }
         Skies::Pack { list, out, index } => {

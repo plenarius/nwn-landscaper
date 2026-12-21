@@ -36,7 +36,7 @@ pub fn switch() {
         }
         let Ok(exe) = std::env::current_exe() else { return };
         let err = std::process::Command::new(exe).args(std::env::args_os().skip(1)).envs(set).env(SWITCHED, "1").exec();
-        eprintln!("warning: couldn't start again with the webview's switch ({err}); starting without it");
+        landscaper::progress!("warning: couldn't start again with the webview's switch ({err}); starting without it");
     }
 }
 

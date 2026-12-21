@@ -156,10 +156,10 @@ pub fn read_kept_areas() {
     match crate::atomic::read(&file) {
         Ok(bytes) => match serde_json::from_slice::<Vec<Value>>(&bytes) {
             Ok(list) => AREAS.seed(list),
-            Err(e) => eprintln!("{}: not read ({e}); waiting for the review service's area list", file.display()),
+            Err(e) => progress!("{}: not read ({e}); waiting for the review service's area list", file.display()),
         },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => eprintln!("{}: not read ({e}); waiting for the review service's area list", file.display()),
+        Err(e) => progress!("{}: not read ({e}); waiting for the review service's area list", file.display()),
     }
 }
 
@@ -169,7 +169,7 @@ pub fn read_kept_areas() {
 pub fn sources() -> Result<Vec<Value>> {
     AREAS
         .get(|| {
-            let v = get_some("/api/v1/areas/index", LIST_TIMEOUT).inspect_err(|e| eprintln!("couldn't list the module's areas: {e:#}"))?;
+            let v = get_some("/api/v1/areas/index", LIST_TIMEOUT).inspect_err(|e| progress!("couldn't list the module's areas: {e:#}"))?;
             let list: Vec<Value> = v["areas"]
                 .as_array()
                 .into_iter()
@@ -187,7 +187,7 @@ pub fn sources() -> Result<Vec<Value>> {
             if crate::atomic::read(&file).ok().as_deref() != Some(bytes.as_slice())
                 && let Err(e) = crate::atomic::write(&file, &bytes)
             {
-                eprintln!("couldn't keep the module's area list: {e:#}");
+                progress!("couldn't keep the module's area list: {e:#}");
             }
             Ok(list)
         })

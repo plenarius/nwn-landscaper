@@ -5,6 +5,8 @@
 //! path node table against the game's tilesets, run routes on a real server (the oracle) and compare the route planner's
 //! simulator with what the server did. They print what they find.
 
+#![expect(clippy::disallowed_macros, reason = "research tools: what they print is their output")]
+
 use anyhow::{Context, Result};
 use mg_core::{ResRef, ResType};
 use mg_resman::ResKey;
@@ -212,7 +214,7 @@ pub(crate) fn sim_check(path: &str) -> Result<()> {
     FLAT_OVERRIDE.store(if name.contains("flat") { 1 } else { 2 }, Relaxed);
     RUGGED_OVERRIDE.store(if name.contains("rugged") { 1 } else { 2 }, Relaxed);
     if cliff.is_none() && !name.contains("flat") && !name.contains("rugged") {
-        eprintln!("{name}: no cliff<h>, flat or rugged in the name; using the current configuration");
+        progress!("{name}: no cliff<h>, flat or rugged in the name; using the current configuration");
     }
     let rows: Vec<serde_json::Value> = serde_json::from_str(&std::fs::read_to_string(path)?)?;
     let area = sim_area();

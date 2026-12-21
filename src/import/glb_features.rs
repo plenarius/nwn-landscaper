@@ -1348,12 +1348,12 @@ mod tests {
             im.roles.0[id.parse::<usize>().unwrap()] = Role::of_name(role).unwrap();
         }
         for g in &im.groups.groups {
-            eprintln!("group {} {:?} {:.3} steep {} {}", g.id, g.srgb, g.share, g.steep, im.roles.of(g.id).name());
+            progress!("group {} {:?} {:.3} steep {} {}", g.id, g.srgb, g.share, g.steep, im.roles.of(g.id).name());
         }
         let t = std::time::Instant::now();
         let f = features(&im.scan.top, &im.groups, &im.roles);
         let steps: usize = f.rivers.iter().map(|r| r.steps.len()).sum();
-        eprintln!(
+        progress!(
             "{} ms: {} roads, {} lakes, {} rivers ({} steps, {} falls), {} tree patches, {} buildings",
             t.elapsed().as_millis(),
             f.roads.len(),
@@ -1370,7 +1370,7 @@ mod tests {
         for (i, r) in f.rivers.iter().enumerate() {
             let s = spilling(&g, &banks, r);
             if !s.is_empty() {
-                eprintln!("river {} spills at {s:?}", i + 1);
+                progress!("river {} spills at {s:?}", i + 1);
             }
         }
         if let Ok(out) = std::env::var("GLB_FEATURES_OUT") {

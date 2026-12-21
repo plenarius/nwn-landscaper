@@ -27,6 +27,7 @@ const START: [(&str, ResType); 6] = [
 /// Writes the stock placeables of the game (`NWN_ROOT`, no haks) into `out`: `res/` (the files), `index.json` (each model's
 /// files, each texture's file, the files to load at start), `placeables.json` and `placeable-groups.json` (the answers of
 /// `/api/placeables` and `/api/placeable-groups`). Prints the count and size.
+#[expect(clippy::disallowed_macros, reason = "the command's output: what it wrote")]
 pub fn write(out: &Path) -> Result<()> {
     let game = crate::models::game()?;
     anyhow::ensure!(crate::models::editor_haks().list.is_empty(), "the demo's placeables are the game's own: unset LANDSCAPER_HAKS");

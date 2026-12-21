@@ -109,12 +109,12 @@ async fn check_once(handle: &tauri::AppHandle, updates: &Updates) {
     match after(&state, &found) {
         Next::Keep => {
             if let Found::Failed(e) = &found {
-                println!("update: couldn't check for a newer version again: {e}");
+                landscaper::progress!("update: couldn't check for a newer version again: {e}");
             }
         }
         Next::Offer => {
             let Found::Newer(update) = found else { return };
-            println!("update: {} is out (this is {})", update.version, update.current_version);
+            landscaper::progress!("update: {} is out (this is {})", update.version, update.current_version);
             *state = State::Available {
                 version: update.version.clone(),
                 notes: update.body.clone().filter(|n| !n.trim().is_empty()),
@@ -125,8 +125,8 @@ async fn check_once(handle: &tauri::AppHandle, updates: &Updates) {
         }
         Next::Nothing => {
             match &found {
-                Found::Failed(e) => println!("update: couldn't check for a newer version: {e}"),
-                _ => println!("update: this is the newest version"),
+                Found::Failed(e) => landscaper::progress!("update: couldn't check for a newer version: {e}"),
+                _ => landscaper::progress!("update: this is the newest version"),
             }
             *state = State::None;
         }
@@ -194,7 +194,7 @@ pub fn install(handle: &tauri::AppHandle, updates: &Arc<Updates>) -> Result<(), 
     let handle = handle.clone();
     let updates = updates.clone();
     tauri::async_runtime::spawn(async move {
-        println!("update: downloading {} from {}", update.version, update.download_url);
+        landscaper::progress!("update: downloading {} from {}", update.version, update.download_url);
         let mut done = 0u64;
         let progress = |chunk: usize, total: Option<u64>| {
             done += chunk as u64;
@@ -202,13 +202,13 @@ pub fn install(handle: &tauri::AppHandle, updates: &Arc<Updates>) -> Result<(), 
         };
         // (On Windows the installer takes over here: the app ends, and the installer starts the new one.)
         // (The signature is checked once the download is complete, before anything is installed.)
-        match update.download_and_install(progress, || println!("update: downloaded, checking its signature")).await {
+        match update.download_and_install(progress, || landscaper::progress!("update: downloaded, checking its signature")).await {
             Ok(()) => {
-                println!("update: signature good, {} installed, starting it", update.version);
+                landscaper::progress!("update: signature good, {} installed, starting it", update.version);
                 handle.restart();
             }
             Err(e) => {
-                println!("update: couldn't install {}: {e}", update.version);
+                landscaper::progress!("update: couldn't install {}: {e}", update.version);
                 updates.set(State::Available {
                     version: update.version.clone(),
                     notes: update.body.clone().filter(|n| !n.trim().is_empty()),

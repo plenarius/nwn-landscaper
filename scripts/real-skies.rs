@@ -15,6 +15,8 @@
 //! - Each model says `ignorefog 1`, as the stock skies do; Real Skies' don't.
 //! - The models replace the stock ones by name, so `skyboxes.2da` stays as it is.
 
+#![expect(clippy::disallowed_macros, reason = "a tool a person runs once by hand: what it prints is for them")]
+
 #[path = "real_skies_common.rs"]
 mod common;
 #[path = "../src/dds.rs"]

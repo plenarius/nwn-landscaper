@@ -238,7 +238,7 @@ fn notify(text: String) {
                 let body = json!({ "content": text.chars().take(1900).collect::<String>(), "allowed_mentions": { "parse": [] } });
                 if let Err(e) = ureq::post(&url).timeout(Duration::from_secs(10)).send_json(body) {
                     // (Not `{e}`: its text is the URL, and a webhook's URL is its token.)
-                    eprintln!("couldn't post to Discord: {}", crate::remote::why(&e));
+                    progress!("couldn't post to Discord: {}", crate::remote::why(&e));
                 }
             }
         });

@@ -46,14 +46,9 @@ fn check(tag: &str, z: impl Fn(f32) -> f32, bridge: serde_json::Value) -> serde_
         .env_remove("LANDSCAPER_MODULE_REPO")
         .output()
         .unwrap();
-    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert!(out.status.success(), "{said}");
-    let report: serde_json::Value = serde_json::Deserializer::from_str(&said[said.find("\n{").map_or(0, |k| k + 1)..])
-        .into_iter()
-        .next()
-        .and_then(Result::ok)
-        .unwrap_or_else(|| panic!("no report in: {said}"));
-    eprintln!("{tag}: {}", report["warnings"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    landscaper::progress!("{tag}: {}", report["warnings"]);
     report
 }
 

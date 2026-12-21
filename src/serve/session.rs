@@ -587,7 +587,7 @@ fn read_log(path: &Path, version: &str) -> Option<State> {
     if head["version"].as_str() != Some(version) {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let aside = path.with_extension(format!("jsonl.stale-{now}"));
-        eprintln!("{}: it follows another save of the area: set aside as {}", path.display(), aside.display());
+        progress!("{}: it follows another save of the area: set aside as {}", path.display(), aside.display());
         let _ = std::fs::rename(path, aside);
         return None;
     }
@@ -1102,7 +1102,7 @@ fn snapshot_put(name: &str, pid: &str, user: &str, seq: u64, fingerprint: &str, 
     let tail = st.saved(seq, version.clone(), fingerprint);
     if let Err(e) = s.rewrite(&st, &tail) {
         // (The area is saved; the log on disk still holds the commands before it, which a restart would set aside.)
-        eprintln!("{}: {e:#}", s.log_path().display());
+        progress!("{}: {e:#}", s.log_path().display());
     }
     s.wake.notify_all();
     let unsaved = st.unsaved();
@@ -1189,7 +1189,7 @@ impl EventStream {
             self.run(w);
         });
         if let Err(e) = started {
-            eprintln!("a live session's event stream couldn't start a thread: {e}");
+            progress!("a live session's event stream couldn't start a thread: {e}");
             STREAMS.fetch_sub(1, Ordering::SeqCst);
         }
     }

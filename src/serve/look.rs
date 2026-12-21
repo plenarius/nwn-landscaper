@@ -239,7 +239,7 @@ fn start(cx: &mut Ask<'_>, who: Who) -> Answer {
                 }
                 cache().put((who.clone(), key.0, view), look.clone());
             }
-            Err(e) => eprintln!("look in game ({name}): {e:#}"),
+            Err(e) => progress!("look in game ({name}): {e:#}"),
         }
         if let Some(j) = jobs().get_mut(&who).filter(|j| j.id == id) {
             j.step = if done.is_ok() { "done" } else { "failed" };
@@ -379,7 +379,7 @@ fn lend(from: &Path, to: &Path) {
         std::fs::hard_link(from, to).or_else(|_| std::fs::copy(from, to).map(drop))
     };
     if let Err(e) = lent {
-        eprintln!("look in game: {} not lent: {e}", from.display());
+        progress!("look in game: {} not lent: {e}", from.display());
     }
 }
 

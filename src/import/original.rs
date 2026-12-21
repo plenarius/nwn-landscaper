@@ -83,7 +83,7 @@ pub fn adopt(o: &Original, are: &mut mg_gff::Struct, git: &mut mg_gff::Struct) {
                 if e.get("inventory").is_some() || e.get("creatures").is_some() || e.get("equipment").is_some() {
                     match models::game().and_then(|g| crate::things::apply_contents(g, kind, &mut s, e)) {
                         Ok(()) => {}
-                        Err(err) => eprintln!("{key}: its contents weren't changed: {err:#}"),
+                        Err(err) => progress!("{key}: its contents weren't changed: {err:#}"),
                     }
                 }
             }

@@ -1617,7 +1617,7 @@ mod tests {
         let inside = cast(0, 1, size, 0.6, true, Some(&occ), &flat);
         let beyond = cast(0, 2, size, 0.6, true, Some(&occ), &flat);
         let (a, b) = (row(&inside, size, size - 1), row(&beyond, size, 0));
-        println!("just inside the edge {a:.3}, just beyond it {b:.3}");
+        progress!("just inside the edge {a:.3}, just beyond it {b:.3}");
         assert!(a < 0.8, "the wall shades the area's edge: {a}");
         assert!((a - b).abs() < 0.02, "the shade steps at the edge: {a} inside, {b} beyond");
     }
@@ -1632,7 +1632,7 @@ mod tests {
         let (a, b) = (row(&inside, size, size - 1), row(&beyond, size, 0));
         let half = 0.5 * TILE / size as f32;
         let (lit_a, lit_b) = (shade::shade_lit(5.0, 20.0 - half, 0.6, true, &bank), shade::shade_lit(5.0, 20.0 + half, 0.6, true, &bank));
-        println!("terrain only: just inside {a:.3}, just beyond {b:.3}, the old halo's {:.3}", lit_b.powf(1.0 / 2.2));
+        progress!("terrain only: just inside {a:.3}, just beyond {b:.3}, the old halo's {:.3}", lit_b.powf(1.0 / 2.2));
         assert!(a < 0.95, "the bank shades the edge: {a}");
         assert!((a - b).abs() < 0.02, "{a} inside, {b} beyond");
         assert!((a - lit_a).abs() < 1e-4 && (b - lit_b).abs() < 1e-4, "both are shade_lit's as it is: {a} {lit_a}, {b} {lit_b}");
