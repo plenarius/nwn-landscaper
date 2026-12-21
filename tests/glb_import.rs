@@ -299,12 +299,12 @@ fn a_sample_area_made_into_a_diorama_comes_back_within_half_a_metre_and_mostly_t
         .sqrt();
     let relief =
         original.heights.iter().copied().fold(f32::NEG_INFINITY, f32::max) - original.heights.iter().copied().fold(f32::INFINITY, f32::min);
-    eprintln!("heights: {rmse:.3} m root mean square over {relief:.1} m of relief");
+    landscaper::progress!("heights: {rmse:.3} m root mean square over {relief:.1} m of relief");
     assert!(rmse < 0.5, "heights {rmse:.3} m off (root mean square)");
 
     // Paint: the kind of ground at each sample.
     let same = original.texture.iter().zip(&back.texture).filter(|(o, b)| kind(o) == kind(b)).count() as f64 / n;
-    eprintln!("paint: {:.1}% of the samples the right kind of ground", 100.0 * same);
+    landscaper::progress!("paint: {:.1}% of the samples the right kind of ground", 100.0 * same);
     assert!(same > 0.9, "only {:.1}% of the samples the right kind of ground", 100.0 * same);
     let _ = std::fs::remove_dir_all(&root);
 }

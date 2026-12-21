@@ -106,7 +106,7 @@ pub fn reconcile(tiles: &mut [TileMesh], tile: f32) -> usize {
     let mut changed_total = 0;
     for pass in 0.. {
         if pass == 200 {
-            eprintln!("seams: not stable after 200 passes");
+            progress!("seams: not stable after 200 passes");
             break;
         }
         let mut changed = 0;
@@ -158,7 +158,7 @@ pub fn reconcile(tiles: &mut [TileMesh], tile: f32) -> usize {
         changed_total += changed;
         if changed == 0 {
             if std::env::var_os("LS_DEBUG_PLAN").is_some() {
-                eprintln!("  seams: stable after {pass} passes, {changed_total} faces changed");
+                progress!("  seams: stable after {pass} passes, {changed_total} faces changed");
             }
             break;
         }

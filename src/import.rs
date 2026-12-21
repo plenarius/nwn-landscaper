@@ -85,7 +85,7 @@ mod times {
             return;
         }
         for (name, d, n) in SPENT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter() {
-            eprintln!("time {name:<20} {:9.3} s  x{n}", d.as_secs_f64());
+            progress!("time {name:<20} {:9.3} s  x{n}", d.as_secs_f64());
         }
     }
 }
@@ -287,7 +287,7 @@ fn import_native(game: &GameData, are: &mg_gff::Struct) -> Result<Imported> {
                 .filter(|f| is_water(&f.tex))
                 .inspect(|f| {
                     if std::env::var_os("LS_IMPORT_WATER").is_some() {
-                        eprintln!("water face: tile ({},{}) {name} {} at {:.2}", t.column, t.row, f.tex, place(f.p[0]).z);
+                        progress!("water face: tile ({},{}) {name} {} at {:.2}", t.column, t.row, f.tex, place(f.p[0]).z);
                     }
                 })
                 .map(|f| f.p.map(place))
@@ -308,7 +308,7 @@ fn import_native(game: &GameData, are: &mg_gff::Struct) -> Result<Imported> {
             let e = by.entry(f.material).or_default();
             if n.length() > 1e-6 && (n.z / n.length()).abs() >= STEEP_NZ { e.0 += n.z.abs() / 2.0 } else { e.1 += n.length() / 2.0 }
         }
-        eprintln!("walkmesh surfaces (flat m2, steep m2): {by:?}");
+        progress!("walkmesh surfaces (flat m2, steep m2): {by:?}");
     }
     // Whether the game walks a walkmesh surface (surfacemat.2da Walk).
     let surfacemat = game.table("surfacemat").ok();

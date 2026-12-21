@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Progress and log lines go to standard error through `progress!` (src/say.rs), so a command's output on standard output is
+# only its output. A `println!` that is a command's output says so in an `#[expect]`.
+disallowed-macros = [
+    { path = "std::println", reason = "a progress or log line is `progress!` (stderr); a command's output says so in an #[expect]" },
+    { path = "std::print", reason = "a progress or log line is `progress!` (stderr); a command's output says so in an #[expect]" },
+    { path = "std::eprintln", reason = "use `progress!` (src/say.rs)" },
+    { path = "std::eprint", reason = "use `progress_part!` (src/say.rs)" },
+]

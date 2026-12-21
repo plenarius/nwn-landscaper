@@ -554,7 +554,7 @@ pub(crate) fn export(json: &std::path::Path, before: &super::install::Before) ->
     report["seconds"] = ((clock.elapsed().as_secs_f64() * 10.0).round() / 10.0).into();
     ends.0 = true;
     if let Some(m) = report["installed_module"].as_str() {
-        eprintln!("  installed {m}");
+        progress!("  installed {m}");
     }
     Ok(report)
 }
@@ -622,7 +622,7 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
     let clock = std::time::Instant::now();
     let lap = |what: &str| {
         if std::env::var_os("LS_TIMING").is_some() {
-            eprintln!("{:>7.2}s {what}", clock.elapsed().as_secs_f32());
+            progress!("{:>7.2}s {what}", clock.elapsed().as_secs_f32());
         }
     };
     let hm = heightmap::load(json)?;
@@ -702,7 +702,7 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
                     });
                     x += 0.5;
                 }
-                eprintln!("{row}");
+                progress!("{row}");
                 y -= 0.5;
             }
         }
@@ -711,7 +711,7 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
         // "x0,y0,x1,y1": which of the pairing rules join the two points.
         let q: Vec<f32> = v.split(',').filter_map(|t| t.trim().parse().ok()).collect();
         if q.len() == 4 {
-            eprintln!(
+            progress!(
                 "pair: reach {} {} | before {:?} {:?} | wide {} {} | after {:?} {:?}",
                 reach.at(q[0], q[1]),
                 reach.at(q[2], q[3]),
@@ -736,9 +736,9 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
         .collect();
     let routes = if std::env::var_os("LS_DEBUG_ROUTES").is_some() {
         in_parallel(&pairs.iter().collect::<Vec<_>>(), |p| {
-            eprintln!("route ({:.2},{:.2}) -> ({:.2},{:.2})", p.from.0, p.from.1, p.to.0, p.to.1);
+            progress!("route ({:.2},{:.2}) -> ({:.2},{:.2})", p.from.0, p.from.1, p.to.0, p.to.1);
             let r = sim::area::simulate(&area, &sim::Query::player(p.from, p.to), false);
-            eprintln!("done  ({:.2},{:.2}) -> ({:.2},{:.2})", p.from.0, p.from.1, p.to.0, p.to.1);
+            progress!("done  ({:.2},{:.2}) -> ({:.2},{:.2})", p.from.0, p.from.1, p.to.0, p.to.1);
             r
         })
     } else {
@@ -969,7 +969,7 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
         return Ok(report);
     }
     std::fs::write(out.join("report.json"), serde_json::to_string_pretty(&report)?)?;
-    eprintln!(
+    progress!(
         "export {}: {}x{} tiles, routes {ok}/{total}{}, coverage {:.1}%, {} warnings -> {}",
         hm.name,
         tiles_x(),
@@ -980,7 +980,7 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
         out.join("report.json").display()
     );
     if let Some(line) = crate::keep::unread_line(&report) {
-        eprintln!("  {line}");
+        progress!("  {line}");
     }
     Ok(report)
 }

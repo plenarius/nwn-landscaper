@@ -92,7 +92,7 @@ pub fn ensure(hak_dir: &Path) -> Result<bool> {
     std::fs::create_dir_all(hak_dir)?;
     crate::atomic::write(&path, &hak.to_bytes()?)?;
     std::fs::write(stamp_path(hak_dir), &stamp)?;
-    eprintln!("shared hak: {} ({} library textures, {} turned, {with_normal} normal maps)", path.display(), ids.len(), turns.len());
+    progress!("shared hak: {} ({} library textures, {} turned, {with_normal} normal maps)", path.display(), ids.len(), turns.len());
     Ok(true)
 }
 
@@ -944,6 +944,7 @@ pub fn flow_fs() -> Result<String> {
 }
 
 /// `landscaper shaders <out>`: writes the shared hak's shaders as [`shaders`] and the flow shaders make them, to compare them with what a release had.
+#[expect(clippy::disallowed_macros, reason = "the command's output: the files it wrote")]
 pub fn write_shaders(out: &Path) -> Result<()> {
     std::fs::create_dir_all(out)?;
     let flow = [(crate::generator::falls::FLOW_VS, flow_shader()?), (crate::generator::falls::FLOW_FS, flow_fs()?)];

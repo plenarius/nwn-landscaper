@@ -1028,21 +1028,21 @@ pub fn refresh_starter() -> Result<Vec<String>> {
 pub fn ensure_starter() {
     if paint::texture_dir().join("catalog.json").is_file() {
         match refresh_starter() {
-            Ok(ids) if !ids.is_empty() => println!("textures: {} made again as the starter set makes them now", ids.join(", ")),
+            Ok(ids) if !ids.is_empty() => progress!("textures: {} made again as the starter set makes them now", ids.join(", ")),
             Ok(_) => {}
-            Err(e) => eprintln!("The texture library's old starter textures could not be refreshed: {e:#}"),
+            Err(e) => progress!("The texture library's old starter textures could not be refreshed: {e:#}"),
         }
         // A library made before the starter set had all of them: say how to add the editor's defaults it lacks.
         let library = match Library::open(&paint::texture_dir()) {
             Ok(l) => l,
             Err(e) => {
-                eprintln!("{e:#}");
+                progress!("{e:#}");
                 return;
             }
         };
         let missing: Vec<&str> = EDITOR_DEFAULTS.into_iter().filter(|id| !library.has(id)).collect();
         if !missing.is_empty() && !library.entries.is_empty() {
-            eprintln!(
+            progress!(
                 "The texture library has no {}, which the editor uses by default; `landscaper textures init` adds them from your \
                  game files",
                 missing.join(", ")
@@ -1050,25 +1050,33 @@ pub fn ensure_starter() {
         }
         return;
     }
-    println!("No texture library in {}: building the starter set from your game files...", paint::texture_dir().display());
+    progress!("No texture library in {}: building the starter set from your game files...", paint::texture_dir().display());
     match init() {
-        Ok(r) => print_report(&r),
-        Err(e) => eprintln!(
+        Ok(r) => progress!("{}", report(&r)),
+        Err(e) => progress!(
             "The starter texture library could not be built: {e:#}\n  (set NWN_ROOT or --root to the game's folder, or build a \
              library with `landscaper textures build <folder>`)"
         ),
     }
 }
 
-fn print_report(r: &Report) {
-    println!("textures: {} added, {} already there", r.added, r.kept);
+/// A build's count: the `textures` command's output, a log line when the server builds the starter set. Its skipped files are
+/// logged.
+fn report(r: &Report) -> String {
     for p in &r.problems {
-        eprintln!("  skipped: {p}");
+        progress!("  skipped: {p}");
     }
+    format!("textures: {} added, {} already there", r.added, r.kept)
+}
+
+#[expect(clippy::disallowed_macros, reason = "the textures command's output")]
+fn print_report(r: &Report) {
+    println!("{}", report(r));
 }
 
 /// `landscaper textures init | add <list.json> | build <folder> [--category NAME] [--surface N] | list | get | list-packs |
 /// remove-pack | pack`
+#[expect(clippy::disallowed_macros, reason = "the textures command's output (listings, what it installed)")]
 pub fn run(command: crate::cli::Textures) -> Result<()> {
     use crate::cli::Textures;
     match command {
@@ -1091,7 +1099,7 @@ pub fn run(command: crate::cli::Textures) -> Result<()> {
         Textures::Get { pack, index } => {
             let progress = |step: &'static str, done: u64, total: u64| {
                 if step == "downloading" && total > 0 {
-                    eprint!("\r  downloading {} of {} KB   ", done >> 10, total >> 10);
+                    progress_part!("\r  downloading {} of {} KB   ", done >> 10, total >> 10);
                 }
             };
             let (source, expect) = if pack.contains("://")
@@ -1104,7 +1112,7 @@ pub fn run(command: crate::cli::Textures) -> Result<()> {
                 packs::find_in_index(&packs::fetch_index(&url)?, &pack)?
             };
             let r = packs::install(&source, &expect, &progress)?;
-            eprintln!();
+            progress!();
             if r.unchanged {
                 println!("{} {} is installed already", r.name, r.version);
             } else {
@@ -1139,14 +1147,14 @@ pub fn run(command: crate::cli::Textures) -> Result<()> {
                         );
                     }
                 }
-                Err(e) => eprintln!("the list of packs ({url}) could not be read: {e:#}"),
+                Err(e) => progress!("the list of packs ({url}) could not be read: {e:#}"),
             }
         }
         Textures::RemovePack { id, force } => {
             let r = packs::remove(&id, force)?;
             println!("removed {}: {} textures", r.name, r.textures);
             if !r.left_in.is_empty() {
-                eprintln!("  these areas paint with them and won't export until it is installed again: {}", r.left_in.join(", "));
+                progress!("  these areas paint with them and won't export until it is installed again: {}", r.left_in.join(", "));
             }
         }
         Textures::Pack { list, out, index } => {

@@ -150,7 +150,7 @@ pub const SWITCHES: &[(&str, &str, Effect)] = {
         ("LS_SIM_OBJECTS", "0: the simulator's in-tile search ignores placeables and their time, as before 0.15", R),
         (
             "LS_SIM_CLICKS",
-            "`check`, a JSON list of [from x, from y, to x, to y]: simulate those players' clicks instead, one JSON line each",
+            "`check`, a file holding a JSON list of [from x, from y, to x, to y]: simulate those players' clicks instead, one JSON line each",
             R,
         ),
         ("LS_SIM_OBJECT_US", "the simulator's cost of testing a line against one placeable, in microseconds (default 0.004)", R),

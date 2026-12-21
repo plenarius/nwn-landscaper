@@ -95,7 +95,7 @@ fn use_folders(app: tauri::State<'_, Shared>, root: String, user: Option<String>
         return Err(format!("{} isn't a folder.", u.display()));
     }
     landscaper::save_game_folders(&root, user.as_deref()).map_err(|e| format!("{e:#}"))?;
-    println!("game folders saved in {}", landscaper::data_dir().join("settings.json").display());
+    landscaper::progress!("game folders saved in {}", landscaper::data_dir().join("settings.json").display());
     if app.started.load(Ordering::SeqCst) {
         // The engine has read the old ones: start again with these.
         app.handle.restart();
@@ -148,13 +148,13 @@ fn app_save(app: &Shared, name: &str, bytes: &[u8]) -> Result<Option<PathBuf>, S
         dialog = dialog.add_filter(label, &[ext]);
     }
     let Some(chosen) = dialog.blocking_save_file() else {
-        println!("save: {name} not saved (cancelled)");
+        landscaper::progress!("save: {name} not saved (cancelled)");
         return Ok(None);
     };
     let chosen = chosen.into_path().map_err(|e| e.to_string())?;
     let path = place::chosen_path(chosen, &name);
     place::write_file(&path, bytes).map_err(|e| format!("Couldn't write {}: {e}", path.display()))?;
-    println!("save: {name} -> {}", path.display());
+    landscaper::progress!("save: {name} -> {}", path.display());
     *app.saved.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(path.clone());
     Ok(Some(path))
 }
@@ -176,7 +176,7 @@ fn start_engine(app: Shared) {
             save: Box::new(move |name, bytes| app_save(&saving, name, bytes)),
         };
         if let Err(e) = landscaper::serve_local(port, web.as_deref(), routes) {
-            eprintln!("error: {e:#}");
+            landscaper::progress!("error: {e:#}");
             set(&serving, Phase::Failed { message: format!("{e:#}") });
         }
     });
@@ -198,10 +198,13 @@ fn start_engine(app: Shared) {
 /// folders, then the engine or the page that asks for them.
 fn begin(handle: tauri::AppHandle) -> Shared {
     let log = log::start();
-    println!("NWN Landscaper {} (the app)", env!("CARGO_PKG_VERSION"));
+    landscaper::progress!("NWN Landscaper {} (the app)", env!("CARGO_PKG_VERSION"));
     let port = place::free_port();
     if port != place::PORTS.start {
-        println!("port {} is taken by another program, so the editor takes {port}: its settings start empty there", place::PORTS.start);
+        landscaper::progress!(
+            "port {} is taken by another program, so the editor takes {port}: its settings start empty there",
+            place::PORTS.start
+        );
     }
     let (root, user) = landscaper::found_game();
     let app: Shared = Arc::new(App {
@@ -235,6 +238,7 @@ fn begin(handle: tauri::AppHandle) -> Shared {
 
 fn main() {
     webview::switch();
+    #[expect(clippy::disallowed_macros, reason = "tauri's generate_context! prints with eprintln!")]
     tauri::Builder::default()
         // First: a second start only brings this window forward, and goes no further.
         .plugin(tauri_plugin_single_instance::init(|handle, _, _| {
@@ -275,7 +279,7 @@ fn main() {
                 // In the log, so a report (and the release's smoke test) shows what the window got to.
                 .on_page_load(|_, page| {
                     if matches!(page.event(), tauri::webview::PageLoadEvent::Finished) {
-                        println!("window: {}", page.url());
+                        landscaper::progress!("window: {}", page.url());
                     }
                 })
                 .on_new_window(move |url, _| {
@@ -287,11 +291,11 @@ fn main() {
                         tauri::webview::DownloadEvent::Requested { url, destination } => {
                             let Some(dir) = &downloads else { return false };
                             *destination = place::download_path(dir, destination, &url);
-                            println!("download: {url} -> {}", destination.display());
+                            landscaper::progress!("download: {url} -> {}", destination.display());
                         }
                         tauri::webview::DownloadEvent::Finished { url, path, success } => {
                             let to = path.map_or_else(String::new, |p| p.display().to_string());
-                            println!("download {}: {url} {to}", if success { "done" } else { "failed" });
+                            landscaper::progress!("download {}: {url} {to}", if success { "done" } else { "failed" });
                         }
                         _ => {}
                     }

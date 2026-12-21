@@ -181,7 +181,7 @@ pub(super) fn pressed() -> Option<Arc<Pressed>> {
         let w = tiles_x();
         p.stacked = (0..w * tiles_y()).map(|i| points(i % w, i / w).any(|(x, y)| p.over_ground(x, y).is_some())).collect();
         if let Some(i) = (0..p.stacked.len()).find(|&i| p.stacked[i] && crate::keep::kept(i % w, i / w).is_some()) {
-            eprintln!("  bridge: tile ({}, {}) is an original tile kept as it was: no stacked tiles", i % w, i / w);
+            progress!("  bridge: tile ({}, {}) is an original tile kept as it was: no stacked tiles", i % w, i / w);
             return None;
         }
         let split = (0..p.stacked.len()).map(|i| if p.stacked[i] { split_of(&p, i % w, i / w) } else { 0.0 }).collect();
@@ -286,7 +286,7 @@ fn plan_layers(v: &DeckView, floor: &[(char, u8)]) -> Layers {
         .iter()
         .map(|&i| {
             joined_node(floor[i], v.nodes[i]).unwrap_or_else(|| {
-                eprintln!(
+                progress!(
                     "  bridge: tile ({}, {}): no path node joins both layers' exits; clicks onto its deck from near by fail",
                     i % tiles_x(),
                     i / tiles_x()
@@ -348,7 +348,7 @@ fn split_of(p: &Pressed, tx: usize, ty: usize) -> f32 {
         }
     }
     if cramped {
-        eprintln!("  bridge over tile ({tx}, {ty}): less than {HEADROOM} m under the deck in places");
+        progress!("  bridge over tile ({tx}, {ty}): less than {HEADROOM} m under the deck in places");
     }
     (floor + deck) / 2.0 - base
 }

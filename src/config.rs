@@ -273,13 +273,13 @@ fn read_settings_file() -> BTreeMap<String, String> {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return BTreeMap::new(),
         Err(e) => {
-            eprintln!("warning: {} can't be read ({e}), so its settings are ignored", path.display());
+            progress!("warning: {} can't be read ({e}), so its settings are ignored", path.display());
             return BTreeMap::new();
         }
     };
     let (settings, problems) = settings_from(&text);
     for p in problems {
-        eprintln!("warning: {}: {p}", path.display());
+        progress!("warning: {}: {p}", path.display());
     }
     settings
 }
@@ -369,7 +369,7 @@ fn jobs() -> Option<usize> {
     *JOBS.get_or_init(|| {
         given().jobs.or_else(|| {
             jobs_from(setting("LANDSCAPER_JOBS").as_deref()).unwrap_or_else(|v| {
-                eprintln!("LANDSCAPER_JOBS={v:?} is not a whole number of 1 or more; ignoring it");
+                progress!("LANDSCAPER_JOBS={v:?} is not a whole number of 1 or more; ignoring it");
                 None
             })
         })

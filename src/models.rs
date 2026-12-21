@@ -66,16 +66,16 @@ pub fn opened() -> Result<&'static nwn_bake::game::Game> {
         if let Some(g) = STAND_IN.get() {
             return Ok(g);
         }
-        eprintln!("the review service hasn't given the module's haks yet: the editor offers the game's own placeables until it does");
+        progress!("the review service hasn't given the module's haks yet: the editor offers the game's own placeables until it does");
         let g = open_editor(&[])?;
         return Ok(STAND_IN.get_or_init(|| g));
     }
     let g = open_editor(&haks.list)?;
     if !haks.list.is_empty() {
-        eprintln!("haks: {} ({}), first highest", haks.list.join(", "), haks.from);
+        progress!("haks: {} ({}), first highest", haks.list.join(", "), haks.from);
     }
     if !g.missing_haks().is_empty() {
-        eprintln!("haks not found in the user folder's hak/ or the game's data/hk/: {}", g.missing_haks().join(", "));
+        progress!("haks not found in the user folder's hak/ or the game's data/hk/: {}", g.missing_haks().join(", "));
     }
     watch.saw(files_of(&g), Instant::now());
     Ok(keep(g))
@@ -98,7 +98,7 @@ fn checked(g: &'static nwn_bake::game::Game) -> &'static nwn_bake::game::Game {
         || files_of(g),
         || {
             let again = open_editor(g.haks())?;
-            eprintln!("the game's haks or talk table changed on disk: opened again");
+            progress!("the game's haks or talk table changed on disk: opened again");
             Ok(again)
         },
     );
@@ -106,7 +106,7 @@ fn checked(g: &'static nwn_bake::game::Game) -> &'static nwn_bake::game::Game {
         Ok(Some(again)) => keep(again),
         Ok(None) => g,
         Err(e) => {
-            eprintln!(
+            progress!(
                 "the game's files changed on disk but don't open (kept the game as it was, trying again in {}s): {e:#}",
                 watch.every.as_secs()
             );

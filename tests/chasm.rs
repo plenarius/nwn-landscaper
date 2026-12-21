@@ -27,8 +27,14 @@ impl Run {
         Run { root }
     }
 
-    /// `landscaper <args>` with the game from `NWN_ROOT` and this run's folders; its output, or a failure with it.
+    /// `landscaper <args>` with the game from `NWN_ROOT` and this run's folders; its output and log, or a failure with them.
     fn landscaper(&self, args: &[&str]) -> String {
+        let out = self.output(args);
+        format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
+    }
+
+    /// [`Self::landscaper`]'s run, its output and log apart.
+    fn output(&self, args: &[&str]) -> std::process::Output {
         let game = std::env::var_os("NWN_ROOT").expect("NWN_ROOT: this test needs the game's files");
         let out = Command::new(env!("CARGO_BIN_EXE_landscaper"))
             .args(args)
@@ -39,9 +45,8 @@ impl Run {
             .env_remove("LANDSCAPER_MODULE_REPO")
             .output()
             .unwrap();
-        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-        assert!(out.status.success(), "landscaper {args:?} failed:\n{text}");
-        text
+        assert!(out.status.success(), "landscaper {args:?} failed:\n{}", String::from_utf8_lossy(&out.stderr));
+        out
     }
 }
 
@@ -99,13 +104,8 @@ fn nothing_walks_in_a_chasm_and_the_ground_beside_it_keeps_its_level() {
     std::fs::write(&area, header.to_string()).unwrap();
 
     // The path check: routes run only on the ground east of it; none fails.
-    // (the report is the JSON from its first line that opens one; the output after it is the export's log)
-    let said = run.landscaper(&["check", "--json", area.to_str().unwrap()]);
-    let report: serde_json::Value = serde_json::Deserializer::from_str(&said[said.find("\n{").map_or(0, |k| k + 1)..])
-        .into_iter()
-        .next()
-        .and_then(Result::ok)
-        .unwrap_or_else(|| panic!("no report in: {said}"));
+    let out = run.output(&["check", "--json", area.to_str().unwrap()]);
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     let failed: Vec<_> = report["warnings"].as_array().into_iter().flatten().filter(|w| w["kind"] == "failed_route").collect();
     assert!(failed.is_empty(), "{failed:?}");
 

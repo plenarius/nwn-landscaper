@@ -10,6 +10,8 @@
 
 use std::path::PathBuf;
 
+#[macro_use]
+pub mod say;
 mod ambience;
 mod areafile;
 mod assignments;
@@ -108,7 +110,7 @@ pub fn main() -> std::process::ExitCode {
         return match serve::wasi_request(files.first().map(PathBuf::as_path), files.get(1).map(PathBuf::as_path)) {
             Ok(()) => std::process::ExitCode::SUCCESS,
             Err(e) => {
-                eprintln!("error: {e:#}");
+                progress!("error: {e:#}");
                 std::process::ExitCode::FAILURE
             }
         };
@@ -117,7 +119,7 @@ pub fn main() -> std::process::ExitCode {
     match run(cli) {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("error: {e:#}");
+            progress!("error: {e:#}");
             std::process::ExitCode::FAILURE
         }
     }
@@ -126,6 +128,7 @@ pub fn main() -> std::process::ExitCode {
 /// Started with no arguments (a double-click on the program): `serve` on 127.0.0.1:8765 (or the next free port when another
 /// program has it) with the editor in `web/` beside the program, the browser opened at it. The window stays open while it serves; when it can't start, it says why and waits for
 /// Enter, so the message can be read before the window closes. Without a game install it stops and says what to set.
+#[expect(clippy::disallowed_macros, reason = "the window's own text for the person who started it")]
 fn quick_start() -> std::process::ExitCode {
     println!("NWN Landscaper {}: the editor on this machine. (`landscaper --help` lists the commands.)\n", version::text());
     let mut args = vec!["landscaper".into(), "serve".into()];
@@ -162,7 +165,7 @@ fn quick_start() -> std::process::ExitCode {
         }
     };
     if let Err(e) = &outcome {
-        eprintln!("\nerror: {e:#}");
+        progress!("\nerror: {e:#}");
     }
     println!("\nPress Enter to close this window.");
     let _ = std::io::stdin().read_line(&mut String::new());
@@ -311,10 +314,11 @@ fn not_found_help(what: &str, var: &str, example: &str) -> String {
 fn say_switches() {
     let set: Vec<String> = std::env::vars_os().filter_map(|(k, _)| k.into_string().ok()).filter(|k| k.starts_with("LS_")).collect();
     for line in switches::describe_set(&set) {
-        eprintln!("{line}");
+        progress!("{line}");
     }
 }
 
+#[expect(clippy::disallowed_macros, reason = "the commands' output (reports, listings, JSON)")]
 fn run(cli: cli::Cli) -> Result<()> {
     use cli::Command as C;
     let g = cli.game;
@@ -417,6 +421,7 @@ fn run(cli: cli::Cli) -> Result<()> {
 }
 
 /// `landscaper geomorph`.
+#[expect(clippy::disallowed_macros, reason = "the geomorph commands' output (a layout, an area)")]
 fn geomorph_command(g: cli::Geomorph) -> Result<()> {
     use cli::Geomorph as G;
     let root = |w: Option<PathBuf>| w.unwrap_or_else(workspace::root);
@@ -450,7 +455,7 @@ fn geomorph_command(g: cli::Geomorph) -> Result<()> {
             match geomorph::plan::generate(&set, &s, &settings) {
                 Ok(l) => println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "layout": l }))?),
                 Err(e) if e.downcast_ref::<geomorph::plan::Unmet>().is_some() => {
-                    eprintln!("{e:#}");
+                    progress!("{e:#}");
                     std::process::exit(3);
                 }
                 Err(e) => return Err(e),
@@ -476,6 +481,7 @@ fn editor_file(path: &std::path::Path) -> Result<Option<String>> {
 
 /// `landscaper serve`: says which game, user folder and module it found, checks a team server's settings, then serves.
 /// `check`'s report for people: one line, then each warning with where it is.
+#[expect(clippy::disallowed_macros, reason = "the check command's output")]
 fn print_check(r: &serde_json::Value) {
     let point = |v: &serde_json::Value| format!("({:.1}, {:.1})", v[0].as_f64().unwrap_or(0.0), v[1].as_f64().unwrap_or(0.0));
     let warnings = r["warnings"].as_array().map_or(&[][..], Vec::as_slice);
@@ -523,7 +529,7 @@ fn serve_command(s: cli::Serve) -> Result<()> {
         }
         let auth = config::AuthConfig::from_env();
         if auth.admin_groups.is_empty() && auth.admin_users.is_empty() {
-            eprintln!("note: no admins (LANDSCAPER_ADMIN_GROUPS and LANDSCAPER_ADMIN_USERS are both unset): nobody can assign areas");
+            progress!("note: no admins (LANDSCAPER_ADMIN_GROUPS and LANDSCAPER_ADMIN_USERS are both unset): nobody can assign areas");
         }
     }
     if !workspace::team() {
@@ -535,7 +541,7 @@ fn serve_command(s: cli::Serve) -> Result<()> {
                  --allow-remote if everyone who can reach this address may do anything you can",
                 s.bind
             ),
-            (false, true) => eprintln!(
+            (false, true) => progress!(
                 "WARNING: listening on {} with no sign-in (--allow-remote): anyone who can reach it can write scripts, import, \
                  export into your modules and publish as you",
                 s.bind
@@ -549,6 +555,7 @@ fn serve_command(s: cli::Serve) -> Result<()> {
 }
 
 /// The start line's first part: which game install, user folder and module the server found, so a wrong guess shows at once.
+#[expect(clippy::disallowed_macros, reason = "part of serve's start lines, with its port line")]
 fn say_folders() {
     let shown = |p: Option<PathBuf>, none: &str| p.map_or_else(|| none.to_string(), |p| p.display().to_string());
     let (root, user) = models::game_folders();

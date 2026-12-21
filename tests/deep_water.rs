@@ -38,6 +38,12 @@ impl Run {
     }
 
     fn landscaper(&self, args: &[&str], env: &[(&str, &Path)]) -> String {
+        let out = self.output(args, env);
+        format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
+    }
+
+    /// [`Self::landscaper`]'s run, its output and log apart.
+    fn output(&self, args: &[&str], env: &[(&str, &Path)]) -> std::process::Output {
         let game = std::env::var_os("NWN_ROOT").expect("NWN_ROOT: this test needs the game's files");
         let mut c = Command::new(env!("CARGO_BIN_EXE_landscaper"));
         c.args(args)
@@ -52,9 +58,8 @@ impl Run {
             c.env(k, v);
         }
         let out = c.output().unwrap();
-        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-        assert!(out.status.success(), "landscaper {args:?} failed:\n{text}");
-        text
+        assert!(out.status.success(), "landscaper {args:?} failed:\n{}", String::from_utf8_lossy(&out.stderr));
+        out
     }
 
     /// Area `dwl`, 4 by 4 tiles: ground at 3 m cut north to south by a channel, its floor at 0.5 m from x = 15 to 25 m, its
@@ -144,9 +149,8 @@ fn crossing(run: &Run, area: &Path) -> (f32, f32) {
 
 /// `landscaper check` of area `area`: its warnings of ground on a surface row the game doesn't walk.
 fn unwalked(run: &Run, area: &Path) -> Vec<serde_json::Value> {
-    let said = run.landscaper(&["check", "--json", area.to_str().unwrap()], &[]);
-    let json = &said[said.find("\n{").map_or(0, |i| i + 1)..];
-    let report: serde_json::Value = serde_json::Deserializer::from_str(json).into_iter().next().unwrap().unwrap();
+    let out = run.output(&["check", "--json", area.to_str().unwrap()], &[]);
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     report["warnings"].as_array().unwrap().iter().filter(|w| w["kind"] == "unwalked_surface").cloned().collect()
 }
 
@@ -360,7 +364,7 @@ fn a_wider_short_swimmers_band_walks_the_bed_to_its_deep_end_with_no_step() {
             *row = (under.iter().copied().fold(row.0, f32::min), under.iter().copied().fold(row.1, f32::max));
         }
     }
-    println!("walk depths by row: {rows:?}");
+    landscaper::progress!("walk depths by row: {rows:?}");
     let short = rows[&25];
     assert!(short.1 > 1.25, "row 25 reaches the band's deep end: {short:?}");
     // (faces are split where the row changes, so the wading row stops within a sample's slope of 0.6 m)

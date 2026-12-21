@@ -237,7 +237,7 @@ impl Overhang {
                                 let n = atlases.len();
                                 atlases.insert(model.clone(), (Arc::new(a), n));
                             }
-                            Err(e) => eprintln!("  {}: drawn as its model past the edge, no cards ({e:#})", placed.model),
+                            Err(e) => progress!("  {}: drawn as its model past the edge, no cards ({e:#})", placed.model),
                         }
                     }
                     if atlases.contains_key(&model) {

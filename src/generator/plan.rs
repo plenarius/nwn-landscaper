@@ -106,7 +106,7 @@ pub(crate) fn area_plan() -> std::sync::Arc<(Vec<Walk>, Vec<(char, u8)>)> {
             })
             .collect();
         if std::env::var_os("LS_TIMING").is_some() {
-            eprintln!("  walkmeshes {:.2}s", t0.elapsed().as_secs_f32());
+            progress!("  walkmeshes {:.2}s", t0.elapsed().as_secs_f32());
         }
         let mut nodes = plan_rounds_with(&mut walks, &kept);
         // Experimental, opt-in: its cuts are undone by hole filling and it is slow (FINDINGS "Time budget").
@@ -136,7 +136,7 @@ pub(crate) fn area_plan() -> std::sync::Arc<(Vec<Walk>, Vec<(char, u8)>)> {
                     }
                 }
                 segs.sort();
-                eprintln!("tile {t}: {}", segs.join(" "));
+                progress!("tile {t}: {}", segs.join(" "));
             }
         }
         print_path_nodes(&nodes);
@@ -212,7 +212,7 @@ pub(crate) fn original_walks() -> std::sync::Arc<Vec<Option<(Walk, char, u8)>>> 
                     reuse(&walk, &point, &c, layout, &|w| super::tile::split_by_surface(w, tx, ty), &cost)
                 });
                 if std::env::var_os("LS_DEBUG_ORIGINAL").is_some() {
-                    eprintln!(
+                    progress!(
                         "original walkmesh: tile {tx:02}{ty:02}: {}",
                         reused.as_ref().map_or_else(
                             |why| format!("rebuilt: {why}"),
@@ -638,7 +638,7 @@ fn changes_since_import(game: &mg_rules::GameData, name: &str) -> Option<AreaCha
     }
     let changed: Vec<bool> = (0..then.heights.len()).map(|k| (hm.data[k] - then.heights[k]).abs() > AS_GROUND).collect();
     if std::env::var_os("LS_DEBUG_ORIGINAL").is_some() {
-        eprintln!("original walkmesh: {} of {} heights changed since import", changed.iter().filter(|c| **c).count(), changed.len());
+        progress!("original walkmesh: {} of {} heights changed since import", changed.iter().filter(|c| **c).count(), changed.len());
     }
     if drifted(&changed) {
         return None;
@@ -1242,11 +1242,11 @@ pub(super) fn plan_rounds_with(walks: &mut [Walk], kept: &[Option<(Walk, char, u
         let t0 = std::time::Instant::now();
         let (picked, pruned) = choose_path_nodes_for(walks, !old && std::env::var_os("LS_NO_PRUNE").is_none(), &fixed);
         if std::env::var_os("LS_TIMING").is_some() {
-            eprintln!("  round {round}: choose {:.2}s, pruned {pruned}", t0.elapsed().as_secs_f32());
+            progress!("  round {round}: choose {:.2}s, pruned {pruned}", t0.elapsed().as_secs_f32());
         }
         nodes = picked;
         if std::env::var_os("LS_DEBUG_PLAN").is_some() {
-            eprintln!("  plan round {round}: pruned {pruned} faces");
+            progress!("  plan round {round}: pruned {pruned} faces");
         }
         if pruned == 0 || round == 7 {
             break;
@@ -1541,7 +1541,7 @@ fn untangle(walks: &mut Vec<Walk>, mut nodes: Vec<(char, u8)>) -> Vec<(char, u8)
         let area = sim_area_of(&trial, &trial_nodes);
         let after = sim::area::simulate(&area, &sim::Query::new(from, to), false).stats.intra_used;
         if debug {
-            eprintln!(
+            progress!(
                 "  untangle tile ({},{}) ({:.1},{:.1})->({:.1},{:.1}) {units} units: cut {} faces; connected {still_connected}, \
                  now {after} units",
                 t % tiles_x(),
@@ -1698,7 +1698,7 @@ fn print_path_nodes(nodes: &[(char, u8)]) {
                 .join(" ")
         })
         .collect();
-    eprintln!("path nodes (north row first): {}", rows.join(" | "));
+    progress!("path nodes (north row first): {}", rows.join(" | "));
 }
 
 /// Chooses each tile's layout from its walkmesh; with `prune`, also makes non-walkable the border-touching regions no chosen node
@@ -1739,7 +1739,7 @@ fn choose_path_nodes_for(walks: &mut [Walk], prune: bool, fixed: &[Option<(char,
         pathnode::serve_lone_regions(&layouts, &mut regions, tiles_x(), &[]);
     }
     if std::env::var_os("LS_TIMING").is_some() {
-        eprintln!("    regions done");
+        progress!("    regions done");
     }
     let mut picks = pathnode::choose(&layouts, &regions, tiles_x(), tiles_y());
     // Ground the choice left an island (its exits face water, say): served through crossings too, then chosen again.
@@ -1772,7 +1772,7 @@ fn choose_path_nodes_for(walks: &mut [Walk], prune: bool, fixed: &[Option<(char,
         .map(|(i, p)| match p {
             Some(j) => (layouts[*j].letter, layouts[*j].orientation),
             None => {
-                eprintln!("  tile {i}: no PathNode layout fits its walkmesh; using A");
+                progress!("  tile {i}: no PathNode layout fits its walkmesh; using A");
                 ('A', 0)
             }
         })

@@ -245,7 +245,7 @@ fn export_answer(query: &str, body: &[u8], check: bool, area: &str, turn: &dyn F
         }
         Err(e) => {
             let msg = format!("{e:#}");
-            eprintln!("export failed: {msg}");
+            progress!("export failed: {msg}");
             // Being turned away (an ended assignment, a taken name) is recorded either way.
             if e.downcast_ref::<super::areas::Denied>().is_some() {
                 crate::audit::log("denied", Some(area), false, &format!("{}: {msg}", if check { "check" } else { "export" }));
@@ -758,7 +758,7 @@ impl Drop for Rollback {
                 None => std::fs::remove_file(path).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }),
             };
             if let Err(e) = put_back {
-                eprintln!("a failed export couldn't put back {}: {e:#}", path.display());
+                progress!("a failed export couldn't put back {}: {e:#}", path.display());
             }
         }
     }

@@ -10,6 +10,8 @@
 //! landscaper skies pack <folder>/skies.json --out dist
 //! ```
 
+#![expect(clippy::disallowed_macros, reason = "a tool a person runs once by hand: what it prints is for them")]
+
 #[path = "real_skies_common.rs"]
 mod common;
 #[path = "../src/dds.rs"]

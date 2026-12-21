@@ -519,7 +519,7 @@ pub(crate) fn bridges_of(j: &serde_json::Value, at: impl Fn(f32, f32) -> f32) ->
                 None => BridgeStyle::Planks,
                 // (The kits are the server's: an area moved to one without this kit still exports, as planks.)
                 Some(name) if name.starts_with("kit:") => BridgeStyle::of(name).unwrap_or_else(|| {
-                    eprintln!("  bridge {k}: no bridge kit {:?} here, so it is built as planks", &name[4..]);
+                    progress!("  bridge {k}: no bridge kit {:?} here, so it is built as planks", &name[4..]);
                     BridgeStyle::Planks
                 }),
                 Some(name) => {

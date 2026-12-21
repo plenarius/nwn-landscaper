@@ -298,7 +298,7 @@ impl Drop for Aside {
         }
         if lost {
             // Left where it is, for an admin to put back by hand.
-            eprintln!("re-import of {}: couldn't put the earlier import back; it is in {}", self.name, self.held.display());
+            progress!("re-import of {}: couldn't put the earlier import back; it is in {}", self.name, self.held.display());
         } else {
             let _ = std::fs::remove_dir_all(&self.held);
         }
@@ -390,6 +390,7 @@ pub fn sources() -> Result<Vec<serde_json::Value>> {
 }
 
 /// `landscaper import <area.are|area.are.json|module.mod:area> <name> [dir]`: into `dir`, else the exports folder.
+#[expect(clippy::disallowed_macros, reason = "the command's output: the import's report")]
 pub fn run(source: &str, name: &str, dir: Option<&Path>) -> Result<()> {
     let src = Source::parse(source)?;
     let dir = dir.map_or_else(crate::workspace::exports_dir, Path::to_path_buf);

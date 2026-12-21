@@ -275,7 +275,7 @@ fn a_128_by_128_canvas_saves_every_block_at_once_and_reads_back_whole() {
     let (st, again) = s.json(None, "PUT", "/api/canvas-save?name=vast", one.as_bytes());
     assert_eq!(st, 200, "{again}");
     assert_ne!(again["blocks"]["b02_01"], saved["blocks"]["b02_01"]);
-    println!(
+    landscaper::progress!(
         "128 by 128: new {fresh} bytes; every block saved {painted} bytes in {} files ({} with a chasm mask); the save took {took:?} \
          for a {} byte body; a one-block save {} bytes",
         listed.len(),

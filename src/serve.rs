@@ -225,6 +225,7 @@ const LIMITS: tiny_http::Limits = tiny_http::Limits {
 /// `landscaper serve`. `reload_on_rebuild` (`--reload-on-rebuild`, your own machine only): after each request, restart on
 /// the program file when it has changed since the start (a new build). For working on the Landscaper; off by default, so
 /// installing an update never restarts a session in the middle of an edit.
+#[expect(clippy::disallowed_macros, reason = "serve's start lines: its port, read by scripts and tests")]
 pub fn serve(bind: &str, port: u16, web: &Path, reload_on_rebuild: bool) -> Result<()> {
     anyhow::ensure!(
         web.join("index.html").is_file(),
@@ -249,7 +250,7 @@ pub fn serve(bind: &str, port: u16, web: &Path, reload_on_rebuild: bool) -> Resu
     let port = server.server_addr().to_ip().map_or(port, |a| a.port());
     let gate = Gate::from_env(port, crate::workspace::team());
     if gate.team && gate.public.is_empty() {
-        eprintln!(
+        progress!(
             "WARNING: LANDSCAPER_PUBLIC_HOST is not set, so requests for any host name are answered. Set it to the name people \
              reach the server by (e.g. landscaper.example.com) to refuse the rest (DNS rebinding)."
         );
@@ -314,7 +315,7 @@ pub fn serve(bind: &str, port: u16, web: &Path, reload_on_rebuild: bool) -> Resu
         if let (Some(exe), Some(built)) = (&exe, built)
             && std::fs::metadata(exe).and_then(|m| m.modified()).is_ok_and(|now| now != built)
         {
-            eprintln!("landscaper was rebuilt: restarting the server on the new build");
+            progress!("landscaper was rebuilt: restarting the server on the new build");
             drop(server);
             let mut again = std::process::Command::new(exe);
             again.args(std::env::args_os().skip(1));
@@ -364,6 +365,7 @@ pub static OPEN_BROWSER: std::sync::atomic::AtomicBool = std::sync::atomic::Atom
 
 /// Opens `url` in the default browser (`start` on Windows, `open` on macOS, `xdg-open` elsewhere); if that can't be run, says
 /// to open it.
+#[expect(clippy::disallowed_macros, reason = "the window's own text for the person who started it")]
 pub fn open_browser(url: &str) {
     let (program, first): (&str, &[&str]) = if cfg!(windows) {
         // `start`'s first quoted argument is a window title: an empty one, so the address is taken as what to open.
@@ -421,9 +423,9 @@ pub(crate) fn job_as(what: impl Into<String>) -> Turn {
         Err(std::sync::TryLockError::WouldBlock) => {
             let waited = std::time::Instant::now();
             let behind = turn_holder().map_or_else(|| "another job".to_string(), |(w, s)| format!("{w} (for {s:.1} s)"));
-            eprintln!("{} {what} waits for its turn behind {behind}", crate::clock::now());
+            progress!("{} {what} waits for its turn behind {behind}", crate::clock::now());
             let g = JOB.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            eprintln!("{} {what} takes its turn after waiting {:.1} s", crate::clock::now(), waited.elapsed().as_secs_f64());
+            progress!("{} {what} takes its turn after waiting {:.1} s", crate::clock::now(), waited.elapsed().as_secs_f64());
             g
         }
     };
@@ -442,7 +444,7 @@ impl Drop for Turn {
         if let Some((what, since)) = holder().take()
             && since.elapsed().as_secs() >= LONG_TURN_S
         {
-            eprintln!("{} {what} done after {:.1} s", crate::clock::now(), since.elapsed().as_secs_f64());
+            progress!("{} {what} done after {:.1} s", crate::clock::now(), since.elapsed().as_secs_f64());
         }
     }
 }
@@ -577,7 +579,7 @@ fn guarded<R: Into<Reply>>(mut req: tiny_http::Request, make: impl FnOnce(&mut t
     let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| make(&mut req).into()));
     crate::workspace::begin_request();
     let response = made.unwrap_or_else(|_| {
-        eprintln!("{} {}: answered 500 after a panic (above)", req.method(), req.url());
+        progress!("{} {}: answered 500 after a panic (above)", req.method(), req.url());
         json_response(500, &serde_json::json!({ "error": "the server hit a bug answering this; the server's log has the details" })).into()
     });
     let _ = match response {
@@ -962,7 +964,7 @@ fn answer_request(req: &mut tiny_http::Request, web: &Path, gate: &Gate) -> Repl
     let url = req.url().to_string();
     if crate::config::setting_os("LANDSCAPER_LOG").is_some() {
         let ua = req.headers().iter().find(|h| h.field.equiv("User-Agent")).map_or_default(|h| h.value.to_string());
-        eprintln!("{} {} {} {} [{ua}]", crate::clock::now(), req.remote_addr().map_or_default(ToString::to_string), req.method(), url);
+        progress!("{} {} {} {} [{ua}]", crate::clock::now(), req.remote_addr().map_or_default(ToString::to_string), req.method(), url);
     }
     let (path, query) = url.split_once('?').unwrap_or((&url, ""));
     // The container's own health check (from inside it only): no sign-in, no log.

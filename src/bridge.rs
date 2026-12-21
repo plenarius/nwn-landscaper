@@ -672,7 +672,7 @@ fn server_surfaces(setting: Option<&str>) -> std::collections::BTreeMap<&'static
             Some((k, v)) => {
                 out.insert(k, v);
             }
-            None => eprintln!("{SURFACES}: {entry:?} is not planks, arch or rope = a surfacemat.2da row, so it is ignored"),
+            None => progress!("{SURFACES}: {entry:?} is not planks, arch or rope = a surfacemat.2da row, so it is ignored"),
         }
     }
     out
@@ -821,10 +821,10 @@ pub fn kits() -> Vec<std::sync::Arc<Kit>> {
     let path = kits_file();
     let Ok(text) = std::fs::read_to_string(&path) else { return Vec::new() };
     let Ok(serde_json::Value::Array(list)) = serde_json::from_str::<serde_json::Value>(&text) else {
-        eprintln!("{}: not a JSON list of bridge kits", path.display());
+        progress!("{}: not a JSON list of bridge kits", path.display());
         return Vec::new();
     };
-    list.iter().filter_map(|j| Kit::of(j).map_err(|e| eprintln!("{}: {e:#}", path.display())).ok()).map(std::sync::Arc::new).collect()
+    list.iter().filter_map(|j| Kit::of(j).map_err(|e| progress!("{}: {e:#}", path.display())).ok()).map(std::sync::Arc::new).collect()
 }
 
 /// The kits for the editor's Style list (`GET /api/bridge-kits`).
@@ -859,7 +859,7 @@ pub fn fit(l: [f32; 3], len: f32) -> Vec<(usize, f32, f32)> {
 fn kit_model(b: &Bridge, kit: &Kit, load: &dyn Fn(&str) -> anyhow::Result<std::sync::Arc<Flat>>) -> Flat {
     let f = Frame::of(b);
     let models: Vec<Option<std::sync::Arc<Flat>>> =
-        kit.pieces.iter().map(|p| load(&p.model).map_err(|e| eprintln!("bridge kit {}: {}: {e:#}", kit.id, p.model)).ok()).collect();
+        kit.pieces.iter().map(|p| load(&p.model).map_err(|e| progress!("bridge kit {}: {}: {e:#}", kit.id, p.model)).ok()).collect();
     // Each model's extent along its run, and its length.
     let ext: Vec<[f32; 2]> = models
         .iter()

@@ -200,7 +200,7 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
 
     let lap = |what: &str| {
         if std::env::var_os("LS_TIMING").is_some() {
-            eprintln!("  {what} at {:.1}s", gen_start.elapsed().as_secs_f32());
+            progress!("  {what} at {:.1}s", gen_start.elapsed().as_secs_f32());
         }
     };
     lap("game opened");
@@ -242,16 +242,16 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
     super::area_plan();
     let layers = super::stack::layers();
     if let Some(l) = &layers {
-        eprintln!("{}", super::stack::describe(l));
+        progress!("{}", super::stack::describe(l));
     }
     let stacked = |tx: usize, ty: usize| layers.as_ref().and_then(|l| l.tiles.iter().position(|&i| i == ty * tiles_x() + tx));
     // The particle placements, by tile.
     let ambience = super::ambience_plan(true);
     let pack = crate::ambience::installed().ok();
     if ambience.placements > 0 {
-        eprintln!("{}", ambience.summary());
+        progress!("{}", ambience.summary());
         for s in &ambience.skipped {
-            eprintln!(
+            progress!(
                 "  ambience at ({:.1}, {:.1}){}: {}",
                 s.at[0],
                 s.at[1],
@@ -443,7 +443,7 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
         terrain_minimaps.push(mini);
         // (The tile model has no aabb list of its own: Moonglow building one from its faces is expected, not news.)
         for (line, note) in compiled.notes.iter().filter(|(_, n)| !n.ends_with("no aabb list, a tree was made of its faces")) {
-            eprintln!("  {name}:{line}: {note}");
+            progress!("  {name}:{line}: {note}");
         }
         render_bytes += compiled.binary.len();
         if let Some(text) = text {
@@ -454,10 +454,15 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
     }
     if timing {
         let t = gen_start.elapsed().as_secs_f32();
-        eprintln!(
+        progress!(
             "  generate per tile (thread time): walkmesh+surfaces {:.1}s, tile model {:.1}s, shadow map {:.1}s, baked texture {:.1}s, \
              minimap {:.1}s, compile+wok {:.1}s (before the tiles {pre_loop:.1}s; so far {t:.1}s)",
-            ph[0], ph[1], ph[2], ph[3], ph[4], ph[5]
+            ph[0],
+            ph[1],
+            ph[2],
+            ph[3],
+            ph[4],
+            ph[5]
         );
     }
     if strength > 0.0 {
@@ -490,7 +495,7 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
             }
             owned.push((ResRef::from_str(&name)?, t, data));
         }
-        eprintln!("edge scenery pictures: {} bytes (materials {} bytes)", halo_bytes[0], halo_bytes[1]);
+        progress!("edge scenery pictures: {} bytes (materials {} bytes)", halo_bytes[0], halo_bytes[1]);
         let (mtrs, txis, atlases) = o.materials();
         for (name, mtr) in mtrs {
             owned.push((ResRef::from_str(&name)?, ResType::MTR, mtr.into_bytes()));
@@ -503,7 +508,7 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
         }
         let c = &o.counts;
         let get = |a: &std::sync::atomic::AtomicUsize| a.load(std::sync::atomic::Ordering::Relaxed);
-        eprintln!(
+        progress!(
             "edge scenery: {} triangles past the edge (ground {}, water {}, {} trees as models {}, {} as cards {})",
             get(&c.ground) + get(&c.water) + get(&c.trees) + get(&c.cards),
             get(&c.ground),
@@ -533,9 +538,9 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
         let mut used: Vec<u8> = p.hm.materials.clone();
         used.sort_unstable();
         used.dedup();
-        eprintln!("textures: {} from the library (shared hak), {baked} tiles baked at {} px", used.len(), bake_size());
-        eprintln!("tiles by paints mixed: {paints_hist:?}");
-        eprintln!(
+        progress!("textures: {} from the library (shared hak), {baked} tiles baked at {} px", used.len(), bake_size());
+        progress!("tiles by paints mixed: {paints_hist:?}");
+        progress!(
             "ground: {}, {blended} tiles blended ({blend_bytes} bytes of score maps), download {}",
             p.hm.ground().name(),
             if p.hm.smaller_download() { "smaller" } else { "standard" }
@@ -625,22 +630,22 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
     };
     write_hak(&owned)?;
     if timing {
-        eprintln!("  hak written at {:.1}s", gen_start.elapsed().as_secs_f32());
+        progress!("  hak written at {:.1}s", gen_start.elapsed().as_secs_f32());
     }
     let levels: Vec<String> =
         (0..tiles_y()).rev().map(|ty| (0..tiles_x()).map(|tx| tile_level(tx, ty).to_string()).collect::<Vec<_>>().join("")).collect();
-    eprintln!("tile levels (north row first): {}", levels.join(" "));
+    progress!("tile levels (north row first): {}", levels.join(" "));
     let (columns, falls) = super::falls::counts();
-    eprintln!("falls: {columns} columns in {falls} falls");
-    eprintln!(
+    progress!("falls: {columns} columns in {falls} falls");
+    progress!(
         "hak: {} ({} tiles, {walk_faces} walkmesh faces (at most {most} a tile), {render_bytes} bytes of models)",
         hak_path.display(),
         tiles_x() * tiles_y() - kept
     );
     if let Some(k) = crate::keep::plan() {
-        eprintln!("original tiles: {kept} kept as the {} tileset's own, {} rebuilt", k.tileset, tiles_x() * tiles_y() - kept);
+        progress!("original tiles: {kept} kept as the {} tileset's own, {} rebuilt", k.tileset, tiles_x() * tiles_y() - kept);
         for n in &k.notes {
-            eprintln!("  {n}");
+            progress!("  {n}");
         }
     }
 
@@ -698,7 +703,7 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
         }
         std::fs::write(out_dir.join(format!("{}.mod", hak_name())), m.to_archive_bytes()?)?;
         let names: Vec<String> = grid.tiles.iter().map(|p| ttr.tiles.get(p.tile as usize).map_or_default(|t| t.model.clone())).collect();
-        eprintln!("control module (ttr01 + water): {}", names.join(" "));
+        progress!("control module (ttr01 + water): {}", names.join(" "));
         return Ok(());
     }
     let area = add_area_of(&mut m, game, &spec, &tileset, &mut rng)?;
@@ -897,12 +902,12 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
                 }
                 write_hak(&owned)?;
                 if timing {
-                    eprintln!("  minimaps from above in {:.1}s (drawing {:.1}s)", start.elapsed().as_secs_f32(), top.time.as_secs_f32());
+                    progress!("  minimaps from above in {:.1}s (drawing {:.1}s)", start.elapsed().as_secs_f32(), top.time.as_secs_f32());
                 }
                 maps
             }
             Err(e) => {
-                eprintln!("  the minimaps are the terrain's alone: drawing the area from above failed: {e:#}");
+                progress!("  the minimaps are the terrain's alone: drawing the area from above failed: {e:#}");
                 terrain_minimaps
             }
         }
@@ -928,7 +933,7 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
     }
     let mod_path = out_dir.join(format!("{}.mod", hak_name()));
     std::fs::write(&mod_path, m.to_archive_bytes()?)?;
-    eprintln!("module: {} (area {area})", mod_path.display());
+    progress!("module: {} (area {area})", mod_path.display());
     if let Some(p) = &painter {
         let hak_bytes = std::fs::metadata(&hak_path).map_or(0, |m| m.len());
         *GROUND.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(serde_json::json!({

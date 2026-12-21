@@ -203,7 +203,7 @@ impl Search<'_> {
         if self.debug {
             let list: Vec<String> =
                 succ.iter().map(|s| format!("[{:.2},{:.2}]->({:.2},{:.2}) c{:.2} t{}", s.px, s.py, s.nx, s.ny, s.cost, s.tri)).collect();
-            eprintln!(
+            progress!(
                 "{:indent$}d{depth} ({x:.3},{y:.3}) tri {tri} g {g:.2} f {f:.2} bound {:.1}: {}",
                 "",
                 self.bound,
@@ -315,7 +315,7 @@ impl Search<'_> {
                 let my = (va[1] + vb[1]) * 0.5;
                 if self.debug {
                     let clear = line_walkable_in_tile(m, self.o, self.rad, self.hgt, x, y, mx, my, true);
-                    eprintln!("   L{l} t{t} e{e} adj {a} v {va:?} {vb:?} mid ({mx:.3},{my:.3}) line {clear}");
+                    progress!("   L{l} t{t} e{e} adj {a} v {va:?} {vb:?} mid ({mx:.3},{my:.3}) line {clear}");
                 }
                 if !self.coarse && !(self.test_line_on_tile(x, y, mx, my, true) && self.test_line_on_area(x, y, mx, my)) {
                     continue;

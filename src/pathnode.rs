@@ -478,7 +478,7 @@ pub fn choose(layouts: &[Layout], regions: &[Regions], width: usize, height: usi
     let clock = std::time::Instant::now();
     let lap = |what: &str| {
         if std::env::var_os("LS_TIMING").is_some() {
-            eprintln!("    choose {what} {:.2}s", clock.elapsed().as_secs_f32());
+            progress!("    choose {what} {:.2}s", clock.elapsed().as_secs_f32());
         }
     };
     let allowed: Vec<Vec<usize>> = regions.iter().map(|r| (0..layouts.len()).filter(|&i| r.allows(&layouts[i])).collect()).collect();
@@ -506,8 +506,8 @@ pub fn choose(layouts: &[Layout], regions: &[Regions], width: usize, height: usi
                 )
             })
             .collect();
-        eprintln!("tile {t}: edge regions {}", regs.join(" "));
-        eprintln!(
+        progress!("tile {t}: edge regions {}", regs.join(" "));
+        progress!(
             "tile {t}: {} layouts allowed: {}",
             allowed[t].len(),
             allowed[t].iter().map(|&i| format!("{}{}", layouts[i].letter, layouts[i].orientation)).collect::<Vec<_>>().join(" ")
@@ -557,14 +557,14 @@ pub fn choose(layouts: &[Layout], regions: &[Regions], width: usize, height: usi
         }
     }
     if let Some(t) = std::env::var("LS_DEBUG_TILE").ok().and_then(|v| v.parse::<usize>().ok()) {
-        eprintln!("tile {t}: picked {:?}", pick[t].map(|i| (layouts[i].letter, layouts[i].orientation)));
+        progress!("tile {t}: picked {:?}", pick[t].map(|i| (layouts[i].letter, layouts[i].orientation)));
     }
     lap("passes");
     if std::env::var_os("LS_NO_UNBREAK").is_none() {
         pick = remove_bad_crossings(layouts, regions, &allowed, pick, &neighbour);
     }
     if let Some(t) = std::env::var("LS_DEBUG_TILE").ok().and_then(|v| v.parse::<usize>().ok()) {
-        eprintln!("tile {t}: after unbreak {:?}", pick[t].map(|i| (layouts[i].letter, layouts[i].orientation)));
+        progress!("tile {t}: after unbreak {:?}", pick[t].map(|i| (layouts[i].letter, layouts[i].orientation)));
     }
     lap("unbreak");
     if std::env::var_os("LS_DEBUG_BREAKS").is_some() {
@@ -575,9 +575,14 @@ pub fn choose(layouts: &[Layout], regions: &[Regions], width: usize, height: usi
                 let Some(j) = pick[n] else { continue };
                 if exits(j).iter().any(|&q| key(q) == key(across(p))) && crossing_breaks(&layouts[i], &regions[t], &regions[n], p) {
                     let ok_alternatives = allowed[t].len();
-                    eprintln!(
+                    progress!(
                         "  BREAK tile {t} ({}{}) exit {:?} -> tile {n} ({}{}); {} layouts allowed here",
-                        layouts[i].letter, layouts[i].orientation, p, layouts[j].letter, layouts[j].orientation, ok_alternatives
+                        layouts[i].letter,
+                        layouts[i].orientation,
+                        p,
+                        layouts[j].letter,
+                        layouts[j].orientation,
+                        ok_alternatives
                     );
                 }
             }

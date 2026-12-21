@@ -260,14 +260,14 @@ pub(crate) fn log_steps() {
 
 fn logged(s: &State) {
     if LOG_STEPS.load(Ordering::Relaxed) {
-        eprintln!("{} export: {} at {:.1} s", crate::clock::now(), s.step, s.started.elapsed().as_secs_f64());
+        progress!("{} export: {} at {:.1} s", crate::clock::now(), s.step, s.started.elapsed().as_secs_f64());
     }
 }
 
 /// Prints the state for the browser page (`LS_PROGRESS`).
 fn tell(s: &State) {
     if std::env::var_os("LS_PROGRESS").is_some() {
-        eprintln!("LS_PROGRESS {}", s.json());
+        progress!("LS_PROGRESS {}", s.json());
     }
 }
 
@@ -338,7 +338,7 @@ pub(crate) fn tiles(work: Vec<TileWork>, threads: usize) {
         s.tiles_at = Some(Instant::now());
         s.estimate = Some(s.started.elapsed().as_secs_f64() + s.tiles_wall + s.after);
         if std::env::var_os("LS_TIMING").is_some() {
-            eprintln!(
+            progress!(
                 "  estimate: {:.1}s ({:.1}s of tiles, {:.1}s after) for {} tiles: {} to bake, {} shadows to draw, {:.0}k triangles, {} \
                  threads",
                 s.estimate.unwrap_or_default(),

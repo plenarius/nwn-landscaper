@@ -448,7 +448,7 @@ pub(super) fn end_area(name: &str) {
         return;
     }
     if let Err(e) = crate::invites::revoke(&owner, name, None, &crate::workspace::acting_user()) {
-        eprintln!("ending the invites of {owner}'s {name}: {e:#}");
+        progress!("ending the invites of {owner}'s {name}: {e:#}");
         return;
     }
     for u in &ended {
