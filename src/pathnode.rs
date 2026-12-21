@@ -118,6 +118,8 @@ pub struct Regions {
     fixed: bool,
     /// The layout to take among equals ([`Regions::prefer`]).
     preferred: Option<(char, u8)>,
+    /// Regions a node must own where any allowed layout gives them one ([`Regions::keep`]).
+    kept: Vec<usize>,
 }
 
 impl Regions {
@@ -184,7 +186,16 @@ impl Regions {
             at.insert(key(p), region);
         }
         let face_region = (0..faces.len()).map(|i| faces[i].1.then(|| find(&mut parent, i))).collect();
-        Regions { at, face_region, verts: verts.to_vec(), faces: faces.to_vec(), lone: None, fixed: false, preferred: None }
+        Regions {
+            at,
+            face_region,
+            verts: verts.to_vec(),
+            faces: faces.to_vec(),
+            lone: None,
+            fixed: false,
+            preferred: None,
+            kept: Vec::new(),
+        }
     }
 
     /// Walkable faces in regions that touch the tile border but belong to no
@@ -230,6 +241,22 @@ impl Regions {
     /// The layout to take when others score no better: a rebuilt tile's original one, whose exits its kept neighbours' meet.
     pub fn prefer(&mut self, letter: char, orientation: u8) {
         self.preferred = Some((letter, orientation));
+    }
+
+    /// Keeps the region under `p` (tile coordinates): among the layouts that fit, only those with a node in it, where any has one. For
+    /// an entrance's door: a cave at a cliff's foot leaves its ground and the top beside it few edge points, often only a one-exit
+    /// layout fits each, and the top's took the cave's ground away.
+    pub fn keep(&mut self, p: Pt) {
+        if let Some(r) = self.region_at(p)
+            && !self.kept.contains(&r)
+        {
+            self.kept.push(r);
+        }
+    }
+
+    /// Whether layout `l` gives every kept region a node.
+    fn keeps(&self, l: &Layout) -> bool {
+        self.kept.iter().all(|&r| l.nodes.iter().any(|n| self.region(n[0]) == Some(r)))
     }
 
     /// Gives each edge point on no walkable ground the region the engine would cross into instead: the nearest walkable point 1, 2
@@ -289,8 +316,14 @@ pub fn serve_lone_regions(layouts: &[Layout], regions: &mut [Regions], width: us
         };
         served += usize::from(serve(layouts, &mut regions[t], &fit[t], found));
     }
+    served + serve_beside(layouts, regions, width, &lone, &fit)
+}
+
+/// Serves the tiles beside the `served` ones whose border ground is one region the same way, beside the layouts that `fit` them.
+fn serve_beside(layouts: &[Layout], regions: &mut [Regions], width: usize, served_tiles: &[usize], fit: &[Vec<usize>]) -> usize {
+    let mut served = 0;
     let height = regions.len() / width.max(1);
-    let mut beside: Vec<usize> = lone
+    let mut beside: Vec<usize> = served_tiles
         .iter()
         .filter(|&&t| regions[t].lone.is_some())
         .flat_map(|&t| {
@@ -309,6 +342,27 @@ pub fn serve_lone_regions(layouts: &[Layout], regions: &mut [Regions], width: us
         }
     }
     served
+}
+
+/// Gives each tile whose kept region ([`Regions::keep`]) no fitting layout owns the one-node layouts that cross onto it, as
+/// [`serve_lone_regions`] serves a strip of shore: a cave's ground meeting its tile's edge between exits (at 7.5 and 9 m, say)
+/// is reached through a crossing. Its tile's other ground is pruned. Returns how many tiles were given layouts.
+///
+/// The tiles beside one served so whose border ground is one region are served too ([`serve_lone_regions`]), so the crossing
+/// has an exit to meet. `width`: tiles across.
+pub fn serve_kept(layouts: &[Layout], regions: &mut [Regions], width: usize) -> usize {
+    let fit: Vec<Vec<usize>> = regions.iter().map(|r| (0..layouts.len()).filter(|&i| r.allows(&layouts[i])).collect()).collect();
+    let mut tiles = Vec::new();
+    for (t, r) in regions.iter_mut().enumerate() {
+        if r.fixed || r.kept.is_empty() || fit[t].iter().any(|&i| r.keeps(&layouts[i])) {
+            continue;
+        }
+        let found = r.kept.iter().copied().collect();
+        if serve(layouts, r, &fit[t], found) {
+            tiles.push(t);
+        }
+    }
+    tiles.len() + serve_beside(layouts, regions, width, &tiles, &fit)
 }
 
 /// Tiles whose chosen layout crosses into no neighbour though their ground meets the border in one region: the planning left them
@@ -481,7 +535,14 @@ pub fn choose(layouts: &[Layout], regions: &[Regions], width: usize, height: usi
             progress!("    choose {what} {:.2}s", clock.elapsed().as_secs_f32());
         }
     };
-    let allowed: Vec<Vec<usize>> = regions.iter().map(|r| (0..layouts.len()).filter(|&i| r.allows(&layouts[i])).collect()).collect();
+    let allowed: Vec<Vec<usize>> = regions
+        .iter()
+        .map(|r| {
+            let fit: Vec<usize> = (0..layouts.len()).filter(|&i| r.allows(&layouts[i])).collect();
+            let kept: Vec<usize> = fit.iter().copied().filter(|&i| r.keeps(&layouts[i])).collect();
+            if kept.is_empty() { fit } else { kept }
+        })
+        .collect();
     let exits = |i: usize| layouts[i].nodes.iter().flatten().copied().collect::<Vec<Pt>>();
     let neighbour = |t: usize, s: usize| -> Option<usize> {
         let (x, y) = (t % width, t / width);
@@ -789,7 +850,7 @@ fn remove_bad_crossings(
 
 #[cfg(test)]
 mod tests {
-    use super::{Regions, edge_points, layouts, serve_lone_regions};
+    use super::{Regions, choose, edge_points, layouts, serve_kept, serve_lone_regions};
 
     /// A tile of 1 m squares, two faces each, walkable where `walk(x, y)` holds at the square's middle.
     fn tile(walk: impl Fn(f32, f32) -> bool) -> (Vec<[f32; 3]>, Vec<([u32; 3], bool)>) {
@@ -827,6 +888,42 @@ mod tests {
         for l in &allowed {
             assert!(regions[0].unowned_border_faces(l).is_empty(), "the strip is the layout's own: nothing pruned");
         }
+    }
+
+    /// A cliff up through the tile's middle and a cave cut into it, its ground meeting the west edge at `y0..y1` only (its
+    /// rock walls off the rest of the ground below the cliff, its back wall at x 7 to 8), the top beside it only past that and at the
+    /// north and south edges.
+    fn cave_in_a_cliff(y0: f32, y1: f32) -> (Vec<[f32; 3]>, Vec<([u32; 3], bool)>) {
+        tile(move |x, y| (x < 7.0 && (y0..y1).contains(&y)) || x > 8.0 || (x > 7.0 && !(1.0..9.0).contains(&y)))
+    }
+
+    #[test]
+    fn a_caves_door_keeps_its_ground_in_its_tiles_layout() {
+        // (the cave's ground meets only W5; the top's node point at (7.5, 5) is in the cave: one-node layouts fit, one each)
+        let (verts, faces) = cave_in_a_cliff(4.0, 6.0);
+        let all = layouts();
+        let mut regions = vec![Regions::strict(&verts, &faces, &edge_points(all))];
+        let door = regions[0].region_at((6.0, 5.0));
+        let owns = |r: &Regions, i: usize| all[i].nodes.iter().any(|n| r.region(n[0]) == door);
+        let fit: Vec<usize> = (0..all.len()).filter(|&i| regions[0].allows(&all[i])).collect();
+        assert!(fit.iter().any(|&i| !owns(&regions[0], i)), "a layout that drops the cave's ground fits too");
+        regions[0].keep((6.0, 5.0));
+        let pick = choose(all, &regions, 1, 1)[0].expect("a layout");
+        assert!(owns(&regions[0], pick), "{:?}", all[pick]);
+    }
+
+    #[test]
+    fn a_caves_ground_meeting_its_tiles_edge_between_exits_is_reached_through_a_crossing() {
+        // (at 7.5 and 9 m on the west edge only: no layout's node has those alone)
+        let (verts, faces) = cave_in_a_cliff(7.0, 9.0);
+        let all = layouts();
+        let mut regions = vec![Regions::strict(&verts, &faces, &edge_points(all))];
+        let door = regions[0].region_at((6.0, 8.0));
+        regions[0].keep((6.0, 8.0));
+        assert_eq!(serve_kept(all, &mut regions, 1), 1);
+        let pick = choose(all, &regions, 1, 1)[0].expect("a layout");
+        assert_eq!(all[pick].nodes.len(), 1);
+        assert_eq!(regions[0].region(all[pick].nodes[0][0]), door, "{:?}", all[pick]);
     }
 
     #[test]

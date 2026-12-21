@@ -1734,6 +1734,16 @@ fn choose_path_nodes_for(walks: &mut [Walk], prune: bool, fixed: &[Option<(char,
             r.prefer(o.path_node, crate::keep::area_path_orientation(o));
         }
     }
+    // (an entrance's door: its tile's layout gives the ground before it a node)
+    let hm = heightmap::current();
+    for e in hm.iter().flat_map(|h| &h.entrances) {
+        let (x, y) = e.before_door();
+        let (tx, ty) = ((x / TILE).floor(), (y / TILE).floor());
+        if tx >= 0.0 && ty >= 0.0 && (tx as usize) < tiles_x() && (ty as usize) < tiles_y() {
+            regions[ty as usize * tiles_x() + tx as usize].keep((x - tx * TILE, y - ty * TILE));
+        }
+    }
+    pathnode::serve_kept(&layouts, &mut regions, tiles_x());
     let lone = std::env::var_os("LS_NO_LONE").is_none();
     if lone {
         pathnode::serve_lone_regions(&layouts, &mut regions, tiles_x(), &[]);
