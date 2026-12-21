@@ -6,6 +6,53 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.28.0
+
+- `landscaper check --json` (and `canvas-export`) prints only its report on standard output, so a script can read it as JSON
+  as it comes: the export's log lines (path nodes, tile levels, textures and the like) go to standard error.
+- Entrances come in kinds (docs/DESIGN-entrances.md): a cave mouth of any size (crawl hole to a 15 m maw), a choked cave, a
+  great carved gate, a mine adit, a barrow, a stairwell down and a sinkhole, a sea cave and a cave behind a waterfall. Each is
+  built of named parts (a gate's face, pillars, lintel and steps, a mine's timbers and rails), each in its own texture, with
+  stock placeables round it (statues, rubble, vines, standing stones), a visible door in the opening where it has one (wood,
+  iron, stone, the great double door, a portcullis or bars), and its floor's footsteps. An entrance saved before is the cave
+  it was.
+- Check paths walks to every entrance's door from outside it and warns where the game can't, saying where it stops. The
+  walkmesh now walks a mouth's whole floor: a narrow cave's floor and apron were too narrow for the walkmesh's samples and
+  its rock-painted floor was a surface the game doesn't walk, so a creature stopped at the lip.
+- A sinkhole's floor is one slope from the far rim down to its mouth; a stair down's treads are 0.45 m; an
+  entrance's stock pieces stand on the ground where they are, not at its floor's height; water closing a mouth is one curtain,
+  not two streams with a gap.
+- An entrance's door faces out of the cave: a creature coming through it lands in the room (or before a visible door), not
+  2 m behind the back wall, on the hill over the cave, as before.
+- How the kinds look, from a player's eye: a gate's face is flat dressed stone round its frame, the hill kept out of its way;
+  a stairwell's walls stand a hand over the grass under a coping; a barrow's mound is lit over its roof; a sinkhole is a
+  ragged rock pit, its mouth in the far wall; a cave darkens with depth; a 15 m maw's walls are rock; a waterfall's water
+  spills over the hill above the mouth, ragged along its top, with foam at its foot.
+- A sinkhole reads as a hole from eye height and from above: a ragged pit whose wall drops upright all round, its
+  floor one slope from a cut through the far rim down to the mouth, darker the deeper it is, its mouth's room hidden under the
+  ground over it (no rock rim round it), and no rope unless one is asked for (it stands inside the rim). The ground over its
+  mouth is drawn and lit as the grass round it, not as a lighter slab with straight edges. A gate's face runs on past its
+  ends in dressed-stone wing walls stepping down with the hill, so the hill's slanted rock doesn't show beside it.
+  A waterfall's water is drawn as a drawn fall's (the scrolling sheet, foam where it leaves the lip and where it lands, its
+  sides fading out) instead of the stock fall's striped streams, and pours over a ragged rock lip.
+- A sinkhole's wall is shaded rock going down into the dark, not sunlit rock at eye height, and its rim has no pale line from
+  above. A crawl hole on a steep slope can be walked into (its ramp's sides slope down to the ground beside it), and the
+  ground beside a gate's steps slopes to the ground past it instead of ending in a cliff that a route round the gate
+  couldn't get past.
+- A new sinkhole and stairwell are smaller and sit in a corner of their tile, so routes across the tile have a clear lane
+  beside them and past their end: a sinkhole's mouth 2.5 m wide and 1.9 m high, its pit about 3.5 m across and 3 m deep (the
+  pit's size now follows its mouth's width), and a stairwell 1.6 m wide and 1.8 m high, eight steps down. Through the narrow
+  strips round the old ones a route could cost the game's in-tile search up to 19 times its limit; a stairwell's
+  worst is now about 2 times it. Check paths may still call their tile too winding. A sinkhole's slope down
+  is as steep as walking allows (0.95 m a metre), so a shallower one starts closer to the pit.
+- A stairwell's roof is stone again, under the walls' coping carried on round it and a stone head over its door: a new,
+  shallower stairwell's roof was a dark slab over the door, the door's own top showing through it. The walkmesh is as it
+  was.
+- Every command's progress and log lines go to standard error, and its standard output is only its output (a listing, a
+  report, `serve`'s port line), so a script can read it as it comes. The desktop app's own log lines go the same way.
+- The [debugging switches](docs/DEBUGGING.md) say that `LS_SIM_CLICKS` is the path of a file holding the clicks, not the
+  clicks themselves.
+
 ## 0.27.2
 
 - On a team server, an area's owner, or an admin for anyone's, can hand the area over to another builder
