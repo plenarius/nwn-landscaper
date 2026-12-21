@@ -6,6 +6,12 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.28.2
+
+- A drawn waterfall runs over a cave's hood and lands in front of its mouth, not down inside the cave (#436).
+- Check paths reaches a cave cut at a cliff's foot: its tile's path nodes keep the ground before its door, where they dropped it for
+  the cliff's top (#436).
+
 ## 0.28.1
 
 - A team server's report goes to the hub with `audience: "team"`, so the hub discusses it among the team, and its private
