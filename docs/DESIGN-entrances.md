@@ -324,6 +324,27 @@ Still open:
     several placements a door was no longer reached. (Not traced further; the hollow's shut should spare a stair.)
   - Kept from it: `LS_DEBUG_WAY_DOWN` says why a way down kept its sampled walkmesh (its planes off the ground, where; or
     its head's face not walkable), and `LS_DUMP_WALK=<tile>` on a check prints the walkmesh the check simulates.
-  Next, with this pass on: keep the head off the tile's edge, by 2.5 m or more (the way round it then broad ground, not a
-  strip along the border), or exactly on it with nothing walkable along the edge beside it; and shut only a sinkhole's
-  hollow.
+- **Only a sinkhole's, and its head 2.5 m in (2026-12-20).** The pass now leaves a stair alone: its stairwells are back to
+  without it (36 of 40, worst 466,000). The editor's `fitInTile` puts a new sinkhole's head 2.5 m in from its tile's edge
+  where the tile has room (a default one has: its room's back face then ends 0.64 m short of the far edge). On the same 40
+  placements (sinkholes; mean and worst crossing, flagged, doors not reached, failed routes):
+
+  | | mean | worst | flagged | unreached | failed routes |
+  |---|---|---|---|---|---|
+  | head over the edge, pass off | 1.57 M | 3.85 M | 40 | 0 | 8 |
+  | head over the edge, pass on | 1.11 M | 3.48 M | 39 | 25 (9 gaps closed) | 0 |
+  | head 2.5 m in, pass off | 0.66 M | 3.34 M | 40 | 0 | 0 |
+  | head 2.5 m in, pass on | 0.49 M | 1.35 M | 40 | 0 | 0 |
+
+  Every sinkhole is still flagged, so the pass stays off. With the pass on, the head's distance moves the worst crossing
+  without order (1 m: 1.03 M, 1.5 m: 0.74 M, 2 m: 2.30 M, 2.5 m: 1.35 M, 2.7 m: 3.83 M), each facing differently; 1.5 m is
+  the best with it on but the worst with it off (mean 2.0 M, 4 failed routes), 2.5 m the only one better both ways. The
+  room's back face put on the far edge instead (head 3.1 m in): 3.8 M, crossings between exits either side of it on that
+  edge going all round the pit. Traced (head 2.5 m in, facing north, from a west exit by the head's corner to the east
+  edge, 1.31 M): the ground between the head and the tile's edge is a fan of thin faces from the tile's corner to each
+  vertex along the pit's front (its channel's walls, the way down's corners), each face's middle within a creature's
+  width of the pit, so the search's line tests to them fail and it can't go round the head that way; it searches the west
+  lane up beside the pit (thin faces fanned from one border vertex to the wall's foot every 0.625 m) through four rounds,
+  bound 20 to 35 m, 3,730 nodes on 161 level-2 triangles. Next: the ground between the head and the edge, and beside the
+  pit's walls, as faces whose middles stand clear of the pit (a strip of quads from the edge to the pit's front, not a fan
+  from a corner), so the short way round is open to the search.

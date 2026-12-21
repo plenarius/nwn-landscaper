@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! A sinkhole's or a stairwell's way down in the walkmesh: a few large faces, not the sample grid's.
+//! A sinkhole's way down in the walkmesh: a few large faces, not the sample grid's.
 //!
 //! The game's in-tile search remembers where it has been in a table of 256 places, 16 to each walkmesh face. Built from the
 //! samples, a way down had some 35 small faces (its walls' edges keep a vertex every 0.625 m): a route starting beside it went
@@ -9,9 +9,9 @@
 //! its limit). Here the faces round the way down are cut out of the tile's walkmesh and put back as the way down itself, one
 //! rectangle per plane (four faces), and a ring joining it to the rest of the tile; the ground the game draws is unchanged.
 //!
-//! An experiment, off unless LS_WAY_DOWN_FACES is set: it takes the pit's own cost away, but its tile is still too winding (the
-//! strip where the way down's head crosses the tile's edge), and a stair's doors went unreached. docs/DESIGN-entrances.md says what
-//! it showed.
+//! An experiment, off unless LS_WAY_DOWN_FACES is set, and a sinkhole's only: it takes the pit's own cost away, but its tile is
+//! still too winding (the ground round the pit's head and walls is thin faces the search's line tests fail on), and on a stair it
+//! cut off the side slopes joining it to its tile. docs/DESIGN-entrances.md says what it showed.
 
 use super::entrance::{self, Entrance};
 use super::{MAT_GRASS, MAT_NONWALK, TILE, WALKABLE_NZ, normal_z};
@@ -45,6 +45,10 @@ pub(super) fn coarsen(
     let Some(hm) = crate::heightmap::current() else { return };
     let origin = (tx as f32 * TILE + TILE / 2.0, ty as f32 * TILE + TILE / 2.0);
     for e in &hm.entrances {
+        // (a sinkhole's only: shutting the hollow beside a stair's head cut off the side slopes joining it to its tile)
+        if e.approach != entrance::Approach::Spiral {
+            continue;
+        }
         let Some(way) = entrance::way_down(e) else { continue };
         let debug = std::env::var_os("LS_DEBUG_WAY_DOWN").is_some();
         let Some(way) = in_tile(e, way, tx, ty) else { continue };
