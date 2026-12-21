@@ -354,6 +354,18 @@ pub fn top(e: &Entrance, u: f32, v: f32, height: &dyn Fn(f32, f32) -> f32) -> f3
     coons.max(under(e, u, v) + THICK)
 }
 
+/// The top of an entrance's hood at (x, y), the highest where hoods overlap, or None where none is: rock falling water runs over
+/// (falls.rs), so a fall drawn over a cave lands before its mouth, not inside it (js/entrance.js `hoodTop`). `height`: the ground.
+pub fn hood_top(entrances: &[Entrance], x: f32, y: f32, height: &dyn Fn(f32, f32) -> f32) -> Option<f32> {
+    entrances
+        .iter()
+        .filter_map(|e| {
+            let (u, v) = e.local(x, y);
+            (u <= e.depth && v.abs() <= e.width / 2.0 + side(e) && u >= lip(e, v)).then(|| e.floor + top(e, u, v, height))
+        })
+        .reduce(f32::max)
+}
+
 /// An entrance's scenery, in area metres (x, y, z): the roof's top (the hill's paint), its rock (underside and lip), the dark back,
 /// and its kind's built parts, each in its own texture ([`PARTS`]).
 pub struct Scenery {

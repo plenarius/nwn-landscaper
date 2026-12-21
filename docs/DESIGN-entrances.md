@@ -134,8 +134,20 @@ A visible door stands in the opening (u = 0.2), across it; it must fit the openi
 - `bridge`: a chasm cut before the mouth and a bridge across it (the Bridge tool's record, made with the entrance). Batch 2.
 - `ledge`: a ledge path cut into the cliff, climbing to the mouth. Batch 2.
 
-The ramp and steps stay walkable: no slope over the walkmesh's limit, and the mouth plus 3 m before it stay in one tile
-(`fitInTile`), the rule the route simulator found.
+The ramp and steps stay walkable: no slope over the walkmesh's limit. A gate's steps, a stair down and a sinkhole keep the
+mouth plus 3 m before it in one tile (`fitInTile`), the rule the route simulator found.
+
+A mouth cut into a wall (`level`, issue #436) is placed at the wall's foot instead: from the click the editor walks along the
+mouth's way out down the wall to where it stops (or to the water's edge), or in from a click before the wall to where it starts,
+and takes the floor from the ground there (`wallFoot`). Behind a waterfall and a sea cave at water sit 0.2 m over it. It is
+never moved into the wall or out of it to fit a tile: moved 3.8 m along its way, a mouth landed 2 to 4 m up a cliff, on an earth
+ramp out into a pool. The cave itself, mouth to back wall, stays in one tile (`caveFits`; its approach may cross the edge, and
+the door is still reached): the editor slides the mouth along the wall up to 1 m for that, then makes the cave shallower, a
+quarter metre at a time down to 2 m, else refuses it and marks the nearest spots along the wall where a 2 m cave fits. (A
+straight wall along the tile grid: sliding along it changes nothing, so at 4 m deep only 9 of 20 spots across a tile fitted, 13
+with the shallower ones. Placed across a tile's edge instead, 20 of 22 such caves were reached, but in 10 the game's search
+through the mouth to the edge cost over its limit, up to five times; for a cave in one tile, 1 of 18.) Under water the carve
+fills no ramp: the bed stays as it was, and the apron over it is a rock ledge.
 
 ### The other side
 
@@ -255,6 +267,19 @@ Building the kinds against it taught these, each now in the engine or the editor
   tile's edge: the ramp met the rest of its tile only across that edge, and the planner pruned it (`LS_CHECK_MAP` showed the
   route stop at the ramp's foot). Its sides now slope 1:1 down to the ground for 2.5 m, and the outcrop stays 1.5 m (two
   walkmesh samples) off the tile's edges across the ramp's way where it would stand lower than the floor before the mouth.
+- **A cave at a cliff's foot keeps its ground in its tile's layout.** The game's path nodes are a fixed set of layouts, each a
+  few nodes on fixed points of the tile (2.5 or 7.5 m in, mid-tile) joined to fixed exits on its edges (1, 2.5, 5, 7.5, 9 m).
+  A cave cut into a cliff leaves its tile two pieces of ground: below the cliff, the cave and its approach, walled off by the
+  rock round the mouth from the rest of the ground before the cliff, meeting the tile's edge only round the cave's own line;
+  and the top, pushed back past the cave's back wall. With the cliff across the middles of the tile's other edges and the
+  cave over the top's node points, only one-exit layouts fit, one for each piece, and the planner took the top's: the cave's
+  ground was pruned, and Check paths stopped at the tile's edge (`LS_DEBUG_TILE`: `2 layouts allowed: N1 N3`, then the
+  cave's exits `None`). A sweep with the cliff's foot every 0.5 m across a tile reached 6 of 9 placed caves on a straight wall,
+  5 of 9 on a curved one. The planner now keeps the region before each entrance's door: in its tile only layouts with a node
+  in it, where any fits (`Regions::keep`); where none does (its ground meets the edge between exits, at 7.5 and 9 m), the
+  one-exit layouts whose crossing lands on it, and the tile beside takes the matching exit (`serve_kept`, as a strip of shore
+  is served). The top over the cave in that tile is pruned; it is the cliff's top, walked to round it. Every placed cave of
+  the same sweep is reached, and its routes and coverage are as before.
 - **A gate's steps slope off at their sides.** The ground beside a gate's steps fell with them, then stopped in a 1.7 m
   cliff to the ground past it. The ground before the face's end was a pocket of the next tile whose only ways in ran through
   other tiles, and the game's tile route (a depth-first search from the goal, 100 calls) ran out of tries for a route into it
