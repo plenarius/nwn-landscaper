@@ -208,6 +208,13 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                 Err(e) => fail(400, &e),
             }
         }
+        // A dry-stone wall's model (wall.rs), the same way: `w`, its entry and the ground under it.
+        (Method::Get, "/api/wall") => {
+            match serde_json::from_str(&query.text("w")).map_err(anyhow::Error::from).and_then(|j| crate::wall::preview(&j)) {
+                Ok(f) => model_response(&f),
+                Err(e) => fail(400, &e),
+            }
+        }
         // The game's and haks' textures by name, for a bridge's own (`q`: part of a name).
         (Method::Get, "/api/game-textures") => {
             let limit = query.number::<usize>("limit").unwrap_or(60).clamp(1, 200);

@@ -124,6 +124,9 @@ pub struct Scene {
     pub objects: Vec<Placed>,
     /// Footprint triangles by 2 m cell.
     cells: std::collections::HashMap<(i32, i32), Vec<[[f32; 2]; 3]>>,
+    /// Dry-stone walls' footprints by the same cells: thinner than the walkmesh's samples are apart, they block every face they
+    /// touch ([`Scene::masonry_intersects`]).
+    masonry_cells: std::collections::HashMap<(i32, i32), Vec<[[f32; 2]; 3]>>,
     /// The baked ones' triangles, for shadows.
     occluders: Option<crate::occluders::Occluders>,
     /// The area's lowest ground (m): how far below an object its shadow can fall.
@@ -151,7 +154,7 @@ pub fn scene() -> Option<Arc<Scene>> {
     let hm = crate::heightmap::current()?;
     // (an entrance's dressing after the area's own objects, so they keep their places: the generator matches them by index)
     let dressing: Vec<Object> = hm.entrances.iter().flat_map(crate::generator::entrance::dressing).collect();
-    if hm.objects.is_empty() && hm.bridges.is_empty() && dressing.is_empty() {
+    if hm.objects.is_empty() && hm.bridges.is_empty() && hm.walls.is_empty() && dressing.is_empty() {
         return None;
     }
     if let Some(s) = SCENE.read().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().filter(|s| s.serial == hm.serial) {
@@ -163,6 +166,9 @@ pub fn scene() -> Option<Arc<Scene>> {
     let mut built = build(&list, hm.serial, area_of(&hm), hm.halo.is_some(), hm.export_settings().tree_placeables, &ground);
     if !hm.bridges.is_empty() {
         add_bridges(&mut built, &hm.bridges, &|x, y| (!hm.in_chasm(x, y)).then(|| hm.at(x, y)), area_of(&hm));
+    }
+    if !hm.walls.is_empty() {
+        add_walls(&mut built, &hm.walls, &ground, area_of(&hm));
     }
     built.lowest = hm.data.iter().copied().fold(f32::MAX, f32::min);
     let built = Arc::new(built);
@@ -584,6 +590,7 @@ fn build_with(
     Scene {
         objects,
         cells,
+        masonry_cells: Default::default(),
         occluders,
         lowest: 0.0,
         missing: missing.into_iter().collect(),
@@ -629,6 +636,66 @@ fn add_bridges(scene: &mut Scene, bridges: &[crate::heightmap::Bridge], ground: 
     scene.occluders = crate::occluders::Occluders::build(&scene.objects);
 }
 
+/// What a wall's [`Placed::what`] starts with.
+pub const WALL: &str = "wall:";
+
+/// Adds `walls`' models (wall.rs) to `scene`, as [`add_bridges`] adds bridges'. A wall is thinner than the walkmesh's samples are
+/// apart, so its footprint also blocks every face it touches ([`Scene::masonry_intersects`]).
+fn add_walls(scene: &mut Scene, walls: &[crate::wall::Wall], ground: &crate::wall::Ground<'_>, [aw, ah]: [f32; 2]) {
+    for (k, w) in walls.iter().enumerate() {
+        let parts = match crate::wall::model(w, ground) {
+            Ok(parts) => parts,
+            Err(e) => {
+                progress!("  wall {k}: left out: {e:#}");
+                continue;
+            }
+        };
+        for flat in parts {
+            let o = Object {
+                model: String::new(),
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+                bearing: 0.0,
+                scale: 1.0,
+                solid: true,
+                baked: true,
+                appearance: None,
+                id: None,
+                top: None,
+            };
+            let mut p = place(&o, &flat, model_digest(&flat));
+            p.what = format!("{WALL}{w:?}");
+            // (Beyond the area's edge: the neighbour's piece has it.)
+            let past = |k: usize, size: f32| p.max[k] < 0.0 || p.min[k] > size;
+            p.halo = past(0, aw) || past(1, ah);
+            scene.objects.push(p);
+        }
+        add_masonry(&mut scene.masonry_cells, &w.footprint(), [aw, ah]);
+    }
+    scene.occluders = crate::occluders::Occluders::build(&scene.objects);
+}
+
+/// Puts a wall's `footprint` in the cells it reaches.
+fn add_masonry(cells: &mut std::collections::HashMap<(i32, i32), Vec<[[f32; 2]; 3]>>, footprint: &[[[f32; 2]; 3]], [aw, ah]: [f32; 2]) {
+    for t in footprint {
+        let (x0, x1) = (t.iter().map(|q| q[0]).fold(f32::MAX, f32::min), t.iter().map(|q| q[0]).fold(f32::MIN, f32::max));
+        let (y0, y1) = (t.iter().map(|q| q[1]).fold(f32::MAX, f32::min), t.iter().map(|q| q[1]).fold(f32::MIN, f32::max));
+        for cy in cells_between(y0, y1, CELL, ah) {
+            for cx in cells_between(x0, x1, CELL, aw) {
+                cells.entry((cx, cy)).or_default().push(*t);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn masonry_test_scene(footprint: &[[[f32; 2]; 3]], size: [f32; 2]) -> Scene {
+    let mut scene = build_with(&[], 0, size, false, false, &|_, _| None, &|m| anyhow::bail!("no model {m}"));
+    add_masonry(&mut scene.masonry_cells, footprint, size);
+    scene
+}
+
 /// The bake fades what stands higher than this (m) over a model's base (generator/tile.rs `FADE_HEIGHT`): a tree's crown.
 pub const TREE_HEIGHT: f32 = 4.0;
 
@@ -662,11 +729,44 @@ pub(crate) fn inside(t: &[[f32; 2]; 3], x: f32, y: f32) -> bool {
     (d0 >= -E && d1 >= -E && d2 >= -E) || (d0 <= E && d1 <= E && d2 <= E)
 }
 
+/// Closed intersection of two nondegenerate XY triangles, by their separating axes.
+/// Use f64 for the edge tests; a contact on an edge counts as obstruction too.
+fn triangles_touch(a: &[[f32; 2]; 3], b: &[[f32; 2]; 3]) -> bool {
+    let separates = |p: &[[f32; 2]; 3], q: &[[f32; 2]; 3]| {
+        (0..3).any(|i| {
+            let [x, y] = p[i].map(f64::from);
+            let [u, v] = p[(i + 1) % 3].map(f64::from);
+            let side = |c: [f32; 2]| (u - x) * (f64::from(c[1]) - y) - (v - y) * (f64::from(c[0]) - x);
+            let own = side(p[(i + 2) % 3]);
+            (own > 0.0 && q.iter().all(|&c| side(c) < 0.0)) || (own < 0.0 && q.iter().all(|&c| side(c) > 0.0))
+        })
+    };
+    !separates(a, b) && !separates(b, a)
+}
+
 impl Scene {
+    /// Whether an area-space walkmesh triangle intersects a fitted masonry footprint.
+    /// The 2 m cells are only a broad phase: rotated courses and their independent
+    /// gate openings use the triangles themselves, not their bounding boxes.
+    pub(crate) fn masonry_intersects(&self, triangle: &[[f32; 2]; 3]) -> bool {
+        if self.masonry_cells.is_empty() {
+            return false;
+        }
+        let range = |axis: usize| {
+            let lo = triangle.iter().map(|p| p[axis]).fold(f32::MAX, f32::min);
+            let hi = triangle.iter().map(|p| p[axis]).fold(f32::MIN, f32::max);
+            ((lo / CELL).floor() as i32)..=((hi / CELL).floor() as i32)
+        };
+        range(1).any(|cy| {
+            range(0).any(|cx| self.masonry_cells.get(&(cx, cy)).is_some_and(|ts| ts.iter().any(|t| triangles_touch(t, triangle))))
+        })
+    }
+
     /// Whether an object's footprint covers (x, y): a walkable top's only where its top doesn't.
     pub fn blocks(&self, x: f32, y: f32) -> bool {
         let cell = ((x / CELL).floor() as i32, (y / CELL).floor() as i32);
         self.cells.get(&cell).is_some_and(|ts| ts.iter().any(|t| inside(t, x, y)))
+            || self.masonry_cells.get(&cell).is_some_and(|ts| ts.iter().any(|t| inside(t, x, y)))
             || (self.under.get(&cell).is_some_and(|ts| ts.iter().any(|t| inside(t, x, y))) && self.top_at(x, y).is_none())
     }
 
@@ -900,6 +1000,20 @@ mod tests {
     }
 
     #[test]
+    fn masonry_triangle_intersection_is_not_a_bounding_box_or_vertex_test() {
+        let a = [[0., 0.], [2., 0.], [0., 2.]];
+        let disjoint = [[1.5, 1.5], [2.5, 1.5], [1.5, 2.5]];
+        let crossing = [[-1., 0.5], [3., 0.5], [3., 0.75]];
+        let inside = [[0.1, 0.1], [0.2, 0.1], [0.1, 0.2]];
+        let touching = [[2., 0.], [3., 0.], [2., 1.]];
+        assert!(!triangles_touch(&a, &disjoint));
+        for b in [crossing, inside, touching] {
+            assert!(triangles_touch(&a, &b) && triangles_touch(&b, &a));
+            assert!(triangles_touch(&[a[2], a[1], a[0]], &b));
+        }
+    }
+
+    #[test]
     fn a_walkable_top_is_walked_where_it_covers_and_blocks_only_where_it_doesn_t() {
         // A 2 m box 1 m high, its footprint 3 m wide (wider than its top), and a plain one beside it.
         let quad = |z: f32, x0: f32, x1: f32| vec![[x0, -1.0, z], [x1, -1.0, z], [x1, 1.0, z], [x0, -1.0, z], [x1, 1.0, z], [x0, 1.0, z]];
@@ -930,6 +1044,10 @@ mod tests {
         assert!(scene.blocks(15.5, 5.5) && scene.top_at(15.5, 5.5).is_none(), "the plain one only blocks");
         assert!(scene.blocks(25.5, 5.5) && scene.top_at(25.5, 5.5).is_none(), "a placeable's top isn't walked: its walkmesh blocks");
         assert!(scene.near_top(6.5, 5.0, 0.5) && !scene.near_top(15.0, 5.0, 0.5));
+        // Ordinary solids, walkable tops, and native placeables keep their point rules.
+        for x in [5.0, 15.0, 25.0] {
+            assert!(!scene.masonry_intersects(&[[x, 4.0], [x + 1.0, 5.0], [x, 6.0]]));
+        }
     }
 
     #[test]

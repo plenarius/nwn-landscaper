@@ -84,6 +84,7 @@ mod update;
 mod upload;
 mod validate;
 mod version;
+mod wall;
 mod workspace;
 
 use anyhow::{Context, Result};

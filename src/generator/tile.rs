@@ -638,6 +638,8 @@ fn baked_nodes<'a>(
     for (i, o) in list.filter(|(_, o)| o.baked && !o.placeable) {
         let cut = fade_cut(o.min[2], o.max[2]);
         let smooth = !o.normals.is_empty();
+        // A wall is many small stones: to the millimetre, its text is a third shorter.
+        let short = |v: f32| if o.what.starts_with(objects::WALL) { (v * 1e3).round() / 1e3 } else { v };
         for (k, (texture, first, count, hint)) in o.groups.iter().enumerate() {
             let shade = shading.filter(|(m, _)| m.of(texture).is_some()).map(|(_, at)| at);
             // The solid part, then the part that fades.
@@ -652,9 +654,9 @@ fn baked_nodes<'a>(
                     for piece in pieces {
                         for (p, u, n) in objects::clip(piece, x0, x1, y0, y1) {
                             if let Some(at) = shade {
-                                part.shade.extend(p.map(|v| at(i, v)));
+                                part.shade.extend(p.map(|v| short(at(i, v))));
                             }
-                            part.verts.extend(p.map(|v| [v[0] - ox, v[1] - oy, v[2] - base]));
+                            part.verts.extend(p.map(|v| [v[0] - ox, v[1] - oy, v[2] - base].map(short)));
                             part.uvs.extend(u);
                             if smooth {
                                 part.normals.extend(n);

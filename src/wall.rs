@@ -1,0 +1,435 @@
+// SPDX-FileCopyrightText: Copyright (C) 2026 Finux contributors
+// SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
+// SPDX-License-Identifier: GPL-3.0-or-later AND MIT
+
+//! Dry-stone walls: a line drawn on the ground becomes a field wall of single stones laid without mortar, as ajh designed them for
+//! his fork (his source came with commit "Stage Dry Stone wall source for maintainer review"). [`fit`] lays the stones, [`stone`]
+//! shapes them, and this module sets them on the ground. The export bakes a wall like a bridge (objects.rs) and the editor shows
+//! the same triangles (`GET /api/wall`), so nothing about a wall but its line, height and seed is saved or sent.
+//!
+//! In the area file: `"walls": [{ "points": [[12, 30], [25, 34], [41, 31]], "height": 1.2 }]`, the points its middle runs through
+//! in a smooth curve (area metres). `closed` joins the last to the first. `height` is how much stands out of the ground
+//! ([`HEIGHT`]); the rest of the same 1.83 m wall is under it, so a slope never shows its foot. `cap` is `broad` (the default) or
+//! `pointed`, `seed` picks other stones.
+//!
+//! His own mesh is about 5,700 triangles a metre. Here it is about 2,000 at 1.2 m: stones have fewer sides and no backs, the core
+//! behind them is coarser, and what is under the ground is left out.
+
+mod fit;
+mod stone;
+
+use std::sync::{Arc, Mutex, PoisonError};
+
+use anyhow::{Context, Result, bail, ensure};
+
+use crate::models::Flat;
+use fit::{Kind, Line, P2, Stone, left};
+
+/// How far (m) a wall may stand out of the ground: from 2 to 6 feet.
+pub const HEIGHT: std::ops::RangeInclusive<f32> = 0.6..=1.8;
+const HEIGHT_USUAL: f32 = 1.2;
+/// The most points a wall may run through, and the least there may be between two of them (m).
+pub const MAX_POINTS: usize = 64;
+const APART_MIN: f32 = 0.5;
+/// The textures of its stones, the game's plain rock, and the share of the stones that have it: mostly grey, some with lichen, a
+/// few brown (all three alike in number look like a chessboard). The core seen between them is the darkest.
+const STONES: [(&str, f64); 3] = [("tts01_stone18", 0.5), ("tts02_rock00", 0.34), ("ttf01_rock00", 0.16)];
+const CORE: &str = "trm02_rock01";
+/// How many metres one repeat of a stone's texture covers: finer than on the ground, so a 30 cm stone has grain.
+const REPEAT: f64 = 1.5;
+/// Triangles this far (m) under the ground are left out: the export's ground is within a few centimetres of the area's.
+const BURIED: f64 = 0.08;
+/// The core goes this far (m) under the wall's foot, so ground falling away across the wall opens no gap.
+const CORE_FOOT: f64 = 0.6;
+/// The core is cut this often (m) along.
+const CORE_STEP: f64 = 0.4;
+/// Half how wide (m) a wall blocks walking.
+const BLOCKS: f64 = 0.30;
+/// The model is cut into parts this long (m). Under 4 m from top to bottom on any slope, so the game's tiles don't fade its top as
+/// a tree's crown (generator/tile.rs `FADE_HEIGHT`).
+const PART: f64 = 2.0;
+
+/// A wall as the area file has it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wall {
+    pub points: Vec<[f32; 2]>,
+    pub closed: bool,
+    pub height: f32,
+    pub pointed: bool,
+    pub seed: u32,
+}
+
+/// The walls in `j`, an area file's `walls`.
+pub fn walls_of(j: &serde_json::Value) -> Result<Vec<Wall>> {
+    let Some(list) = j.as_array() else {
+        ensure!(j.is_null(), "walls is a list");
+        return Ok(Vec::new());
+    };
+    list.iter().enumerate().map(|(k, w)| Wall::of(w).with_context(|| format!("wall {k}"))).collect()
+}
+
+impl Wall {
+    fn of(j: &serde_json::Value) -> Result<Wall> {
+        let closed = match &j["closed"] {
+            serde_json::Value::Null => false,
+            v => v.as_bool().with_context(|| format!("closed is {v}, not true or false"))?,
+        };
+        let points: Vec<[f32; 2]> = serde_json::from_value(j["points"].clone()).context("points is a list of [x, y]")?;
+        let least = if closed { 3 } else { 2 };
+        ensure!((least..=MAX_POINTS).contains(&points.len()), "{} points, not {least} to {MAX_POINTS}", points.len());
+        ensure!(points.iter().flatten().all(|v| v.is_finite() && v.abs() < 10_000.0), "its points must be places in the area");
+        let next = points.iter().skip(1).chain(closed.then(|| &points[0]));
+        let spans: Vec<f32> = points.iter().zip(next).map(|(a, b)| (b[0] - a[0]).hypot(b[1] - a[1])).collect();
+        ensure!(spans.iter().all(|d| *d >= APART_MIN), "its points must be at least {APART_MIN} m apart");
+        ensure!(
+            spans.iter().map(|d| Line::steps(f64::from(*d))).sum::<usize>() < fit::MAX_LINE,
+            "it is too long: at most {} m",
+            fit::MAX_LINE / 40
+        );
+        let height = match &j["height"] {
+            serde_json::Value::Null => HEIGHT_USUAL,
+            v => v.as_f64().with_context(|| format!("height is {v}, not a number of metres"))? as f32,
+        };
+        ensure!(HEIGHT.contains(&height), "its height is {height}, not {} to {} m", HEIGHT.start(), HEIGHT.end());
+        let pointed = match &j["cap"] {
+            serde_json::Value::Null => false,
+            v => match v.as_str() {
+                Some("broad") => false,
+                Some("pointed") => true,
+                _ => bail!("cap is {v}, not broad or pointed"),
+            },
+        };
+        let seed = match &j["seed"] {
+            serde_json::Value::Null => 1,
+            v => v.as_u64().and_then(|v| u32::try_from(v).ok()).with_context(|| format!("seed is {v}, not a whole number"))?,
+        };
+        let wall = Wall { points, closed, height, pointed, seed };
+        if let Some(why) = fit::refusal(&wall.line()) {
+            bail!("it can't be built: {why}");
+        }
+        Ok(wall)
+    }
+
+    /// Its middle, from its first point at (0, 0): stones then come out the same wherever it is moved to.
+    fn line(&self) -> Line {
+        let [x, y] = self.points[0];
+        let points: Vec<P2> = self.points.iter().map(|p| [f64::from(p[0]) - f64::from(x), f64::from(p[1]) - f64::from(y)]).collect();
+        Line::through(&points, self.closed)
+    }
+
+    /// Its line as area points, at most `step` metres apart, straight stretches as their ends.
+    fn middle(&self, step: f64) -> Vec<P2> {
+        let line = self.line();
+        let n = (line.len / step).ceil().max(1.0) as usize;
+        let [x, y] = self.points[0].map(f64::from);
+        (0..=n).map(|k| line.at(line.len * k as f64 / n as f64).0).map(|p| [p[0] + x, p[1] + y]).collect()
+    }
+
+    /// The triangles it blocks walking with (area metres).
+    pub fn footprint(&self) -> Vec<[[f32; 2]; 3]> {
+        let mut points = self.middle(CORE_STEP);
+        // (A straight run is one strip: a point nearly on the line between its neighbours goes.)
+        let mut kept: Vec<P2> = Vec::new();
+        for (k, p) in points.iter().enumerate() {
+            let turns = kept.last().zip(points.get(k + 1)).is_none_or(|(a, b)| {
+                let (u, v) = ([p[0] - a[0], p[1] - a[1]], [b[0] - p[0], b[1] - p[1]]);
+                (u[0] * v[1] - u[1] * v[0]).abs() > 0.005 * u[0].hypot(u[1]) * v[0].hypot(v[1])
+            });
+            if turns {
+                kept.push(*p);
+            }
+        }
+        points = kept;
+        points
+            .windows(2)
+            .flat_map(|w| {
+                let d = [w[1][0] - w[0][0], w[1][1] - w[0][1]];
+                let len = d[0].hypot(d[1]).max(1e-9);
+                let n = [-d[1] / len * BLOCKS, d[0] / len * BLOCKS];
+                let at = |p: P2, s: f64| [(p[0] + s * n[0]) as f32, (p[1] + s * n[1]) as f32];
+                let [l, r, s, t] = [at(w[0], 1.0), at(w[0], -1.0), at(w[1], 1.0), at(w[1], -1.0)];
+                [[l, r, t], [l, t, s]]
+            })
+            .collect()
+    }
+}
+
+/// The ground's height at an area point; None where there is none (a chasm).
+pub type Ground<'a> = dyn Fn(f32, f32) -> Option<f32> + 'a;
+
+/// A wall's stones as laid, kept with its line.
+type Laid = Arc<(Line, Vec<Stone>)>;
+
+/// The stones of `w`. Laying them takes far longer than setting them on the ground, and only a wall's line, coping and seed
+/// change them, so the last [`KEEP`] walls' are kept: moving the ground or the height under a wall lays nothing again.
+fn laid(w: &Wall) -> Result<Laid> {
+    type Shape = (Vec<[u32; 2]>, bool, bool, u32);
+    const KEEP: usize = 64;
+    static LAID: Mutex<Vec<(Shape, Laid)>> = Mutex::new(Vec::new());
+    let [x, y] = w.points[0];
+    // (By its shape to a hundredth of a millimetre: a wall moved keeps its stones.)
+    let place = |v: f32, o: f32| (((f64::from(v) - f64::from(o)) * 1e5).round() / 1e5) as f32;
+    let shape: Shape =
+        (w.points.iter().map(|p| [place(p[0], x).to_bits(), place(p[1], y).to_bits()]).collect(), w.closed, w.pointed, w.seed);
+    let lock = || LAID.lock().unwrap_or_else(PoisonError::into_inner);
+    {
+        let mut kept = lock();
+        if let Some(k) = kept.iter().position(|(s, _)| *s == shape) {
+            // (The last used at the end: the first goes.)
+            let hit = kept.remove(k);
+            let out = hit.1.clone();
+            kept.push(hit);
+            return Ok(out);
+        }
+    }
+    let line = w.line();
+    let stones = fit::lay(&line, w.seed, w.pointed).map_err(|why| anyhow::anyhow!("the wall can't be built: {why}"))?;
+    let out: Laid = Arc::new((line, stones));
+    let mut kept = lock();
+    if kept.len() >= KEEP {
+        kept.remove(0);
+    }
+    kept.push((shape, out.clone()));
+    Ok(out)
+}
+
+/// A triangle's positions, texture coordinates and normals.
+type Tri = ([[f64; 3]; 3], [[f64; 2]; 3], [[f64; 3]; 3]);
+
+/// A part of a wall's triangles by texture ([`STONES`], then [`CORE`]).
+#[derive(Default)]
+struct Part([Vec<Tri>; 4]);
+
+/// Wall `w`'s model in area metres, on `ground`, in parts along it ([`PART`]). Their footprints are empty: [`Wall::footprint`] is
+/// the whole wall's.
+pub fn model(w: &Wall, ground: &Ground<'_>) -> Result<Vec<Flat>> {
+    let laid = laid(w)?;
+    let (line, stones) = &*laid;
+    let [ox, oy] = w.points[0].map(f64::from);
+    let height = |x: f64, y: f64| ground((x + ox) as f32, (y + oy) as f32).map(f64::from);
+    // (The original's 1.83 m wall, sunk until `height` of it shows.)
+    let sunk = fit::CROWN - f64::from(w.height);
+    let n = (line.len / PART).ceil().max(1.0) as usize;
+    let mut parts: Vec<Part> = (0..n).map(|_| Part::default()).collect();
+    let part = |s: f64| ((s / line.len * n as f64) as usize).min(n - 1);
+    let spots = Spots::of(line);
+    // Unless all three corners are under the ground there.
+    let mut add = |k: usize, texture: usize, (p, uv, n): Tri| {
+        if !p.iter().all(|c| height(c[0], c[1]).is_some_and(|g| c[2] < g - BURIED)) {
+            parts[k].0[texture].push((p.map(|c| [c[0] + ox, c[1] + oy, c[2]]), uv.map(|c| c.map(|v| v / REPEAT)), n));
+        }
+    };
+    for (k, s) in stones.iter().enumerate() {
+        // Every stone keeps level and stands at the height of the ground under the wall's middle beside it, both faces and the
+        // coping alike: on ground that falls across the wall, its courses still meet.
+        let along = spots.along(s.middle());
+        let (mid, _) = line.at(along);
+        let Some(g) = height(mid[0], mid[1]) else { continue };
+        let leans = matches!(s.kind, Kind::Face | Kind::Tall);
+        let nudge = if leans { s.nudge } else { 0.0 };
+        let (sin, cos) = (s.t[1], s.t[0]);
+        let l = left(s.t);
+        let sign = if l[0] * s.inward[0] + l[1] * s.inward[1] > 0.0 { 1.0 } else { -1.0 };
+        let h = s.z1 - s.z0;
+        let place = |p: [f64; 3]| {
+            let y = sign * (p[1] + if leans { fit::LEAN * (p[2] - h / 2.0) } else { 0.0 });
+            [
+                s.a[0] + s.inward[0] * nudge + cos * p[0] - sin * y,
+                s.a[1] + s.inward[1] * nudge + sin * p[0] + cos * y,
+                g - sunk + fit::profile(s.z0 + p[2], w.pointed),
+            ]
+        };
+        for (look, tris) in stone::shape(s, w.pointed) {
+            let mut upto = 0.0;
+            let texture = STONES.iter().position(|(_, share)| {
+                upto += share;
+                look < upto
+            });
+            let texture = texture.unwrap_or(0);
+            // Each stone from its own piece of the texture.
+            let from = [look * 7.0, k as f64 * 0.618_034].map(|v| v.fract() * REPEAT);
+            for t in tris {
+                let uv = t.uv.map(|u| [u[0] + from[0], u[1] + from[1]]);
+                let n = t.n.map(|n| [cos * n[0] - sin * sign * n[1], sin * n[0] + cos * sign * n[1], n[2]]);
+                let p = t.p.map(place);
+                add(
+                    part(along),
+                    texture,
+                    if sign > 0.0 { ([p[0], p[2], p[1]], [uv[0], uv[2], uv[1]], [n[0], n[2], n[1]]) } else { (p, uv, n) },
+                );
+            }
+        }
+    }
+    core(line, w.pointed, &height, sunk, &mut |s, t| add(part(s), STONES.len(), t));
+    Ok(parts.into_iter().map(Part::flat).filter(|f| !f.mesh.positions.is_empty()).collect())
+}
+
+/// The direction triangle `p` looks in, as long as twice its area.
+fn across(p: [[f64; 3]; 3]) -> [f64; 3] {
+    let (u, v) = ([0, 1, 2].map(|k| p[1][k] - p[0][k]), [0, 1, 2].map(|k| p[2][k] - p[0][k]));
+    [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+}
+
+/// The packed small stuff between a wall's faces, seen only through its joints: one strip along it, following the ground.
+fn core(line: &Line, pointed: bool, height: &dyn Fn(f64, f64) -> Option<f64>, sunk: f64, add: &mut dyn FnMut(f64, Tri)) {
+    let n = (line.len / CORE_STEP).ceil().max(1.0) as usize;
+    let bed = fit::profile(fit::BED, pointed);
+    // How high and how far from the middle its section's corners are, up one side: right behind the stones' backs.
+    let half = |z: f64| fit::FOOT_THICK / 2.0 - fit::LEAN * z.max(0.0) - 0.082;
+    let up = [(-CORE_FOOT, half(0.0)), (bed / 2.0, half(bed / 2.0)), (bed - 0.05, half(bed)), (bed + 0.10, half(bed) - 0.02)];
+    let column = |k: usize| {
+        // (An open end stays behind its end stones.)
+        let s = (line.len * k as f64 / n as f64)
+            .clamp(if line.closed { 0.0 } else { 0.04 }, if line.closed { line.len } else { line.len - 0.04 });
+        let (p, t) = line.at(s);
+        let g = height(p[0], p[1])?;
+        let l = left(t);
+        let side = |sign: f64| up.map(|(z, d)| [p[0] + l[0] * sign * d, p[1] + l[1] * sign * d, g - sunk + z]);
+        Some((s, side(1.0), side(-1.0)))
+    };
+    let mut quad = |s: f64, q: [[f64; 3]; 4]| {
+        let uv = [[s, q[0][2]], [s + CORE_STEP, q[1][2]], [s + CORE_STEP, q[2][2]], [s, q[3][2]]];
+        let n = across([q[0], q[1], q[2]]);
+        add(s, ([q[0], q[1], q[2]], [uv[0], uv[1], uv[2]], [n; 3]));
+        add(s, ([q[0], q[2], q[3]], [uv[0], uv[2], uv[3]], [n; 3]));
+    };
+    let columns: Vec<_> = (0..=n).map(column).collect();
+    for w in columns.windows(2) {
+        let [Some((s, l0, r0)), Some((_, l1, r1))] = w else { continue };
+        for k in 0..up.len() - 1 {
+            quad(*s, [l1[k], l0[k], l0[k + 1], l1[k + 1]]);
+            quad(*s, [r0[k], r1[k], r1[k + 1], r0[k + 1]]);
+        }
+        let k = up.len() - 1;
+        quad(*s, [r0[k], r1[k], l1[k], l0[k]]);
+    }
+    if !line.closed {
+        for (c, first) in [(&columns[0], true), (&columns[n], false)] {
+            let Some((s, l, r)) = c else { continue };
+            for k in 0..up.len() - 1 {
+                let q = if first { [l[k], r[k], r[k + 1], l[k + 1]] } else { [r[k], l[k], l[k + 1], r[k + 1]] };
+                quad(*s, q);
+            }
+        }
+    }
+}
+
+/// Finds how far along a line a point beside it is: its points by 1 m cell.
+struct Spots<'a> {
+    line: &'a Line,
+    cells: std::collections::HashMap<(i64, i64), Vec<usize>>,
+}
+
+impl<'a> Spots<'a> {
+    fn of(line: &'a Line) -> Spots<'a> {
+        let mut cells: std::collections::HashMap<(i64, i64), Vec<usize>> = std::collections::HashMap::new();
+        for (k, p) in line.points.iter().enumerate() {
+            cells.entry((p[0].floor() as i64, p[1].floor() as i64)).or_default().push(k);
+        }
+        Spots { line, cells }
+    }
+
+    fn along(&self, p: P2) -> f64 {
+        let (cx, cy) = (p[0].floor() as i64, p[1].floor() as i64);
+        let far = |k: usize| (self.line.points[k][0] - p[0]).hypot(self.line.points[k][1] - p[1]);
+        let near = (cx - 1..=cx + 1).flat_map(|x| (cy - 1..=cy + 1).map(move |y| (x, y))).filter_map(|c| self.cells.get(&c)).flatten();
+        near.copied().min_by(|a, b| far(*a).total_cmp(&far(*b))).map_or(0.0, |k| self.line.along[k])
+    }
+}
+
+impl Part {
+    fn flat(self) -> Flat {
+        let mut f = Flat::default();
+        let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+        for (texture, tris) in STONES.into_iter().map(|(t, _)| t).chain([CORE]).zip(self.0) {
+            let first = f.mesh.positions.len() / 3;
+            for (p, uv, n) in tris {
+                let long = |n: [f64; 3]| (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+                if long(across(p)) < 1e-9 {
+                    continue;
+                }
+                for ((p, uv), n) in p.into_iter().zip(uv).zip(n) {
+                    let len = long(n).max(1e-12);
+                    // (To the millimetre and the like: the export writes them as text.)
+                    let p = p.map(|v| ((v * 1e3).round() / 1e3) as f32);
+                    for k in 0..3 {
+                        lo[k] = lo[k].min(p[k]);
+                        hi[k] = hi[k].max(p[k]);
+                    }
+                    f.mesh.positions.push(p);
+                    f.mesh.uvs.push(uv.map(|v| ((v * 1e3).round() / 1e3) as f32));
+                    f.normals.push(n.map(|v| ((v / len * 1e2).round() / 1e2) as f32));
+                }
+            }
+            let count = f.mesh.positions.len() / 3 - first;
+            if count > 0 {
+                f.mesh.groups.push((texture.to_string(), first, count));
+                f.mesh.transparency.push(0);
+            }
+        }
+        if !f.mesh.positions.is_empty() {
+            (f.mesh.min, f.mesh.max) = (lo, hi);
+        }
+        f
+    }
+}
+
+/// How far (m) to each side of a wall's middle the editor gives the ground's height for [`preview`].
+const PREVIEW_SIDE: f64 = 0.5;
+
+/// The model of the wall the editor shows (`GET /api/wall`): `j` is its area-file entry with `ground`, the ground's heights at even
+/// steps along its middle (`[left, middle, right]`, 0.5 m to each side; null: a chasm), the editor's ground as it is now, not yet
+/// saved.
+pub fn preview(j: &serde_json::Value) -> Result<Flat> {
+    let w = Wall::of(j)?;
+    let profile: Vec<[Option<f32>; 3]> =
+        serde_json::from_value(j["ground"].clone()).context("ground is a list of [left, middle, right]")?;
+    ensure!((2..=4096).contains(&profile.len()), "ground is its heights along it, 2 to 4096 of them");
+    let line = w.line();
+    let spots = Spots::of(&line);
+    let [ox, oy] = w.points[0].map(f64::from);
+    let ground = |x: f32, y: f32| -> Option<f32> {
+        let p = [f64::from(x) - ox, f64::from(y) - oy];
+        let s = spots.along(p);
+        let (m, t) = line.at(s);
+        let across = ((p[0] - m[0]) * -t[1] + (p[1] - m[1]) * t[0]) / PREVIEW_SIDE;
+        let k = (s / line.len * (profile.len() - 1) as f64).clamp(0.0, (profile.len() - 1) as f64);
+        let (i, u) = (k.floor() as usize, k.fract() as f32);
+        let row = |r: &[Option<f32>; 3]| {
+            let side = if across > 0.0 { r[0] } else { r[2] };
+            Some(r[1]? + (side? - r[1]?) * (across.abs().min(1.5) as f32))
+        };
+        let (a, b) = (row(&profile[i]), row(&profile[(i + 1).min(profile.len() - 1)]));
+        Some(a? + (b? - a?) * u)
+    };
+    let mut whole = Flat::default();
+    let mut groups: Vec<(String, Vec<[f32; 3]>, Vec<[f32; 2]>)> = Vec::new();
+    for f in model(&w, &ground)? {
+        for (texture, first, count) in &f.mesh.groups {
+            let k = groups.iter().position(|g| g.0 == *texture).unwrap_or_else(|| {
+                groups.push((texture.clone(), Vec::new(), Vec::new()));
+                groups.len() - 1
+            });
+            groups[k].1.extend(&f.mesh.positions[3 * first..3 * (first + count)]);
+            groups[k].2.extend(&f.mesh.uvs[3 * first..3 * (first + count)]);
+        }
+        if whole.mesh.positions.is_empty() && whole.mesh.min == whole.mesh.max {
+            (whole.mesh.min, whole.mesh.max) = (f.mesh.min, f.mesh.max);
+        }
+        for k in 0..3 {
+            whole.mesh.min[k] = whole.mesh.min[k].min(f.mesh.min[k]);
+            whole.mesh.max[k] = whole.mesh.max[k].max(f.mesh.max[k]);
+        }
+    }
+    for (texture, positions, uvs) in groups {
+        whole.mesh.groups.push((texture, whole.mesh.positions.len() / 3, positions.len() / 3));
+        whole.mesh.transparency.push(0);
+        whole.mesh.positions.extend(positions);
+        whole.mesh.uvs.extend(uvs);
+    }
+    whole.mesh.footprint = w.footprint();
+    Ok(whole)
+}
+
+#[cfg(test)]
+mod tests;

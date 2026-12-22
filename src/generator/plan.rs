@@ -17,7 +17,7 @@ pub(crate) struct Walk {
     pub(crate) verts: Vec<[f32; 3]>,
     /// The faces, each with its surfacemat.2da row.
     pub(crate) faces: Vec<([u32; 3], u32)>,
-    /// Faces made non-walkable on purpose (untangle's cuts): hole filling must leave them alone. Empty: none.
+    /// Faces made non-walkable on purpose (masonry, untangle's cuts): hole filling must leave them alone. Empty: none.
     locked: Vec<bool>,
 }
 
@@ -34,7 +34,13 @@ impl Walk {
                 *m = MAT_NONWALK;
             }
         }
-        self.locked = low;
+        if self.locked.is_empty() {
+            self.locked = low;
+        } else {
+            for (locked, low) in self.locked.iter_mut().zip(low) {
+                *locked |= low;
+            }
+        }
         self
     }
 
@@ -1584,10 +1590,25 @@ pub(super) fn walkmesh_on(
     point: &(dyn Fn(f32, f32, f32) -> (f32, bool) + Sync),
     deck: &(dyn Fn(f32, f32) -> bool + Sync),
 ) -> Walk {
+    let scene = crate::objects::scene();
+    // (A wall under a bridge blocks the ground, not the deck.)
+    let over = |t: &[[f32; 2]; 3]| deck((t[0][0] + t[1][0] + t[2][0]) / 3.0, (t[0][1] + t[1][1] + t[2][1]) / 3.0);
+    let masonry = |t: [[f32; 2]; 3]| scene.as_ref().is_some_and(|s| s.masonry_intersects(&t) && !over(&t));
+    walkmesh_walled(tx, ty, point, deck, &masonry, tile_level(tx, ty) as f32 * transition())
+}
+
+/// [`walkmesh_on`] of a tile whose level is `base`, every face `masonry` says a wall touches blocked, its corners walkable or not.
+fn walkmesh_walled(
+    tx: usize,
+    ty: usize,
+    point: &(dyn Fn(f32, f32, f32) -> (f32, bool) + Sync),
+    deck: &(dyn Fn(f32, f32) -> bool + Sync),
+    masonry: &dyn Fn([[f32; 2]; 3]) -> bool,
+    base: f32,
+) -> Walk {
     let n = walk_samples();
     let step = TILE / (n - 1) as f32;
     let (ox, oy) = (tx as f32 * TILE, ty as f32 * TILE);
-    let base = tile_level(tx, ty) as f32 * transition();
     // Each sample's height and whether it is blocked, three samples past the tile's edges (the opening below looks that far): the
     // ground's, or a walkable top's where one covers it (terrain::on_top).
     const PAD: usize = 3;
@@ -1640,7 +1661,8 @@ pub(super) fn walkmesh_on(
     let samples = rtin::Samples { size: n, height: heights.clone(), walkable: walkable.clone() };
     let seams = std::env::var_os("LS_OLD_SEAMS").is_none();
     let max_error = std::env::var("LS_WALK_ERROR").ok().and_then(|v| v.parse().ok()).unwrap_or(WALK_ERROR);
-    let mesh = rtin::build(&samples, max_error, seams);
+    let covers_masonry = |t: [(usize, usize); 3]| masonry(t.map(|(i, j)| [ox + i as f32 * step, oy + j as f32 * step]));
+    let mesh = rtin::build(&samples, max_error, seams, covers_masonry);
     // Heights to the millimetre: the .wok is text, and the digits an f32 prints past that were 14% of the grassland showcase's.
     // (x and y are multiples of the step already.)
     let mm = |z: f32| (z * 1000.0).round() / 1000.0;
@@ -1660,20 +1682,26 @@ pub(super) fn walkmesh_on(
             (p.0 == q.0 && (p.0 == 0 || p.0 == n - 1)) || (p.1 == q.1 && (p.1 == 0 || p.1 == n - 1))
         })
     };
+    // The finest triangles still have area. Mark every intersecting one, even if all its
+    // vertices are walkable or it is a border face. Lock these against seam hole filling.
+    let locked: Vec<bool> = mesh.tris.iter().map(|t| covers_masonry(t.map(|v| mesh.verts[v as usize]))).collect();
     let faces = mesh
         .tris
         .iter()
-        .map(|&t| {
-            let walk = match border_edge(t).filter(|_| seams) {
-                // A face on the tile border is walkable as its border edge is, so the tiles either side agree on every point of the
-                // edge (the server picks a crossing from one side's walkmesh and starts the next tile there).
-                Some((a, b)) => walk_at(a) && walk_at(b),
-                None => t.iter().all(|&v| walk_at(v)) && normal_z(&verts, t) >= WALKABLE_NZ,
-            };
+        .zip(&locked)
+        .map(|(&t, &locked)| {
+            let walk = !locked
+                && match border_edge(t).filter(|_| seams) {
+                    // A face on the tile border is walkable as its border edge is, so the tiles either side agree on every point of the
+                    // edge (the server picks a crossing from one side's walkmesh and starts the next tile there).
+                    Some((a, b)) => walk_at(a) && walk_at(b),
+                    None => t.iter().all(|&v| walk_at(v)) && normal_z(&verts, t) >= WALKABLE_NZ,
+                };
             (t, if walk { MAT_GRASS } else { MAT_NONWALK })
         })
         .collect();
-    Walk { verts, faces, locked: Vec::new() }
+    let locked = if locked.iter().any(|&b| b) { locked } else { Vec::new() };
+    Walk { verts, faces, locked }
 }
 
 /// Each tile's PathNode, from its walkmesh (see pathnode.rs).
@@ -2338,6 +2366,165 @@ mod tests {
             // (printed as the .wok has it: no more than three decimals)
             assert!(super::super::num(v[2]).split('.').nth(1).is_none_or(|d| d.len() <= 3), "{}", super::super::num(v[2]));
         }
+    }
+
+    // ajh's tests of thin walls on the walkmesh, on a flat floor: the real footprint, scene, RTIN, seams and simplifier.
+    /// The footprint of a wall from `a` to `b`, with a 2.67 m opening for a gate `fraction` of the way.
+    fn collision_wall(a: [f64; 2], b: [f64; 2], fraction: Option<f64>) -> Vec<[[f32; 2]; 3]> {
+        let at = |t: f64| [(a[0] + (b[0] - a[0]) * t) as f32, (a[1] + (b[1] - a[1]) * t) as f32];
+        let run = |t0: f64, t1: f64| {
+            crate::wall::Wall { points: vec![at(t0), at(t1)], closed: false, height: 1.2, pointed: false, seed: 1 }.footprint()
+        };
+        let half = 1.335 / (b[0] - a[0]).hypot(b[1] - a[1]);
+        fraction.map_or_else(|| run(0.0, 1.0), |f| [run(0.0, f - half), run(f + half, 1.0)].concat())
+    }
+
+    fn collision_scene(walls: &[Vec<[[f32; 2]; 3]>], size: [usize; 2]) -> crate::objects::Scene {
+        crate::objects::masonry_test_scene(&walls.concat(), size.map(|n| n as f32 * TILE))
+    }
+
+    fn collision_meshes(scene: &crate::objects::Scene, size: [usize; 2], exact: bool) -> Vec<crate::seams::TileMesh> {
+        let mut meshes = Vec::new();
+        for ty in 0..size[1] {
+            for tx in 0..size[0] {
+                let floor = |x: f32, y: f32, _: f32| (5.0, scene.blocks(x, y));
+                let w = super::walkmesh_walled(tx, ty, &floor, &|_, _| false, &|t| exact && scene.masonry_intersects(&t), 0.0);
+                meshes.push(crate::seams::TileMesh {
+                    locked: w.locked,
+                    origin: (tx as f32 * 10.0 + 5.0, ty as f32 * 10.0 + 5.0),
+                    verts: w.verts,
+                    faces: w.faces.into_iter().map(|(f, m)| (f, m != MAT_NONWALK)).collect(),
+                });
+            }
+        }
+        crate::seams::reconcile(&mut meshes, TILE);
+        meshes
+    }
+
+    fn collision_readback(scene: &crate::objects::Scene, meshes: Vec<crate::seams::TileMesh>) -> crate::seams::Connectivity {
+        let simplified: Vec<_> = meshes
+            .into_iter()
+            .map(|m| {
+                // The normal export simplifies the WOK after reconciling it. No walkable
+                // triangle in that output may overlap a fitted masonry footprint.
+                for (i, (_, walk)) in m.faces.iter().enumerate() {
+                    assert!(!m.locked.get(i).copied().unwrap_or(false) || !walk, "hole filling reopened masonry");
+                }
+                let w = Walk {
+                    verts: m.verts,
+                    faces: m.faces.into_iter().map(|(f, walk)| (f, if walk { MAT_GRASS } else { MAT_NONWALK })).collect(),
+                    locked: m.locked,
+                }
+                .simplified();
+                let m = crate::seams::TileMesh {
+                    locked: Vec::new(),
+                    origin: m.origin,
+                    verts: w.verts,
+                    faces: w.faces.into_iter().map(|(f, mat)| (f, mat != MAT_NONWALK)).collect(),
+                };
+                for (f, walk) in &m.faces {
+                    let t = f.map(|v| {
+                        let p = m.verts[v as usize];
+                        [p[0] + m.origin.0, p[1] + m.origin.1]
+                    });
+                    assert!(!walk || !scene.masonry_intersects(&t), "walkable WOK triangle covers masonry: {t:?}");
+                }
+                m
+            })
+            .collect();
+        // The WOK simplifier can coalesce adjacent same-surface border segments.
+        // NWN crosses by position, so match overlapping spans on the shared edge.
+        crate::seams::Connectivity::with_loose(&simplified, TILE, &vec![true; simplified.len()])
+    }
+
+    fn check_gate_passage(conn: &crate::seams::Connectivity, centre: [f64; 2], direction: [f64; 2]) {
+        let at = |along: f64, across: f64| {
+            [
+                (centre[0] + along * direction[0] - across * direction[1]) as f32,
+                (centre[1] + along * direction[1] + across * direction[0]) as f32,
+            ]
+        };
+        // The masonry flanks of the original native probe are +/-3.735 m from the gate.
+        for along in [-3.735, 3.735] {
+            let [x, y] = at(along, 0.0);
+            assert!(conn.component(x, y).is_none(), "masonry flank can be walked at {x},{y}");
+        }
+        // A direct crossing of the open masonry aperture must be walkable throughout,
+        // in either direction. Test the centre and two neighbouring lines, not a route
+        // that might go around the wall end. Door/PWK state is tested on native NWN.
+        for along in [-0.1, 0.0, 0.1] {
+            let mut component = None;
+            for k in -24..=24 {
+                let [x, y] = at(along, f64::from(k) * 0.05);
+                let c = conn.component(x, y).unwrap_or_else(|| panic!("gate corridor blocked at {x},{y}"));
+                assert!(component.is_none_or(|old| old == c), "gate corridor disconnected");
+                component = Some(c);
+            }
+        }
+    }
+
+    #[test]
+    fn actual_five_gate_fixture_keeps_masonry_and_open_passages() {
+        // gatesqa.json / native-readback.json from the failed 3dc485f qualification.
+        // Exact authored endpoints and fractions (not the offset door leaf planes).
+        let data = [
+            ([5.049944625132291, 5.981299857590443], [34.88596494022466, 5.981299857590436], 0.580597014925374),
+            ([12.95091420192665, 13.885842562160484], [25.178504974786218, 13.885842562160484], 0.5729927007299255),
+            ([12.925189903495355, 21.824137008381797], [25.17888607550372, 21.824137008381797], 0.5072992700729904),
+            ([12.899355529436653, 29.79639983447378], [25.179268806971255, 29.79639983447378], 0.5729927007299258),
+            ([12.873410371706733, 37.802849536643414], [25.179653179678365, 37.802849536643414], 0.5729927007299258),
+        ];
+        let walls: Vec<_> = data.iter().map(|&(a, b, f)| collision_wall(a, b, Some(f))).collect();
+        let scene = collision_scene(&walls, [5, 5]);
+        // Old point sampling misses both complete Iron arch flanks.
+        let y = 37.802849536643414_f64 as f32;
+        let xs = [16.18979767_f64, 23.65979767].map(|x| x as f32);
+        let old = crate::seams::Connectivity::new(&collision_meshes(&scene, [5, 5], false), TILE);
+        for x in xs {
+            assert!(scene.blocks(x, y));
+            assert!(!scene.blocks(x, 37.5) && !scene.blocks(x, 38.125));
+            assert!(old.component(x, y).is_some());
+        }
+        let conn = collision_readback(&scene, collision_meshes(&scene, [5, 5], true));
+        for (a, b, fraction) in data {
+            let centre = [a[0] + (b[0] - a[0]) * fraction, a[1] + (b[1] - a[1]) * fraction];
+            check_gate_passage(&conn, centre, [1.0, 0.0]);
+        }
+    }
+
+    #[test]
+    fn fitted_masonry_covers_grid_phases_rotations_and_tile_edges() {
+        // Translate within a walkmesh cell, rotate, and cross a shared tile edge or corner.
+        for angle in [0.0f64, 15.0, 30.0, 45.0, 60.0, 90.0, 135.0, 165.0] {
+            let direction = [angle.to_radians().cos(), angle.to_radians().sin()];
+            for [dx, dy] in [[0.0, 0.0], [0.15625, 0.15625], [0.3125, 0.3125], [0.3125, 0.46875], [0.46875, 0.0]] {
+                let centre = [10.0 + dx, 10.0 + dy];
+                let a = std::array::from_fn(|i| centre[i] - direction[i] * 7.0);
+                let b = std::array::from_fn(|i| centre[i] + direction[i] * 7.0);
+                let scene = collision_scene(&[collision_wall(a, b, Some(0.5))], [2, 2]);
+                let conn = collision_readback(&scene, collision_meshes(&scene, [2, 2], true));
+                check_gate_passage(&conn, centre, direction);
+            }
+        }
+    }
+
+    #[test]
+    fn short_masonry_is_not_reopened_as_a_small_hole() {
+        // An interior course shorter than the hole-fill threshold, centred in
+        // the same sample gap as the reported failure.
+        let scene = collision_scene(&[collision_wall([4.2, 5.3125], [5.4, 5.3125], None)], [1, 1]);
+        let mut meshes = collision_meshes(&scene, [1, 1], true);
+        assert!(meshes[0].locked.iter().any(|&locked| locked));
+        let conn = collision_readback(&scene, collision_meshes(&scene, [1, 1], true));
+        // The unprotected version is a small interior hole, which the existing
+        // reconciler deliberately fills. The protection is per face, not a global switch.
+        if std::env::var_os("LS_KEEP_HOLES").is_none() {
+            meshes[0].locked.clear();
+            crate::seams::reconcile(&mut meshes, TILE);
+            assert!(crate::seams::Connectivity::new(&meshes, TILE).component(4.8, 5.3125).is_some());
+        }
+        assert!(conn.component(4.8, 5.3125).is_none());
+        assert!(conn.component(4.8, 3.5).is_some() && conn.component(4.8, 7.0).is_some());
     }
 
     #[test]
