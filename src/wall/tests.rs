@@ -498,3 +498,61 @@ fn the_editor_sees_a_joined_wall_as_the_export_bakes_it() {
     assert_eq!(seen.mesh.positions.len(), baked.iter().map(|f| f.mesh.positions.len()).sum::<usize>());
     assert!(seen.mesh.positions.len() < tris(&wall(j), &|_, _| Some(2.0)).len() * 3);
 }
+
+#[test]
+fn a_worn_wall_slumps_but_never_opens_a_way_through() {
+    let ground = |x: f32, _: f32| Some(x * 0.1);
+    for style in ["coursed", "rough"] {
+        for seed in 1..5 {
+            let of = |wear: f32| {
+                let gate = serde_json::json!([{ "id": 1, "kind": "gap", "at": 0.5 }]);
+                wall(serde_json::json!({ "points": [[5, 5], [35, 5]], "style": style, "seed": seed, "wear": wear, "gates": gate }))
+            };
+            // How high it stands over each quarter of a metre.
+            let tops = |w: &Wall| {
+                let mut up = vec![0.0f32; 120];
+                for p in tris(w, &ground).iter().flatten().filter(|p| (p[1] - 5.0).abs() < 0.3) {
+                    let k = (((p[0] - 5.0) * 4.0).max(0.0) as usize).min(119);
+                    up[k] = up[k].max(p[2] - p[0] * 0.1);
+                }
+                up
+            };
+            let (new, worn) = (of(0.0), of(1.0));
+            let (a, b) = (tops(&new), tops(&worn));
+            // (The gap in the middle is open in both.)
+            let wall = |k: &usize| !(53..67).contains(k);
+            assert!((0..120).filter(wall).any(|k| b[k] < a[k] - 0.25), "{style} {seed}: nothing has slumped");
+            for k in (0..120).filter(wall) {
+                assert!(b[k] > 0.42 * 1.2, "{style} {seed}: {} m high {} m along", b[k], k as f32 / 4.0);
+            }
+            // Whole at its ends, and it blocks where it did.
+            assert!((b[0] - a[0]).abs() < 0.05 && (b[119] - a[119]).abs() < 0.05, "{style} {seed}: its ends");
+            assert_eq!(new.footprint(), worn.footprint());
+        }
+    }
+}
+
+#[test]
+fn moss_costs_no_triangles_and_likes_what_looks_up_and_the_ground() {
+    let ground = |_: f32, _: f32| Some(2.0);
+    for style in ["coursed", "rough"] {
+        let of =
+            |moss: f32| alone(&wall(serde_json::json!({ "points": [[5, 5], [25, 5]], "style": style, "moss": moss })), &ground).unwrap();
+        let (bare, some, full) = (of(0.0), of(0.4), of(1.0));
+        assert!(bare.iter().all(|f| f.moss.is_empty()));
+        let mean = |m: &[Flat], keep: &dyn Fn([f32; 3], [f32; 3]) -> bool| {
+            let all = m.iter().flat_map(|f| f.mesh.positions.iter().zip(&f.normals).zip(&f.moss));
+            let (n, sum) = all.filter(|((p, n), _)| keep(**p, **n)).fold((0, 0.0), |(n, s), (_, v)| (n + 1, s + v));
+            sum / n as f32
+        };
+        for (b, m) in bare.iter().zip(&full) {
+            assert_eq!(b.mesh.positions, m.mesh.positions);
+            assert_eq!(m.moss.len(), m.mesh.positions.len());
+            assert!(m.moss.iter().all(|v| (0.0..=1.0).contains(v)));
+        }
+        assert!(mean(&some, &|_, _| true) < mean(&full, &|_, _| true) - 0.2);
+        let side = |n: [f32; 3]| n[2].abs() < 0.3;
+        assert!(mean(&some, &|_, n| n[2] > 0.8) > mean(&some, &|_, n| side(n)) + 0.1, "{style}: what looks up");
+        assert!(mean(&some, &|p, n| side(n) && p[2] < 2.2) > mean(&some, &|p, n| side(n) && p[2] > 2.7) + 0.1, "{style}: low down");
+    }
+}

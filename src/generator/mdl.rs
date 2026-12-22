@@ -199,12 +199,14 @@ pub(super) struct Look {
     pub(super) glow: [u32; 3],
     /// With the model's normals (else each face its own).
     pub(super) smooth: bool,
+    /// With moss on it ([`super::object_shade`]).
+    pub(super) mossy: bool,
 }
 
 impl Look {
     pub(super) fn new(texture: &str, hint: u32, fade: bool, glow: Option<&[f32; 3]>, smooth: bool) -> Self {
         let glow = glow.filter(|c| c.iter().any(|&x| x > 0.0)).map_or([0; 3], |c| c.map(f32::to_bits));
-        Look { texture: texture.to_string(), hint, fade, glow, smooth }
+        Look { texture: texture.to_string(), hint, fade, glow, smooth, mossy: false }
     }
 
     /// Its node properties, before the bitmap.
@@ -230,6 +232,8 @@ pub(super) struct Batch {
     pub(super) normals: Vec<[f32; 3]>,
     /// Each corner's shade ([`super::object_shade`]); empty: none, drawn by the game's own shader.
     pub(super) shade: Vec<f32>,
+    /// How much moss each corner has, where any has.
+    pub(super) moss: Vec<f32>,
 }
 
 impl Batch {
@@ -238,6 +242,7 @@ impl Batch {
         self.uvs.append(&mut other.uvs);
         self.normals.append(&mut other.normals);
         self.shade.append(&mut other.shade);
+        self.moss.append(&mut other.moss);
     }
 }
 
@@ -274,7 +279,7 @@ impl Batches {
             let props = look.props() + &extra(&look);
             let normals = look.smooth.then_some(&b.normals[..]);
             let uvs1: Option<Vec<[f32; 2]>> = (!b.shade.is_empty() && b.shade.len() == b.verts.len())
-                .then(|| b.shade.iter().map(|&v| super::object_shade::uv(v)).collect());
+                .then(|| b.shade.iter().enumerate().map(|(k, &v)| super::object_shade::uv(v, b.moss.get(k).copied())).collect());
             for r in node_ranges(&b.verts, &b.uvs, normals, uvs1.as_deref()) {
                 let n = normals.map(|n| &n[r.clone()]);
                 let u1 = uvs1.as_ref().map(|u| &u[r.clone()]);

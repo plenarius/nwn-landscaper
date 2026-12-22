@@ -2380,6 +2380,8 @@ mod tests {
                 height: 1.2,
                 pointed: false,
                 rough: false,
+                wear: 0.0,
+                moss: 0.0,
                 seed: 1,
                 id: 0,
                 gates: Vec::new(),

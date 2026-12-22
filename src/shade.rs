@@ -247,6 +247,7 @@ mod tests {
         crate::objects::Placed {
             uvs: vec![[0.0, 0.0]; n],
             normals: Vec::new(),
+            moss: Vec::new(),
             groups: vec![("solid".into(), 0, n / 3, 0)],
             glow: Vec::new(),
             footprint: Vec::new(),

@@ -508,6 +508,16 @@ Kits are a server's: list them in `bridge_kits.json` in the data folder (`~/.loc
   style and height; what is higher runs on over the lower one.
 - Move or bend a wall and the ends joined to it go with it, in the same step.
 
+### Wear and moss
+
+- **Wear %** breaks a wall down as the years do: its top slumps here and there, coping stones go missing, and fallen stones lie in
+  the slumps and at its foot. At 30 it is an old wall someone still looks after, at 100 half of its height is gone in places.
+- It stays whole at its ends, corners and gates and where walls join, and creatures can't cross even the most worn one. For
+  a way through, add a **Gap**.
+- **Moss %** grows moss on it in patches, most on top of the stones and near the ground. It adds nothing to what players
+  download but one small shader in the textures hak, so build and send that hak again with the first mossy wall.
+- **Other stones** moves the slumps and the moss as well as the stones.
+
 ### Gates in a wall
 
 1. Click a wall to open it, then a kind under **Gates**: **Field** (a pair of barred farm gates, 3.7 m wide), **Garden** (a

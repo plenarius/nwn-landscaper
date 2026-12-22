@@ -10,6 +10,7 @@ use std::fmt::Write as _;
 
 use super::corner::miter;
 use super::fit::{Key, Leg, Line, P2, add as plus, between, key, left, mul};
+use super::wear::Wear;
 use super::{Tri, across};
 
 type P3 = [f64; 3];
@@ -182,6 +183,7 @@ pub(super) fn build(
     line: &Line,
     height: f64,
     seed: u32,
+    wear: &Wear,
     ground: &dyn Fn(P2) -> Option<f64>,
     held: &dyn Fn(P2, f64) -> bool,
     add: &mut dyn FnMut(f64, Option<f64>, Tri),
@@ -192,12 +194,13 @@ pub(super) fn build(
     // Where the face stops and the loose rocks begin: up and down, with a slump here and there.
     let top = |s: f64| {
         let slump = (wave(line, id.and("slump"), 5.0, s) - 0.35).max(0.0) * 0.35 * height;
-        height - TOP + 0.07 * wave(line, id.and("top"), 1.1, s) - slump.min(0.28 * height)
+        height - TOP + 0.07 * wave(line, id.and("top"), 1.1, s) - slump.min(0.28 * height).max(wear.drop(s))
     };
     for (k, band) in Band::of(line, &legs).iter().enumerate() {
         face(band, key!(id, "face{k}|"), &top, ground, add);
     }
-    rocks(line, &legs, id, &top, ground, held, loose);
+    rocks(line, &legs, id, &top, wear, ground, held, loose);
+    wear.rubble(line, 8, &|s| top(s) - 0.04, ground, held, loose);
 }
 
 /// A flat triangle, its texture laid on from the side it faces most, `from` there.
@@ -396,11 +399,11 @@ fn rocks(
     legs: &[Leg],
     id: Key,
     top: &dyn Fn(f64) -> f64,
+    wear: &Wear,
     ground: &dyn Fn(P2) -> Option<f64>,
     held: &dyn Fn(P2, f64) -> bool,
     add: &mut dyn FnMut(f64, f64, Tri),
 ) {
-    const SIDES: usize = 8;
     // Each one's number, how far along it is, how long, and how far out of the middle it lies: at a corner, on its outer side.
     let mut all: Vec<(Key, f64, f64, P2)> = Vec::new();
     for (k, leg) in legs.iter().enumerate() {
@@ -419,7 +422,10 @@ fn rocks(
         all.push((id, s + long / 2.0, long, [0.0; 2]));
         s += long * 0.92;
     }
-    for (id, mid, long, out) in all {
+    for (k, (id, mid, long, out)) in all.into_iter().enumerate() {
+        if wear.gone(mid, &k.to_string()) {
+            continue;
+        }
         let two = out == [0.0; 2] && id.and("two").random() < 0.4;
         let half = HALF - LEAN * top(mid);
         for (side, id) in [(-1.0, id.and("a")), (1.0, id.and("b"))].into_iter().take(if two { 2 } else { 1 }) {
@@ -435,45 +441,72 @@ fn rocks(
             }
             let (sin, cos) = r("turn").jitter(0.45).sin_cos();
             let lean = [r("tip").jitter(0.42), r("lean").jitter(0.30)];
-            // A boulder: `a` round it, `out` of the way to its side, `z` up; its surface looks away from its middle there.
-            let round = |a: f64, out: f64, z: f64, up: f64| -> Corner {
-                let turned = |q: P2| [q[0] * cos - q[1] * sin, q[0] * sin + q[1] * cos];
-                let flat = [a.cos() * out * long * 0.56, a.sin() * out * deep];
-                let q = turned(flat);
-                let n = turned([a.cos() / long * 0.4, a.sin() / deep * 0.2]);
-                let len = n[0].hypot(n[1]).max(1e-6);
-                let (n, w) = (n.map(|v| v / len * (1.0 - up)), z / high);
-                let z = g + top(mid) - 0.09 + z + (lean[0] * q[0] + lean[1] * q[1]) * w;
-                let q = [q[0], q[1] + off];
-                let across = |v: P2, k: usize| t[k] * v[0] + l[k] * v[1];
-                // (Its texture is laid over it from the top, the sides folded out.)
-                let fold = 1.0 + 0.5 * (1.0 - w).max(0.0);
-                ([p[0] + across(q, 0), p[1] + across(q, 1), z], flat.map(|v| v * fold), [across(n, 0), across(n, 1), up])
-            };
-            // Each way round it is its own size all the way up, so it is a lump, not a cake.
-            let sizes: [f64; SIDES] = std::array::from_fn(|j| 1.0 + key!(id, "a{j}").jitter(0.17));
-            let ring = |out: f64, z: f64, up: f64| -> [Corner; SIDES] {
-                std::array::from_fn(|j| {
-                    let id = key!(id, "{up}{j}");
-                    let a = (j as f64 + key!(r("turned"), "{j}").jitter(0.2)) / SIDES as f64 * std::f64::consts::TAU;
-                    round(a, out * sizes[j] + id.jitter(0.04), z * (1.0 + id.and("z").jitter(0.14)), up)
-                })
-            };
-            let whole = 0.09 + high;
-            let rings = [ring(0.92, 0.0, 0.0), ring(1.0, 0.45 * whole, 0.25), ring(0.78, 0.88 * whole, 0.70)];
-            let crest = round(r("ca").random() * 6.0, 0.15, whole, 1.0);
-            let look = r("look").random();
-            let from = [r("u").random() * 3.0, r("v").random() * 3.0];
-            let mut push =
-                |t: [&Corner; 3]| add(mid, look, (t.map(|c| c.0), t.map(|c| [c.1[0] + from[0], c.1[1] + from[1]]), t.map(|c| c.2)));
-            for j in 0..SIDES {
-                let i = (j + 1) % SIDES;
-                for w in rings.windows(2) {
-                    push([&w[0][j], &w[0][i], &w[1][i]]);
-                    push([&w[0][j], &w[1][i], &w[1][j]]);
-                }
-                push([&rings[2][j], &rings[2][i], &crest]);
-            }
+            // (Turned about its own middle, tipped along and across the wall.)
+            let b = Boulder { at: plus(p, mul(l, off)), t, foot: g + top(mid) - 0.09, long, deep, high, lean, sides: 8 };
+            turned_boulder(id, &b, [sin, cos], &mut |look, tri| add(mid, look, tri));
         }
+    }
+}
+
+/// A loose rock: its middle, the way its length runs, its foot's height, its size (m) and how it tips along and across.
+pub(super) struct Boulder {
+    pub(super) at: P2,
+    pub(super) t: P2,
+    pub(super) foot: f64,
+    pub(super) long: f64,
+    pub(super) deep: f64,
+    pub(super) high: f64,
+    pub(super) lean: P2,
+    pub(super) sides: usize,
+}
+
+/// Adds rock `b`, shaped by `id`: `add` gets a number from 0 to 1 to pick its look by and each triangle.
+pub(super) fn boulder(id: Key, b: &Boulder, add: &mut dyn FnMut(f64, Tri)) {
+    turned_boulder(id, b, [0.0, 1.0], add);
+}
+
+fn turned_boulder(id: Key, b: &Boulder, [sin, cos]: P2, add: &mut dyn FnMut(f64, Tri)) {
+    let Boulder { at, t, foot, long, deep, high, lean, sides } = *b;
+    let (r, l) = (|of: &str| id.and(of), left(t));
+    // `a` round it, `out` of the way to its side, `z` up; its surface looks away from its middle there.
+    let round = |a: f64, out: f64, z: f64, up: f64| -> Corner {
+        let turned = |q: P2| [q[0] * cos - q[1] * sin, q[0] * sin + q[1] * cos];
+        let flat = [a.cos() * out * long * 0.56, a.sin() * out * deep];
+        let q = turned(flat);
+        let n = turned([a.cos() / long * 0.4, a.sin() / deep * 0.2]);
+        let len = n[0].hypot(n[1]).max(1e-6);
+        let (n, w) = (n.map(|v| v / len * (1.0 - up)), z / high);
+        let tall = z;
+        let z = foot + z + (lean[0] * q[0] + lean[1] * q[1]) * w;
+        let across = |v: P2, k: usize| t[k] * v[0] + l[k] * v[1];
+        // (Its texture is laid over it from the top, the sides folded out as far as they are high.)
+        let wide = flat[0].hypot(flat[1]).max(1e-6);
+        let fold = 1.0 + (0.09 + high - tall).max(0.0) / wide;
+        ([at[0] + across(q, 0), at[1] + across(q, 1), z], flat.map(|v| v * fold), [across(n, 0), across(n, 1), up])
+    };
+    // Each way round it is its own size all the way up, so it is a lump, not a cake.
+    let sizes: Vec<f64> = (0..sides).map(|j| 1.0 + key!(id, "a{j}").jitter(0.17)).collect();
+    let ring = |out: f64, z: f64, up: f64| -> Vec<Corner> {
+        (0..sides)
+            .map(|j| {
+                let id = key!(id, "{up}{j}");
+                let a = (j as f64 + key!(r("turned"), "{j}").jitter(0.2)) / sides as f64 * std::f64::consts::TAU;
+                round(a, out * sizes[j] + id.jitter(0.04), z * (1.0 + id.and("z").jitter(0.14)), up)
+            })
+            .collect()
+    };
+    let whole = 0.09 + high;
+    let rings = [ring(0.92, 0.0, 0.0), ring(1.0, 0.45 * whole, 0.15), ring(0.78, 0.88 * whole, 0.50)];
+    let crest = round(r("ca").random() * 6.0, 0.15, whole, 1.0);
+    let look = r("look").random();
+    let from = [r("u").random() * 3.0, r("v").random() * 3.0];
+    let mut push = |t: [&Corner; 3]| add(look, (t.map(|c| c.0), t.map(|c| [c.1[0] + from[0], c.1[1] + from[1]]), t.map(|c| c.2)));
+    for j in 0..sides {
+        let i = (j + 1) % sides;
+        for w in rings.windows(2) {
+            push([&w[0][j], &w[0][i], &w[1][i]]);
+            push([&w[0][j], &w[1][i], &w[1][j]]);
+        }
+        push([&rings[2][j], &rings[2][i], &crest]);
     }
 }

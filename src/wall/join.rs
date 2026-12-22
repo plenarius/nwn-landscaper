@@ -115,6 +115,35 @@ pub(super) fn cutters<'a>(w: &Wall, others: impl Iterator<Item = (&'a Wall, bool
         .collect()
 }
 
+/// Where `others` meet `w`, by ending in it or crossing it, in its line's own metres.
+pub(super) fn joints<'a>(w: &Wall, others: impl Iterator<Item = &'a Wall>) -> Vec<P2> {
+    let line = w.line();
+    let o = w.points[0].map(f64::from);
+    let mut out = Vec::new();
+    for other in others {
+        let theirs = other.line();
+        let by = [0, 1].map(|k| f64::from(other.points[0][k]) - o[k]);
+        let points: Vec<P2> = theirs.points.iter().map(|p| fit::add(*p, by)).collect();
+        if !theirs.closed {
+            let near = |p: &P2| line.points.iter().any(|q| (p[0] - q[0]).hypot(p[1] - q[1]) < IN + 0.1);
+            out.extend([points[0], points[points.len() - 1]].iter().filter(|p| near(p)));
+        }
+        let mid = |a: P2, b: P2| [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+        for v in points.windows(2) {
+            let m = mid(v[0], v[1]);
+            let reach = (v[1][0] - v[0][0]).hypot(v[1][1] - v[0][1]);
+            // (Lines this finely cut cross where two of their pieces are nearer than they are long.)
+            if line.points.windows(2).any(|u| {
+                let n = mid(u[0], u[1]);
+                (m[0] - n[0]).hypot(m[1] - n[1]) < (reach + (u[1][0] - u[0][0]).hypot(u[1][1] - u[0][1])) / 2.0 + 1e-6
+            }) {
+                out.push(m);
+            }
+        }
+    }
+    out
+}
+
 /// What of triangle `t` (area metres) is outside `bodies`: given to `keep`.
 pub(super) fn trim(t: Tri, bodies: &[Body], ground: &Ground<'_>, keep: &mut dyn FnMut(Tri)) {
     let Some((b, rest)) = bodies.split_first() else { return keep(t) };
