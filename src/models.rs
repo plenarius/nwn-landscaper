@@ -466,6 +466,10 @@ pub struct Flat {
     /// as they were.
     #[serde(skip)]
     pub normals: Vec<[f32; 3]>,
+    /// How much moss grows at each corner (0 to 1), one a position: a dry-stone wall's (wall.rs). Empty: none. Not written, as the
+    /// normals.
+    #[serde(skip)]
+    pub moss: Vec<f32>,
 }
 
 /// An `obj_*.json` file as read: every field of `nwn_bake::Flat` and the four of [`Flat`] it keeps. (A field added to `nwn_bake::Flat` stops
@@ -503,13 +507,14 @@ impl From<FlatFile> for Flat {
             footprint_ground,
             glow,
             normals: Vec::new(),
+            moss: Vec::new(),
         }
     }
 }
 
 impl From<nwn_bake::Flat> for Flat {
     fn from(mesh: nwn_bake::Flat) -> Self {
-        Flat { mesh, decal: None, fixed: false, footprint_ground: Vec::new(), glow: Vec::new(), normals: Vec::new() }
+        Flat { mesh, decal: None, fixed: false, footprint_ground: Vec::new(), glow: Vec::new(), normals: Vec::new(), moss: Vec::new() }
     }
 }
 
@@ -998,7 +1003,15 @@ mod tests {
             min,
             max,
         };
-        let new = Flat { mesh, decal: decal.clone(), fixed, footprint_ground: Vec::new(), glow: Vec::new(), normals: Vec::new() };
+        let new = Flat {
+            mesh,
+            decal: decal.clone(),
+            fixed,
+            footprint_ground: Vec::new(),
+            glow: Vec::new(),
+            normals: Vec::new(),
+            moss: Vec::new(),
+        };
         let old = Before { positions, uvs, groups, transparency: vec![2], footprint, min, max, decal, fixed };
         (new, old)
     }
@@ -1073,6 +1086,7 @@ mod tests {
             footprint_ground: Vec::new(),
             glow: Vec::new(),
             normals: vec![[0.0, 0.0, 1.0]; 3],
+            moss: Vec::new(),
         };
         assert_eq!(
             serde_json::to_string(&flat).unwrap(),

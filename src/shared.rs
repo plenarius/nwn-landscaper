@@ -258,6 +258,7 @@ fn stamp() -> Result<String> {
 ///   lit per vertex, by blending the vertex shader's two lights. Without a texture7 the surface is drawn as fslit draws it.
 /// - `ls_tp_fs`: `ls_lm_fs` with its texture drawn from three sides by the slope ([`crate::triplanar`]), for library textures:
 ///   see [`patch_triplanar`].
+/// - [`MOSS_FS`]: `ls_lm_fs` with moss over its texture, for dry-stone walls: see [`patch_moss`].
 /// - `ls_fd_fs`: `ls_lm_fs` fading to the fog colour past the area's edge, for the edge scenery over a halo; `ls_fdt_fs` the same
 ///   for the top of a tree's cards, which also fades out when seen edge-on: see [`patch_fade`].
 /// - `ls_bl_fs`, `ls_bl8_fs`: `ls_lm_fs` drawing a tile of up to four or eight library textures blended (an area's ground
@@ -266,7 +267,7 @@ fn stamp() -> Result<String> {
 ///
 /// An install without them (the dedicated server's download has no shaders) or with a different shape of them is an error that
 /// says so: without them the area would draw wrong, not only without shadows.
-pub fn shaders() -> Result<[(&'static str, String); 10]> {
+pub fn shaders() -> Result<[(&'static str, String); 11]> {
     let game = crate::models::game()?;
     // The browser build with no game folder given: placeholders, so the rest of the export still downloads. It draws wrong in the
     // game until exported again with the folder (docs/DESIGN-web-demo.md, question 5).
@@ -282,6 +283,7 @@ pub fn shaders() -> Result<[(&'static str, String); 10]> {
             "ls_bl8_fs",
             "ls_blf_fs",
             "ls_blf8_fs",
+            MOSS_FS,
         ]
         .map(|n| (n, STUB_SHADER.to_string())));
     }
@@ -305,8 +307,48 @@ pub fn shaders() -> Result<[(&'static str, String); 10]> {
         ("ls_bl8_fs", patch_blend(&fs, 8)?),
         ("ls_blf_fs", patch_fade(&patch_blend(&fs, 4)?, false)?),
         ("ls_blf8_fs", patch_fade(&patch_blend(&fs, 8)?, false)?),
+        (MOSS_FS, patch_moss(&fs)?),
         ("ls_lm_fs", fs),
     ])
+}
+
+/// The shader of a dry-stone wall's mossy stones: `ls_lm_fs` with moss grown over its texture ([`patch_moss`]).
+pub const MOSS_FS: &str = "ls_ms_fs";
+
+/// `ls_lm_fs` with the game's moss (texture1) over its texture, as much as the second texture coordinates' v says (0 to 1;
+/// wall/wear.rs), laid on by the place in the area, so it runs on from stone to stone. The moss's own light and dark, read fine and
+/// blurred, breaks its edge up into tufts, and the stone beside it is damp. The editor draws it alike (js/mossy.js).
+fn patch_moss(ls_lm_fs: &str) -> Result<String> {
+    let s = replace_line(
+        ls_lm_fs,
+        "fslit",
+        "varying vec2 vShadowUV;",
+        &["varying vec2 vShadowUV;", "uniform sampler2D texUnit1;", "uniform lowp int texture1Bound;"],
+    )?;
+    replace_line(
+        &s,
+        "fslit",
+        "SetupStandardShaderInputs();",
+        &[
+            "SetupStandardShaderInputs();",
+            "// The Landscaper's moss (its shared.rs, patch_moss).",
+            "if (texture1Bound != 0 && vShadowUV.y > 0.0)",
+            "{",
+            "    highp vec3 lsP = (m_view_inv * vec4(vPosView, 1.0)).xyz;",
+            "    vec3 lsW = pow(abs(normalize(mat3(m_view_inv) * vVertexNormal)), vec3(4.0));",
+            "    lsW /= lsW.x + lsW.y + lsW.z;",
+            "    vec3 lsMoss = texture2D(texUnit1, lsP.yz * 2.2).rgb * lsW.x + texture2D(texUnit1, lsP.xz * 2.2).rgb * lsW.y",
+            "        + texture2D(texUnit1, lsP.xy * 2.2).rgb * lsW.z;",
+            "    vec3 lsClump = texture2D(texUnit1, lsP.yz * 0.55, 2.0).rgb * lsW.x + texture2D(texUnit1, lsP.xz * 0.55, 2.0).rgb * lsW.y",
+            "        + texture2D(texUnit1, lsP.xy * 0.55, 2.0).rgb * lsW.z;",
+            "    const vec3 lsGrey = vec3(0.3, 0.59, 0.11);",
+            "    float lsTuft = 0.5 + (dot(lsMoss, lsGrey) - 0.285) * 0.9 + (dot(lsClump, lsGrey) - 0.285) * 4.5;",
+            "    float lsOver = vShadowUV.y * 1.35 - 0.15 - lsTuft;",
+            "    FragmentColor.rgb *= 1.0 - 0.35 * smoothstep(-0.25, 0.1, lsOver);",
+            "    FragmentColor.rgb = mix(FragmentColor.rgb, ApplyColorSpace(lsMoss * vec3(0.92, 0.98, 0.85)), smoothstep(-0.02, 0.14, lsOver));",
+            "}",
+        ],
+    )
 }
 
 /// What stands in for the tile shaders when the browser build has no game folder to make them from (see [`shaders`]).
@@ -1112,6 +1154,16 @@ mod tests {
         assert!(tp.contains("uniform float lsVary;") && tp.contains(&crate::triplanar::varied_glsl()), "{tp}");
         // Blended by the mesh's tverts2 where it has them, else by the vertex normal.
         assert!(lines.contains(&"varying vec2 vLsBlend;".to_string()) && tp.contains("if (vLsBlend.x > 0.5)"), "{tp}");
+    }
+
+    #[test]
+    fn the_moss_shader_lays_moss_over_the_texture_before_the_light() {
+        let ms = patch_moss(&patch_fslit(FSLIT).unwrap()).unwrap();
+        let lines = code(&ms);
+        let at = |l: &str| lines.iter().position(|x| x == l).unwrap_or_else(|| panic!("no `{l}` in\n{ms}"));
+        let grown = at("if (texture1Bound != 0 && vShadowUV.y > 0.0)");
+        assert!(at("SetupStandardShaderInputs();") < grown && grown < at("ApplyStandardShader();"));
+        assert_eq!(ms.matches("uniform sampler2D texUnit1;").count(), 1);
     }
 
     #[test]

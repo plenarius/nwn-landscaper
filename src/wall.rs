@@ -13,6 +13,7 @@
 //! `pointed`, `seed` picks other stones. `style` is `coursed` (the default, ajh's) or `rough` ([`rough`]: rubble with loose rocks
 //! on top, which has no `cap`). `corners` numbers the points (from 0) at which it turns at once instead of in a curve
 //! ([`corner`]). `gates` are its ways through ([`gate`]). A wall that ends in another or crosses it is joined to it ([`join`]).
+//! `wear` and `moss` (0 to 1) are how broken down and how mossy it is ([`wear`]).
 //!
 //! His own mesh is about 5,700 triangles a metre. Here it is about 2,000 at 1.2 m: stones have fewer sides and no backs, the core
 //! behind them is coarser, and what is under the ground is left out.
@@ -23,6 +24,7 @@ mod gate;
 mod join;
 mod rough;
 mod stone;
+mod wear;
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -31,6 +33,7 @@ use anyhow::{Context, Result, bail, ensure};
 use crate::models::Flat;
 use fit::{Kind, Leg, Line, P2, Stone, left};
 pub use gate::{Gate, GateKind, doors, doorsteps, gate_look, ring};
+use wear::Wear;
 
 /// How far (m) a wall may stand out of the ground: from 2 to 6 feet.
 pub const HEIGHT: std::ops::RangeInclusive<f32> = 0.6..=1.8;
@@ -43,6 +46,8 @@ const APART_MIN: f32 = 0.5;
 const STONES: [(&str, f64); 3] = [("tts01_stone18", 0.5), ("tts02_rock00", 0.34), ("ttf01_rock00", 0.16)];
 const ROUGH: [(&str, f64); 3] = [("tts02_rock00", 0.45), ("tts01_stone18", 0.35), ("ttf02_stone06", 0.20)];
 const CORE: &str = "trm02_rock01";
+/// The game's moss, drawn on its stones by the shader.
+pub const MOSS: &str = "tdm01_moss01";
 /// How many metres one repeat of a stone's texture covers: finer than on the ground, so a 30 cm stone has grain.
 const REPEAT: f64 = 1.5;
 /// Triangles this far (m) under the ground are left out: the export's ground is within a few centimetres of the area's.
@@ -71,6 +76,9 @@ pub struct Wall {
     pub height: f32,
     pub pointed: bool,
     pub rough: bool,
+    /// How broken down it is, and how mossy: 0 to 1 each.
+    pub wear: f32,
+    pub moss: f32,
     pub seed: u32,
     pub gates: Vec<Gate>,
 }
@@ -140,9 +148,18 @@ impl Wall {
             serde_json::Value::Null => 0,
             v => v.as_u64().and_then(|v| u32::try_from(v).ok()).with_context(|| format!("id is {v}, not a whole number"))?,
         };
+        let share = |name: &str| -> Result<f32> {
+            let v = match &j[name] {
+                serde_json::Value::Null => 0.0,
+                v => v.as_f64().with_context(|| format!("{name} is {v}, not a number"))? as f32,
+            };
+            ensure!((0.0..=1.0).contains(&v), "{name} is 0 to 1");
+            Ok(v)
+        };
+        let (wear, moss) = (share("wear")?, share("moss")?);
         let gates = gate::gates_of(&j["gates"])?;
         // (One that can't be built still opens: the export leaves it out and says why.)
-        Ok(Wall { id, points, closed, corners, height, pointed, rough, seed, gates })
+        Ok(Wall { id, points, closed, corners, height, pointed, rough, wear, moss, seed, gates })
     }
 
     /// Its middle, from its first point at (0, 0): stones then come out the same wherever it is moved to.
@@ -286,20 +303,31 @@ struct Part([Vec<Tri>; 4]);
 pub fn model<'a>(w: &Wall, others: impl Iterator<Item = (&'a Wall, bool)>, ground: &Ground<'_>) -> Result<Vec<Flat>> {
     let laid = laid(w)?;
     let (runs, seats) = &*laid;
-    let ctx = Build { w, bodies: join::cutters(w, others), ground };
+    let others: Vec<(&Wall, bool)> = others.collect();
+    let joints = if w.wear > 0.0 { join::joints(w, others.iter().map(|o| o.0)) } else { Vec::new() };
+    let ctx = Build { w, bodies: join::cutters(w, others.into_iter()), ground };
     let mut out: Vec<Flat> = Vec::new();
     let mut k = 0;
     for (run, legs) in runs {
+        let worn = Wear::of(w, run, stretch_seed(w.seed, k), &joints);
         if w.rough {
-            out.extend(ctx.rough(run, stretch_seed(w.seed, k)));
+            out.extend(ctx.rough(run, stretch_seed(w.seed, k), &worn));
             k += 1;
+        } else {
+            out.extend(ctx.rubble(run, &worn));
         }
         for (leg, stones) in legs {
-            out.extend(ctx.leg(leg, stones));
+            out.extend(ctx.leg(leg, stones, &worn));
+            k += 1;
         }
         out.extend(ctx.corners(legs));
     }
     out.extend(seats.iter().filter_map(|s| s.posts(w, ground)));
+    if w.moss > 0.0 {
+        for f in &mut out {
+            f.moss = wear::moss(w, f, ground);
+        }
+    }
     Ok(out)
 }
 
@@ -353,7 +381,7 @@ impl Build<'_> {
     }
 
     /// Stretch `line` of a rough wall.
-    fn rough(&self, line: &Line, seed: u32) -> Vec<Flat> {
+    fn rough(&self, line: &Line, seed: u32, worn: &Wear) -> Vec<Flat> {
         let (parts, part) = Self::parts(line);
         let parts = std::cell::RefCell::new(parts);
         let [ox, oy] = self.w.points[0].map(f64::from);
@@ -364,8 +392,20 @@ impl Build<'_> {
         };
         // (Loose rocks are whole or not there: one cut through shows.)
         let mut loose = |s: f64, look: f64, t: Tri| parts.borrow_mut()[part(s)].0[pick(&ROUGH, look)].extend(self.seen(t));
-        rough::build(line, f64::from(self.w.height), seed, &under, &held, &mut add, &mut loose);
+        rough::build(line, f64::from(self.w.height), seed, worn, &under, &held, &mut add, &mut loose);
         flats(parts.into_inner(), &ROUGH)
+    }
+
+    /// The stones that came off coursed stretch `line`.
+    fn rubble(&self, line: &Line, worn: &Wear) -> Vec<Flat> {
+        let (mut parts, part) = Self::parts(line);
+        let [ox, oy] = self.w.points[0].map(f64::from);
+        let top = |s: f64| fit::profile(fit::BED, self.w.pointed) - worn.drop(s) - self.sunk();
+        let held = |p: P2, up: f64| join::held(&self.bodies, [p[0] + ox, p[1] + oy], up);
+        worn.rubble(line, 6, &top, &|p| self.height(p[0], p[1]), &held, &mut |s, look, t| {
+            parts[part(s)].0[pick(&STONES, look)].extend(self.seen(t));
+        });
+        flats(parts, &STONES)
     }
 
     /// The cornerstones and coping of a coursed stretch's corners, between its `legs`.
@@ -388,7 +428,7 @@ impl Build<'_> {
     }
 
     /// `leg` of a coursed wall, of `stones`.
-    fn leg(&self, leg: &Leg, stones: &[Stone]) -> Vec<Flat> {
+    fn leg(&self, leg: &Leg, stones: &[Stone], worn: &Wear) -> Vec<Flat> {
         let (w, line, sunk) = (self.w, &leg.line, self.sunk());
         let height = |x: f64, y: f64| self.height(x, y);
         let (mut parts, part) = Self::parts(line);
@@ -399,6 +439,13 @@ impl Build<'_> {
             // Every corner stands on the ground under the wall's middle beside it, both faces and the coping alike: the courses run
             // with a slope and still meet, where stones kept level would step apart.
             let along = spots.along(s.middle());
+            let lost = match s.kind {
+                Kind::Cap => worn.gone(leg.from + along, &format!("{:.2}", leg.from + along)),
+                _ => Some(worn.drop(leg.from + along)).is_some_and(|d| d > 0.0 && s.z1 > fit::BED - d + 0.015),
+            };
+            if lost {
+                continue;
+            }
             let (mid, way) = line.at(along);
             let under = |by: f64| bed.at(along + by);
             let Some(g) = under(0.0) else { continue };
@@ -434,7 +481,7 @@ impl Build<'_> {
                 }
             }
         }
-        core(leg, w.pointed, &height, sunk, &mut |s, t| add(part(s), STONES.len(), t));
+        core(leg, w.pointed, &height, sunk, worn, &mut |s, t| add(part(s), STONES.len(), t));
         flats(parts, &STONES)
     }
 }
@@ -451,9 +498,10 @@ fn across(p: [[f64; 3]; 3]) -> [f64; 3] {
 }
 
 /// The packed small stuff between a wall's faces, seen only through its joints: one strip along it, following the ground.
-fn core(leg: &Leg, pointed: bool, height: &dyn Fn(f64, f64) -> Option<f64>, sunk: f64, add: &mut dyn FnMut(f64, Tri)) {
+fn core(leg: &Leg, pointed: bool, height: &dyn Fn(f64, f64) -> Option<f64>, sunk: f64, worn: &Wear, add: &mut dyn FnMut(f64, Tri)) {
     let line = &leg.line;
-    let n = (line.len / CORE_STEP).ceil().max(1.0) as usize;
+    // (Finer where it is worn: its top follows the notches.)
+    let n = (line.len / if worn.whole() { CORE_STEP } else { CORE_STEP / 2.0 }).ceil().max(1.0) as usize;
     let bed = fit::profile(fit::BED, pointed);
     // How high and how far from the middle its section's corners are, up one side: right behind the stones' backs.
     let half = |z: f64| fit::FOOT_THICK / 2.0 - fit::LEAN * z.max(0.0) - 0.082;
@@ -466,11 +514,17 @@ fn core(leg: &Leg, pointed: bool, height: &dyn Fn(f64, f64) -> Option<f64>, sunk
         let (p, t) = line.at(s);
         let g = height(p[0], p[1])?;
         let l = corner.map_or(left(t), |(end, c)| corner::miter(t, c, end, 1.0));
+        let low = [-0.15, 0.0, 0.15].map(|by| worn.drop(leg.from + s + by)).into_iter().fold(0.0, f64::max);
+        // (Worn, it is no higher than the coping's bed: where a coping stone is gone it would stick up.)
+        let top = if worn.whole() { f64::MAX } else { bed - 0.01 - if low > 0.0 { low + 0.02 } else { 0.0 } };
+        let up = up.map(|(z, d)| if z > top { (top, half(top)) } else { (z, d) });
         let side = |sign: f64| up.map(|(z, d)| [p[0] + l[0] * sign * d, p[1] + l[1] * sign * d, g - sunk + z]);
         Some((s, side(1.0), side(-1.0)))
     };
-    let mut quad = |s: f64, q: [[f64; 3]; 4]| {
-        let uv = [[s, q[0][2]], [s + CORE_STEP, q[1][2]], [s + CORE_STEP, q[2][2]], [s, q[3][2]]];
+    let mut quad = |s: f64, q: [[f64; 3]; 4], flat: bool| {
+        // (Its top runs across the wall, not up it: by height alone its texture would smear into streaks.)
+        let deep = if flat { (q[3][0] - q[0][0]).hypot(q[3][1] - q[0][1]) } else { 0.0 };
+        let uv = [[s, q[0][2]], [s + CORE_STEP, q[1][2]], [s + CORE_STEP, q[2][2] + deep], [s, q[3][2] + deep]];
         let n = across([q[0], q[1], q[2]]);
         add(s, ([q[0], q[1], q[2]], [uv[0], uv[1], uv[2]], [n; 3]));
         add(s, ([q[0], q[2], q[3]], [uv[0], uv[2], uv[3]], [n; 3]));
@@ -479,11 +533,11 @@ fn core(leg: &Leg, pointed: bool, height: &dyn Fn(f64, f64) -> Option<f64>, sunk
     for w in columns.windows(2) {
         let [Some((s, l0, r0)), Some((_, l1, r1))] = w else { continue };
         for k in 0..up.len() - 1 {
-            quad(*s, [l1[k], l0[k], l0[k + 1], l1[k + 1]]);
-            quad(*s, [r0[k], r1[k], r1[k + 1], r0[k + 1]]);
+            quad(*s, [l1[k], l0[k], l0[k + 1], l1[k + 1]], false);
+            quad(*s, [r0[k], r1[k], r1[k + 1], r0[k + 1]], false);
         }
         let k = up.len() - 1;
-        quad(*s, [r0[k], r1[k], l1[k], l0[k]]);
+        quad(*s, [r0[k], r1[k], l1[k], l0[k]], true);
     }
     if !line.closed {
         for (c, first) in [(&columns[0], true), (&columns[n], false)] {
@@ -493,7 +547,7 @@ fn core(leg: &Leg, pointed: bool, height: &dyn Fn(f64, f64) -> Option<f64>, sunk
             let Some((s, l, r)) = c else { continue };
             for k in 0..up.len() - 1 {
                 let q = if first { [l[k], r[k], r[k + 1], l[k + 1]] } else { [r[k], l[k], l[k + 1], r[k + 1]] };
-                quad(*s, q);
+                quad(*s, q, false);
             }
         }
     }
@@ -620,18 +674,23 @@ pub fn preview(j: &serde_json::Value) -> Result<Flat> {
         Some(a? + (b? - a?) * u)
     };
     let mut whole = Flat::default();
-    type Group = (String, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<[f32; 3]>);
+    type Group = (String, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<[f32; 3]>, Vec<f32>);
     let mut groups: Vec<Group> = Vec::new();
     let gates = gate::hung(&w, &ground)?;
     for f in model(&w, others.iter().enumerate().map(|(k, o)| (o, later(k))), &ground)?.into_iter().chain(gates) {
         for (texture, first, count) in &f.mesh.groups {
             let k = groups.iter().position(|g| g.0 == *texture).unwrap_or_else(|| {
-                groups.push((texture.clone(), Vec::new(), Vec::new(), Vec::new()));
+                groups.push((texture.clone(), Vec::new(), Vec::new(), Vec::new(), Vec::new()));
                 groups.len() - 1
             });
             groups[k].1.extend(&f.mesh.positions[3 * first..3 * (first + count)]);
             groups[k].2.extend(&f.mesh.uvs[3 * first..3 * (first + count)]);
             groups[k].3.extend(&f.normals[3 * first..3 * (first + count)]);
+            if w.moss > 0.0 {
+                // (A gate's leaf has none.)
+                let moss = f.moss.get(3 * first..3 * (first + count));
+                groups[k].4.extend(moss.map_or_else(|| vec![0.0; 3 * count], <[f32]>::to_vec));
+            }
         }
         if whole.mesh.positions.is_empty() && whole.mesh.min == whole.mesh.max {
             (whole.mesh.min, whole.mesh.max) = (f.mesh.min, f.mesh.max);
@@ -641,12 +700,13 @@ pub fn preview(j: &serde_json::Value) -> Result<Flat> {
             whole.mesh.max[k] = whole.mesh.max[k].max(f.mesh.max[k]);
         }
     }
-    for (texture, positions, uvs, normals) in groups {
+    for (texture, positions, uvs, normals, moss) in groups {
         whole.mesh.groups.push((texture, whole.mesh.positions.len() / 3, positions.len() / 3));
         whole.mesh.transparency.push(0);
         whole.mesh.positions.extend(positions);
         whole.mesh.uvs.extend(uvs);
         whole.normals.extend(normals);
+        whole.moss.extend(moss);
     }
     whole.mesh.footprint = w.footprint();
     Ok(whole)

@@ -40,48 +40,55 @@ pub(super) fn ramp_tga() -> Vec<u8> {
     super::painter::tga32(&img)
 }
 
-/// Where shade `v` (0 dark to 1 unshaded) is read in the ramp: a texel's centre for each 8-bit step, read bilinear in between.
-pub(super) fn uv(v: f32) -> [f32; 2] {
+/// Where shade `v` (0 dark to 1 unshaded) is read in the ramp: a texel's centre for each 8-bit step, read bilinear in between. The
+/// ramp is the same all the way up, so the other coordinate is free: how much `moss` grows there, for [`crate::shared::MOSS_FS`].
+pub(super) fn uv(v: f32, moss: Option<f32>) -> [f32; 2] {
     let step = (v.clamp(0.0, 1.0) * (RAMP - 1) as f32).round();
-    [(step + 0.5) / RAMP as f32, 0.5]
+    [(step + 0.5) / RAMP as f32, moss.unwrap_or(0.5)]
 }
 
 /// The baked textures an area's objects are shaded through: each one's MTR, by its name in lower case.
 pub(super) struct Materials {
     by_texture: BTreeMap<String, String>,
+    /// The same drawn with moss on, for those of mossy walls.
+    mossy: BTreeMap<String, String>,
 }
 
 impl Materials {
-    /// The loaded scene's, when baked objects are shaded (`strength`, [`on`]); None when none are.
+    /// The loaded scene's: every baked object's when they are shaded (`strength`, [`on`]), and what has moss on it whether they are
+    /// or not. None when there are none.
     pub(super) fn plan(strength: f32) -> Option<Materials> {
-        if !on(strength) {
-            return None;
-        }
+        let shaded = on(strength);
         let scene = objects::scene()?;
         let game = crate::models::game().ok()?;
-        let mut by_texture = BTreeMap::new();
+        let (mut by_texture, mut mossy) = (BTreeMap::new(), BTreeMap::new());
         for o in scene.objects.iter().filter(|o| o.baked && !o.placeable && !o.halo) {
             for (texture, _, _, _) in &o.groups {
                 let key = texture.to_ascii_lowercase();
-                if by_texture.contains_key(&key) || !shadeable(game, texture) {
+                if !o.moss.is_empty() && !mossy.contains_key(&key) && shadeable(game, texture) {
+                    let n = mossy.len();
+                    mossy.insert(key.clone(), format!("{}_m{n}", tileset_name()));
+                }
+                if !shaded || by_texture.contains_key(&key) || !shadeable(game, texture) {
                     continue;
                 }
                 let n = by_texture.len();
                 by_texture.insert(key, format!("{}_s{n}", tileset_name()));
             }
         }
-        (!by_texture.is_empty()).then_some(Materials { by_texture })
+        (!by_texture.is_empty() || !mossy.is_empty()).then_some(Materials { by_texture, mossy })
     }
 
-    /// The MTR texture `texture`'s meshes are drawn through, if shaded.
-    pub(super) fn of(&self, texture: &str) -> Option<&str> {
-        self.by_texture.get(&texture.to_ascii_lowercase()).map(String::as_str)
+    /// The MTR texture `texture`'s meshes are drawn through, if shaded or `mossy`.
+    pub(super) fn of(&self, texture: &str, mossy: bool) -> Option<&str> {
+        if mossy { &self.mossy } else { &self.by_texture }.get(&texture.to_ascii_lowercase()).map(String::as_str)
     }
 
     /// Each MTR: (resref, text).
     pub(super) fn files(&self) -> Vec<(String, String)> {
         let ramp = ramp_name();
-        self.by_texture.iter().map(|(t, m)| (m.clone(), mtr(t, &ramp))).collect()
+        let plain = self.by_texture.iter().map(|(t, m)| (m.clone(), mtr(t, &ramp)));
+        plain.chain(self.mossy.iter().map(|(t, m)| (m.clone(), moss_mtr(t, &ramp)))).collect()
     }
 }
 
@@ -92,6 +99,11 @@ fn mtr(texture: &str, ramp: &str) -> String {
         "// NWN Landscaper: a baked object, lit as usual, the shade where it stands shading the area's sun or moon\n\
          customshadervs ls_lm_vs\ncustomshaderfs ls_lm_fs\ntexture0 {texture}\ntexture7 {ramp}\nparameter float lsNoBounce 1\n"
     )
+}
+
+/// The shader of a mossy wall's stones ([`crate::shared::MOSS_FS`]), and the game's own moss.
+fn moss_mtr(texture: &str, ramp: &str) -> String {
+    mtr(texture, ramp).replace("ls_lm_fs", crate::shared::MOSS_FS) + &format!("texture1 {}\n", crate::wall::MOSS)
 }
 
 /// The tree shader, `ls_tr_fs` ([`crate::shared::tree_shader`]): `ls_lm_fs` with its shade from [`TREE_PARAM`].
@@ -236,7 +248,7 @@ mod tests {
     #[test]
     fn a_shade_reads_back_from_the_ramp_as_itself() {
         for v in [0.0f32, 0.15, 0.5, 0.731, 1.0] {
-            let [u, t] = uv(v);
+            let [u, t] = uv(v, None);
             assert_eq!(t, 0.5);
             // The texel whose centre it is, and its grey.
             let texel = (u * RAMP as f32 - 0.5).round() as u32;

@@ -641,7 +641,9 @@ fn baked_nodes<'a>(
         // A wall is many small stones: to the millimetre, its text is a third shorter.
         let short = |v: f32| if o.what.starts_with(objects::WALL) { (v * 1e3).round() / 1e3 } else { v };
         for (k, (texture, first, count, hint)) in o.groups.iter().enumerate() {
-            let shade = shading.filter(|(m, _)| m.of(texture).is_some()).map(|(_, at)| at);
+            let mossy = shading.is_some_and(|(m, _)| m.of(texture, true).is_some())
+                && o.moss.get(3 * first..3 * (first + count)).unwrap_or_default().iter().any(|v| *v > 0.0);
+            let shade = shading.filter(|(m, _)| m.of(texture, mossy).is_some()).map(|(_, at)| at);
             // The solid part, then the part that fades.
             let mut parts: [mdl::Batch; 2] = Default::default();
             for t in *first..first + count {
@@ -656,6 +658,10 @@ fn baked_nodes<'a>(
                             if let Some(at) = shade {
                                 part.shade.extend(p.map(|v| short(at(i, v))));
                             }
+                            if mossy {
+                                let moss = [o.moss[3 * t], o.moss[3 * t + 1], o.moss[3 * t + 2]];
+                                part.moss.extend(p.map(|v| short(between(&tri, moss, v))));
+                            }
                             part.verts.extend(p.map(|v| [v[0] - ox, v[1] - oy, v[2] - base].map(short)));
                             part.uvs.extend(u);
                             if smooth {
@@ -667,14 +673,28 @@ fn baked_nodes<'a>(
             }
             for (fade, part) in [false, true].into_iter().zip(parts) {
                 if !part.verts.is_empty() {
-                    batches.get(i, k, mdl::Look::new(texture, *hint, fade, o.glow.get(k), smooth)).append(part);
+                    let look = mdl::Look { mossy, ..mdl::Look::new(texture, *hint, fade, o.glow.get(k), smooth) };
+                    batches.get(i, k, look).append(part);
                 }
             }
         }
     }
     batches.write(s, &format!("{name}_o"), &mut 0, name, |look| {
-        shading.and_then(|(m, _)| m.of(&look.texture)).map_or_else(String::new, |m| format!("  materialname {m}\n"))
+        shading.and_then(|(m, _)| m.of(&look.texture, look.mossy)).map_or_else(String::new, |m| format!("  materialname {m}\n"))
     });
+}
+
+/// What `values`, one a corner of triangle `t`, come to at point `p` on it.
+fn between(t: &[[f32; 3]; 3], values: [f32; 3], p: [f32; 3]) -> f32 {
+    if let Some(k) = t.iter().position(|c| *c == p) {
+        return values[k];
+    }
+    let area = |a: [f32; 3], b: [f32; 3], c: [f32; 3]| {
+        let (u, v) = ([0, 1, 2].map(|k| b[k] - a[k]), [0, 1, 2].map(|k| c[k] - a[k]));
+        (u[1] * v[2] - u[2] * v[1]).hypot(u[2] * v[0] - u[0] * v[2]).hypot(u[0] * v[1] - u[1] * v[0])
+    };
+    let w = [area(t[1], t[2], p), area(t[2], t[0], p), area(t[0], t[1], p)];
+    (0..3).map(|k| values[k] * w[k]).sum::<f32>() / (w[0] + w[1] + w[2]).max(1e-12)
 }
 
 /// What a face of a tile's ground is drawn as.
@@ -1105,6 +1125,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn moss_runs_evenly_over_a_triangle_cut_at_a_tile_s_edge() {
+        let t = [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 1.0]];
+        let at = |p| between(&t, [0.0, 1.0, 0.5], p);
+        assert_eq!(at(t[1]), 1.0);
+        assert!((at([1.0, 0.0, 0.0]) - 0.5).abs() < 1e-5 && (at([1.0, 1.0, 0.5]) - 0.75).abs() < 1e-5);
+    }
+
+    #[test]
     fn only_faces_near_full_swim_depth_take_the_deep_water_surface() {
         // Water at 2.5 m everywhere, the tile's base 1 m up: a face is swum when its highest corner is 0.8 m or more under.
         let hm = heightmap::Heightmap { water: vec![2.5; 9], ..heightmap::plain() };
@@ -1207,6 +1235,7 @@ mod tests {
         objects::Placed {
             uvs: positions.iter().map(|p| [p[0], p[1]]).collect(),
             normals: Vec::new(),
+            moss: Vec::new(),
             groups: vec![("fern".into(), 0, 2, 0), ("leaf".into(), 2, 2, 1), ("fern".into(), 4, 2, 0), ("fern".into(), 6, 2, 1)],
             glow: Vec::new(),
             footprint: Vec::new(),
