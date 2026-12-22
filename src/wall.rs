@@ -32,7 +32,7 @@ use anyhow::{Context, Result, bail, ensure};
 
 use crate::models::Flat;
 use fit::{Kind, Leg, Line, P2, Stone, left};
-pub use gate::{Gate, GateKind, doors, doorsteps, gate_look, ring};
+pub use gate::{Gate, GateKind, doors, doorsteps, gate_look, gated_ring, ring};
 use wear::Wear;
 
 /// How far (m) a wall may stand out of the ground: from 2 to 6 feet.
