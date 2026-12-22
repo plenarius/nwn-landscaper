@@ -15,6 +15,10 @@ A thing keeps only what you change. Each box you leave empty shows the blueprint
 one), and the export writes that value. Type in a box to give the thing its own; **Use the blueprint's** beside it takes yours
 out again.
 
+Doors and placeables stand as their models, and creatures as theirs, dressed as the game shows them, on a team server that bakes
+them (the rest, and a creature it can't bake, are markers). A selected creature's picture is at the top of its properties. An
+imported object standing on a dock, a bridge or an upper floor is drawn there.
+
 Click a marker to select it from any tool; right-click it for its menu. A selected thing takes `Q` and `E` (turn), `Delete` and
 `Esc`. The **Show** menu says which markers show outside the Things tool. In an imported building, **Show > Cut away roofs and
 upper floors** hides what is above a height, so you can see inside.

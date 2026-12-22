@@ -427,7 +427,7 @@ pub fn apply_move(list: &str, s: &mut Struct, m: &Json, ground: &dyn Fn(f32, f32
     }
 }
 
-/// What the editor shows of an imported area's original objects: `[{ key, list, kind, tag, resref, name, x, y,
+/// What the editor shows of an imported area's original objects: `[{ key, list, kind, tag, resref, name, x, y, z,
 /// bearing, outline?, model? }]`, for the editor to draw them, take them out or move them. A door's or placeable's `model` is
 /// its own appearance's (null when it names none): the toolset often gives a door another look than its blueprint's.
 pub fn describe_originals(game: &GameData, git: &Struct) -> Vec<Json> {
@@ -435,14 +435,14 @@ pub fn describe_originals(game: &GameData, git: &Struct) -> Vec<Json> {
     for list in LISTS {
         let Some(kind) = ObjectKind::ALL.iter().copied().find(|k| k.list() == list) else { continue };
         for (i, s) in git.list(list).unwrap_or(&[]).iter().enumerate() {
-            let Some(([x, y, _], facing)) = position_of(list, s) else { continue };
+            let Some(([x, y, z], facing)) = position_of(list, s) else { continue };
             let text = |l: &str| s.string(l).map_or_default(|b| String::from_utf8_lossy(b).into_owned());
             let name = crate::blueprints::struct_name(game, s, name_label(kind));
             let outline = outline_of(list, s);
             let mut o = serde_json::json!({
                 "key": orig_key(list, i, &text("Tag")), "list": list, "kind": kind_name(kind), "tag": text("Tag"),
                 "resref": s.resref("TemplateResRef").map_or_default(|r| r.to_string()), "name": name,
-                "x": x, "y": y, "bearing": facing, "outline": outline,
+                "x": x, "y": y, "z": z, "bearing": facing, "outline": outline,
                 "fields": current_fields(game, kind, s), "vars": plain_vars(s), "contents": current_contents(game, kind, s),
             });
             if matches!(kind, ObjectKind::Door | ObjectKind::Placeable) {
@@ -628,7 +628,7 @@ mod tests {
         rm.add(mg_resman::priority::KEY, "key:data", mg_resman::LayerClass::Key, mem);
         let game = GameData::new(rm, mg_tlk::Tlk::new(mg_core::Language::ENGLISH));
         let door = |appearance: u32, generic: u8| {
-            let mut s = placeable(1.0, 1.0, 0.0);
+            let mut s = placeable(1.0, 1.0, 2.5);
             s.set("Appearance", Value::Dword(appearance));
             s.set("GenericType_New", Value::Byte(generic));
             s
@@ -637,6 +637,8 @@ mod tests {
         git.set("Door List", Value::List(vec![door(0, 1), door(1, 0), door(2, 0)]));
         let models: Vec<Json> = describe_originals(&game, &git).iter().map(|o| o["model"].clone()).collect();
         assert_eq!(models, [serde_json::json!("door_iron"), serde_json::json!("tic01_d01"), Json::Null]);
+        // (and its height, for one standing on a dock or an upper floor)
+        assert_eq!(describe_originals(&game, &git)[0]["z"], 2.5);
     }
 
     /// A hak's placeables.2da with blank lines between its rows: an original placeable's `Appearance` is the row the game counts
