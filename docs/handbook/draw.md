@@ -349,13 +349,13 @@ game's waterfall sound.
 1. Click points along the lip, the top edge of the drop: the line's length is the fall's width. Enter pours it.
 2. It falls to the lower side of the line, down to level ground, or as far as **Drop** (empty: to the ground). It needs a drop
    of 1 m or more; along a stretch of the line where the ground doesn't fall away, nothing falls.
-3. **Sound** puts the game's waterfall sound at its foot (the small one, the large one for a fall 4 m wide or more). Untick it
-   for none.
+3. **Sound** puts the game's waterfall sound along its foot, one every 5 m or so, at most four: the small one, or the large one
+   for a fall 4 m wide or 8 m high. The higher the fall, the further it is heard, to 40 m. Untick it for none.
 
 - Click its line to open it: move its points, change its drop or sound, or **Delete waterfall**. Ctrl+Z takes it back.
 - A waterfall changes no ground or paint: it is only its line.
-- The sound of every fall, found or drawn, can be turned off for the area: Export's **Waterfall sounds**. A sound you place
-  yourself (Things) within 8 m of a fall's foot stands for its own, so move one there to move it.
+- The sound of every fall, found or drawn, can be turned off for the area: Export's **Waterfall sounds**. A waterfall
+  sound you place yourself (Things) stands for any of the fall's own within 3 m of it; other sounds, birds or wind, don't.
 - On a canvas, a waterfall goes with the piece its lip is in; one whose lip crosses a cut is refused when the canvas is cut.
 
 ## Stone circles
