@@ -1021,6 +1021,12 @@ fn gate_walks(
         let gates = crate::wall::doorsteps(w);
         let inside = crate::wall::ring(w).map(|(middle, far)| round(&[middle], middle, far + GATE_FROM / 2.0));
         let inside = inside.map_or((0, 0), |ends| (short(&ends), ends.len()));
+        // (Its middle ground the builder joined to the gate, but the tiles don't: no walk to it to try.)
+        let shut = crate::wall::ring(w).is_some_and(|(m, _)| {
+            wide.at(m.0, m.1) >= 0
+                && conn.component(m.0, m.1).is_none()
+                && gates.iter().any(|(_, [a, b])| [a, b].iter().any(|p| wide.at(p.0, p.1) == wide.at(m.0, m.1)))
+        });
         for (gate, [a, b]) in &gates {
             let (a, b) = (*a, *b);
             let at = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
@@ -1034,6 +1040,11 @@ fn gate_walks(
                 "the game's tiles join only at fixed points along their edges. Slide it a metre or two along the wall and check again";
             let why = if !open {
                 Some(format!("nothing can walk through {named}: clear what stands in it, or move it along the wall"))
+            } else if shut {
+                Some(format!(
+                    "the ground inside the ring is cut off from {named}: the game's tiles can't join both it and the ground outside there. \
+                     Move the ring a metre or two and check again"
+                ))
             } else if many((missed, walks)) {
                 Some(format!("{missed} of {walks} walks to and from {named} stop short: {slide}"))
             } else if many(inside) {

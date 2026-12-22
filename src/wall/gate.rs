@@ -264,6 +264,11 @@ pub fn ring(w: &Wall) -> Option<((f32, f32), f32)> {
     Some((w.in_area(mid).into(), far as f32))
 }
 
+/// Ring `w`'s line in the area, when gates let into it.
+pub fn gated_ring(w: &Wall) -> Option<Vec<(f32, f32)>> {
+    (w.closed && !w.gates.is_empty()).then(|| w.line().points.iter().map(|p| w.in_area(*p).into()).collect())
+}
+
 /// The doors of `walls`' gates on `ground`. A wall that can't be built has none.
 pub fn doors(walls: &[Wall], ground: &Ground<'_>) -> Vec<GateDoor> {
     walls.iter().filter(|w| !w.gates.is_empty()).filter_map(|w| of(w, ground).ok()).flatten().collect()

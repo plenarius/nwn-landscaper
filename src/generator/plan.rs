@@ -1731,6 +1731,40 @@ fn print_path_nodes(nodes: &[(char, u8)]) {
 
 /// Chooses each tile's layout from its walkmesh; with `prune`, also makes non-walkable the border-touching regions no chosen node
 /// owns. Returns the layouts and how many faces were pruned.
+/// Where on each tile the ground inside `ring` is more than any piece of ground outside it: a point of it, in the tile's coordinates.
+fn ring_ground(ring: &[(f32, f32)], regions: &[pathnode::Regions]) -> Vec<(usize, (f32, f32))> {
+    const STEP: f32 = 0.5;
+    let inside = |(x, y): (f32, f32)| {
+        let sides = ring.iter().zip(ring.iter().cycle().skip(1));
+        sides.filter(|(a, b)| (a.1 > y) != (b.1 > y) && x < a.0 + (y - a.1) / (b.1 - a.1) * (b.0 - a.0)).count() % 2 == 1
+    };
+    let (n, side) = (tiles_x(), (TILE / STEP) as usize);
+    let near = |t: usize| {
+        let (x, y) = ((t % n) as f32 * TILE, (t / n) as f32 * TILE);
+        let over = |low: f32, v: &dyn Fn(&(f32, f32)) -> f32| ring.iter().any(|p| v(p) > low) && ring.iter().any(|p| v(p) < low + TILE);
+        over(x, &|p| p.0) && over(y, &|p| p.1)
+    };
+    (0..regions.len())
+        .filter(|t| near(*t))
+        .filter_map(|t| {
+            // Each piece's samples outside and inside, and one inside.
+            let mut pieces: std::collections::BTreeMap<usize, ([usize; 2], (f32, f32))> = Default::default();
+            for k in 0..side * side {
+                let p = [k % side, k / side].map(|v| (v as f32 + 0.5) * STEP);
+                let Some(r) = regions[t].region_at((p[0], p[1])) else { continue };
+                let within = inside(((t % n) as f32 * TILE + p[0], (t / n) as f32 * TILE + p[1]));
+                let piece = pieces.entry(r).or_default();
+                piece.0[usize::from(within)] += 1;
+                if within {
+                    piece.1 = (p[0], p[1]);
+                }
+            }
+            let ([out, within], p) = *pieces.values().max_by_key(|(n, _)| n[0] + n[1])?;
+            (within > out).then_some((t, p))
+        })
+        .collect()
+}
+
 fn choose_path_nodes_for(walks: &mut [Walk], prune: bool, fixed: &[Option<(char, u8)>]) -> (Vec<(char, u8)>, usize) {
     let layouts: std::borrow::Cow<'_, [pathnode::Layout]> = if std::env::var_os("LS_UPPER").is_some() {
         pathnode::layouts().iter().filter(|l| l.letter.is_ascii_uppercase()).cloned().collect()
@@ -1769,6 +1803,12 @@ fn choose_path_nodes_for(walks: &mut [Walk], prune: bool, fixed: &[Option<(char,
         let (tx, ty) = ((x / TILE).floor(), (y / TILE).floor());
         if tx >= 0.0 && ty >= 0.0 && (tx as usize) < tiles_x() && (ty as usize) < tiles_y() {
             regions[ty as usize * tiles_x() + tx as usize].keep((x - tx * TILE, y - ty * TILE));
+        }
+    }
+    // (a ring's inside: a wall near a tile's edge leaves a strip outside it on the same tile, whose layout took the ground inside away)
+    for ring in hm.iter().flat_map(|h| &h.walls).filter_map(crate::wall::gated_ring) {
+        for (t, p) in ring_ground(&ring, &regions) {
+            regions[t].keep(p);
         }
     }
     pathnode::serve_kept(&layouts, &mut regions, tiles_x());
