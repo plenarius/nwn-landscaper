@@ -25,7 +25,7 @@ pub(super) const LEAN: f64 = (FOOT_THICK - BED_THICK) / (2.0 * BED);
 const FACE_DEEP: f64 = 0.145;
 const HEAD_DEEP: f64 = 0.09;
 /// The heights (m) of each band's lower and upper course; they add up to [`BED`].
-const BANDS: [[f64; 2]; 5] = [[0.20, 0.16], [0.15, 0.19], [0.21, 0.15], [0.18, 0.15], [0.09, 0.08]];
+pub(super) const BANDS: [[f64; 2]; 5] = [[0.20, 0.16], [0.15, 0.19], [0.21, 0.15], [0.18, 0.15], [0.09, 0.08]];
 const WIDTHS: [f64; 12] = [0.09, 0.12, 0.15, 0.18, 0.21, 0.24, 0.27, 0.30, 0.36, 0.42, 0.48, 0.54];
 const HEAD_WIDTHS: [f64; 13] = [0.06, 0.09, 0.12, 0.15, 0.18, 0.21, 0.24, 0.27, 0.30, 0.36, 0.42, 0.48, 0.54];
 const CAP_WIDTHS: [f64; 6] = [0.09, 0.12, 0.15, 0.18, 0.21, 0.24];
@@ -42,13 +42,13 @@ const EPS: f64 = 1e-7;
 fn mix(a: f64, b: f64, t: f64) -> f64 {
     a + (b - a) * t
 }
-fn add(a: P2, b: P2) -> P2 {
+pub(super) fn add(a: P2, b: P2) -> P2 {
     [a[0] + b[0], a[1] + b[1]]
 }
-fn sub(a: P2, b: P2) -> P2 {
+pub(super) fn sub(a: P2, b: P2) -> P2 {
     [a[0] - b[0], a[1] - b[1]]
 }
-fn mul(a: P2, s: f64) -> P2 {
+pub(super) fn mul(a: P2, s: f64) -> P2 {
     [a[0] * s, a[1] * s]
 }
 fn dot(a: P2, b: P2) -> f64 {
@@ -133,6 +133,51 @@ pub(super) struct Line {
     pub(super) dirs: Vec<P2>,
     pub(super) len: f64,
     pub(super) closed: bool,
+    /// How far along its corners are, in order: where it turns at once, not in a curve.
+    pub(super) corners: Vec<f64>,
+}
+
+/// The least turn (radians) that is a corner: a lesser one shows as none. And the most: past it the faces meet in a blade.
+const TURN_LEAST: f64 = 0.02;
+const TURN_MOST: f64 = 2.1;
+/// The least wall (m) between a corner and the next one, the wall's end or a gate, along the shorter of its faces.
+const LEG_LEAST: f64 = 0.6;
+
+/// A stretch of a line from corner to corner.
+pub(super) struct Leg {
+    pub(super) line: Line,
+    /// How far along the whole line it starts.
+    pub(super) from: f64,
+    /// The corner at its start and at its end; None: the wall's own end.
+    pub(super) ends: [Option<Corner>; 2],
+}
+
+/// A corner a leg ends at: how far the line turns there (radians, to the left more than 0) and its number on the wall.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) struct Corner {
+    pub(super) turn: f64,
+    pub(super) id: u32,
+}
+
+impl Corner {
+    /// How much further than the line itself a face `by` metres to its left runs to where it meets the next leg's: less than 0 on
+    /// the inside of the turn.
+    pub(super) fn reach(self, by: f64) -> f64 {
+        -by * (self.turn / 2.0).tan()
+    }
+
+    /// How far course `row`'s cornerstone reaches along the leg before the corner and the one after it, on the outer face: long one
+    /// way, short the other, the next course the other way round, so the two walls are bonded.
+    pub(super) fn arms(self, seed: u32, row: usize) -> [f64; 2] {
+        let id = key!(Key::of("quoin|"), "{seed}|{}|{row}", self.id);
+        let (long, short) = (0.40 + id.and("l").jitter(0.05), 0.23 + id.and("s").jitter(0.03));
+        if row.is_multiple_of(2) { [long, short] } else { [short, long] }
+    }
+
+    /// How far to each side of the corner its coping stone reaches along the wall's middle.
+    pub(super) fn cap(self) -> f64 {
+        self.reach(BED_THICK / 2.0).abs() + 0.06
+    }
 }
 
 impl Line {
@@ -152,7 +197,7 @@ impl Line {
         if closed {
             dirs[n - 1] = dirs[0];
         }
-        Line { len: along[n - 1], points, along, dirs, closed }
+        Line { len: along[n - 1], points, along, dirs, closed, corners: Vec::new() }
     }
 
     /// The smooth curve through `corners` (Catmull-Rom), as a wall's middle runs.
@@ -187,6 +232,86 @@ impl Line {
         Line::of(points, closed)
     }
 
+    /// [`Line::through`], but it turns at once at those of `points` numbered in `sharp` (in order): each stretch between two is a
+    /// curve of its own.
+    pub(super) fn sharp(points: &[P2], closed: bool, sharp: &[usize]) -> Line {
+        let (Some(&first), n) = (sharp.first(), points.len()) else { return Line::through(points, closed) };
+        let mut breaks = sharp.to_vec();
+        if closed {
+            breaks.push(first + n);
+        } else {
+            breaks.insert(0, 0);
+            breaks.push(n - 1);
+        }
+        let mut all: Vec<P2> = Vec::new();
+        for w in breaks.windows(2) {
+            let leg: Vec<P2> = (w[0]..=w[1]).map(|k| points[k % n]).collect();
+            all.pop();
+            all.extend(Line::through(&leg, false).points);
+        }
+        if closed {
+            // (Round again to its first point, from which its gates are measured: the curve goes through it exactly.)
+            all.pop();
+            let start = all.iter().position(|p| *p == points[0]).unwrap_or(0);
+            all.rotate_left(start);
+            all.push(all[0]);
+        }
+        let mut line = Line::of(all, closed);
+        let last = line.points.len() - 1;
+        line.corners = sharp
+            .iter()
+            .filter_map(|k| line.points.iter().position(|p| *p == points[*k]))
+            .filter(|k| {
+                let before = if *k == 0 { last - 1 } else { k - 1 };
+                Self::turn(sub(line.points[*k], line.points[before]), sub(line.points[k + 1], line.points[*k])).abs() >= TURN_LEAST
+            })
+            .map(|k| line.along[k])
+            .collect();
+        line.corners.sort_by(f64::total_cmp);
+        line
+    }
+
+    /// How far the direction turns from `a` to `b` (radians, to the left more than 0).
+    fn turn(a: P2, b: P2) -> f64 {
+        dot(left(a), b).atan2(dot(a, b))
+    }
+
+    /// Its stretches from corner to corner; itself when it has none.
+    pub(super) fn legs(&self) -> Vec<Leg> {
+        let Some(first) = self.corners.first() else { return vec![Leg { line: self.clone(), from: 0.0, ends: [None; 2] }] };
+        let mut at = self.corners.clone();
+        if self.closed {
+            at.push(first + self.len);
+        } else {
+            at.insert(0, 0.0);
+            at.push(self.len);
+        }
+        let mut legs: Vec<Leg> = at.windows(2).map(|w| Leg { line: self.slice(w[0], w[1]), from: w[0], ends: [None; 2] }).collect();
+        let n = legs.len();
+        for k in 0..if self.closed { n } else { n - 1 } {
+            let next = (k + 1) % n;
+            let (a, b) = (&legs[k].line, &legs[next].line);
+            let c = Corner { turn: Self::turn(a.dirs[a.dirs.len() - 1], b.dirs[0]), id: k as u32 };
+            legs[k].ends[1] = Some(c);
+            legs[next].ends[0] = Some(c);
+        }
+        legs
+    }
+
+    /// An open line with `by[0]` metres more straight on before its start and `by[1]` past its end; less than 0: so much cut off.
+    fn reaching(&self, by: [f64; 2]) -> Line {
+        let mut l = self.slice((-by[0]).max(0.0), self.len + by[1].min(0.0));
+        let last = l.points.len() - 1;
+        if by[0] > 1e-6 {
+            l.points.insert(0, add(self.points[0], mul(self.dirs[0], -by[0])));
+        }
+        if by[1] > 1e-6 {
+            let (p, t) = (l.points[l.points.len() - 1], l.dirs[last]);
+            l.points.push(add(p, mul(t, by[1])));
+        }
+        Line::of(l.points, false)
+    }
+
     /// `far`, the corner before `near` on the way to `next`, drawn in where it is so much farther off than `next` that the curve
     /// would swing back over itself (a short step after a long one).
     fn eased(far: P2, near: P2, next: P2) -> P2 {
@@ -211,7 +336,17 @@ impl Line {
             points.extend((0..last).filter(within).map(|k| self.points[k]));
         }
         points.push(self.at(round(to)).0);
-        Line::of(points, false)
+        let mut line = Line::of(points, false);
+        let within = |c: &f64| (from + 0.01..to - 0.01).contains(c);
+        line.corners = self.corners.iter().chain(&self.corners).copied().collect();
+        let half = self.corners.len();
+        line.corners.iter_mut().skip(half).for_each(|c| *c += self.len);
+        if !self.closed {
+            line.corners.truncate(half);
+        }
+        line.corners.retain(within);
+        line.corners.iter_mut().for_each(|c| *c -= from);
+        line
     }
 
     fn offset(&self, by: f64) -> Line {
@@ -393,6 +528,11 @@ fn course(l: &Line, start: f64, end: f64, seed: &str, widths: &[f64], avoid: &[f
     Some(out)
 }
 
+/// [`course`] from `start` to `end`, or as much of it as one fills: up to 2 cm less at each end.
+fn course_within(l: &Line, [start, end]: [f64; 2], seed: &str, widths: &[f64], avoid: &[f64]) -> Option<Vec<Chord>> {
+    (0..=5).map(|k| f64::from(k) * 0.004).find_map(|less| course(l, start + less, end - less, seed, widths, avoid))
+}
+
 /// What a stone is for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Kind {
@@ -567,6 +707,8 @@ pub(super) enum Refusal {
     Crosses,
     Bend,
     Joints,
+    Sharp,
+    Corner,
 }
 
 impl std::fmt::Display for Refusal {
@@ -576,6 +718,8 @@ impl std::fmt::Display for Refusal {
             Refusal::Crosses => "it crosses itself",
             Refusal::Bend => "a bend is too tight for its thickness: spread its points out",
             Refusal::Joints => "no run of stones fills it",
+            Refusal::Sharp => "a corner is too sharp: open it out to 60 degrees or more",
+            Refusal::Corner => "a corner is too near the next one, a gate or the wall's end: move them apart",
         })
     }
 }
@@ -590,22 +734,34 @@ pub(super) fn refusal(line: &Line) -> Option<Refusal> {
     }
     // (The widest a face lies from the middle: the others fold only if this one does.)
     // (Bent tighter than that, the face runs backwards there; a hairpin's faces can change places without crossing.)
-    let folds = |face: &Line| {
+    let folds = |line: &Line, face: &Line| {
         let runs = |l: &Line, k: usize| sub(l.points[k + 1], l.points[k]);
         face.crosses() || (0..face.points.len() - 1).any(|k| dot(runs(face, k), runs(line, k)) < 0.0)
     };
-    [1.0, -1.0].iter().any(|s| folds(&line.offset(s * FOOT_THICK / 2.0))).then_some(Refusal::Bend)
+    line.legs().iter().find_map(|leg| {
+        let ends = || leg.ends.iter().flatten();
+        if ends().any(|c| c.turn.abs() > TURN_MOST) {
+            Some(Refusal::Sharp)
+        } else if ends().next().is_some() && leg.line.len - ends().map(|c| c.reach(FOOT_THICK / 2.0).abs()).sum::<f64>() < LEG_LEAST {
+            Some(Refusal::Corner)
+        } else {
+            [1.0, -1.0].iter().any(|s| folds(&leg.line, &leg.line.offset(s * FOOT_THICK / 2.0))).then_some(Refusal::Bend)
+        }
+    })
 }
 
-/// The stones of a wall along `line`, or why there are none. Four ways are tried (`seed` and the three after it) and the one with
-/// the fewest stones overlapping kept.
+/// The stones of a wall without corners along `line`, or why there are none.
+#[cfg(test)]
 pub(super) fn lay(line: &Line, seed: u32, pointed: bool) -> Result<Vec<Stone>, Refusal> {
-    if let Some(why) = refusal(line) {
-        return Err(why);
-    }
+    refusal(line).map_or_else(|| lay_leg(line, [None; 2], seed, seed, pointed), Err)
+}
+
+/// The stones of one leg of a line that nothing refuses, up to its corners' stones, which are chosen by `quoins`. Four ways are
+/// tried (`seed` and the three after it) and the one with the fewest stones overlapping kept.
+pub(super) fn lay_leg(line: &Line, ends: [Option<Corner>; 2], seed: u32, quoins: u32, pointed: bool) -> Result<Vec<Stone>, Refusal> {
     let mut best: Option<((usize, usize), Vec<Stone>)> = None;
     for k in 0..4 {
-        let (stones, short) = lay_once(line, seed, seed.wrapping_add(k), pointed)?;
+        let (stones, short) = lay_once(line, ends, seed, seed.wrapping_add(k), quoins, pointed)?;
         let clashes = overlaps(stones.iter().filter(|s| s.kind != Kind::Cap)) + overlaps(stones.iter().filter(|s| s.kind == Kind::Cap));
         let score = (short + usize::from(clashes > 0), clashes);
         if best.as_ref().is_none_or(|b| score < b.0) {
@@ -619,7 +775,15 @@ pub(super) fn lay(line: &Line, seed: u32, pointed: bool) -> Result<Vec<Stone>, R
 }
 
 /// One try at [`lay`], its courses fitted by `fit`, and how many of its end stones were left out.
-fn lay_once(line: &Line, seed: u32, fit: u32, pointed: bool) -> Result<(Vec<Stone>, usize), Refusal> {
+fn lay_once(
+    line: &Line,
+    ends: [Option<Corner>; 2],
+    seed: u32,
+    fit: u32,
+    quoins: u32,
+    pointed: bool,
+) -> Result<(Vec<Stone>, usize), Refusal> {
+    let cornered = ends.iter().any(Option::is_some);
     let mut stones: Vec<Stone> = Vec::new();
     let mut foot = 0.0;
     // Each side's joints in the course below, as shares of its length.
@@ -627,13 +791,21 @@ fn lay_once(line: &Line, seed: u32, fit: u32, pointed: bool) -> Result<(Vec<Ston
     for (band, [h0, h1]) in BANDS.into_iter().enumerate() {
         let middle = foot + (h0 + h1) / 2.0;
         for (side, below) in [1.0, -1.0].into_iter().zip(&mut below) {
-            let face = line.offset(side * (FOOT_THICK / 2.0 - LEAN * middle));
+            let by = side * (FOOT_THICK / 2.0 - LEAN * middle);
+            let mut face = line.offset(by);
             if face.crosses() {
                 return Err(Refusal::Bend);
             }
+            if cornered {
+                face = face.reaching(ends.map(|c| c.map_or(0.0, |c| c.reach(by))));
+            }
+            // Where each course starts and stops: on a corner's outer face it leaves room for the cornerstone.
+            let arm =
+                |end: usize, row: usize| ends[end].filter(|c| c.reach(by) > 0.0).map_or(0.0, |c| c.arms(quoins, 2 * band + row)[1 - end]);
+            let [low, high] = [0, 1].map(|row| [arm(0, row), face.len - arm(1, row)]);
             let key = format!("{side}|{band}");
             let prior: Vec<f64> = below.iter().map(|x| x * face.len).collect();
-            let first = course(&face, 0.0, face.len, &format!("{fit}|{key}"), &WIDTHS, &prior).ok_or(Refusal::Joints)?;
+            let first = course_within(&face, low, &format!("{fit}|{key}"), &WIDTHS, &prior).ok_or(Refusal::Joints)?;
             let joints: Vec<f64> = first.iter().map(|c| c.e).collect();
             // A few wide stones stand through both courses.
             let wide: Vec<usize> = (0..first.len())
@@ -642,6 +814,7 @@ fn lay_once(line: &Line, seed: u32, fit: u32, pointed: bool) -> Result<(Vec<Ston
                         && band < 4
                         && *i > 1
                         && *i + 2 < first.len()
+                        && (!cornered || (first[*i].s > high[0] + 0.12 && first[*i].e < high[1] - 0.12))
                         && key!(Key::of(""), "{seed}|anchor|{key}|{i}").random() < 0.25
                 })
                 .collect();
@@ -650,9 +823,9 @@ fn lay_once(line: &Line, seed: u32, fit: u32, pointed: bool) -> Result<(Vec<Ston
             // The upper course between them; a tall stone no course fits beside is taken out again.
             let mut done: std::collections::HashMap<(usize, u64, u64), Option<Vec<Chord>>> = std::collections::HashMap::new();
             let upper = loop {
-                let mut bounds = vec![0.0];
+                let mut bounds = vec![high[0]];
                 bounds.extend(tall.iter().flat_map(|i| [first[*i].s, first[*i].e]));
-                bounds.push(face.len);
+                bounds.push(high[1]);
                 let runs: Option<Vec<Vec<Chord>>> = bounds
                     .chunks(2)
                     .enumerate()
@@ -665,7 +838,12 @@ fn lay_once(line: &Line, seed: u32, fit: u32, pointed: bool) -> Result<(Vec<Ston
                     .collect();
                 match runs {
                     Some(r) => break r.concat(),
-                    None => drop(tall.pop().ok_or(Refusal::Joints)?),
+                    None => match tall.pop() {
+                        Some(_) => {}
+                        None => {
+                            break course_within(&face, high, &format!("{fit}|upper|{key}|0"), &WIDTHS, &joints).ok_or(Refusal::Joints)?;
+                        }
+                    },
                 }
             };
             let ids = |row: usize, i: usize| format!("{seed}|{key}|{row}|{i}");
@@ -731,17 +909,20 @@ fn lay_once(line: &Line, seed: u32, fit: u32, pointed: bool) -> Result<(Vec<Ston
     }
     let mut short = 0;
     if !line.closed {
-        short += heads(line, seed, fit, &mut stones);
+        short += heads(line, ends.map(|c| c.is_none()), seed, fit, &mut stones);
     }
-    stones.extend(caps(line, seed, fit, pointed).ok_or(Refusal::Joints)?);
+    stones.extend(caps(line, ends, seed, fit, pointed).ok_or(Refusal::Joints)?);
     Ok((stones, short))
 }
 
-/// The stones that close an open wall's two ends, added to `stones`; how many didn't fit.
-fn heads(line: &Line, seed: u32, fit: u32, stones: &mut Vec<Stone>) -> usize {
+/// The stones that close an open wall's ends (those of the two that are `free`), added to `stones`; how many didn't fit.
+fn heads(line: &Line, free: [bool; 2], seed: u32, fit: u32, stones: &mut Vec<Stone>) -> usize {
     let mut short = 0;
     let last = line.points.len() - 1;
     for (end, p, axis) in [(0, line.points[0], line.dirs[0]), (1, line.points[last], mul(line.dirs[last], -1.0))] {
+        if !free[end] {
+            continue;
+        }
         let across = left(axis);
         let mut z0 = 0.0;
         for h in BANDS.into_iter().flatten() {
@@ -779,10 +960,11 @@ fn heads(line: &Line, seed: u32, fit: u32, stones: &mut Vec<Stone>) -> usize {
     short
 }
 
-/// The coping: stones on edge across the whole wall, along its middle.
-fn caps(line: &Line, seed: u32, fit: u32, pointed: bool) -> Option<Vec<Stone>> {
+/// The coping: stones on edge across the whole wall, along its middle, up to its corners' own.
+fn caps(line: &Line, ends: [Option<Corner>; 2], seed: u32, fit: u32, pointed: bool) -> Option<Vec<Stone>> {
     let widths: &[f64] = if pointed { &POINTED_WIDTHS } else { &CAP_WIDTHS };
-    let row = course(line, 0.0, line.len, &format!("{fit}|cap"), widths, &[])?;
+    let room = ends.map(|c| c.map_or(0.0, Corner::cap));
+    let row = course_within(line, [room[0], line.len - room[1]], &format!("{fit}|cap"), widths, &[])?;
     let mut caps: Vec<Stone> = row
         .iter()
         .enumerate()
