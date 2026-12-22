@@ -485,12 +485,29 @@ Kits are a server's: list them in `bridge_kits.json` in the data folder (`~/.loc
 - A wall follows the ground, and follows it again when you shape the ground under it. It moves nothing out of its way: clear
   plants and stones from its line yourself.
 - A wall that turns too tightly for its stones is refused, with the reason. Move its points further apart.
-- Creatures can't walk through a wall, so leave a gap where a path crosses, or in a fold: draw the wall with its two ends 2 m or
-  more apart. There are no gates yet.
-- The ground inside a closed ring can't be walked on at all, as nothing can reach it: a creature placed there appears outside.
-  With a gap it can, though in a small fold a corner that only joins the rest through another tile may stay blocked.
+- Creatures can't walk through a wall: give it a [gate](#gates-in-a-wall) where a path crosses, and in a fold.
+- The ground inside a closed ring without a gate can't be walked on at all, as nothing can reach it: a creature placed there
+  appears outside.
 - Players download the stones with the area: about 8 MB for each 100 m of coursed wall, and a little over half that for a
   rough one.
+
+### Gates in a wall
+
+1. Click a wall to open it, then a kind under **Gates**: **Field** (a pair of barred farm gates, 3.7 m wide), **Garden** (a
+   boarded gate with an arched top, 2 m), **Iron** (a pair of iron gates taller than the wall, 2 m) or **Gap** (a way through 2 m
+   wide with nothing in it).
+2. Click the wall where it goes. The wall ends on either side of it, with a stone post at each side of a gate.
+
+- Click a gate of the open wall to choose it. Drag it along the wall, pick another kind to change it, **Other way** opens it to
+  the other side, and **Delete gate** (or Delete) closes the wall again.
+- A gate needs 1.2 m of wall on each side and a fairly straight stretch.
+- A gate hangs level, so on a slope one end stands off the ground: [flatten](terrain.md) the ground under it first.
+- The gates are the game's own, so players download nothing more for them. In the module each is a door, tagged
+  `<area>_w<wall>g<gate>`: lock it, give it a key or a script in the toolset, and it keeps them when you export again. Creatures
+  open one that isn't locked by themselves; a player clicks it.
+- **Check paths** walks through every gate from all round it. The game joins its 10 m tiles only at a few points along their
+  edges, so a gate can stand where its pathfinding misses it: the check then names it, with a red marker. Slide it a metre or two
+  along the wall and check again.
 
 ## Layers
 

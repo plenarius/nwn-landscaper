@@ -857,8 +857,9 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
         git.root.set("SoundList", Value::List(list));
         m.set_gff(git_key, &git)?;
     }
-    // Entrances' doors, to link in the toolset.
-    let doors = entrance::doors(game)?;
+    // Entrances' doors, to link in the toolset, and walls' gates.
+    let mut doors = entrance::doors(game)?;
+    doors.extend(entrance::gates(game)?);
     if !doors.is_empty() {
         let git_key = ResKey { resref: area, restype: ResType::GIT };
         let mut git = m.gff(&git_key).context("no GIT")??;

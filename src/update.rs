@@ -216,7 +216,9 @@ pub fn update_installed(
         .and_then(|g| g.root.list("Door List").map(<[_]>::to_vec))
         .unwrap_or_default()
         .into_iter()
-        .filter(|d| d.string("Tag").is_some_and(|t| t.starts_with(format!("{prefix}_ent").as_bytes())))
+        .filter(|d| {
+            crate::generator::engine_door(d).is_some() || d.string("Tag").is_some_and(|t| t.starts_with(format!("{prefix}_ent").as_bytes()))
+        })
         .collect();
     // Object-mode placeables as generated (tags <area>_p<n>), each by its id: its mark, else its tag (one made before the
     // mark, or by the toolset with another tag).
@@ -327,8 +329,13 @@ pub fn update_installed(
             // a builder placed, whatever its tag, has no mark and stays.
             doors.retain(|o| {
                 let tag = o.string("Tag").map_or_default(|t| String::from_utf8_lossy(t).into_owned());
-                let gone = crate::generator::door_mark(o).is_some_and(|id| {
-                    tag == format!("{prefix}_ent{id}") && !entrance_doors.iter().any(|d| d.string("Tag") == o.string("Tag"))
+                let gone = crate::generator::engine_door(o).is_some_and(|of| {
+                    // (A gate goes whatever the toolset named it: its wall's opening is gone with it.)
+                    if of.0 == crate::generator::GATE_MARK {
+                        return !entrance_doors.iter().any(|d| crate::generator::engine_door(d) == Some(of));
+                    }
+                    tag == crate::generator::engine_door_tag(&prefix, of)
+                        && !entrance_doors.iter().any(|d| d.string("Tag") == o.string("Tag"))
                 });
                 if gone {
                     out.doors_removed.push(tag);
@@ -338,10 +345,10 @@ pub fn update_installed(
             for d in &entrance_doors {
                 // (By its tag, else by its mark: the toolset may have given it another tag, which stays.)
                 let at = doors.iter().position(|o| o.string("Tag") == d.string("Tag")).or_else(|| {
-                    let id = crate::generator::door_mark(d);
+                    let id = crate::generator::engine_door(d);
                     doors.iter().position(|o| {
                         id.is_some()
-                            && crate::generator::door_mark(o) == id
+                            && crate::generator::engine_door(o) == id
                             && !entrance_doors.iter().any(|e| e.string("Tag") == o.string("Tag"))
                     })
                 });
@@ -356,6 +363,12 @@ pub fn update_installed(
                             if let Some(v) = d.get(label) {
                                 o.set(label, v.clone());
                             }
+                        }
+                        // (Another kind of gate, whose opening is another width; one given another look in the toolset keeps it.)
+                        if crate::wall::gate_look(o.integer("Appearance"))
+                            && let Some(v) = d.get("Appearance").filter(|_| crate::wall::gate_look(d.integer("Appearance")))
+                        {
+                            o.set("Appearance", v.clone());
                         }
                         // (A door made before the mark existed gets it now, so it goes too once its entrance does.)
                         if crate::generator::door_mark(o).is_none()
@@ -717,6 +730,33 @@ mod tests {
         };
         same(p, &chest, &["Tag", "OnUsed", "Plot", "Locked", "KeyName", "ItemList", "VarTable"]);
         same(d, &door, &["Tag", "LinkedTo", "LinkedToFlags", "Locked", "KeyName", "TrapFlag", "TrapType", "OnOpen", "VarTable"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_walls_gate_keeps_the_toolsets_lock_and_goes_with_its_opening() {
+        let dir = scratch("gates");
+        let (installed, fresh) = (dir.join("cave.mod"), dir.join("fresh.mod"));
+        let gate = |tag: &str, number: i64, x: f32| {
+            let mut d = placed("Door List", tag, [x, 5.0, 1.0]);
+            crate::things::add_var(&mut d, crate::generator::GATE_MARK, &serde_json::json!({ "type": "int", "value": number }));
+            d
+        };
+        let mut locked = gate("PaddockGate", 1001, 8.0);
+        locked.set("Locked", Value::Byte(1));
+        // (Gate 2 renamed in the toolset, then taken out of its wall in the editor; and a door of the builder's own.)
+        let old = vec![locked, gate("OldGate", 1002, 20.0), placed("Door List", "lsupdt_w1g3", [30.0, 30.0, 1.0])];
+        module(&installed, "cave1", 1, &[], &[("Door List", old)]);
+        module(&fresh, "lsupdt", 2, &[], &[("Door List", vec![gate("lsupdt_w1g1", 1001, 9.0), gate("lsupdt_w2g1", 2001, 12.0)])]);
+        let level = ground(1.0);
+        update_installed(&installed, &fresh, "lsupdt", "lsupdt", Some(&level), &level, &Changes::default()).unwrap();
+        let (_, git) = area_of(&installed, "cave1");
+        let doors = git.list("Door List").unwrap();
+        let mut tags: Vec<_> = doors.iter().map(|d| String::from_utf8_lossy(d.string("Tag").unwrap()).into_owned()).collect();
+        tags.sort();
+        assert_eq!(tags, ["PaddockGate", "lsupdt_w1g3", "lsupdt_w2g1"]);
+        let kept = doors.iter().find(|d| d.string("Tag") == Some(b"PaddockGate")).unwrap();
+        assert_eq!((kept.float("X"), kept.get("Locked")), (Some(9.0), Some(&Value::Byte(1))));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -92,7 +92,7 @@ fn object_id(o: &Struct) -> Option<i64> {
 /// not one placed in the toolset.
 pub fn editors(list: &str, o: &Struct) -> bool {
     (list == "Placeable List" && object_id(o).is_some())
-        || (list == "Door List" && crate::generator::door_mark(o).is_some())
+        || (list == "Door List" && crate::generator::engine_door(o).is_some())
         || crate::things::mark_of(o).is_some()
 }
 
@@ -165,6 +165,10 @@ pub fn summary(are: &Struct, git: Option<&Struct>) -> Json {
                 let mut d = pose(list, o);
                 d["link"] = String::from_utf8_lossy(o.string("LinkedTo").unwrap_or_default()).into_owned().into();
                 doors.insert(id.to_string(), d);
+                continue;
+            }
+            // (A gate stands where its wall has it: one moved in the toolset goes back.)
+            if list == "Door List" && crate::generator::engine_door(o).is_some() {
                 continue;
             }
             match crate::things::mark_of(o) {
