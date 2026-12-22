@@ -129,3 +129,56 @@ fn the_editor_sees_the_wall_the_export_bakes() {
     assert_eq!(seen.mesh.positions.len(), 3 * baked.len());
     assert!(!seen.mesh.footprint.is_empty());
 }
+
+#[test]
+fn a_rough_wall_is_lighter_uneven_on_top_and_stands_in_the_ground_on_any_slope() {
+    let ground = |x: f32, y: f32| Some(10.0 + x / 5.0 - y / 5.0);
+    for w in [
+        serde_json::json!({ "points": [[5, 5], [15, 9], [25, 5]], "height": 1.2, "style": "rough" }),
+        serde_json::json!({ "points": [[5, 5], [15, 5], [15, 15], [5, 15]], "closed": true, "height": 0.6, "style": "rough" }),
+        serde_json::json!({ "points": [[5, 5], [6.3, 5]], "height": 1.8, "style": "rough", "seed": 9 }),
+    ] {
+        let w = wall(w);
+        let t = tris(&w, &ground);
+        let above = |p: &[f32; 3]| p[2] - ground(p[0], p[1]).unwrap();
+        let long = w.line().len as f32;
+        assert!(t.len() as f32 / long < 1200.0 * w.height.max(1.0), "{} triangles on {long} m", t.len());
+        let top = t.iter().flatten().map(above).fold(f32::MIN, f32::max);
+        assert!((w.height - 0.25..w.height + 0.3).contains(&top), "{top} m up, not {}", w.height);
+        assert!(t.iter().all(|t| t.iter().any(|p| above(p) >= -0.081)), "a triangle under the ground");
+        // Its foot is in the ground all along, and no stone sticks out past what blocks walking by more than a hand.
+        let (line, [ox, oy]) = (w.line(), w.points[0].map(f64::from));
+        let spots = Spots::of(&line);
+        let along = |p: &[f32; 3]| spots.along([f64::from(p[0]) - ox, f64::from(p[1]) - oy]);
+        for k in 0..long as usize {
+            let foot = t.iter().flatten().filter(|p| (along(p) - k as f64 - 0.5).abs() < 0.5).map(above).fold(f32::MAX, f32::min);
+            assert!(foot < 0.0, "its foot is {foot} m up {k} m along");
+        }
+        for p in t.iter().flatten() {
+            let (m, _) = line.at(along(p));
+            let off = (f64::from(p[0]) - ox - m[0]).hypot(f64::from(p[1]) - oy - m[1]);
+            assert!(off < 0.55, "a stone {off} m from its middle");
+        }
+    }
+    assert!(Wall::of(&serde_json::json!({ "points": [[5, 5], [15, 5]], "style": "brick" })).is_err());
+}
+
+#[test]
+fn a_rough_wall_s_stones_look_outwards_and_come_out_the_same_again() {
+    let of = |seed: u32| tris(&wall(serde_json::json!({ "points": [[5, 5], [15, 5]], "style": "rough", "seed": seed })), &|_, _| Some(0.0));
+    let t = of(3);
+    assert_eq!(t, of(3));
+    assert_ne!(t, of(4));
+    let (mut south, mut north, mut up) = (0.0, 0.0, 0.0);
+    for t in &t {
+        let n = across(t.map(|p| p.map(f64::from)));
+        let mid = |k: usize| (t[0][k] + t[1][k] + t[2][k]) / 3.0;
+        if n[1].abs() > n[0].hypot(n[2]) && (mid(1) - 5.0).abs() > 0.22 {
+            *(if mid(1) < 5.0 { &mut south } else { &mut north }) += n[1];
+        }
+        if mid(2) > 1.0 {
+            up += n[2];
+        }
+    }
+    assert!(south < -10.0 && north > 10.0 && up > 1.0, "{south} {north} {up}");
+}

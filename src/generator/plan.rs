@@ -2373,7 +2373,8 @@ mod tests {
     fn collision_wall(a: [f64; 2], b: [f64; 2], fraction: Option<f64>) -> Vec<[[f32; 2]; 3]> {
         let at = |t: f64| [(a[0] + (b[0] - a[0]) * t) as f32, (a[1] + (b[1] - a[1]) * t) as f32];
         let run = |t0: f64, t1: f64| {
-            crate::wall::Wall { points: vec![at(t0), at(t1)], closed: false, height: 1.2, pointed: false, seed: 1 }.footprint()
+            crate::wall::Wall { points: vec![at(t0), at(t1)], closed: false, height: 1.2, pointed: false, rough: false, seed: 1 }
+                .footprint()
         };
         let half = 1.335 / (b[0] - a[0]).hypot(b[1] - a[1]);
         fraction.map_or_else(|| run(0.0, 1.0), |f| [run(0.0, f - half), run(f + half, 1.0)].concat())

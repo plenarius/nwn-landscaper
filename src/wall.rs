@@ -10,12 +10,14 @@
 //! In the area file: `"walls": [{ "points": [[12, 30], [25, 34], [41, 31]], "height": 1.2 }]`, the points its middle runs through
 //! in a smooth curve (area metres). `closed` joins the last to the first. `height` is how much stands out of the ground
 //! ([`HEIGHT`]); the rest of the same 1.83 m wall is under it, so a slope never shows its foot. `cap` is `broad` (the default) or
-//! `pointed`, `seed` picks other stones.
+//! `pointed`, `seed` picks other stones. `style` is `coursed` (the default, ajh's) or `rough` ([`rough`]: rubble with loose rocks
+//! on top, which has no `cap`).
 //!
 //! His own mesh is about 5,700 triangles a metre. Here it is about 2,000 at 1.2 m: stones have fewer sides and no backs, the core
 //! behind them is coarser, and what is under the ground is left out.
 
 mod fit;
+mod rough;
 mod stone;
 
 use std::sync::{Arc, Mutex, PoisonError};
@@ -34,6 +36,7 @@ const APART_MIN: f32 = 0.5;
 /// The textures of its stones, the game's plain rock, and the share of the stones that have it: mostly grey, some with lichen, a
 /// few brown (all three alike in number look like a chessboard). The core seen between them is the darkest.
 const STONES: [(&str, f64); 3] = [("tts01_stone18", 0.5), ("tts02_rock00", 0.34), ("ttf01_rock00", 0.16)];
+const ROUGH: [(&str, f64); 3] = [("tts02_rock00", 0.45), ("tts01_stone18", 0.35), ("ttf02_stone06", 0.20)];
 const CORE: &str = "trm02_rock01";
 /// How many metres one repeat of a stone's texture covers: finer than on the ground, so a 30 cm stone has grain.
 const REPEAT: f64 = 1.5;
@@ -56,6 +59,7 @@ pub struct Wall {
     pub closed: bool,
     pub height: f32,
     pub pointed: bool,
+    pub rough: bool,
     pub seed: u32,
 }
 
@@ -99,11 +103,19 @@ impl Wall {
                 _ => bail!("cap is {v}, not broad or pointed"),
             },
         };
+        let rough = match &j["style"] {
+            serde_json::Value::Null => false,
+            v => match v.as_str() {
+                Some("coursed") => false,
+                Some("rough") => true,
+                _ => bail!("style is {v}, not coursed or rough"),
+            },
+        };
         let seed = match &j["seed"] {
             serde_json::Value::Null => 1,
             v => v.as_u64().and_then(|v| u32::try_from(v).ok()).with_context(|| format!("seed is {v}, not a whole number"))?,
         };
-        let wall = Wall { points, closed, height, pointed, seed };
+        let wall = Wall { points, closed, height, pointed, rough, seed };
         if let Some(why) = fit::refusal(&wall.line()) {
             bail!("it can't be built: {why}");
         }
@@ -203,10 +215,10 @@ struct Part([Vec<Tri>; 4]);
 /// Wall `w`'s model in area metres, on `ground`, in parts along it ([`PART`]). Their footprints are empty: [`Wall::footprint`] is
 /// the whole wall's.
 pub fn model(w: &Wall, ground: &Ground<'_>) -> Result<Vec<Flat>> {
-    let laid = laid(w)?;
-    let (line, stones) = &*laid;
     let [ox, oy] = w.points[0].map(f64::from);
     let height = |x: f64, y: f64| ground((x + ox) as f32, (y + oy) as f32).map(f64::from);
+    let laid = if w.rough { Arc::new((w.line(), Vec::new())) } else { laid(w)? };
+    let (line, stones) = &*laid;
     // (The original's 1.83 m wall, sunk until `height` of it shows.)
     let sunk = fit::CROWN - f64::from(w.height);
     let n = (line.len / PART).ceil().max(1.0) as usize;
@@ -219,6 +231,21 @@ pub fn model(w: &Wall, ground: &Ground<'_>) -> Result<Vec<Flat>> {
             parts[k].0[texture].push((p.map(|c| [c[0] + ox, c[1] + oy, c[2]]), uv.map(|c| c.map(|v| v / REPEAT)), n));
         }
     };
+    let pick = |looks: &[(&str, f64); 3], look: f64| {
+        let mut upto = 0.0;
+        let at = looks.iter().position(|(_, share)| {
+            upto += share;
+            look < upto
+        });
+        at.unwrap_or(0)
+    };
+    if w.rough {
+        let under = |p: P2| height(p[0], p[1]);
+        rough::build(line, f64::from(w.height), w.seed, &under, &mut |s, look, t| {
+            add(part(s), look.map_or(STONES.len(), |l| pick(&ROUGH, l)), t);
+        });
+        return Ok(flats(parts, &ROUGH));
+    }
     for (k, s) in stones.iter().enumerate() {
         // Every stone keeps level and stands at the height of the ground under the wall's middle beside it, both faces and the
         // coping alike: on ground that falls across the wall, its courses still meet.
@@ -240,12 +267,7 @@ pub fn model(w: &Wall, ground: &Ground<'_>) -> Result<Vec<Flat>> {
             ]
         };
         for (look, tris) in stone::shape(s, w.pointed) {
-            let mut upto = 0.0;
-            let texture = STONES.iter().position(|(_, share)| {
-                upto += share;
-                look < upto
-            });
-            let texture = texture.unwrap_or(0);
+            let texture = pick(&STONES, look);
             // Each stone from its own piece of the texture.
             let from = [look * 7.0, k as f64 * 0.618_034].map(|v| v.fract() * REPEAT);
             for t in tris {
@@ -261,7 +283,12 @@ pub fn model(w: &Wall, ground: &Ground<'_>) -> Result<Vec<Flat>> {
         }
     }
     core(line, w.pointed, &height, sunk, &mut |s, t| add(part(s), STONES.len(), t));
-    Ok(parts.into_iter().map(Part::flat).filter(|f| !f.mesh.positions.is_empty()).collect())
+    Ok(flats(parts, &STONES))
+}
+
+/// The parts that have anything in them, their stones textured with `looks`.
+fn flats(parts: Vec<Part>, looks: &[(&str, f64); 3]) -> Vec<Flat> {
+    parts.into_iter().map(|p| p.flat(looks)).filter(|f| !f.mesh.positions.is_empty()).collect()
 }
 
 /// The direction triangle `p` looks in, as long as twice its area.
@@ -338,10 +365,10 @@ impl<'a> Spots<'a> {
 }
 
 impl Part {
-    fn flat(self) -> Flat {
+    fn flat(self, looks: &[(&str, f64); 3]) -> Flat {
         let mut f = Flat::default();
         let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
-        for (texture, tris) in STONES.into_iter().map(|(t, _)| t).chain([CORE]).zip(self.0) {
+        for (texture, tris) in looks.iter().map(|(t, _)| *t).chain([CORE]).zip(self.0) {
             let first = f.mesh.positions.len() / 3;
             for (p, uv, n) in tris {
                 let long = |n: [f64; 3]| (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
