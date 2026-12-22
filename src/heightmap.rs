@@ -52,6 +52,8 @@
 //! else slopes straight from end to end, and is as wide as its pieces' walkable width; a kit the server doesn't have is built
 //! as planks.
 //!
+//! Walls, optional: `"walls": [{ "points": [[12, 30], [25, 34], [41, 31]], "height": 1.2 }]`, dry-stone walls (wall.rs has the rest).
+//!
 //! Tag prefix, optional: `"tagPrefix": "rivl"`, what the tags the engine gives start with (entrance doors `<prefix>_ent<id>`,
 //! object-mode placeables `<prefix>_p<id>`) in place of the area's name: a canvas's pieces share the canvas's, so a re-cut that moves
 //! a door into another piece keeps its tag.
@@ -685,6 +687,8 @@ pub struct Heightmap {
     pub objects: Vec<Object>,
     /// Bridges over lower ground (see the module comment).
     pub bridges: Vec<Bridge>,
+    /// Dry-stone walls (wall.rs).
+    pub walls: Vec<crate::wall::Wall>,
     /// Particle placements baked into the tiles (see `ambience`).
     pub ambience: Vec<crate::ambience::Placement>,
     /// Waterfalls drawn by hand (Draw > Waterfall; generator/falls.rs).
@@ -1087,8 +1091,10 @@ pub(crate) fn read(json_path: &Path) -> Result<Arc<Heightmap>> {
         normals: Default::default(),
         walk_deep: Default::default(),
         bridges: Vec::new(),
+        walls: Vec::new(),
     };
     hm.bridges = bridges_of(&j["bridges"], |x, y| hm.at(x, y))?;
+    hm.walls = crate::wall::walls_of(&j["walls"])?;
     // (A rope hangs clear of the water too; a chasm has nothing under it to touch.)
     let mut bridges = std::mem::take(&mut hm.bridges);
     let under = |x: f32, y: f32| (!hm.in_chasm(x, y)).then(|| hm.at(x, y).max(hm.surface_at(x, y).unwrap_or(f32::MIN)));
@@ -1155,6 +1161,12 @@ fn in_range(hm: &Heightmap) -> Result<()> {
         anyhow::ensure!(inside(a.x, a.y), "{}: outside the {w} by {h} m area", what());
         anyhow::ensure!(a.z.is_finite() && a.bearing.is_finite(), "{}: its height and bearing must be numbers", what());
         anyhow::ensure!(SCALE.contains(&a.scale), "{}: its size is {}, not {} to {}", what(), a.scale, SCALE.start(), SCALE.end());
+    }
+    // (A canvas piece has the whole of a wall that crosses into it, so its points may be on the halo.)
+    for (k, wall) in hm.walls.iter().enumerate() {
+        if let Some(p) = wall.points.iter().find(|p| !on_ground(p[0], p[1])) {
+            bail!("wall {k}: its point {} is outside the {w} by {h} m area and its halo", at(p[0], p[1]));
+        }
     }
     for (k, f) in hm.falls.iter().enumerate() {
         anyhow::ensure!(f.lip.len() <= MAX_FALL_POINTS, "waterfall {k}: its lip has more than {MAX_FALL_POINTS} points");
@@ -2193,6 +2205,7 @@ pub(crate) mod tests {
             normals: Default::default(),
             walk_deep: Default::default(),
             bridges: Vec::new(),
+            walls: Vec::new(),
         };
         assert_eq!(hm.at(10.0, 0.0), 1.0);
         assert_eq!(hm.at(5.0, 0.0), 0.5);
@@ -2293,6 +2306,7 @@ pub(crate) mod tests {
             normals: Default::default(),
             walk_deep: Default::default(),
             bridges: Vec::new(),
+            walls: Vec::new(),
         }
     }
 

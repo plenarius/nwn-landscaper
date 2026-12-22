@@ -381,6 +381,12 @@ pub(crate) fn request(text: &str) -> Result<Request> {
     {
         extra.insert("bridges", b.clone());
     }
+    // Dry-stone walls (Draw > Wall), as saved.
+    if o["walls"].is_array()
+        && let Some(w) = r.get("walls")
+    {
+        extra.insert("walls", w.clone());
+    }
     // The export settings as saved; none when never chosen (crate::export_settings reads an older area's from its atmosphere).
     if o["export"].is_object()
         && let Some(e) = r.get("export")

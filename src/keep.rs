@@ -239,6 +239,13 @@ pub fn fingerprints(hm: &Heightmap) -> (String, Vec<String>) {
             for e in hm.entrances.iter().filter(|e| near(e.x, e.y) || e.width.max(e.depth) > NEAR) {
                 t.update(format!("e {e:?}").as_bytes());
             }
+            // (A wall as near as its blocking reaches into the tile's walkmesh: a sample past its half width.)
+            for w in &hm.walls {
+                let (x0, y0) = (tx as f32 * 10.0 - 1.0, ty as f32 * 10.0 - 1.0);
+                if w.footprint().iter().flatten().any(|p| (x0..=x0 + 12.0).contains(&p[0]) && (y0..=y0 + 12.0).contains(&p[1])) {
+                    t.update(format!("w {w:?}").as_bytes());
+                }
+            }
             // The edge band is drawn by the boundary tiles' own models, when the export builds it (an import records none).
             if edge && (tx == 0 || ty == 0 || tx + 1 == w || ty + 1 == h) {
                 t.update(b"halo");

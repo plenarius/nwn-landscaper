@@ -569,7 +569,7 @@ fn request_parts<'a>(query: &str, body: &'a [u8]) -> Result<Parts<'a>> {
     }
     // The things the editor placed (creatures, triggers...), the area's own settings, its particles, its drawn waterfalls and its
     // export settings.
-    for key in ["things", "settings", "originals", "ambience", "falls", "export", "bridges"] {
+    for key in ["things", "settings", "originals", "ambience", "falls", "export", "bridges", "walls"] {
         if let Some(v) = extra.get(key).filter(|v| !v.is_null()) {
             header[key] = v.clone();
         }
@@ -873,6 +873,7 @@ fn previous_heights(dir: &Path, name: &str) -> Option<crate::heightmap::Heightma
         normals: Default::default(),
         walk_deep: Default::default(),
         bridges: Vec::new(),
+        walls: Vec::new(),
     })
 }
 

@@ -18,6 +18,8 @@ pub struct Occluders {
     masks: Vec<Mask>,
     /// By texture name: a digest of how it stops light ([`Stops`]), for the shadow cache.
     stops: HashMap<String, [u8; 20]>,
+    /// By an object's index in the scene: the first part's of the wall it is a part of. A wall is one thing to its own vertices.
+    wall: HashMap<u32, u32>,
 }
 
 /// A triangle: a corner, its two edges from it, the same for its texture coordinates, and its cut-out (`NONE`: solid).
@@ -148,7 +150,15 @@ impl Occluders {
         let mut stops_of: HashMap<String, [u8; 20]> = HashMap::new();
         let mut masks = Vec::new();
         let mut tris = Vec::new();
+        let mut wall = HashMap::new();
+        let mut walls: HashMap<&str, u32> = HashMap::new();
         for (owner, p) in objects.iter().enumerate().filter(|(_, p)| p.baked) {
+            let mut owner = owner;
+            if p.what.starts_with(crate::objects::WALL) {
+                let first = *walls.entry(&p.what).or_insert(owner as u32);
+                wall.insert(owner as u32, first);
+                owner = first as usize;
+            }
             for (texture, first, count, _) in &p.groups {
                 let mask = match by_name.get(texture) {
                     Some(m) => *m,
@@ -191,7 +201,7 @@ impl Occluders {
         if tris.is_empty() {
             return None;
         }
-        let mut o = Occluders { tris, nodes: Vec::new(), masks, stops: stops_of };
+        let mut o = Occluders { tris, nodes: Vec::new(), masks, stops: stops_of, wall };
         o.nodes.push(Node { lo: [0.0; 3], hi: [0.0; 3], start: 0, count: 0 });
         let n = o.tris.len();
         o.split(0, 0, n, 0);
@@ -373,6 +383,7 @@ impl Occluders {
     /// shaded by its own triangles.
     pub fn through_but(&self, o: [f32; 3], d: [f32; 3], far: f32, skip: usize) -> f32 {
         let skip = u32::try_from(skip).unwrap_or(u32::MAX);
+        let skip = self.wall.get(&skip).copied().unwrap_or(skip);
         let mut left = 1.0f32;
         self.hits(o, d, far, skip, |t, u, v| {
             let opacity = match t.mask {
@@ -440,6 +451,17 @@ mod tests {
             model: [0; 20],
             positions,
         }
+    }
+
+    #[test]
+    fn a_wall_s_parts_do_not_shade_each_other_but_shade_the_rest() {
+        let square =
+            |x: f32| vec![[x, 0.0, 5.0], [x + 1.0, 0.0, 5.0], [x + 1.0, 1.0, 5.0], [x, 0.0, 5.0], [x + 1.0, 1.0, 5.0], [x, 1.0, 5.0]];
+        let part = |x: f32, what: &str| Placed { what: format!("{}{what}", crate::objects::WALL), ..placed(square(x)) };
+        let o = Occluders::build(&[placed(square(9.0)), part(0.0, "a"), part(1.0, "a"), part(2.0, "b")]).expect("triangles");
+        let at = |x: f32, own: usize| o.through_but([x, 0.3, 0.0], [0.0, 0.0, 1.0], 100.0, own);
+        assert_eq!([at(0.5, 2), at(1.5, 1), at(1.5, 2)], [1.0; 3], "its own wall");
+        assert_eq!([at(0.5, 0), at(0.5, 3), at(2.5, 1), at(9.5, 1)], [0.0; 4], "anything else");
     }
 
     #[test]

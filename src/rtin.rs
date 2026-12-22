@@ -31,8 +31,8 @@ type P = (usize, usize);
 
 /// Triangulates with height error at most `max_error`, also splitting any triangle whose samples disagree on walkability (down to the
 /// sample spacing). With `full_border`, the tile's border is split at every sample, so neighbouring tiles built from the same samples
-/// share their edge vertices exactly.
-pub fn build(s: &Samples, max_error: f32, full_border: bool) -> Mesh {
+/// share their edge vertices exactly. `refine` requests further subdivision of a triangle even when its samples agree.
+pub fn build(s: &Samples, max_error: f32, full_border: bool, refine: impl Fn([(usize, usize); 3]) -> bool) -> Mesh {
     let size = s.size;
     let tile = size - 1;
     assert!(tile.is_power_of_two(), "RTIN needs 2^k + 1 samples a side");
@@ -48,7 +48,9 @@ pub fn build(s: &Samples, max_error: f32, full_border: bool) -> Mesh {
         let interpolated = (s.height[idx(a)] + s.height[idx(b)]) / 2.0;
         let mut e = (interpolated - s.height[idx(m)]).abs();
         let w = [s.walkable[idx(a)], s.walkable[idx(b)], s.walkable[idx(c)], s.walkable[idx(m)]];
-        if w.iter().any(|&v| v != w[0]) {
+        // A solid footprint can intersect a triangle without covering any of its samples.
+        // Force refinement through the same shared midpoint error tree, not a second mesh.
+        if w.iter().any(|&v| v != w[0]) || refine([a, b, c]) {
             e = f32::INFINITY;
         }
         // A hypotenuse lying on the tile border: split it while it is longer than one sample step.
@@ -135,7 +137,7 @@ mod tests {
     fn full_border_has_every_border_sample() {
         let size = 9;
         let s = Samples { size, height: vec![0.0; size * size], walkable: vec![true; size * size] };
-        let m = build(&s, 0.1, true);
+        let m = build(&s, 0.1, true, |_| false);
         for k in 0..size {
             for p in [(k, 0), (k, size - 1), (0, k), (size - 1, k)] {
                 assert!(m.verts.contains(&p), "border sample {p:?} missing");
@@ -147,7 +149,7 @@ mod tests {
     fn flat_tile_is_two_triangles() {
         let size = 17;
         let s = Samples { size, height: vec![0.0; size * size], walkable: vec![true; size * size] };
-        assert_eq!(build(&s, 0.1, false).tris.len(), 2);
+        assert_eq!(build(&s, 0.1, false, |_| false).tris.len(), 2);
     }
 
     #[test]
@@ -155,7 +157,7 @@ mod tests {
         let size = 17;
         let height: Vec<f32> = (0..size * size).map(|i| ((i % size) as f32 * 0.7).sin() * 2.0 + (i / size) as f32 * 0.1).collect();
         let s = Samples { size, height, walkable: vec![true; size * size] };
-        let m = build(&s, 0.05, false);
+        let m = build(&s, 0.05, false, |_| false);
         let area: f64 = m
             .tris
             .iter()

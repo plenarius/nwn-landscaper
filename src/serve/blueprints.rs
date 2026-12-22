@@ -208,6 +208,13 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                 Err(e) => fail(400, &e),
             }
         }
+        // A dry-stone wall's model (wall.rs), the same way: `w`, its entry and the ground under it.
+        (Method::Get, "/api/wall") => {
+            match serde_json::from_str(&query.text("w")).map_err(anyhow::Error::from).and_then(|j| crate::wall::preview(&j)) {
+                Ok(f) => wall_response(&f),
+                Err(e) => fail(400, &e),
+            }
+        }
         // The game's and haks' textures by name, for a bridge's own (`q`: part of a name).
         (Method::Get, "/api/game-textures") => {
             let limit = query.number::<usize>("limit").unwrap_or(60).clamp(1, 200);
@@ -251,6 +258,23 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
 /// a 2048 texture's texel), written from their f32. Through a `serde_json::Value` every number was an f64 of 17 digits: a bridge
 /// was 4 to 23 MB.
 fn model_response(f: &crate::models::Flat) -> Answer {
+    Response::from_data(serde_json::to_vec(&short(f)).unwrap_or_default()).with_header(response_header("Content-Type", "application/json"))
+}
+
+/// [`model_response`] with each corner's normal: a wall's stones are shaded round, which its triangles alone don't tell.
+fn wall_response(f: &crate::models::Flat) -> Answer {
+    let mut text = serde_json::to_vec(&short(f)).unwrap_or_default();
+    // (Written after the rest: a Flat keeps its normals to itself.)
+    let normals: Vec<[f32; 3]> = f.normals.iter().map(|n| n.map(|v| v + 0.0)).collect();
+    text.pop();
+    text.extend(b",\"normals\":");
+    text.extend(serde_json::to_vec(&normals).unwrap_or_default());
+    text.push(b'}');
+    Response::from_data(text).with_header(response_header("Content-Type", "application/json"))
+}
+
+/// `f` with its numbers written short, without its normals.
+fn short(f: &crate::models::Flat) -> crate::models::Flat {
     // (Divided, not multiplied by a step: the nearest f32 to k / 1000, which is written in the fewest digits.)
     let round = |v: f32, per: f32| (v * per).round() / per + 0.0;
     let mut f = f.clone();
@@ -261,11 +285,20 @@ fn model_response(f: &crate::models::Flat) -> Answer {
     for uv in &mut f.mesh.uvs {
         *uv = uv.map(|v| round(v, 1e4));
     }
-    Response::from_data(serde_json::to_vec(&f).unwrap_or_default()).with_header(response_header("Content-Type", "application/json"))
+    f
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_wall_is_sent_with_its_normals() {
+        let mut f = crate::models::Flat::default();
+        f.mesh.positions = vec![[0.1, -1.0, 2.0]];
+        f.normals = vec![[-0.0, 0.6, -0.8]];
+        let j: serde_json::Value = serde_json::from_reader(super::wall_response(&f).into_reader()).unwrap();
+        assert_eq!((j["positions"].as_array().unwrap().len(), j["normals"].to_string().as_str()), (1, "[[0.0,0.6,-0.8]]"));
+    }
+
     #[test]
     fn a_models_numbers_are_written_short_in_the_same_shape() {
         let mut f = crate::models::Flat::default();

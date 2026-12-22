@@ -593,6 +593,7 @@ mod tests {
             normals: Default::default(),
             walk_deep: Default::default(),
             bridges: Vec::new(),
+            walls: Vec::new(),
         }
     }
 
@@ -981,6 +982,7 @@ mod entrance_door_tests {
             normals: Default::default(),
             walk_deep: Default::default(),
             bridges: Vec::new(),
+            walls: Vec::new(),
         };
         let u = update_installed(&installed, &fresh, "lsdoor", "lsdoor", None, &ground, &Changes::default()).unwrap();
         assert_eq!(u.doors_removed, ["lsdoor_ent2"]);
