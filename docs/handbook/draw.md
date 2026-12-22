@@ -484,12 +484,29 @@ Kits are a server's: list them in `bridge_kits.json` in the data folder (`~/.loc
 - **Delete wall** (or Delete) takes it away, **Escape** closes it. Every change is one Ctrl+Z, and is shared in a live session.
 - A wall follows the ground, and follows it again when you shape the ground under it. It moves nothing out of its way: clear
   plants and stones from its line yourself.
-- A wall that turns too tightly for its stones is refused, with the reason. Move its points further apart.
+- A wall that turns too tightly for its stones is refused, with the reason. Move its points further apart, or make the point a
+  [corner](#corners-and-junctions).
 - Creatures can't walk through a wall: give it a [gate](#gates-in-a-wall) where a path crosses, and in a fold.
 - The ground inside a closed ring without a gate can't be walked on at all, as nothing can reach it: a creature placed there
   appears outside.
 - Players download the stones with the area: about 8 MB for each 100 m of coursed wall, and a little over half that for a
   rough one.
+
+### Corners and junctions
+
+- **Corners at its points** makes the wall turn at once at every point instead of in a curve, as a square garden or a house plot
+  does. Tick it before you draw, or with a wall open.
+- For one corner, click that point of the open wall, then **Corner**. While you draw, **Corner** is about the point you laid last.
+- A coursed wall's corners are bonded with cornerstones, long and short by turns, under one coping stone. A rough wall's are
+  rounded a little.
+- A corner can turn by up to 120 degrees, and needs about a metre of wall before the next one, the wall's end or a gate; a
+  sharper corner needs more.
+- **To join a wall to another**, end it on that wall: click beside or on the other wall as you draw, or drag an end there. Within
+  0.9 m the end goes onto it, and the wall is cut off at the other's face. Put on the end of the other wall, it sits flush
+  with that end and makes a corner of two walls.
+- Two walls that cross are joined where they do: the one drawn later is cut off on each side of the other. They can differ in
+  style and height; what is higher runs on over the lower one.
+- Move or bend a wall and the ends joined to it go with it, in the same step.
 
 ### Gates in a wall
 

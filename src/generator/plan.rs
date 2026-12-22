@@ -2376,6 +2376,7 @@ mod tests {
             crate::wall::Wall {
                 points: vec![at(t0), at(t1)],
                 closed: false,
+                corners: Vec::new(),
                 height: 1.2,
                 pointed: false,
                 rough: false,

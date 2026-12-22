@@ -6,6 +6,11 @@ use super::*;
 /// The original fitter's stones for three walls (docs in the file): made once from ajh's `demo.js`.
 const ORIGINAL: &str = include_str!("original.json");
 
+/// The model of `w` with no other wall near.
+fn alone(w: &Wall, ground: &Ground<'_>) -> Result<Vec<Flat>> {
+    model(w, std::iter::empty(), ground)
+}
+
 fn wall(j: serde_json::Value) -> Wall {
     Wall::of(&j).unwrap()
 }
@@ -39,7 +44,7 @@ fn stones_are_laid_as_the_original_lays_them() {
 
 /// Triangles of `w` on `ground`, all parts.
 fn tris(w: &Wall, ground: &Ground<'_>) -> Vec<[[f32; 3]; 3]> {
-    model(w, ground).unwrap().iter().flat_map(|f| f.mesh.positions.as_chunks::<3>().0.to_vec()).collect()
+    alone(w, ground).unwrap().iter().flat_map(|f| f.mesh.positions.as_chunks::<3>().0.to_vec()).collect()
 }
 
 #[test]
@@ -68,7 +73,7 @@ fn a_wall_stands_its_height_out_of_the_ground_and_nothing_is_left_buried() {
 #[test]
 fn its_faces_look_outwards() {
     let w = wall(serde_json::json!({ "points": [[5, 5], [15, 5]] }));
-    let parts = model(&w, &|_, _| Some(0.0)).unwrap();
+    let parts = alone(&w, &|_, _| Some(0.0)).unwrap();
     // What each side shows, summed by area: the south face's triangles left of the middle look south, the north's north.
     let (mut south, mut north, mut up) = (0.0, 0.0, 0.0);
     for f in &parts {
@@ -100,9 +105,9 @@ fn a_wall_moved_or_raised_keeps_its_stones() {
 #[test]
 fn a_wall_is_cut_in_parts_too_low_to_fade_and_blocks_where_it_stands() {
     let w = wall(serde_json::json!({ "points": [[5, 5], [35, 5]], "height": 1.8 }));
-    let parts = model(&w, &|x, _| Some(x)).unwrap();
+    let parts = alone(&w, &|x, _| Some(x)).unwrap();
     assert!(parts.iter().all(|f| f.mesh.max[2] - f.mesh.min[2] < 5.2), "a 45 degree slope");
-    let gentle = model(&w, &|x, _| Some(x / 3.0)).unwrap();
+    let gentle = alone(&w, &|x, _| Some(x / 3.0)).unwrap();
     assert!(gentle.iter().all(|f| f.mesh.max[2] - f.mesh.min[2] < 4.0));
     let foot = w.footprint();
     assert_eq!(foot.len(), 2, "a straight wall is one strip");
@@ -116,7 +121,7 @@ fn what_no_wall_can_be_built_of_says_why() {
     let unbuilt = |points: serde_json::Value| {
         let of = |style: &str| {
             let w = wall(serde_json::json!({ "points": points, "style": style }));
-            format!("{:#}", model(&w, &|_, _| Some(0.0)).unwrap_err())
+            format!("{:#}", alone(&w, &|_, _| Some(0.0)).unwrap_err())
         };
         assert_eq!(of("coursed"), of("rough"));
         of("rough")
@@ -256,7 +261,7 @@ fn a_gate_opens_the_wall_and_hangs_a_door_between_its_posts() {
 
 #[test]
 fn a_gate_with_no_room_or_on_a_bend_says_so() {
-    let why = |j: serde_json::Value| model(&wall(j), &|_, _| Some(0.0)).unwrap_err().to_string();
+    let why = |j: serde_json::Value| alone(&wall(j), &|_, _| Some(0.0)).unwrap_err().to_string();
     let end = why(serde_json::json!({ "points": [[0, 0], [10, 0]], "gates": [{ "id": 1, "kind": "field", "at": 0.05 }] }));
     assert!(end.contains("1.2 m of wall on each side"), "{end}");
     let close = serde_json::json!([{ "id": 1, "kind": "gap", "at": 0.4 }, { "id": 2, "kind": "gap", "at": 0.6 }]);
@@ -277,7 +282,7 @@ fn a_ring_with_a_gate_where_it_closes_is_whole_but_for_the_gate() {
         let (runs, seats) = gate::cut(&line, &ring.gates).unwrap();
         assert_eq!((runs.len(), seats.len()), (1, 1));
         assert!((runs[0].len - (line.len - 2.0)).abs() < 0.02, "{} of {}", runs[0].len, line.len);
-        assert!(!model(&ring, &|_, _| Some(0.0)).unwrap().is_empty());
+        assert!(!alone(&ring, &|_, _| Some(0.0)).unwrap().is_empty());
     }
 }
 
@@ -304,4 +309,192 @@ fn a_gate_is_walked_from_a_step_off_each_side() {
     let fold = wall(serde_json::json!({ "points": [[5, 5], [15, 5], [15, 15], [5, 15]], "closed": true }));
     let (middle, far) = ring(&fold).unwrap();
     assert!((middle.0 - 10.0).abs() < 0.05 && (middle.1 - 10.0).abs() < 0.05 && (7.0..8.0).contains(&far), "{middle:?} {far}");
+}
+
+/// What `t`'s triangles leave open: how much of the ground plan within `half` metres of the middle has no triangle over it.
+fn bare(t: &[[[f32; 3]; 3]], w: &Wall, half: f32) -> Vec<[f32; 2]> {
+    let line = w.line();
+    let o = w.points[0];
+    let spots = Spots::of(&line);
+    let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+    for p in t.iter().flatten() {
+        for k in 0..2 {
+            (lo[k], hi[k]) = (lo[k].min(p[k]), hi[k].max(p[k]));
+        }
+    }
+    let mut out = Vec::new();
+    let steps = |k: usize| ((hi[k] - lo[k]) / 0.05) as usize;
+    for (i, j) in (0..steps(0)).flat_map(|i| (0..steps(1)).map(move |j| (i, j))) {
+        let p = [lo[0] + (i as f32 + 0.37) * 0.05, lo[1] + (j as f32 + 0.37) * 0.05];
+        let q = [f64::from(p[0] - o[0]), f64::from(p[1] - o[1])];
+        let s = spots.along(q);
+        let (m, _) = line.at(s);
+        // (Not past an open wall's own ends.)
+        if (line.closed || (0.4..line.len - 0.4).contains(&s))
+            && (q[0] - m[0]).hypot(q[1] - m[1]) < f64::from(half)
+            && !t.iter().any(|t| crate::objects::inside(&t.map(|p| [p[0], p[1]]), p[0], p[1]))
+        {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// A wall that turns by `turn` degrees at its middle point.
+fn elbow(turn: f32, style: &str, seed: u32) -> Wall {
+    let (s, c) = turn.to_radians().sin_cos();
+    wall(serde_json::json!({ "points": [[5, 5], [9, 5], [9.0 + 4.0 * c, 5.0 + 4.0 * s]], "corners": [1], "style": style, "seed": seed }))
+}
+
+#[test]
+fn a_corner_is_whole_at_any_turn_and_stays_within_its_faces() {
+    for style in ["coursed", "rough"] {
+        for turn in [-118.0_f32, -90.0, -45.0, 3.0, 20.0, 60.0, 90.0, 118.0] {
+            for seed in 1..4 {
+                let w = elbow(turn, style, seed);
+                let t = tris(&w, &|_, _| Some(0.0));
+                let open = bare(&t, &w, 0.2);
+                assert!(open.is_empty(), "{style} {turn}: open at {open:?}");
+                // No further off the corner than where its faces meet.
+                let out = 0.5 / (turn.abs().to_radians() / 2.0).cos();
+                let off = t.iter().flatten().filter(|p| p[0] > 8.6).map(|p| {
+                    let (s, c) = turn.to_radians().sin_cos();
+                    let along = (p[0] - 9.0) * c + (p[1] - 5.0) * s;
+                    if along > 0.0 {
+                        ((p[1] - 5.0) * c - (p[0] - 9.0) * s).abs()
+                    } else {
+                        (p[0] - 9.0).hypot(p[1] - 5.0).min((p[1] - 5.0).abs())
+                    }
+                });
+                let off = off.fold(0.0, f32::max);
+                assert!(off < out + 0.06, "{style} {turn}: {off} m out, not {out}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_corner_s_stones_look_outwards_and_do_not_overlap_the_legs_own() {
+    let w = elbow(90.0, "coursed", 2);
+    let line = w.line();
+    assert_eq!(line.corners.len(), 1);
+    let legs = line.legs();
+    let quoins: Vec<_> = (0..10).map(|row| legs[0].ends[1].unwrap().arms(w.seed, row)).collect();
+    assert!(quoins.windows(2).all(|q| (q[0][0] > q[0][1]) != (q[1][0] > q[1][1])), "long and short by turns: {quoins:?}");
+    for (k, leg) in legs.iter().enumerate() {
+        for s in fit::lay_leg(&leg.line, leg.ends, 1, w.seed, false).unwrap() {
+            // (The outer faces of a left turn are on the right: south of the first leg, east of the second.)
+            let ends = [s.a, s.b];
+            let far = if k == 0 {
+                ends.map(|p| p[0]).into_iter().fold(f64::MIN, f64::max)
+            } else {
+                -ends.map(|p| p[1]).into_iter().fold(f64::MAX, f64::min)
+            };
+            assert!(far < 4.0 * f64::from(u8::from(k == 0)) + 0.24, "leg {k}: {s:?}");
+        }
+    }
+    for f in alone(&w, &|_, _| Some(0.0)).unwrap() {
+        for (p, n) in f.mesh.positions.as_chunks::<3>().0.iter().zip(f.normals.as_chunks::<3>().0) {
+            let a = across(p.map(|p| p.map(f64::from)));
+            if p.iter().any(|p| (p[0] - 9.0).hypot(p[1] - 5.0) > 0.7) {
+                continue;
+            }
+            assert!((0..3).map(|k| a[k] * f64::from(n[0][k] + n[1][k] + n[2][k])).sum::<f64>() > -1e-3, "lit from behind: {p:?} {n:?}");
+        }
+    }
+}
+
+#[test]
+fn a_garden_with_four_corners_and_a_gate_is_square_and_shut() {
+    for style in ["coursed", "rough"] {
+        let w = wall(
+            serde_json::json!({ "points": [[5, 5], [15, 5], [15, 13], [5, 13]], "closed": true, "corners": [0, 1, 2, 3], "style": style,
+            "gates": [{ "id": 1, "kind": "gap", "at": 5.0 / 36.0 }] }),
+        );
+        let line = w.line();
+        assert!((line.len - 36.0).abs() < 1e-3 && line.corners.len() == 4, "{} {:?}", line.len, line.corners);
+        assert!(!alone(&w, &|x, y| Some(x * 0.1 - y * 0.2)).unwrap().is_empty());
+        // Every way out of its middle is blocked but the gate's.
+        let foot = w.footprint();
+        for k in 0..720 {
+            let (s, c) = (k as f32 * 0.5_f32).to_radians().sin_cos();
+            let hit = (0..900).map(|r| r as f32 * 0.01).any(|r| foot.iter().any(|t| crate::objects::inside(t, 10.0 + c * r, 9.0 + s * r)));
+            let gate = s < 0.0 && (c / s * 4.0).abs() < 1.02;
+            assert!(hit || gate, "{style}: a way out at {} degrees", k as f32 * 0.5);
+        }
+        // Its corners are blocked out to where the faces meet.
+        assert!(
+            [[4.75, 4.75], [15.25, 4.75], [15.25, 13.25], [4.75, 13.25]]
+                .iter()
+                .all(|[x, y]| foot.iter().any(|t| crate::objects::inside(t, *x, *y)))
+        );
+    }
+}
+
+#[test]
+fn a_corner_too_sharp_or_crowded_says_so() {
+    let why = |j: serde_json::Value| alone(&wall(j), &|_, _| Some(0.0)).unwrap_err().to_string();
+    assert!(why(serde_json::json!({ "points": [[5, 5], [10, 5], [6, 7]], "corners": [1] })).contains("too sharp"));
+    assert!(why(serde_json::json!({ "points": [[5, 5], [10, 5], [10, 6], [15, 6]], "corners": [1, 2] })).contains("too near"));
+    let gate = serde_json::json!([{ "id": 1, "kind": "gap", "at": 0.5 }]);
+    assert!(why(serde_json::json!({ "points": [[5, 5], [10, 5], [10, 10]], "corners": [1], "gates": gate })).contains("bend"));
+    for bad in [serde_json::json!([0]), serde_json::json!([2]), serde_json::json!([1, 1]), serde_json::json!(["a"])] {
+        assert!(Wall::of(&serde_json::json!({ "points": [[5, 5], [10, 5], [10, 10]], "corners": bad })).is_err());
+    }
+    // A turn that is hardly one is built too, as a corner or as none.
+    for turn in [0.0, 0.8, 1.5, 4.0, 9.0] {
+        let w = elbow(turn, "coursed", 1);
+        assert_eq!(w.line().corners.len(), usize::from(turn > 1.2));
+        assert!(alone(&w, &|_, _| Some(0.0)).is_ok(), "{turn} degrees");
+    }
+}
+
+#[test]
+fn a_wall_that_ends_in_another_or_crosses_it_stops_at_its_face() {
+    let ground = |x: f32, y: f32| Some(x * 0.1 + y * 0.05);
+    for (a, b) in [("coursed", "coursed"), ("coursed", "rough"), ("rough", "coursed"), ("rough", "rough")] {
+        let long = wall(serde_json::json!({ "points": [[5, 5], [25, 5]], "style": a }));
+        for (points, sides) in [([[15, 5], [15, 12]], 1.0), ([[15, 5], [19, 12]], 1.0), ([[15, 12], [15, -2]], 2.0)] {
+            let other = wall(serde_json::json!({ "points": points, "style": b, "seed": 5 }));
+            let of = |w: &Wall, o: &Wall, later: bool| -> Vec<[[f32; 3]; 3]> {
+                let m = model(w, [(o, later)].into_iter(), &ground).unwrap();
+                m.iter().flat_map(|f| f.mesh.positions.as_chunks::<3>().0.to_vec()).collect()
+            };
+            let cut = of(&other, &long, false);
+            let (n, whole) = (cut.len(), tris(&other, &ground).len());
+            assert!(n < whole, "{a} {b}: nothing cut off");
+            // Nothing of it in the other's middle, and it still reaches the other's face from its side.
+            let deep = cut.iter().flatten().filter(|p| (p[1] - 5.0).abs() < 0.12 && p[2] - ground(p[0], p[1]).unwrap() < 0.6).count();
+            assert_eq!(deep, 0, "{a} {b} {points:?}");
+            let near = cut.iter().flatten().filter(|p| p[1] > 5.0).map(|p| p[1]).fold(f32::MAX, f32::min);
+            assert!(near < 5.35, "{a} {b}: it stops {near}");
+            assert_eq!(cut.iter().flatten().any(|p| p[1] < 4.0), sides > 1.0);
+            // The one it joins is whole.
+            assert_eq!(of(&long, &other, true).len(), tris(&long, &ground).len());
+        }
+    }
+}
+
+#[test]
+fn walls_that_only_come_near_leave_each_other_alone() {
+    let long = wall(serde_json::json!({ "points": [[5, 5], [25, 5]], "gates": [{ "id": 1, "kind": "field", "at": 0.5 }] }));
+    // One in the gateway, one at the wall's end point, one beside it.
+    for points in [[[15, 5], [15, 12]], [[25, 5], [25, 12]], [[8, 6], [20, 7]]] {
+        let w = wall(serde_json::json!({ "points": points }));
+        assert!(join::cutters(&w, [(&long, false)].into_iter()).is_empty(), "{points:?}");
+    }
+    // Two that end in each other's sides are cut once.
+    let (a, b) = (wall(serde_json::json!({ "points": [[0, 0], [10, 0]] })), wall(serde_json::json!({ "points": [[9.4, 0.1], [9.4, 8]] })));
+    assert_eq!(join::cutters(&b, [(&a, false)].into_iter()).len(), 1);
+    assert!(join::cutters(&a, [(&b, true)].into_iter()).is_empty());
+}
+
+#[test]
+fn the_editor_sees_a_joined_wall_as_the_export_bakes_it() {
+    let long = serde_json::json!({ "points": [[5, 5], [25, 5]], "height": 1.4, "later": true });
+    let j = serde_json::json!({ "points": [[15, 5], [15, 12]], "ground": vec![[2.0, 2.0, 2.0]; 8], "others": [long] });
+    let seen = preview(&j).unwrap();
+    let baked = model(&wall(j.clone()), [(&wall(long), true)].into_iter(), &|_, _| Some(2.0)).unwrap();
+    assert_eq!(seen.mesh.positions.len(), baked.iter().map(|f| f.mesh.positions.len()).sum::<usize>());
+    assert!(seen.mesh.positions.len() < tris(&wall(j), &|_, _| Some(2.0)).len() * 3);
 }

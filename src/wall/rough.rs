@@ -8,7 +8,8 @@
 
 use std::fmt::Write as _;
 
-use super::fit::{Key, Line, P2, between, key, left};
+use super::corner::miter;
+use super::fit::{Key, Leg, Line, P2, add as plus, between, key, left, mul};
 use super::{Tri, across};
 
 type P3 = [f64; 3];
@@ -26,59 +27,135 @@ const LEAN: f64 = 0.07;
 const INSIDE: f64 = 0.15;
 /// How much of the height (m) the loose rocks on top make up.
 const TOP: f64 = 0.20;
+/// The length (m) of the face round an end.
+const END: f64 = std::f64::consts::PI * HALF;
 /// How far apart (m) the core is cut along the wall.
 const STEP: f64 = 0.5;
+
+/// How far (m) from the middle of the turn a wall's face goes round an outer corner: tighter than round an end.
+const ROUND: f64 = 0.17;
+
+/// How far (m) a wall's face is from its middle, `up` metres over the ground.
+pub(super) fn face_at(up: f64) -> f64 {
+    HALF - LEAN * up
+}
 
 /// A wall's face: a band `long` metres round, up both sides, that meets itself.
 struct Band<'a> {
     line: &'a Line,
-    side: Side,
+    /// Its pieces, each with how far round it starts.
+    pieces: Vec<(f64, Piece<'a>)>,
     long: f64,
 }
 
-/// Which of a wall's faces a band is: a ring has an outer and an inner one, an open wall one round both ends.
-#[derive(Clone, Copy)]
-enum Side {
-    Right,
-    Left,
-    Round,
+/// A piece of a band.
+enum Piece<'a> {
+    /// Beside a leg: from `start` metres along it, `way` along (1) or back (-1), on its right or its left. Past the leg's ends it
+    /// runs straight on.
+    Beside { leg: &'a Leg, start: f64, way: f64 },
+    /// Round a corner or an end, `s` metres along the wall: about `at`, from looking `out`, `radius` metres from the face.
+    Turn { s: f64, at: P2, out: P2, radius: f64 },
 }
 
-/// The length of the face round an end, and how far the middle of its turn is from the wall's end.
-const END: f64 = std::f64::consts::PI * HALF;
+impl<'a> Band<'a> {
+    /// The bands of the wall along `line`, `legs` its legs: a ring has an outer and an inner one, an open wall one round both ends.
+    fn of(line: &'a Line, legs: &'a [Leg]) -> Vec<Band<'a>> {
+        let mut sides: Vec<Vec<(f64, Piece<'a>)>> = Vec::new();
+        for way in [1.0, -1.0] {
+            let mut pieces = Vec::new();
+            for k in 0..legs.len() {
+                let leg = &legs[if way > 0.0 { k } else { legs.len() - 1 - k }];
+                // How far along it this side of it starts and stops: at an end short of it, at an outer corner a little past it.
+                let reach = |end: usize| match leg.ends[end] {
+                    None if line.closed => 0.0,
+                    None => -HALF,
+                    Some(c) if c.reach(-way) > 0.0 => c.reach(-way * (HALF - ROUND)),
+                    Some(c) => c.reach(-way * HALF),
+                };
+                let span = [-reach(0), leg.line.len + reach(1)];
+                let (first, last) = if way > 0.0 { (0, 1) } else { (1, 0) };
+                pieces.push((span[1] - span[0], Piece::Beside { leg, start: span[first], way }));
+                // (An end is turned round about a point short of it, as it runs there.)
+                let short = if leg.ends[last].is_none() && !line.closed { HALF } else { 0.0 };
+                let on = if last == 1 { leg.line.len - short } else { short };
+                let ((p, t), s) = (leg.line.at(on), leg.from + on);
+                let out = mul(left(t), -way);
+                match leg.ends[last] {
+                    None if !line.closed => {
+                        pieces.push((END, Piece::Turn { s, at: p, out, radius: HALF }));
+                    }
+                    Some(c) if c.reach(-way) > 0.0 => {
+                        let at = plus(p, miter(t, c, last, -way * (HALF - ROUND)));
+                        pieces.push((c.turn.abs() * ROUND, Piece::Turn { s, at, out, radius: ROUND }));
+                    }
+                    _ => {}
+                }
+            }
+            sides.push(pieces);
+        }
+        if !line.closed {
+            let back = sides.pop().unwrap_or_default();
+            sides[0].extend(back);
+        }
+        let band = |pieces: Vec<(f64, Piece<'a>)>| {
+            let mut long = 0.0;
+            let mut start = |by: f64| {
+                long += by;
+                long - by
+            };
+            let pieces = pieces.into_iter().map(|(by, p)| (start(by), p)).collect();
+            Band { line, pieces, long }
+        };
+        sides.into_iter().map(band).collect()
+    }
 
-impl Band<'_> {
-    fn of(line: &Line) -> Vec<Band<'_>> {
-        if line.closed {
-            [Side::Right, Side::Left].map(|side| Band { line, side, long: line.len }).into()
+    /// How far round the core behind it is cut: evenly, and in a wall with corners where each piece starts too.
+    fn cuts(&self) -> Vec<f64> {
+        let even = |from: f64, to: f64| {
+            let n = ((to - from) / STEP).ceil().max(1.0) as usize;
+            (0..n).map(move |k| from + (to - from) * k as f64 / n as f64)
+        };
+        let mut out: Vec<f64> = if self.line.corners.is_empty() {
+            even(0.0, self.long).collect()
         } else {
-            vec![Band { line, side: Side::Round, long: 2.0 * (line.len - 2.0 * HALF) + 2.0 * END }]
+            let ends = self.pieces.iter().skip(1).map(|(from, _)| *from).chain([self.long]);
+            self.pieces.iter().zip(ends).flat_map(|((from, _), to)| even(*from, to)).collect()
+        };
+        out.push(self.long);
+        out
+    }
+
+    /// The middle of the inner corner that `u`, where a piece starts or stops, is at; None for any other place.
+    fn fold(&self, u: f64) -> Option<P2> {
+        let n = self.pieces.len();
+        let k = self.pieces.iter().position(|(from, _)| (from - u).abs() < 1e-6).or((u > self.long - 1e-6).then_some(0))?;
+        match (&self.pieces[(k + n - 1) % n].1, &self.pieces[k].1) {
+            (Piece::Beside { .. }, Piece::Beside { leg, way, .. }) if !self.line.corners.is_empty() => {
+                Some(leg.line.at(if *way > 0.0 { 0.0 } else { leg.line.len }).0)
+            }
+            _ => None,
         }
     }
 
-    /// The place `u` along the band: how far along the wall's middle, and the direction outwards there.
+    /// The place `u` along the band: how far along the wall's middle, a point [`HALF`] metres in from the face at the ground, and the
+    /// direction outwards there.
     fn at(&self, u: f64) -> (f64, P2, P2) {
         let u = u.rem_euclid(self.long);
-        let on = |s: f64, sign: f64| {
-            let (p, t) = self.line.at(s.clamp(0.0, self.line.len));
-            (s, p, left(t).map(|v| v * sign))
-        };
-        let straight = self.line.len - 2.0 * HALF;
-        match self.side {
-            Side::Right => on(u, -1.0),
-            Side::Left => on(self.line.len - u, 1.0),
-            Side::Round if u < straight => on(HALF + u, -1.0),
-            Side::Round if u < straight + END => turn(on(HALF + straight, -1.0), (u - straight) / HALF),
-            Side::Round if u < 2.0 * straight + END => on(HALF + straight - (u - straight - END), 1.0),
-            Side::Round => turn(on(HALF, 1.0), (u - 2.0 * straight - END) / HALF),
+        let (from, piece) = &self.pieces[self.pieces.partition_point(|(from, _)| *from <= u).max(1) - 1];
+        match piece {
+            Piece::Beside { leg, start, way } => {
+                let s = start + way * (u - from);
+                let on = s.clamp(0.0, leg.line.len);
+                let (p, t) = leg.line.at(on);
+                (leg.from + on, plus(p, mul(t, s - on)), mul(left(t), -way))
+            }
+            Piece::Turn { s, at, out, radius } => {
+                let (sin, cos) = ((u - from) / radius).sin_cos();
+                let d = [out[0] * cos - out[1] * sin, out[0] * sin + out[1] * cos];
+                (*s, plus(*at, mul(d, radius - HALF)), d)
+            }
         }
     }
-}
-
-/// The direction outwards at `at` turned anticlockwise by `angle`: round a wall's end.
-fn turn((s, p, d): (f64, P2, P2), angle: f64) -> (f64, P2, P2) {
-    let (sin, cos) = angle.sin_cos();
-    (s, p, [d[0] * cos - d[1] * sin, d[0] * sin + d[1] * cos])
 }
 
 /// A corner of a stone: its place, where that is on its texture (m) and the direction its surface looks in.
@@ -99,18 +176,28 @@ fn wave(line: &Line, id: Key, every: f64, s: f64) -> f64 {
 }
 
 /// Adds the stones of a wall `height` metres high along `line`: `add` gets how far along each is, a number from 0 to 1 to pick
-/// its look by (None: the core) and its triangles. `ground` is the ground's height under a point of its middle.
-pub(super) fn build(line: &Line, height: f64, seed: u32, ground: &dyn Fn(P2) -> Option<f64>, add: &mut dyn FnMut(f64, Option<f64>, Tri)) {
+/// its look by (None: the core) and its triangles. `ground` is the ground's height under a point of its middle; `held` says whether a
+/// loose rock there, so high over the ground, would lie in a wall it joins; `loose` gets those rocks' triangles, as `add` the rest.
+pub(super) fn build(
+    line: &Line,
+    height: f64,
+    seed: u32,
+    ground: &dyn Fn(P2) -> Option<f64>,
+    held: &dyn Fn(P2, f64) -> bool,
+    add: &mut dyn FnMut(f64, Option<f64>, Tri),
+    loose: &mut dyn FnMut(f64, f64, Tri),
+) {
+    let legs = line.legs();
     let id = key!(Key::of("rough|"), "{seed}|");
     // Where the face stops and the loose rocks begin: up and down, with a slump here and there.
     let top = |s: f64| {
         let slump = (wave(line, id.and("slump"), 5.0, s) - 0.35).max(0.0) * 0.35 * height;
         height - TOP + 0.07 * wave(line, id.and("top"), 1.1, s) - slump.min(0.28 * height)
     };
-    for (k, band) in Band::of(line).iter().enumerate() {
+    for (k, band) in Band::of(line, &legs).iter().enumerate() {
         face(band, key!(id, "face{k}|"), &top, ground, add);
     }
-    rocks(line, id, &top, ground, add);
+    rocks(line, &legs, id, &top, ground, held, loose);
 }
 
 /// A flat triangle, its texture laid on from the side it faces most, `from` there.
@@ -244,9 +331,9 @@ fn face(
         }
     }
     // The core behind them.
-    let steps = (band.long / STEP).ceil() as usize;
-    for k in 0..steps {
-        let [u, v] = [k, k + 1].map(|k| band.long * k as f64 / steps as f64);
+    for w in band.cuts().windows(2) {
+        // (Up to the end of a piece, not over to the next's start: at an inner corner the wall's middle jumps there.)
+        let [u, v] = [w[0], w[1] - 1e-9];
         let high = |u: f64| top(band.at(u).0) - 0.16;
         let [a, b, c, d] = [[u, FOOT, -INSIDE], [v, FOOT, -INSIDE], [v, high(v), -INSIDE], [u, high(u), -INSIDE]];
         let s = band.at(u).0;
@@ -258,9 +345,28 @@ fn face(
         push([a, b, c]);
         push([a, c, d]);
         // (Its lid, to the wall's middle.)
-        let r = |z: f64| -(HALF - LEAN * z);
-        push([d, c, [v, c[1], r(c[1])]]);
-        push([d, [v, c[1], r(c[1])], [u, d[1], r(d[1])]]);
+        let middle = |u: f64, z: f64| {
+            let p = band.line.at(band.at(u).0.rem_euclid(band.line.len.next_up())).0;
+            Some([p[0], p[1], ground(p)? + z])
+        };
+        if let (Some(d), Some(c), Some(n), Some(m)) = (place(d), place(c), middle(v, c[1]), middle(u, d[1])) {
+            add(s, None, flat([d, c, n], [0.0; 2]));
+            add(s, None, flat([d, n, m], [0.0; 2]));
+            // (At an inner corner, on to the corner's middle and from it.)
+            if let Some(g) = band.fold(v).and_then(|p| Some([p[0], p[1], ground(p)? + high(v)])) {
+                add(s, None, flat([c, g, n], [0.0; 2]));
+            }
+            if let Some(g) = band.fold(u).and_then(|p| Some([p[0], p[1], ground(p)? + high(u)])) {
+                add(s, None, flat([d, m, g], [0.0; 2]));
+                // (Its faces lean apart there: the slit between them.)
+                let ends = [[u - 1e-9, FOOT, -INSIDE], [u - 1e-9, high(u), -INSIDE], [u, FOOT, -INSIDE]].map(place);
+                if let [Some(e), Some(f), Some(a)] = ends {
+                    for t in [[f, d, g], [e, a, d], [e, d, f]] {
+                        add(s, None, flat(t, [0.0; 2]));
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -285,8 +391,24 @@ fn cut(cell: &mut Vec<P2>, c: P2, q: P2) {
 }
 
 /// The loose rocks along the top: one across the wall or two beside each other, every one its own size, turned and tipped.
-fn rocks(line: &Line, id: Key, top: &dyn Fn(f64) -> f64, ground: &dyn Fn(P2) -> Option<f64>, add: &mut dyn FnMut(f64, Option<f64>, Tri)) {
+fn rocks(
+    line: &Line,
+    legs: &[Leg],
+    id: Key,
+    top: &dyn Fn(f64) -> f64,
+    ground: &dyn Fn(P2) -> Option<f64>,
+    held: &dyn Fn(P2, f64) -> bool,
+    add: &mut dyn FnMut(f64, f64, Tri),
+) {
     const SIDES: usize = 8;
+    // Each one's number, how far along it is, how long, and how far out of the middle it lies: at a corner, on its outer side.
+    let mut all: Vec<(Key, f64, f64, P2)> = Vec::new();
+    for (k, leg) in legs.iter().enumerate() {
+        let Some(c) = leg.ends[1] else { continue };
+        let last = leg.line.points.len() - 1;
+        let out = miter(leg.line.dirs[last], c, 1, -c.turn.signum() * 0.16);
+        all.push((key!(id, "corner{k}|"), (leg.from + leg.line.len).rem_euclid(line.len.next_up()), 0.40, out));
+    }
     let mut s = 0.02;
     for k in 0.. {
         let id = key!(id, "rock{k}|");
@@ -294,9 +416,11 @@ fn rocks(line: &Line, id: Key, top: &dyn Fn(f64) -> f64, ground: &dyn Fn(P2) -> 
         if long < 0.12 {
             break;
         }
-        let mid = s + long / 2.0;
+        all.push((id, s + long / 2.0, long, [0.0; 2]));
         s += long * 0.92;
-        let two = id.and("two").random() < 0.4;
+    }
+    for (id, mid, long, out) in all {
+        let two = out == [0.0; 2] && id.and("two").random() < 0.4;
         let half = HALF - LEAN * top(mid);
         for (side, id) in [(-1.0, id.and("a")), (1.0, id.and("b"))].into_iter().take(if two { 2 } else { 1 }) {
             let r = |of: &str| id.and(of);
@@ -304,7 +428,11 @@ fn rocks(line: &Line, id: Key, top: &dyn Fn(f64) -> f64, ground: &dyn Fn(P2) -> 
                 if two { (side * half * 0.52, half * 0.62) } else { (r("off").jitter(0.05), half * (0.80 + 0.22 * r("deep").random())) };
             let high = (0.09 + 0.15 * r("high").random().powi(2)) * if two { 0.85 } else { 1.0 };
             let (p, t) = line.at(mid);
+            let p = plus(p, out);
             let (Some(g), l) = (ground(p), left(t)) else { continue };
+            if held(plus(p, mul(l, off)), top(mid)) {
+                continue;
+            }
             let (sin, cos) = r("turn").jitter(0.45).sin_cos();
             let lean = [r("tip").jitter(0.42), r("lean").jitter(0.30)];
             // A boulder: `a` round it, `out` of the way to its side, `z` up; its surface looks away from its middle there.
@@ -337,7 +465,7 @@ fn rocks(line: &Line, id: Key, top: &dyn Fn(f64) -> f64, ground: &dyn Fn(P2) -> 
             let look = r("look").random();
             let from = [r("u").random() * 3.0, r("v").random() * 3.0];
             let mut push =
-                |t: [&Corner; 3]| add(mid, Some(look), (t.map(|c| c.0), t.map(|c| [c.1[0] + from[0], c.1[1] + from[1]]), t.map(|c| c.2)));
+                |t: [&Corner; 3]| add(mid, look, (t.map(|c| c.0), t.map(|c| [c.1[0] + from[0], c.1[1] + from[1]]), t.map(|c| c.2)));
             for j in 0..SIDES {
                 let i = (j + 1) % SIDES;
                 for w in rings.windows(2) {

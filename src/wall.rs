@@ -11,13 +11,16 @@
 //! in a smooth curve (area metres). `closed` joins the last to the first. `height` is how much stands out of the ground
 //! ([`HEIGHT`]); the rest of the same 1.83 m wall is under it, so a slope never shows its foot. `cap` is `broad` (the default) or
 //! `pointed`, `seed` picks other stones. `style` is `coursed` (the default, ajh's) or `rough` ([`rough`]: rubble with loose rocks
-//! on top, which has no `cap`). `gates` are its ways through ([`gate`]).
+//! on top, which has no `cap`). `corners` numbers the points (from 0) at which it turns at once instead of in a curve
+//! ([`corner`]). `gates` are its ways through ([`gate`]). A wall that ends in another or crosses it is joined to it ([`join`]).
 //!
 //! His own mesh is about 5,700 triangles a metre. Here it is about 2,000 at 1.2 m: stones have fewer sides and no backs, the core
 //! behind them is coarser, and what is under the ground is left out.
 
+mod corner;
 mod fit;
 mod gate;
+mod join;
 mod rough;
 mod stone;
 
@@ -26,7 +29,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use anyhow::{Context, Result, bail, ensure};
 
 use crate::models::Flat;
-use fit::{Kind, Line, P2, Stone, left};
+use fit::{Kind, Leg, Line, P2, Stone, left};
 pub use gate::{Gate, GateKind, doors, doorsteps, gate_look, ring};
 
 /// How far (m) a wall may stand out of the ground: from 2 to 6 feet.
@@ -63,6 +66,8 @@ pub struct Wall {
     pub id: u32,
     pub points: Vec<[f32; 2]>,
     pub closed: bool,
+    /// Which of its points are corners, in order.
+    pub corners: Vec<usize>,
     pub height: f32,
     pub pointed: bool,
     pub rough: bool,
@@ -97,6 +102,15 @@ impl Wall {
             "it is too long: at most {} m",
             fit::MAX_LINE / 40
         );
+        let corners: Vec<usize> = match &j["corners"] {
+            serde_json::Value::Null => Vec::new(),
+            v => serde_json::from_value(v.clone()).context("corners is a list of its points' numbers")?,
+        };
+        let inner = if closed { 0..points.len() } else { 1..points.len() - 1 };
+        ensure!(
+            corners.windows(2).all(|w| w[0] < w[1]) && corners.iter().all(|k| inner.contains(k)),
+            "its corners are numbers of its points, in order, and not of its ends"
+        );
         let height = match &j["height"] {
             serde_json::Value::Null => HEIGHT_USUAL,
             v => v.as_f64().with_context(|| format!("height is {v}, not a number of metres"))? as f32,
@@ -128,14 +142,14 @@ impl Wall {
         };
         let gates = gate::gates_of(&j["gates"])?;
         // (One that can't be built still opens: the export leaves it out and says why.)
-        Ok(Wall { id, points, closed, height, pointed, rough, seed, gates })
+        Ok(Wall { id, points, closed, corners, height, pointed, rough, seed, gates })
     }
 
     /// Its middle, from its first point at (0, 0): stones then come out the same wherever it is moved to.
     fn line(&self) -> Line {
         let [x, y] = self.points[0];
         let points: Vec<P2> = self.points.iter().map(|p| [f64::from(p[0]) - f64::from(x), f64::from(p[1]) - f64::from(y)]).collect();
-        Line::through(&points, self.closed)
+        Line::sharp(&points, self.closed, &self.corners)
     }
 
     /// The triangles it blocks walking with (area metres): its stretches of wall and its gates' posts. (A gate that is shut blocks
@@ -144,7 +158,7 @@ impl Wall {
         let line = self.line();
         let Ok((runs, seats)) = gate::cut(&line, &self.gates) else { return Vec::new() };
         let posts = seats.iter().flat_map(gate::Seat::blocks).map(|t| t.map(|p| self.in_area(p)));
-        runs.iter().flat_map(|r| self.strip(r)).chain(posts).collect()
+        runs.iter().flat_map(Line::legs).flat_map(|leg| self.strip(&leg)).chain(posts).collect()
     }
 
     /// Point `p` of its line's own metres in the area's.
@@ -153,8 +167,9 @@ impl Wall {
         [(p[0] + x) as f32, (p[1] + y) as f32]
     }
 
-    /// The strip that stretch `line` of it blocks.
-    fn strip(&self, line: &Line) -> Vec<[[f32; 2]; 3]> {
+    /// The strip that `leg` of it blocks, to where it meets the next one's at a corner.
+    fn strip(&self, leg: &Leg) -> Vec<[[f32; 2]; 3]> {
+        let line = &leg.line;
         let n = (line.len / CORE_STEP).ceil().max(1.0) as usize;
         let mut points: Vec<P2> = (0..=n).map(|k| line.at(line.len * k as f64 / n as f64).0).collect();
         // (A straight run is one strip: a point nearly on the line between its neighbours goes.)
@@ -169,14 +184,21 @@ impl Wall {
             }
         }
         points = kept;
+        let last = points.len() - 2;
         points
             .windows(2)
-            .flat_map(|w| {
+            .enumerate()
+            .flat_map(|(k, w)| {
                 let d = [w[1][0] - w[0][0], w[1][1] - w[0][1]];
                 let len = d[0].hypot(d[1]).max(1e-9);
                 let n = [-d[1] / len * BLOCKS, d[0] / len * BLOCKS];
-                let at = |p: P2, s: f64| self.in_area([p[0] + s * n[0], p[1] + s * n[1]]);
-                let [l, r, s, t] = [at(w[0], 1.0), at(w[0], -1.0), at(w[1], 1.0), at(w[1], -1.0)];
+                let at = |end: usize, s: f64| {
+                    let corner = leg.ends[end].filter(|_| k == if end == 0 { 0 } else { last });
+                    let way = [d[0] / len, d[1] / len];
+                    let by = corner.map_or([s * n[0], s * n[1]], |c| corner::miter(way, c, end, s * BLOCKS));
+                    self.in_area(fit::add(w[end], by))
+                };
+                let [l, r, s, t] = [at(0, 1.0), at(0, -1.0), at(1, 1.0), at(1, -1.0)];
                 [[l, r, t], [l, t, s]]
             })
             .collect()
@@ -186,13 +208,14 @@ impl Wall {
 /// The ground's height at an area point; None where there is none (a chasm).
 pub type Ground<'a> = dyn Fn(f32, f32) -> Option<f32> + 'a;
 
-/// A wall as laid: its stretches between gates, each with its stones (a rough one's are made on the ground), and its gates' places.
-type Laid = Arc<(Vec<(Line, Vec<Stone>)>, Vec<gate::Seat>)>;
+/// A wall as laid: its stretches between gates, each with its legs from corner to corner and their stones (a rough one's are made on
+/// the ground), and its gates' places.
+type Laid = Arc<(Vec<(Line, Vec<(Leg, Vec<Stone>)>)>, Vec<gate::Seat>)>;
 
 /// The stones of `w`. Laying them takes far longer than setting them on the ground, and only a wall's line, gates, coping and
 /// seed change them, so the last [`KEEP`] walls' are kept: moving the ground or the height under a wall lays nothing again.
 fn laid(w: &Wall) -> Result<Laid> {
-    type Shape = (Vec<[u32; 2]>, bool, bool, bool, u32, Vec<(u32, GateKind)>);
+    type Shape = (Vec<[u32; 2]>, Vec<usize>, [bool; 3], u32, Vec<(u32, GateKind)>);
     const KEEP: usize = 64;
     static LAID: Mutex<Vec<(Shape, Laid)>> = Mutex::new(Vec::new());
     let [x, y] = w.points[0];
@@ -200,9 +223,8 @@ fn laid(w: &Wall) -> Result<Laid> {
     let place = |v: f32, o: f32| (((f64::from(v) - f64::from(o)) * 1e5).round() / 1e5) as f32;
     let shape: Shape = (
         w.points.iter().map(|p| [place(p[0], x).to_bits(), place(p[1], y).to_bits()]).collect(),
-        w.closed,
-        w.pointed,
-        w.rough,
+        w.corners.clone(),
+        [w.closed, w.pointed, w.rough],
         w.seed,
         w.gates.iter().map(|g| (g.at.to_bits(), g.kind)).collect(),
     );
@@ -224,10 +246,18 @@ fn laid(w: &Wall) -> Result<Laid> {
     }
     let (runs, seats) = gate::cut(&line, &w.gates)?;
     let mut stretches = Vec::new();
-    for (run, k) in runs.into_iter().zip(0..) {
-        let stones =
-            if w.rough { fit::refusal(&run).map_or(Ok(Vec::new()), Err) } else { fit::lay(&run, stretch_seed(w.seed, k), w.pointed) };
-        stretches.push((run, stones.map_err(no)?));
+    let mut k = 0;
+    for run in runs {
+        if let Some(why) = fit::refusal(&run) {
+            return Err(no(why));
+        }
+        let mut legs = Vec::new();
+        for leg in if w.rough { Vec::new() } else { run.legs() } {
+            let stones = fit::lay_leg(&leg.line, leg.ends, stretch_seed(w.seed, k), w.seed, w.pointed).map_err(no)?;
+            legs.push((leg, stones));
+            k += 1;
+        }
+        stretches.push((run, legs));
     }
     let out: Laid = Arc::new((stretches, seats));
     let mut kept = lock();
@@ -251,89 +281,162 @@ type Tri = ([[f64; 3]; 3], [[f64; 2]; 3], [[f64; 3]; 3]);
 struct Part([Vec<Tri>; 4]);
 
 /// Wall `w`'s model in area metres, on `ground`, in parts along it ([`PART`]). Their footprints are empty: [`Wall::footprint`] is
-/// the whole wall's.
-pub fn model(w: &Wall, ground: &Ground<'_>) -> Result<Vec<Flat>> {
+/// the whole wall's. `others` are the area's other walls, each with whether it comes after `w` in its list: `w` is cut off where it
+/// joins one.
+pub fn model<'a>(w: &Wall, others: impl Iterator<Item = (&'a Wall, bool)>, ground: &Ground<'_>) -> Result<Vec<Flat>> {
     let laid = laid(w)?;
     let (runs, seats) = &*laid;
-    let mut out: Vec<Flat> =
-        runs.iter().zip(0..).flat_map(|((line, stones), k)| stretch(w, line, stones, stretch_seed(w.seed, k), ground)).collect();
+    let ctx = Build { w, bodies: join::cutters(w, others), ground };
+    let mut out: Vec<Flat> = Vec::new();
+    let mut k = 0;
+    for (run, legs) in runs {
+        if w.rough {
+            out.extend(ctx.rough(run, stretch_seed(w.seed, k)));
+            k += 1;
+        }
+        for (leg, stones) in legs {
+            out.extend(ctx.leg(leg, stones));
+        }
+        out.extend(ctx.corners(legs));
+    }
     out.extend(seats.iter().filter_map(|s| s.posts(w, ground)));
     Ok(out)
 }
 
-/// The model of stretch `line` of wall `w`, of `stones`.
-fn stretch(w: &Wall, line: &Line, stones: &[Stone], seed: u32, ground: &Ground<'_>) -> Vec<Flat> {
-    let [ox, oy] = w.points[0].map(f64::from);
-    let height = |x: f64, y: f64| ground((x + ox) as f32, (y + oy) as f32).map(f64::from);
-    // (The original's 1.83 m wall, sunk until `height` of it shows.)
-    let sunk = fit::CROWN - f64::from(w.height);
-    let n = (line.len / PART).ceil().max(1.0) as usize;
-    let mut parts: Vec<Part> = (0..n).map(|_| Part::default()).collect();
-    let part = |s: f64| ((s / line.len * n as f64) as usize).min(n - 1);
-    let spots = Spots::of(line);
-    // Unless all three corners are under the ground there.
-    let mut add = |k: usize, texture: usize, (p, uv, n): Tri| {
-        if !p.iter().all(|c| height(c[0], c[1]).is_some_and(|g| c[2] < g - BURIED)) {
-            parts[k].0[texture].push((p.map(|c| [c[0] + ox, c[1] + oy, c[2]]), uv.map(|c| c.map(|v| v / REPEAT)), n));
-        }
-    };
-    let pick = |looks: &[(&str, f64); 3], look: f64| {
-        let mut upto = 0.0;
-        let at = looks.iter().position(|(_, share)| {
-            upto += share;
-            look < upto
-        });
-        at.unwrap_or(0)
-    };
-    if w.rough {
-        let under = |p: P2| height(p[0], p[1]);
-        rough::build(line, f64::from(w.height), seed, &under, &mut |s, look, t| {
-            add(part(s), look.map_or(STONES.len(), |l| pick(&ROUGH, l)), t);
-        });
-        return flats(parts, &ROUGH);
+/// A wall being built on the ground, and the walls it is cut off by.
+struct Build<'a> {
+    w: &'a Wall,
+    bodies: Vec<join::Body>,
+    ground: &'a Ground<'a>,
+}
+
+/// The one of `looks` that a number from 0 to 1 picks.
+fn pick(looks: &[(&str, f64); 3], look: f64) -> usize {
+    let mut upto = 0.0;
+    let at = looks.iter().position(|(_, share)| {
+        upto += share;
+        look < upto
+    });
+    at.unwrap_or(0)
+}
+
+impl Build<'_> {
+    /// The ground's height at a point of the wall's line's own metres.
+    fn height(&self, x: f64, y: f64) -> Option<f64> {
+        let [ox, oy] = self.w.points[0].map(f64::from);
+        (self.ground)((x + ox) as f32, (y + oy) as f32).map(f64::from)
     }
-    let bed = Bed::of(line, &height);
-    for (k, s) in stones.iter().enumerate() {
-        // Every corner stands on the ground under the wall's middle beside it, both faces and the coping alike: the courses run
-        // with a slope and still meet, where stones kept level would step apart.
-        let along = spots.along(s.middle());
-        let (mid, way) = line.at(along);
-        let under = |by: f64| bed.at(along + by);
-        let Some(g) = under(0.0) else { continue };
-        let slope = under(SLOPE_STEP).zip(under(-SLOPE_STEP)).map_or(0.0, |(a, b)| (a - b) / (2.0 * SLOPE_STEP));
-        let leans = matches!(s.kind, Kind::Face | Kind::Tall);
-        let nudge = if leans { s.nudge } else { 0.0 };
-        let (sin, cos) = (s.t[1], s.t[0]);
-        let l = left(s.t);
-        let sign = if l[0] * s.inward[0] + l[1] * s.inward[1] > 0.0 { 1.0 } else { -1.0 };
-        let h = s.z1 - s.z0;
-        let place = |p: [f64; 3]| {
-            let y = sign * (p[1] + if leans { fit::LEAN * (p[2] - h / 2.0) } else { 0.0 });
-            let at = [s.a[0] + s.inward[0] * nudge + cos * p[0] - sin * y, s.a[1] + s.inward[1] * nudge + sin * p[0] + cos * y];
-            let g = under((at[0] - mid[0]) * way[0] + (at[1] - mid[1]) * way[1]).unwrap_or(g);
-            [at[0], at[1], g - sunk + fit::profile(s.z0 + p[2], w.pointed)]
+
+    /// How deep the wall's foot is: the original's 1.83 m wall is sunk until its height of it shows.
+    fn sunk(&self) -> f64 {
+        fit::CROWN - f64::from(self.w.height)
+    }
+
+    /// A triangle in the area's metres; None when all of it is under the ground there.
+    fn seen(&self, (p, uv, n): Tri) -> Option<Tri> {
+        let [ox, oy] = self.w.points[0].map(f64::from);
+        let buried = p.iter().all(|c| self.height(c[0], c[1]).is_some_and(|g| c[2] < g - BURIED));
+        (!buried).then(|| (p.map(|c| [c[0] + ox, c[1] + oy, c[2]]), uv.map(|c| c.map(|v| v / REPEAT)), n))
+    }
+
+    /// Puts what of a triangle is outside the walls it joins in `part`.
+    fn add(&self, part: &mut Part, texture: usize, t: Tri) {
+        if let Some(t) = self.seen(t) {
+            join::trim(t, &self.bodies, self.ground, &mut |t| part.0[texture].push(t));
+        }
+    }
+
+    /// The parts `line` is cut into, and which of them is `s` metres along it.
+    fn parts(line: &Line) -> (Vec<Part>, impl Fn(f64) -> usize) {
+        let (n, len) = ((line.len / PART).ceil().max(1.0) as usize, line.len);
+        ((0..n).map(|_| Part::default()).collect(), move |s: f64| ((s / len * n as f64) as usize).min(n - 1))
+    }
+
+    /// Stretch `line` of a rough wall.
+    fn rough(&self, line: &Line, seed: u32) -> Vec<Flat> {
+        let (parts, part) = Self::parts(line);
+        let parts = std::cell::RefCell::new(parts);
+        let [ox, oy] = self.w.points[0].map(f64::from);
+        let under = |p: P2| self.height(p[0], p[1]);
+        let held = |p: P2, up: f64| join::held(&self.bodies, [p[0] + ox, p[1] + oy], up);
+        let mut add = |s: f64, look: Option<f64>, t: Tri| {
+            self.add(&mut parts.borrow_mut()[part(s)], look.map_or(STONES.len(), |l| pick(&ROUGH, l)), t);
         };
-        for (look, tris) in stone::shape(s, w.pointed) {
-            let texture = pick(&STONES, look);
-            // Each stone from its own piece of the texture.
-            let from = [look * 7.0, k as f64 * 0.618_034].map(|v| v.fract() * REPEAT);
-            for t in tris {
-                let uv = t.uv.map(|u| [u[0] + from[0], u[1] + from[1]]);
-                let n = t.n.map(|n| {
-                    let lean = slope * n[2];
-                    [cos * n[0] - sin * sign * n[1] - lean * way[0], sin * n[0] + cos * sign * n[1] - lean * way[1], n[2]]
-                });
-                let p = t.p.map(place);
-                add(
-                    part(along),
-                    texture,
-                    if sign > 0.0 { ([p[0], p[2], p[1]], [uv[0], uv[2], uv[1]], [n[0], n[2], n[1]]) } else { (p, uv, n) },
-                );
+        // (Loose rocks are whole or not there: one cut through shows.)
+        let mut loose = |s: f64, look: f64, t: Tri| parts.borrow_mut()[part(s)].0[pick(&ROUGH, look)].extend(self.seen(t));
+        rough::build(line, f64::from(self.w.height), seed, &under, &held, &mut add, &mut loose);
+        flats(parts.into_inner(), &ROUGH)
+    }
+
+    /// The cornerstones and coping of a coursed stretch's corners, between its `legs`.
+    fn corners(&self, legs: &[(Leg, Vec<Stone>)]) -> Vec<Flat> {
+        let mut parts = Vec::new();
+        for (k, (leg, _)) in legs.iter().enumerate() {
+            let Some(corner) = leg.ends[1] else { continue };
+            let next = &legs[(k + 1) % legs.len()].0.line;
+            let last = leg.line.points.len() - 1;
+            let turn = corner::Turn { at: leg.line.points[last], ways: [leg.line.dirs[last], next.dirs[0]], corner };
+            let foot = |k: usize, by: f64| {
+                let (p, _) = if k == 0 { leg.line.at(leg.line.len + by) } else { next.at(by) };
+                Some(self.height(p[0], p[1])? - self.sunk())
+            };
+            let mut part = Part::default();
+            corner::build(&turn, self.w.seed, self.w.pointed, &foot, &mut |look, t| self.add(&mut part, pick(&STONES, look), t));
+            parts.push(part);
+        }
+        flats(parts, &STONES)
+    }
+
+    /// `leg` of a coursed wall, of `stones`.
+    fn leg(&self, leg: &Leg, stones: &[Stone]) -> Vec<Flat> {
+        let (w, line, sunk) = (self.w, &leg.line, self.sunk());
+        let height = |x: f64, y: f64| self.height(x, y);
+        let (mut parts, part) = Self::parts(line);
+        let spots = Spots::of(line);
+        let mut add = |k: usize, texture: usize, t: Tri| self.add(&mut parts[k], texture, t);
+        let bed = Bed::of(line, &height);
+        for (k, s) in stones.iter().enumerate() {
+            // Every corner stands on the ground under the wall's middle beside it, both faces and the coping alike: the courses run
+            // with a slope and still meet, where stones kept level would step apart.
+            let along = spots.along(s.middle());
+            let (mid, way) = line.at(along);
+            let under = |by: f64| bed.at(along + by);
+            let Some(g) = under(0.0) else { continue };
+            let slope = under(SLOPE_STEP).zip(under(-SLOPE_STEP)).map_or(0.0, |(a, b)| (a - b) / (2.0 * SLOPE_STEP));
+            let leans = matches!(s.kind, Kind::Face | Kind::Tall);
+            let nudge = if leans { s.nudge } else { 0.0 };
+            let (sin, cos) = (s.t[1], s.t[0]);
+            let l = left(s.t);
+            let sign = if l[0] * s.inward[0] + l[1] * s.inward[1] > 0.0 { 1.0 } else { -1.0 };
+            let h = s.z1 - s.z0;
+            let place = |p: [f64; 3]| {
+                let y = sign * (p[1] + if leans { fit::LEAN * (p[2] - h / 2.0) } else { 0.0 });
+                let at = [s.a[0] + s.inward[0] * nudge + cos * p[0] - sin * y, s.a[1] + s.inward[1] * nudge + sin * p[0] + cos * y];
+                let g = under((at[0] - mid[0]) * way[0] + (at[1] - mid[1]) * way[1]).unwrap_or(g);
+                [at[0], at[1], g - sunk + fit::profile(s.z0 + p[2], w.pointed)]
+            };
+            for (look, tris) in stone::shape(s, w.pointed) {
+                let texture = pick(&STONES, look);
+                // Each stone from its own piece of the texture.
+                let from = [look * 7.0, k as f64 * 0.618_034].map(|v| v.fract() * REPEAT);
+                for t in tris {
+                    let uv = t.uv.map(|u| [u[0] + from[0], u[1] + from[1]]);
+                    let n = t.n.map(|n| {
+                        let lean = slope * n[2];
+                        [cos * n[0] - sin * sign * n[1] - lean * way[0], sin * n[0] + cos * sign * n[1] - lean * way[1], n[2]]
+                    });
+                    let p = t.p.map(place);
+                    add(
+                        part(along),
+                        texture,
+                        if sign > 0.0 { ([p[0], p[2], p[1]], [uv[0], uv[2], uv[1]], [n[0], n[2], n[1]]) } else { (p, uv, n) },
+                    );
+                }
             }
         }
+        core(leg, w.pointed, &height, sunk, &mut |s, t| add(part(s), STONES.len(), t));
+        flats(parts, &STONES)
     }
-    core(line, w.pointed, &height, sunk, &mut |s, t| add(part(s), STONES.len(), t));
-    flats(parts, &STONES)
 }
 
 /// The parts that have anything in them, their stones textured with `looks`.
@@ -348,19 +451,21 @@ fn across(p: [[f64; 3]; 3]) -> [f64; 3] {
 }
 
 /// The packed small stuff between a wall's faces, seen only through its joints: one strip along it, following the ground.
-fn core(line: &Line, pointed: bool, height: &dyn Fn(f64, f64) -> Option<f64>, sunk: f64, add: &mut dyn FnMut(f64, Tri)) {
+fn core(leg: &Leg, pointed: bool, height: &dyn Fn(f64, f64) -> Option<f64>, sunk: f64, add: &mut dyn FnMut(f64, Tri)) {
+    let line = &leg.line;
     let n = (line.len / CORE_STEP).ceil().max(1.0) as usize;
     let bed = fit::profile(fit::BED, pointed);
     // How high and how far from the middle its section's corners are, up one side: right behind the stones' backs.
     let half = |z: f64| fit::FOOT_THICK / 2.0 - fit::LEAN * z.max(0.0) - 0.082;
     let up = [(-CORE_FOOT, half(0.0)), (bed / 2.0, half(bed / 2.0)), (bed - 0.05, half(bed)), (bed + 0.10, half(bed) - 0.02)];
     let column = |k: usize| {
-        // (An open end stays behind its end stones.)
-        let s = (line.len * k as f64 / n as f64)
-            .clamp(if line.closed { 0.0 } else { 0.04 }, if line.closed { line.len } else { line.len - 0.04 });
+        // (An open end stays behind its end stones; one at a corner meets the next leg's.)
+        let back = leg.ends.map(|c| if line.closed || c.is_some() { 0.0 } else { 0.04 });
+        let s = (line.len * k as f64 / n as f64).clamp(back[0], line.len - back[1]);
+        let corner = if k == 0 { leg.ends[0].map(|c| (0, c)) } else { leg.ends[1].filter(|_| k == n).map(|c| (1, c)) };
         let (p, t) = line.at(s);
         let g = height(p[0], p[1])?;
-        let l = left(t);
+        let l = corner.map_or(left(t), |(end, c)| corner::miter(t, c, end, 1.0));
         let side = |sign: f64| up.map(|(z, d)| [p[0] + l[0] * sign * d, p[1] + l[1] * sign * d, g - sunk + z]);
         Some((s, side(1.0), side(-1.0)))
     };
@@ -382,6 +487,9 @@ fn core(line: &Line, pointed: bool, height: &dyn Fn(f64, f64) -> Option<f64>, su
     }
     if !line.closed {
         for (c, first) in [(&columns[0], true), (&columns[n], false)] {
+            if leg.ends[usize::from(!first)].is_some() {
+                continue;
+            }
             let Some((s, l, r)) = c else { continue };
             for k in 0..up.len() - 1 {
                 let q = if first { [l[k], r[k], r[k + 1], l[k + 1]] } else { [r[k], l[k], l[k + 1], r[k + 1]] };
@@ -486,12 +594,14 @@ const PREVIEW_SIDE: f64 = 0.5;
 
 /// The model of the wall the editor shows (`GET /api/wall`): `j` is its area-file entry with `ground`, the ground's heights at even
 /// steps along its middle (`[left, middle, right]`, 0.5 m to each side; null: a chasm), the editor's ground as it is now, not yet
-/// saved.
+/// saved. `others` are the walls it meets, each its area-file entry, with `later` for one after it in the area's list.
 pub fn preview(j: &serde_json::Value) -> Result<Flat> {
     let w = Wall::of(j)?;
     let profile: Vec<[Option<f32>; 3]> =
         serde_json::from_value(j["ground"].clone()).context("ground is a list of [left, middle, right]")?;
     ensure!((2..=4096).contains(&profile.len()), "ground is its heights along it, 2 to 4096 of them");
+    let others = walls_of(&j["others"])?;
+    let later = |k: usize| j["others"][k]["later"].as_bool().unwrap_or(false);
     let line = w.line();
     let spots = Spots::of(&line);
     let [ox, oy] = w.points[0].map(f64::from);
@@ -513,7 +623,7 @@ pub fn preview(j: &serde_json::Value) -> Result<Flat> {
     type Group = (String, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<[f32; 3]>);
     let mut groups: Vec<Group> = Vec::new();
     let gates = gate::hung(&w, &ground)?;
-    for f in model(&w, &ground)?.into_iter().chain(gates) {
+    for f in model(&w, others.iter().enumerate().map(|(k, o)| (o, later(k))), &ground)?.into_iter().chain(gates) {
         for (texture, first, count) in &f.mesh.groups {
             let k = groups.iter().position(|g| g.0 == *texture).unwrap_or_else(|| {
                 groups.push((texture.clone(), Vec::new(), Vec::new(), Vec::new()));

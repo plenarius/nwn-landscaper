@@ -643,7 +643,8 @@ pub const WALL: &str = "wall:";
 /// apart, so its footprint also blocks every face it touches ([`Scene::masonry_intersects`]).
 fn add_walls(scene: &mut Scene, walls: &[crate::wall::Wall], ground: &crate::wall::Ground<'_>, [aw, ah]: [f32; 2]) {
     for (k, w) in walls.iter().enumerate() {
-        let parts = match crate::wall::model(w, ground) {
+        let others = walls.iter().enumerate().filter(|(j, _)| *j != k).map(|(j, o)| (o, j > k));
+        let parts = match crate::wall::model(w, others, ground) {
             Ok(parts) => parts,
             Err(e) => {
                 progress!("  wall {k}: left out: {e:#}");
