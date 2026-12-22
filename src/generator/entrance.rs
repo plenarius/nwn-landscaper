@@ -1313,6 +1313,78 @@ pub fn door_mark(door: &mg_gff::Struct) -> Option<i64> {
     door.list("VarTable")?.iter().find(|v| v.string("Name") == Some(DOOR_MARK.as_bytes())).and_then(|v| v.integer("Value"))
 }
 
+/// The variable on a wall's gate's door that says so, as [`DOOR_MARK`] does an entrance's: an int, [`gate_number`].
+pub const GATE_MARK: &str = "ls_gate";
+
+/// Gate `gate` of wall `wall` as its door's [`GATE_MARK`] has it.
+pub fn gate_number(wall: u32, gate: u32) -> i64 {
+    i64::from(wall) * 1000 + i64::from(gate)
+}
+
+/// What an engine's door is of: its mark ([`DOOR_MARK`] or [`GATE_MARK`]) and the number there. None for a builder's own door.
+pub fn engine_door(door: &mg_gff::Struct) -> Option<(&'static str, i64)> {
+    let marks = door.list("VarTable")?;
+    [DOOR_MARK, GATE_MARK].into_iter().find_map(|mark| {
+        let var = marks.iter().find(|v| v.string("Name") == Some(mark.as_bytes()))?;
+        Some((mark, var.integer("Value")?))
+    })
+}
+
+/// The tag [`engine_door`]'s answer has in an area whose tags start with `prefix`: `<area>_ent<id>`, or a gate's `<area>_w<wall>g<gate>`.
+pub fn engine_door_tag(prefix: &str, (mark, id): (&str, i64)) -> String {
+    if mark == GATE_MARK { format!("{prefix}_w{}g{}", id / 1000, id % 1000) } else { format!("{prefix}_ent{id}") }
+}
+
+/// Blueprint `resref`'s door at `position`, turned `rotation`, with the look (doortypes.2da row, or 0 and genericdoors.2da's row).
+fn placed_door(
+    game: &mg_rules::GameData,
+    resref: &str,
+    position: [f32; 3],
+    rotation: f32,
+    (row, generic): (u32, u32),
+) -> anyhow::Result<mg_gff::Struct> {
+    use anyhow::Context;
+    let key = mg_resman::ResKey { resref: mg_core::ResRef::from_str(resref)?, restype: mg_core::ResType::UTD };
+    let blueprint = mg_gff::Gff::read(&game.resman.get(&key).with_context(|| format!("no {resref}.utd"))?)?;
+    let placing = mg_module::instances::Placing { game, item: &|_| None };
+    let at = mg_module::instances::Placement { position, rotation };
+    let mut door = mg_module::instances::instance(&placing, mg_core::ResType::UTD, &blueprint.root, at, &[]).context("placing the door")?;
+    // (Each in the field's own type.)
+    for (field, v) in [("Appearance", row), ("GenericType_New", generic), ("GenericType", generic)] {
+        let value = match door.get(field) {
+            Some(mg_gff::Value::Byte(_)) => mg_gff::Value::Byte(v as u8),
+            Some(mg_gff::Value::Int(_)) => mg_gff::Value::Int(v as i32),
+            None if field == "GenericType" => continue,
+            _ => mg_gff::Value::Dword(v),
+        };
+        door.set(field, value);
+    }
+    Ok(door)
+}
+
+/// The blueprint of the walls' gates' doors: the one doortypes.2da gives them.
+const GATE_BLUEPRINT: &str = "nw_door_ttr_07";
+
+/// The doors of the walls' gates, each tagged and marked by its wall's id and its own.
+pub fn gates(game: &mg_rules::GameData) -> anyhow::Result<Vec<mg_gff::Struct>> {
+    let Some(hm) = heightmap::current().filter(|h| !h.walls.is_empty()) else { return Ok(Vec::new()) };
+    let ground = |x: f32, y: f32| (!hm.in_chasm(x, y)).then(|| hm.at(x, y));
+    let (w, h) = (tiles_x() as f32 * TILE, tiles_y() as f32 * TILE);
+    let mut out = Vec::new();
+    for d in crate::wall::doors(&hm.walls, &ground) {
+        // (Past the area's edge, on a canvas's piece: the neighbour has it.)
+        if !(0.0..w).contains(&d.position[0]) || !(0.0..h).contains(&d.position[1]) {
+            continue;
+        }
+        let mut door = placed_door(game, GATE_BLUEPRINT, d.position, d.bearing, (d.look, 0))?;
+        let number = gate_number(d.wall, d.gate);
+        door.set("Tag", mg_gff::Value::String(engine_door_tag(&crate::generator::tag_prefix(), (GATE_MARK, number)).into_bytes()));
+        crate::things::add_var(&mut door, GATE_MARK, &serde_json::json!({ "type": "int", "value": number }));
+        out.push(door);
+    }
+    Ok(out)
+}
+
 /// The tag of the door of the entrance whose id is `id` (`<area>_ent<id>`): how a re-export finds the doors it placed, and
 /// what transitions and scripts name them by. From the entrance's id, not its place in the list, so taking one entrance out
 /// leaves the others' tags as they were.
@@ -1323,30 +1395,14 @@ pub fn door_tag(id: u32) -> String {
 /// The doors of the entrances, made from DOOR_BLUEPRINT as the toolset
 /// places doors, as the RuralCave transition, each tagged by door_tag.
 pub fn doors(game: &mg_rules::GameData) -> anyhow::Result<Vec<mg_gff::Struct>> {
-    use anyhow::Context;
     let Some(hm) = heightmap::current().filter(|h| !h.entrances.is_empty()) else { return Ok(Vec::new()) };
-    let key = mg_resman::ResKey { resref: mg_core::ResRef::from_str(DOOR_BLUEPRINT)?, restype: mg_core::ResType::UTD };
-    let blueprint = mg_gff::Gff::read(&game.resman.get(&key).with_context(|| format!("no {DOOR_BLUEPRINT}.utd"))?)?;
-    let placing = mg_module::instances::Placing { game, item: &|_| None };
     let mut out = Vec::new();
     for e in hm.entrances.iter().filter(|e| !e.no_door) {
         let (position, rotation) = e.door();
-        let at = mg_module::instances::Placement { position, rotation };
-        let mut door =
-            mg_module::instances::instance(&placing, mg_core::ResType::UTD, &blueprint.root, at, &[]).context("placing the door")?;
+        let look = e.closure.door().unwrap_or((DOOR_TYPE, 0));
+        let mut door = placed_door(game, DOOR_BLUEPRINT, position, rotation, look)?;
         door.set("Tag", mg_gff::Value::String(door_tag(e.id).into_bytes()));
         crate::things::add_var(&mut door, DOOR_MARK, &serde_json::json!({ "type": "int", "value": e.id }));
-        // The doortypes.2da row (0 for a generic door, genericdoors.2da's row then its look), each in the field's own type.
-        let (row, generic) = e.closure.door().unwrap_or((DOOR_TYPE, 0));
-        for (field, v) in [("Appearance", row), ("GenericType_New", generic), ("GenericType", generic)] {
-            let value = match door.get(field) {
-                Some(mg_gff::Value::Byte(_)) => mg_gff::Value::Byte(v as u8),
-                Some(mg_gff::Value::Int(_)) => mg_gff::Value::Int(v as i32),
-                None if field == "GenericType" => continue,
-                _ => mg_gff::Value::Dword(v),
-            };
-            door.set(field, value);
-        }
         // Linked to another entrance's door (1: a door).
         if let Some(link) = &e.link {
             door.set("LinkedTo", mg_gff::Value::String(link.clone().into_bytes()));

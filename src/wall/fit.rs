@@ -200,6 +200,20 @@ impl Line {
         20.max((span / LINE_STEP).ceil() as usize)
     }
 
+    /// The stretch of it from `from` to `to` metres along, `to` past its length for one that goes on round where a ring closes.
+    pub(super) fn slice(&self, from: f64, to: f64) -> Line {
+        let round = |s: f64| if self.closed { s.rem_euclid(self.len) } else { s };
+        let mut points = vec![self.at(round(from)).0];
+        for by in if self.closed { vec![0.0, self.len] } else { vec![0.0] } {
+            // (Its points, but none so near an end that the direction there would be a rounding's. A ring's last is its first.)
+            let last = self.points.len() - usize::from(self.closed);
+            let within = |k: &usize| (from + 0.01..to - 0.01).contains(&(self.along[*k] + by));
+            points.extend((0..last).filter(within).map(|k| self.points[k]));
+        }
+        points.push(self.at(round(to)).0);
+        Line::of(points, false)
+    }
+
     fn offset(&self, by: f64) -> Line {
         Line::of(self.points.iter().zip(&self.dirs).map(|(p, t)| add(*p, mul(left(*t), by))).collect(), self.closed)
     }

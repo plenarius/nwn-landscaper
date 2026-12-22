@@ -11,12 +11,13 @@
 //! in a smooth curve (area metres). `closed` joins the last to the first. `height` is how much stands out of the ground
 //! ([`HEIGHT`]); the rest of the same 1.83 m wall is under it, so a slope never shows its foot. `cap` is `broad` (the default) or
 //! `pointed`, `seed` picks other stones. `style` is `coursed` (the default, ajh's) or `rough` ([`rough`]: rubble with loose rocks
-//! on top, which has no `cap`).
+//! on top, which has no `cap`). `gates` are its ways through ([`gate`]).
 //!
 //! His own mesh is about 5,700 triangles a metre. Here it is about 2,000 at 1.2 m: stones have fewer sides and no backs, the core
 //! behind them is coarser, and what is under the ground is left out.
 
 mod fit;
+mod gate;
 mod rough;
 mod stone;
 
@@ -26,6 +27,7 @@ use anyhow::{Context, Result, bail, ensure};
 
 use crate::models::Flat;
 use fit::{Kind, Line, P2, Stone, left};
+pub use gate::{Gate, GateKind, doors, doorsteps, gate_look, ring};
 
 /// How far (m) a wall may stand out of the ground: from 2 to 6 feet.
 pub const HEIGHT: std::ops::RangeInclusive<f32> = 0.6..=1.8;
@@ -57,12 +59,15 @@ const PART: f64 = 2.0;
 /// A wall as the area file has it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Wall {
+    /// The editor's number for it, which its gates' doors are tagged by; 0 when it has none.
+    pub id: u32,
     pub points: Vec<[f32; 2]>,
     pub closed: bool,
     pub height: f32,
     pub pointed: bool,
     pub rough: bool,
     pub seed: u32,
+    pub gates: Vec<Gate>,
 }
 
 /// The walls in `j`, an area file's `walls`.
@@ -117,8 +122,13 @@ impl Wall {
             serde_json::Value::Null => 1,
             v => v.as_u64().and_then(|v| u32::try_from(v).ok()).with_context(|| format!("seed is {v}, not a whole number"))?,
         };
+        let id = match &j["id"] {
+            serde_json::Value::Null => 0,
+            v => v.as_u64().and_then(|v| u32::try_from(v).ok()).with_context(|| format!("id is {v}, not a whole number"))?,
+        };
+        let gates = gate::gates_of(&j["gates"])?;
         // (One that can't be built still opens: the export leaves it out and says why.)
-        Ok(Wall { points, closed, height, pointed, rough, seed })
+        Ok(Wall { id, points, closed, height, pointed, rough, seed, gates })
     }
 
     /// Its middle, from its first point at (0, 0): stones then come out the same wherever it is moved to.
@@ -128,17 +138,25 @@ impl Wall {
         Line::through(&points, self.closed)
     }
 
-    /// Its line as area points, at most `step` metres apart, straight stretches as their ends.
-    fn middle(&self, step: f64) -> Vec<P2> {
+    /// The triangles it blocks walking with (area metres): its stretches of wall and its gates' posts. (A gate that is shut blocks
+    /// by itself, as any door.) A wall whose gates don't fit isn't built, and blocks nothing.
+    pub fn footprint(&self) -> Vec<[[f32; 2]; 3]> {
         let line = self.line();
-        let n = (line.len / step).ceil().max(1.0) as usize;
-        let [x, y] = self.points[0].map(f64::from);
-        (0..=n).map(|k| line.at(line.len * k as f64 / n as f64).0).map(|p| [p[0] + x, p[1] + y]).collect()
+        let Ok((runs, seats)) = gate::cut(&line, &self.gates) else { return Vec::new() };
+        let posts = seats.iter().flat_map(gate::Seat::blocks).map(|t| t.map(|p| self.in_area(p)));
+        runs.iter().flat_map(|r| self.strip(r)).chain(posts).collect()
     }
 
-    /// The triangles it blocks walking with (area metres).
-    pub fn footprint(&self) -> Vec<[[f32; 2]; 3]> {
-        let mut points = self.middle(CORE_STEP);
+    /// Point `p` of its line's own metres in the area's.
+    fn in_area(&self, p: P2) -> [f32; 2] {
+        let [x, y] = self.points[0].map(f64::from);
+        [(p[0] + x) as f32, (p[1] + y) as f32]
+    }
+
+    /// The strip that stretch `line` of it blocks.
+    fn strip(&self, line: &Line) -> Vec<[[f32; 2]; 3]> {
+        let n = (line.len / CORE_STEP).ceil().max(1.0) as usize;
+        let mut points: Vec<P2> = (0..=n).map(|k| line.at(line.len * k as f64 / n as f64).0).collect();
         // (A straight run is one strip: a point nearly on the line between its neighbours goes.)
         let mut kept: Vec<P2> = Vec::new();
         for (k, p) in points.iter().enumerate() {
@@ -157,7 +175,7 @@ impl Wall {
                 let d = [w[1][0] - w[0][0], w[1][1] - w[0][1]];
                 let len = d[0].hypot(d[1]).max(1e-9);
                 let n = [-d[1] / len * BLOCKS, d[0] / len * BLOCKS];
-                let at = |p: P2, s: f64| [(p[0] + s * n[0]) as f32, (p[1] + s * n[1]) as f32];
+                let at = |p: P2, s: f64| self.in_area([p[0] + s * n[0], p[1] + s * n[1]]);
                 let [l, r, s, t] = [at(w[0], 1.0), at(w[0], -1.0), at(w[1], 1.0), at(w[1], -1.0)];
                 [[l, r, t], [l, t, s]]
             })
@@ -168,20 +186,26 @@ impl Wall {
 /// The ground's height at an area point; None where there is none (a chasm).
 pub type Ground<'a> = dyn Fn(f32, f32) -> Option<f32> + 'a;
 
-/// A wall's stones as laid, kept with its line.
-type Laid = Arc<(Line, Vec<Stone>)>;
+/// A wall as laid: its stretches between gates, each with its stones (a rough one's are made on the ground), and its gates' places.
+type Laid = Arc<(Vec<(Line, Vec<Stone>)>, Vec<gate::Seat>)>;
 
-/// The stones of `w`. Laying them takes far longer than setting them on the ground, and only a wall's line, coping and seed
-/// change them, so the last [`KEEP`] walls' are kept: moving the ground or the height under a wall lays nothing again.
+/// The stones of `w`. Laying them takes far longer than setting them on the ground, and only a wall's line, gates, coping and
+/// seed change them, so the last [`KEEP`] walls' are kept: moving the ground or the height under a wall lays nothing again.
 fn laid(w: &Wall) -> Result<Laid> {
-    type Shape = (Vec<[u32; 2]>, bool, bool, u32);
+    type Shape = (Vec<[u32; 2]>, bool, bool, bool, u32, Vec<(u32, GateKind)>);
     const KEEP: usize = 64;
     static LAID: Mutex<Vec<(Shape, Laid)>> = Mutex::new(Vec::new());
     let [x, y] = w.points[0];
     // (By its shape to a hundredth of a millimetre: a wall moved keeps its stones.)
     let place = |v: f32, o: f32| (((f64::from(v) - f64::from(o)) * 1e5).round() / 1e5) as f32;
-    let shape: Shape =
-        (w.points.iter().map(|p| [place(p[0], x).to_bits(), place(p[1], y).to_bits()]).collect(), w.closed, w.pointed, w.seed);
+    let shape: Shape = (
+        w.points.iter().map(|p| [place(p[0], x).to_bits(), place(p[1], y).to_bits()]).collect(),
+        w.closed,
+        w.pointed,
+        w.rough,
+        w.seed,
+        w.gates.iter().map(|g| (g.at.to_bits(), g.kind)).collect(),
+    );
     let lock = || LAID.lock().unwrap_or_else(PoisonError::into_inner);
     {
         let mut kept = lock();
@@ -194,14 +218,29 @@ fn laid(w: &Wall) -> Result<Laid> {
         }
     }
     let line = w.line();
-    let stones = fit::lay(&line, w.seed, w.pointed).map_err(|why| anyhow::anyhow!("the wall can't be built: {why}"))?;
-    let out: Laid = Arc::new((line, stones));
+    let no = |why: fit::Refusal| anyhow::anyhow!("the wall can't be built: {why}");
+    if let Some(why) = fit::refusal(&line) {
+        return Err(no(why));
+    }
+    let (runs, seats) = gate::cut(&line, &w.gates)?;
+    let mut stretches = Vec::new();
+    for (run, k) in runs.into_iter().zip(0..) {
+        let stones =
+            if w.rough { fit::refusal(&run).map_or(Ok(Vec::new()), Err) } else { fit::lay(&run, stretch_seed(w.seed, k), w.pointed) };
+        stretches.push((run, stones.map_err(no)?));
+    }
+    let out: Laid = Arc::new((stretches, seats));
     let mut kept = lock();
     if kept.len() >= KEEP {
         kept.remove(0);
     }
     kept.push((shape, out.clone()));
     Ok(out)
+}
+
+/// The seed of stretch `k` of a wall with `seed`: the first keeps it, so a wall's stones before its first gate stay as they were.
+fn stretch_seed(seed: u32, k: u32) -> u32 {
+    seed.wrapping_add(k.wrapping_mul(0x9E37_79B1))
 }
 
 /// A triangle's positions, texture coordinates and normals.
@@ -214,18 +253,18 @@ struct Part([Vec<Tri>; 4]);
 /// Wall `w`'s model in area metres, on `ground`, in parts along it ([`PART`]). Their footprints are empty: [`Wall::footprint`] is
 /// the whole wall's.
 pub fn model(w: &Wall, ground: &Ground<'_>) -> Result<Vec<Flat>> {
+    let laid = laid(w)?;
+    let (runs, seats) = &*laid;
+    let mut out: Vec<Flat> =
+        runs.iter().zip(0..).flat_map(|((line, stones), k)| stretch(w, line, stones, stretch_seed(w.seed, k), ground)).collect();
+    out.extend(seats.iter().filter_map(|s| s.posts(w, ground)));
+    Ok(out)
+}
+
+/// The model of stretch `line` of wall `w`, of `stones`.
+fn stretch(w: &Wall, line: &Line, stones: &[Stone], seed: u32, ground: &Ground<'_>) -> Vec<Flat> {
     let [ox, oy] = w.points[0].map(f64::from);
     let height = |x: f64, y: f64| ground((x + ox) as f32, (y + oy) as f32).map(f64::from);
-    let laid = if w.rough {
-        let line = w.line();
-        if let Some(why) = fit::refusal(&line) {
-            bail!("the wall can't be built: {why}");
-        }
-        Arc::new((line, Vec::new()))
-    } else {
-        laid(w)?
-    };
-    let (line, stones) = &*laid;
     // (The original's 1.83 m wall, sunk until `height` of it shows.)
     let sunk = fit::CROWN - f64::from(w.height);
     let n = (line.len / PART).ceil().max(1.0) as usize;
@@ -248,10 +287,10 @@ pub fn model(w: &Wall, ground: &Ground<'_>) -> Result<Vec<Flat>> {
     };
     if w.rough {
         let under = |p: P2| height(p[0], p[1]);
-        rough::build(line, f64::from(w.height), w.seed, &under, &mut |s, look, t| {
+        rough::build(line, f64::from(w.height), seed, &under, &mut |s, look, t| {
             add(part(s), look.map_or(STONES.len(), |l| pick(&ROUGH, l)), t);
         });
-        return Ok(flats(parts, &ROUGH));
+        return flats(parts, &ROUGH);
     }
     let bed = Bed::of(line, &height);
     for (k, s) in stones.iter().enumerate() {
@@ -294,7 +333,7 @@ pub fn model(w: &Wall, ground: &Ground<'_>) -> Result<Vec<Flat>> {
         }
     }
     core(line, w.pointed, &height, sunk, &mut |s, t| add(part(s), STONES.len(), t));
-    Ok(flats(parts, &STONES))
+    flats(parts, &STONES)
 }
 
 /// The parts that have anything in them, their stones textured with `looks`.
@@ -473,7 +512,8 @@ pub fn preview(j: &serde_json::Value) -> Result<Flat> {
     let mut whole = Flat::default();
     type Group = (String, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<[f32; 3]>);
     let mut groups: Vec<Group> = Vec::new();
-    for f in model(&w, &ground)? {
+    let gates = gate::hung(&w, &ground)?;
+    for f in model(&w, &ground)?.into_iter().chain(gates) {
         for (texture, first, count) in &f.mesh.groups {
             let k = groups.iter().position(|g| g.0 == *texture).unwrap_or_else(|| {
                 groups.push((texture.clone(), Vec::new(), Vec::new(), Vec::new()));

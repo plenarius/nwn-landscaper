@@ -226,3 +226,82 @@ fn a_ring_s_ground_runs_on_past_where_it_closes() {
         assert!((bed.at(s).unwrap() - (p[0] - p[1]) * 0.6).abs() < 1e-6, "{s} along");
     }
 }
+
+#[test]
+fn a_gate_opens_the_wall_and_hangs_a_door_between_its_posts() {
+    let w = wall(serde_json::json!({ "id": 4, "points": [[5, 5], [25, 5]], "gates": [
+        { "id": 2, "kind": "field", "at": 0.75 }, { "id": 1, "kind": "garden", "at": 0.25, "flip": true }] }));
+    let ground = |x: f32, _: f32| Some(1.0 + x * 0.02);
+    let d = doors(std::slice::from_ref(&w), &ground);
+    let ids: Vec<_> = d.iter().map(|d| (d.wall, d.gate, d.look)).collect();
+    assert_eq!(ids, [(4, 1, 5029), (4, 2, 5028)]);
+    assert!((d[0].position[0] - 10.0).abs() < 1e-3 && (d[0].position[2] - 1.2).abs() < 1e-3, "{d:?}");
+    assert!((d[0].bearing.abs() - std::f32::consts::PI).abs() < 1e-3 && d[1].bearing.abs() < 1e-3, "{d:?}");
+    // The leaves' own room: no stone in it, and nothing blocks there but the door.
+    let inside = |p: &[f32]| (p[0] - 10.0).abs() < 1.02 || (p[0] - 20.0).abs() < 1.84;
+    assert!(!tris(&w, &ground).iter().flatten().any(|p| inside(p)), "stone in a gateway");
+    assert!(!w.footprint().iter().flatten().any(|p| inside(p)), "a gateway is blocked");
+    // The wall and its posts meet: nothing slips past beside a gate.
+    let blocked = |x: f32| {
+        w.footprint().iter().any(|t| {
+            let (a, b) = (t.iter().map(|p| p[0]).fold(f32::MAX, f32::min), t.iter().map(|p| p[0]).fold(f32::MIN, f32::max));
+            (a - 1e-3..=b + 1e-3).contains(&x)
+        })
+    };
+    for k in 0..200 {
+        let x = 5.0 + k as f32 * 0.1;
+        assert!(blocked(x) || (x - 10.0).abs() < 1.05 || (x - 20.0).abs() < 1.87, "a way through at {x}");
+    }
+}
+
+#[test]
+fn a_gate_with_no_room_or_on_a_bend_says_so() {
+    let why = |j: serde_json::Value| model(&wall(j), &|_, _| Some(0.0)).unwrap_err().to_string();
+    let end = why(serde_json::json!({ "points": [[0, 0], [10, 0]], "gates": [{ "id": 1, "kind": "field", "at": 0.05 }] }));
+    assert!(end.contains("1.2 m of wall on each side"), "{end}");
+    let close = serde_json::json!([{ "id": 1, "kind": "gap", "at": 0.4 }, { "id": 2, "kind": "gap", "at": 0.6 }]);
+    assert!(why(serde_json::json!({ "points": [[0, 0], [10, 0]], "gates": close })).contains("the next gate"));
+    let bend = why(serde_json::json!({ "points": [[0, 0], [6, 0], [6, 6]], "gates": [{ "id": 1, "kind": "field", "at": 0.5 }] }));
+    assert!(bend.contains("on a bend"), "{bend}");
+    for bad in [serde_json::json!([{ "id": 0, "kind": "gap", "at": 0.4 }]), serde_json::json!([{ "id": 1, "kind": "door", "at": 0.4 }])] {
+        assert!(Wall::of(&serde_json::json!({ "points": [[0, 0], [10, 0]], "gates": bad })).is_err());
+    }
+}
+
+#[test]
+fn a_ring_with_a_gate_where_it_closes_is_whole_but_for_the_gate() {
+    for rough in ["coursed", "rough"] {
+        let ring = wall(serde_json::json!({ "points": [[10, 5], [15, 5], [15, 15], [5, 15], [5, 5]], "closed": true, "style": rough,
+            "gates": [{ "id": 1, "kind": "gap", "at": 0.0 }] }));
+        let line = ring.line();
+        let (runs, seats) = gate::cut(&line, &ring.gates).unwrap();
+        assert_eq!((runs.len(), seats.len()), (1, 1));
+        assert!((runs[0].len - (line.len - 2.0)).abs() < 0.02, "{} of {}", runs[0].len, line.len);
+        assert!(!model(&ring, &|_, _| Some(0.0)).unwrap().is_empty());
+    }
+}
+
+#[test]
+fn a_moved_gate_keeps_its_own_number_and_side() {
+    let of = |id: u32, flip: bool| {
+        let w = wall(
+            serde_json::json!({ "id": 9, "points": [[0, 0], [12, 0]], "gates": [{ "id": id, "kind": "iron", "at": 0.5, "flip": flip }] }),
+        );
+        doors(&[w], &|_, _| Some(0.0)).remove(0)
+    };
+    // (The second wall is the first's shape, its stones kept from it.)
+    let (a, b) = (of(1, false), of(7, true));
+    assert_eq!((a.gate, b.gate), (1, 7));
+    assert!((a.bearing - b.bearing).abs() > 3.0);
+}
+
+#[test]
+fn a_gate_is_walked_from_a_step_off_each_side() {
+    let w = wall(serde_json::json!({ "points": [[5, 5], [25, 5]], "gates": [{ "id": 3, "kind": "iron", "at": 0.25 }] }));
+    let [(3, [a, b])] = doorsteps(&w)[..] else { panic!("one gate, by its number") };
+    assert!((a.0 - 10.0).abs() < 0.01 && (a.1 - 4.0).abs() < 0.01 && (b.0 - 10.0).abs() < 0.01 && (b.1 - 6.0).abs() < 0.01);
+    assert!(ring(&w).is_none());
+    let fold = wall(serde_json::json!({ "points": [[5, 5], [15, 5], [15, 15], [5, 15]], "closed": true }));
+    let (middle, far) = ring(&fold).unwrap();
+    assert!((middle.0 - 10.0).abs() < 0.05 && (middle.1 - 10.0).abs() < 0.05 && (7.0..8.0).contains(&far), "{middle:?} {far}");
+}

@@ -887,6 +887,9 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
             })
             .collect()
     };
+    let gates = gate_walks(&hm, &area, digest, &wide, &conn);
+    warnings.extend(gates.iter().filter(|g| g["why"].is_string()).cloned());
+    lap("gates");
     let fixed = fixed_routes(&hm, &area, digest, &wide, &conn, aw, ah);
     lap("fixed places");
     // One warning per tile with crossings over the limit: its worst, how many, and what that one costs the server in full.
@@ -951,6 +954,7 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
         "checked_routes": checked,
         "bridges": bridges,
         "entrances": entrances,
+        "gates": gates,
         "fixed": fixed,
         "start": start_point(),
         "warnings": warnings,
@@ -984,6 +988,84 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
     }
     Ok(report)
 }
+
+/// Each wall's gate walked to and from both its sides, from [`GATE_FROM`] m off all round, and a ring's middle to and from the
+/// ground all round the ring. Tiles join only at fixed points along their edges, so a gate that opens beside one can be passed by
+/// the ground and missed by the game, and the random routes seldom pair points either side of it. A gate many walks miss gets the
+/// warning `gate_not_reached` (its `why`).
+fn gate_walks(
+    hm: &heightmap::Heightmap,
+    area: &sim::Area,
+    digest: [u8; 20],
+    wide: &oracle::Reach,
+    conn: &seams::Connectivity,
+) -> Vec<serde_json::Value> {
+    type At = (f32, f32);
+    let piece = |(x, y): At| conn.component(x, y).map(|_| wide.at(x, y)).filter(|p| *p >= 0);
+    // `goals` to and from the ground `far` m round `middle`.
+    let round = |goals: &[At], middle: At, far: f32| -> Vec<(At, At)> {
+        (0..GATE_ROUND)
+            .map(|k| ((k as f32 + 0.5) * std::f32::consts::TAU / GATE_ROUND as f32).sin_cos())
+            .map(|(s, c)| (middle.0 + far * c, middle.1 + far * s))
+            .flat_map(|from| goals.iter().map(move |g| (from, *g)))
+            .filter(|(from, goal)| piece(*from).is_some() && piece(*from) == piece(*goal))
+            .flat_map(|(a, b)| [(a, b), (b, a)])
+            .collect()
+    };
+    let short = |ends: &[(At, At)]| {
+        let walked = simulate_clicks(area, digest, ends);
+        walked.iter().zip(ends).filter(|(r, (_, to))| (r.end.0 - to.0).hypot(r.end.1 - to.1) >= 1.5).count()
+    };
+    let mut out = Vec::new();
+    for w in hm.walls.iter().filter(|w| !w.gates.is_empty()) {
+        let gates = crate::wall::doorsteps(w);
+        let inside = crate::wall::ring(w).map(|(middle, far)| round(&[middle], middle, far + GATE_FROM / 2.0));
+        let inside = inside.map_or((0, 0), |ends| (short(&ends), ends.len()));
+        for (gate, [a, b]) in &gates {
+            let (a, b) = (*a, *b);
+            let at = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+            let named = if w.id > 0 { format!("gate {gate} of wall {}", w.id) } else { format!("a wall's gate {gate}") };
+            let open = piece(a).is_some() && piece(a) == piece(b);
+            let mut ends = vec![(a, b), (b, a)];
+            ends.extend(round(&[a, b], at, GATE_FROM));
+            let (missed, walks) = if open { (short(&ends), ends.len()) } else { (ends.len(), ends.len()) };
+            let many = |(missed, walks): (usize, usize)| missed * GATE_MISSES > walks;
+            let slide =
+                "the game's tiles join only at fixed points along their edges. Slide it a metre or two along the wall and check again";
+            let why = if !open {
+                Some(format!("nothing can walk through {named}: clear what stands in it, or move it along the wall"))
+            } else if many((missed, walks)) {
+                Some(format!("{missed} of {walks} walks to and from {named} stop short: {slide}"))
+            } else if many(inside) {
+                let ring = if gates.len() > 1 { "one of the ring's gates" } else { "it" };
+                Some(format!(
+                    "{} of {} walks in and out by {named} stop short: {}",
+                    inside.0,
+                    inside.1,
+                    slide.replacen("Slide it", &format!("Slide {ring}"), 1)
+                ))
+            } else {
+                None
+            };
+            let mut j = serde_json::json!({
+                "wall": w.id, "gate": gate, "at": [at.0, at.1],
+                "walks": walks + inside.1, "arrived": walks + inside.1 - missed - inside.0,
+            });
+            if let Some(why) = why {
+                j["kind"] = "gate_not_reached".into();
+                j["why"] = why.into();
+            }
+            out.push(j);
+        }
+    }
+    out
+}
+
+/// How far (m) from a gate its walks start, and in how many directions.
+const GATE_FROM: f32 = 10.0;
+const GATE_ROUND: usize = 8;
+/// A gate that more than one walk in this many misses is warned of.
+const GATE_MISSES: usize = 8;
 
 /// The places a player comes in and goes out by: waypoints, transition triggers (a canvas's crossings), cave entrances' mouths
 /// and the start point, by tag. A trigger is taken 2 m in from the area's edge at most, where a route to it ends.
