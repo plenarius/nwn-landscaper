@@ -1,0 +1,176 @@
+diff --git a/src/dry_stone_native.rs b/src/dry_stone_native.rs
+index 869ed39..021e147 100644
+--- a/src/dry_stone_native.rs
++++ b/src/dry_stone_native.rs
+@@ -31,6 +31,7 @@ const TEX_SIDE: usize = 128;
+ pub(crate) struct Masonry {
+     pub models: Vec<Arc<Flat>>,
+     pub texture: String,
++    pub(crate) framed_gates: Vec<(Point, Point)>,
+     opening_centres: Vec<[f64; 2]>,
+     seam_tips: Vec<[f64; 2]>,
+     angled: Vec<TileBounds>,
+@@ -764,6 +765,7 @@ impl Masonry {
+                 let (centre,axis,_)=StationGuide::from_wall(wall)?.seat(feature)?;
+                 this.opening_centres.push(centre);
+                 if matches!(feature["choice"].as_str(), Some("wall-field" | "wall-garden")) {
++                    this.framed_gates.push((centre, axis));
+                     feet.extend(frame_feet(centre, axis));
+                 }
+                 if shaped {
+diff --git a/src/generator/plan.rs b/src/generator/plan.rs
+index a0aa448..8aae609 100644
+--- a/src/generator/plan.rs
++++ b/src/generator/plan.rs
+@@ -1376,6 +1376,11 @@ fn choose_path_nodes_for(walks: &mut [Walk], prune: bool, fixed: &[Option<(char,
+             }
+         }
+     }
++    if let Some(h) = heightmap::current() {
++        for &(centre, tangent) in &h.dry_stone.framed_gates {
++            pathnode::pair_gate_exit(&layouts, &regions, &mut picks, tiles_x(), centre, tangent);
++        }
++    }
+     let mut pruned = 0;
+     if prune {
+         for (i, p) in picks.iter().enumerate() {
+diff --git a/src/pathnode.rs b/src/pathnode.rs
+index ce81a38..7fd00e5 100644
+--- a/src/pathnode.rs
++++ b/src/pathnode.rs
+@@ -877,6 +877,86 @@ pub(crate) fn complete_tip_exits(layouts: &[Layout], regions: &[Regions], pick:
+     }
+ }
+ 
++/// Pair an existing gate-facing exit with the approach tile across the seam.
++/// A legal walkmesh alone is insufficient: the coarse planner may route around
++/// the wall if the neighbour does not advertise the same crossing. Only replace
++/// a single-node layout in place, keeping every neighbouring node reachable.
++/// Several edge samples may lead to the same node on open ground.
++pub(crate) fn pair_gate_exit(
++    layouts: &[Layout], regions: &[Regions], pick: &mut [Option<usize>], width: usize,
++    centre: [f64; 2], tangent: [f64; 2],
++) {
++    let [x, y] = centre;
++    let (tx, ty) = ((x / 10.) as usize, (y / 10.) as usize);
++    if x < 0. || y < 0. || tx >= width || ty >= pick.len() / width {
++        return;
++    }
++    let gate = ty * width + tx;
++    let Some(source) = pick[gate].map(|i| &layouts[i]) else { return };
++    if source.nodes.len() != 1 || !regions[gate].allows(source) {
++        return;
++    }
++    for &p in &source.nodes[0] {
++        let dx = tx as f64 * 10. + f64::from(p.0) - x;
++        let dy = ty as f64 * 10. + f64::from(p.1) - y;
++        // Only a parallel seam within the refined strip, inside the jambs
++        // with a 30 cm centre clearance. Do not guess across a corner.
++        let Some(edge) = side(p) else { continue };
++        let (normal, along, skew) = if edge % 2 == 0 { (dy, dx, tangent[1]) } else { (dx, dy, tangent[0]) };
++        // Click unprojection can put a nominal metre a few microns beyond
++        // the seam threshold. Use the edge matching tolerance, never move it.
++        if skew.abs() > 1e-6 || normal.abs() > 1.0 + 1e-4 || along.abs() > 0.8382 - 0.30 {
++            continue;
++        }
++        let tile = match edge {
++            0 if ty > 0 => gate - width,
++            1 if tx + 1 < width => gate + 1,
++            2 if gate + width < pick.len() => gate + width,
++            3 if tx > 0 => gate - 1,
++            _ => continue,
++        };
++        if tile < width || tile + width >= pick.len() || tile % width == 0 || tile % width + 1 == width {
++            continue;
++        }
++        let adjacent = [tile - width, tile + 1, tile + width, tile - 1];
++        if adjacent.iter().chain([&tile]).any(|&i| {
++            let r = &regions[i];
++            r.fixed || r.preferred.is_some() || r.lone.is_some() || pick[i].is_none()
++        }) {
++            continue;
++        }
++        let r = &regions[tile];
++        let current = &layouts[pick[tile].unwrap()];
++        let target = across(p);
++        if current.nodes.len() != 1 || !r.allows(current) || current.nodes[0].contains(&target)
++            || r.region(target) != r.node_region(current, 0) {
++            continue;
++        }
++        let paired = |q| {
++            let n = adjacent[side(q)?];
++            let other = &layouts[pick[n]?];
++            let owner = other.nodes.iter().position(|ports| ports.contains(&across(q)))?;
++            Some((n, other, owner))
++        };
++        let link = |q| paired(q).map(|(n, _, owner)| (n, owner));
++        let keep: Vec<_> = current.nodes[0].iter().copied().filter_map(link).collect();
++        let best = layouts.iter().position(|l| {
++            l.nodes.len() == 1 && l.positions == current.positions && r.allows(l)
++                && l.nodes[0].contains(&target)
++                && keep.iter().all(|k| l.nodes[0].iter().copied().filter_map(link).any(|v| v == *k))
++                && l.nodes[0].iter().all(|&q| {
++                    let Some((n, other, owner)) = paired(q) else { return true };
++                    let b = &regions[n];
++                    b.node_region(other, owner) == b.region(across(q))
++                        && paired_crossing(l, r, b, q) && paired_crossing(other, b, r, across(q))
++                })
++        });
++        if let Some(id) = best {
++            pick[tile] = Some(id);
++        }
++    }
++}
++
+ /// Walkable faces on a tile edge whose crossing the engine can't use: the regions either side are not joined through any exit of the
+ /// chosen layouts (e.g. a pass between the fixed exit positions). Returns (tile, face) pairs; making them non-walkable keeps the
+ /// walkmesh honest about what can be pathed.
+@@ -1075,7 +1155,7 @@ fn remove_bad_crossings(
+ 
+ #[cfg(test)]
+ mod tests {
+-    use super::{Regions, across, complete_tip_exits, edge_points, layouts, recover_border_nodes, region_graph, serve_lone_regions, side};
++    use super::{Regions, across, complete_tip_exits, edge_points, layouts, pair_gate_exit, recover_border_nodes, region_graph, serve_lone_regions, side};
+ 
+     /// A tile of 1 m squares, two faces each, walkable where `walk(x, y)` holds at the square's middle.
+     fn tile(walk: impl Fn(f32, f32) -> bool) -> (Vec<[f32; 3]>, Vec<([u32; 3], bool)>) {
+@@ -1176,6 +1256,39 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn gate_seam_pairs_without_losing_an_exit_or_editing_retained_tiles() {
++        let all = layouts();
++        let (v, f) = tile(|_, _| true);
++        let mut r: Vec<_> = (0..25).map(|_| Regions::strict(&v, &f, &edge_points(all))).collect();
++        let id = |c, o| Some(all.iter().position(|l| (l.letter, l.orientation) == (c, o)).unwrap());
++        let mut original = vec![id('c', 0); 25];
++        original[7] = id('F', 0);
++        // The west neighbour has three samples of a single open region.
++        original[11] = id('c', 3);
++        original[12] = id('c', 1);
++        original[13] = id('c', 3);
++        original[17] = id('c', 1);
++        let mut pick = original.clone();
++        pair_gate_exit(all, &r, &mut pick, 5, [27.999998, 18.999998836359772], [1., 0.]);
++        let ports = &all[pick[12].unwrap()].nodes[0];
++        for p in [(7.5, 0.), (5., 10.), (0., 5.), (10., 5.)] {
++            assert!(ports.contains(&p), "missing {p:?}");
++        }
++        let once = pick.clone();
++        pair_gate_exit(all, &r, &mut pick, 5, [28., 19.], [-1., 0.]);
++        assert_eq!(pick, once);
++        pick[12] = original[12];
++        assert_eq!(pick, original);
++        for (centre, direction) in [([28., 18.], [1., 0.]), ([28., 19.], [0., 1.]), ([28.2, 19.], [1., 0.])] {
++            pair_gate_exit(all, &r, &mut pick, 5, centre, direction);
++            assert_eq!(pick, original);
++        }
++        r[12].fix('c', 0);
++        pair_gate_exit(all, &r, &mut pick, 5, [28., 19.], [1., 0.]);
++        assert_eq!(pick, original);
++    }
++
+     #[test]
+     fn a_tile_with_nothing_walkable_stays_without_a_layout() {
+         let (verts, faces) = tile(|_, _| false);
