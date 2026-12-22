@@ -112,9 +112,18 @@ fn a_wall_is_cut_in_parts_too_low_to_fade_and_blocks_where_it_stands() {
 #[test]
 fn what_no_wall_can_be_built_of_says_why() {
     let why = |j: serde_json::Value| format!("{:#}", Wall::of(&j).unwrap_err());
-    assert!(why(serde_json::json!({ "points": [[5, 5], [5.8, 5]] })).contains("1.2 m"));
-    assert!(why(serde_json::json!({ "points": [[5, 5], [15, 5], [15, 10], [10, 0]] })).contains("crosses"));
-    assert!(why(serde_json::json!({ "points": [[5, 5], [10, 5], [5, 5.6]] })).contains("bend"));
+    // (These open, and are left out of the export: one of them must not cost the area.)
+    let unbuilt = |points: serde_json::Value| {
+        let of = |style: &str| {
+            let w = wall(serde_json::json!({ "points": points, "style": style }));
+            format!("{:#}", model(&w, &|_, _| Some(0.0)).unwrap_err())
+        };
+        assert_eq!(of("coursed"), of("rough"));
+        of("rough")
+    };
+    assert!(unbuilt(serde_json::json!([[5, 5], [5.8, 5]])).contains("1.2 m"));
+    assert!(unbuilt(serde_json::json!([[5, 5], [15, 5], [15, 10], [10, 0]])).contains("crosses"));
+    assert!(unbuilt(serde_json::json!([[5, 5], [10, 5], [5, 5.6]])).contains("bend"));
     assert!(why(serde_json::json!({ "points": [[5, 5]] })).contains("points"));
     assert!(why(serde_json::json!({ "points": [[5, 5], [15, 5]], "height": 3 })).contains("height"));
     assert!(why(serde_json::json!({ "points": [[5, 5], [15, 5]], "cap": "flat" })).contains("cap"));
@@ -181,4 +190,39 @@ fn a_rough_wall_s_stones_look_outwards_and_come_out_the_same_again() {
         }
     }
     assert!(south < -10.0 && north > 10.0 && up > 1.0, "{south} {north} {up}");
+}
+
+#[test]
+fn a_short_step_before_a_long_one_makes_no_loop() {
+    for points in [serde_json::json!([[5, 5], [5.8, 5], [25, 5]]), serde_json::json!([[5, 5], [20, 6], [20.6, 6.2], [38, 12]])] {
+        let w = wall(serde_json::json!({ "points": points }));
+        assert_eq!(fit::refusal(&w.line()).map(|r| r.to_string()), None, "{points}");
+    }
+}
+
+#[test]
+fn a_coursed_wall_runs_with_a_slope_and_opens_no_gaps() {
+    let w = wall(serde_json::json!({ "points": [[2, 5], [14, 5]] }));
+    let level = tris(&w, &|_, _| Some(0.0));
+    for rise in [0.36, 1.0] {
+        let hill = |x: f32, _: f32| Some(x.clamp(2.0, 14.0) * rise);
+        let t = tris(&w, &hill);
+        // (What is buried is left out by the ground beside each corner, so a few may differ at the foot.)
+        assert!(t.len().abs_diff(level.len()) < level.len() / 50, "{} and {}", t.len(), level.len());
+        let key = |p: &[f32; 3], g: f32| [p[0], p[1], p[2] - g].map(|v| (v * 100.0).round() as i32);
+        let flat: std::collections::HashSet<_> = level.iter().flatten().map(|p| key(p, 0.0)).collect();
+        let near = |k: [i32; 3]| (-2..=2).any(|d| flat.contains(&[k[0], k[1], k[2] + d]));
+        let off = t.iter().flatten().filter(|p| !near(key(p, hill(p[0], p[1]).unwrap()))).count();
+        assert!(off < t.len() * 3 / 50, "{off} corners of {} moved off their courses at {rise}", t.len() * 3);
+    }
+}
+
+#[test]
+fn a_ring_s_ground_runs_on_past_where_it_closes() {
+    let ring = wall(serde_json::json!({ "points": [[0, 0], [10, 0], [10, 10], [0, 10]], "closed": true })).line();
+    let bed = Bed::of(&ring, &|x, y| Some((x - y) * 0.6));
+    for s in [-0.2, -0.01, 0.0, 0.2, ring.len + 0.1] {
+        let (p, _) = ring.at(s.rem_euclid(ring.len));
+        assert!((bed.at(s).unwrap() - (p[0] - p[1]) * 0.6).abs() < 1e-6, "{s} along");
+    }
 }

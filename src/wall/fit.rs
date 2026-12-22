@@ -169,7 +169,8 @@ impl Line {
         let at = |i: isize| corners[if closed { (i + n) % n } else { i.clamp(0, n - 1) } as usize];
         let mut points = Vec::new();
         for i in 0..if closed { n } else { n - 1 } {
-            let (a, b, c, d) = (at(i - 1), at(i), at(i + 1), at(i + 2));
+            let (b, c) = (at(i), at(i + 1));
+            let (a, d) = (Self::eased(at(i - 1), b, c), Self::eased(at(i + 2), c, b));
             let steps = Self::steps(dist(b, c));
             for k in 0..steps {
                 let t = k as f64 / steps as f64;
@@ -184,6 +185,14 @@ impl Line {
         }
         points.push(if closed { points[0] } else { corners[n as usize - 1] });
         Line::of(points, closed)
+    }
+
+    /// `far`, the corner before `near` on the way to `next`, drawn in where it is so much farther off than `next` that the curve
+    /// would swing back over itself (a short step after a long one).
+    fn eased(far: P2, near: P2, next: P2) -> P2 {
+        const MOST: f64 = 3.0;
+        let (way, span) = (dist(far, next), dist(near, next));
+        if way <= MOST * span { far } else { add(next, mul(sub(far, next), MOST * span / way)) }
     }
 
     /// How many points the curve between two corners `span` metres apart is cut into.

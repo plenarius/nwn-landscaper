@@ -3,8 +3,8 @@
 **Draw** lays a road along a curve you can change later: its points and their handles stay with the area, so you can move the
 road, widen it, give it another texture or delete it, and the ground under it comes back. The same curves make
 [streams](terrain.md#streams), [lakes](#lakes), [coasts](#coasts), [cliffs](#cliffs), [forest edges](#forest-edges) and
-[waterfalls](#waterfalls); **Megalith** places a [stone circle](#stone-circles), and **Bridge** lays a [bridge](#bridges)
-from one bank to the other.
+[waterfalls](#waterfalls); **Megalith** places a [stone circle](#stone-circles), **Bridge** lays a [bridge](#bridges)
+from one bank to the other, and **Wall** builds a [dry-stone wall](#walls).
 
 ## Draw a road
 
@@ -467,6 +467,28 @@ Kits are a server's: list them in `bridge_kits.json` in the data folder (`~/.loc
 - `surface`: the deck's walkmesh surface (a `surfacemat.2da` row), wood (5) when not given.
 - The pieces are baked into the tiles like other baked objects, shadows included, and their own walkmeshes are not used: the
   deck is walked as any bridge's is. An area that names a kit this server hasn't got builds that bridge as wood planks.
+
+## Walls
+
+**Wall** builds a dry-stone field wall, stone by stone, along a line you click.
+
+1. Set the wall's **Style** and its **Height** (0.6 to 1.8 m).
+2. Click the ground where the wall starts, then at each point along it. The wall curves smoothly through the points.
+3. Press Enter (or **Apply**) to build it, or click the first point to close it in a ring, for a fold or a garden. The 3D view
+   shows the stones the export will build. Ctrl+Z takes it back.
+
+- **Coursed** is squared stones in rows under a coping of stones on edge, **Broad** or **Pointed**. **Rough** is weathered rubble
+  with loose stones along an uneven top, as in the Yorkshire Dales.
+- Click a wall to open it. Drag it to move it, or drag one of its points. Shift+click the wall to add a point, Shift+click a
+  point to take it away. Its fields apply as you change them, and **Other stones** lays the same wall with different stones.
+- **Delete wall** (or Delete) takes it away, **Escape** closes it. Every change is one Ctrl+Z, and is shared in a live session.
+- A wall follows the ground, and follows it again when you shape the ground under it. It moves nothing out of its way: clear
+  plants and stones from its line yourself.
+- A wall that turns too tightly for its stones is refused, with the reason. Move its points further apart.
+- Creatures can't walk through a wall, so leave a gap where a path crosses: draw two walls with an opening between them. There
+  are no gates yet.
+- Players download the stones with the area: about 8 MB for each 100 m of coursed wall, and a little over half that for a
+  rough one.
 
 ## Layers
 
