@@ -485,8 +485,10 @@ Kits are a server's: list them in `bridge_kits.json` in the data folder (`~/.loc
 - A wall follows the ground, and follows it again when you shape the ground under it. It moves nothing out of its way: clear
   plants and stones from its line yourself.
 - A wall that turns too tightly for its stones is refused, with the reason. Move its points further apart.
-- Creatures can't walk through a wall, so leave a gap where a path crosses: draw two walls with an opening between them. There
-  are no gates yet.
+- Creatures can't walk through a wall, so leave a gap where a path crosses, or in a fold: draw the wall with its two ends 2 m or
+  more apart. There are no gates yet.
+- The ground inside a closed ring can't be walked on at all, as nothing can reach it: a creature placed there appears outside.
+  With a gap it can, though in a small fold a corner that only joins the rest through another tile may stay blocked.
 - Players download the stones with the area: about 8 MB for each 100 m of coursed wall, and a little over half that for a
   rough one.
 
