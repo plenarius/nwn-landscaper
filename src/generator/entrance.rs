@@ -265,7 +265,7 @@ pub const FACE: f32 = -0.3;
 /// floor; u and v in its own frame.
 ///
 /// The hill is drawn on over the cave: the roof's top blends the slope's surface across the opening (a Coons patch of the ground
-/// beside and behind it and the lip in front), so the paint runs on to the lip. Its underside is a rough arch. (The editor's carve
+/// beside and behind it and the lip in front, ending on that ground), so the paint runs on to the lip. Its underside is a rough arch. (The editor's carve
 /// raises lower ground round a cave to its roof, the opening's height and 1.6 m over its floor, as a rocky outcrop, so there is a
 /// hill to draw on.) Where the lip is (u), on average.
 const LIP: f32 = -0.6;
@@ -281,6 +281,15 @@ fn side(e: &Entrance) -> f32 {
 const THICK: f32 = 0.7;
 /// How far out beside and behind the opening the ground is read for the roof.
 const READ_OUT: f32 = 1.2;
+/// How far below the ground the roof's top ends past its rock's sides and back, so the ground covers it where it is not cut.
+const SINK: f32 = 0.08;
+
+/// How far past its rock's sides and back the roof's top runs: out over the carve's cut faces to where it reads the ground, so it
+/// ends on the hill. (Ending at the rock with the height read there, it stood the read's reach times the slope over a steep hill.)
+/// None for a sinkhole's or a stair's, whose roof is the ground's level.
+fn reach(e: &Entrance) -> f32 {
+    if matches!(e.kind, Kind::Sinkhole | Kind::Stairwell) { 0.0 } else { READ_OUT }
+}
 /// The height every cave mouth had before kinds: its arch's numbers are as they were at this height.
 const CAVE_HEIGHT: f32 = 2.9;
 
@@ -322,17 +331,19 @@ fn facade_top(e: &Entrance) -> f32 {
 }
 
 /// The roof's top over the floor at (u, v), from the ground `height` (area metres to height) round the opening.
+/// Past the rock's sides and back (out to [`reach`]) it runs on to the ground, a little under it.
 pub fn top(e: &Entrance, u: f32, v: f32, height: &dyn Fn(f32, f32) -> f32) -> f32 {
-    let vr = e.width / 2.0 + side(e);
-    let (u0, u1) = (if e.kind.square() { FACE } else { LIP }, e.depth);
+    let (vr, r) = (e.width / 2.0 + side(e), reach(e));
+    let vo = vr + r;
+    let (u0, u1) = (if e.kind.square() { FACE } else { LIP }, e.depth + r);
     let s = ((u - u0) / (u1 - u0)).clamp(0.0, 1.0);
-    let t = ((v + vr) / (2.0 * vr)).clamp(0.0, 1.0);
+    let t = ((v + vo) / (2.0 * vo)).clamp(0.0, 1.0);
     let ground = |u: f32, v: f32| {
         let (x, y) = e.at(u, v);
         height(x, y) - e.floor
     };
     let along = |s: f32| u0 + s * (u1 - u0);
-    let across = |t: f32| -vr + t * 2.0 * vr;
+    let across = |t: f32| -vo + t * 2.0 * vo;
     // (a cave lower than the old 2.9 m keeps their lip's top: a thicker lip, not a trough in the hill; a barrow's roof is the
     // mound over it: its front at the mound's height beside it)
     let thicker = if e.kind == Kind::Barrow { 0.0 } else { (CAVE_HEIGHT - e.height).max(0.0) };
@@ -351,7 +362,13 @@ pub fn top(e: &Entrance, u: f32, v: f32, height: &dyn Fn(f32, f32) -> f32) -> f3
     let (p10, p11) = ((back(0.0) + left(1.0)) / 2.0, (back(1.0) + right(1.0)) / 2.0);
     let coons = (1.0 - s) * front(t) + s * back(t) + (1.0 - t) * left(s) + t * right(s)
         - ((1.0 - s) * (1.0 - t) * p00 + (1.0 - s) * t * p01 + s * (1.0 - t) * p10 + s * t * p11);
-    coons.max(under(e, u, v) + THICK)
+    let roof = coons.max(under(e, u.min(e.depth), v) + THICK);
+    if r == 0.0 {
+        return roof;
+    }
+    // (under the ground by the time it is a little past the rock, so the two never draw in the same place)
+    let out = ((u - e.depth).max(v.abs() - vr) / r).clamp(0.0, 1.0);
+    roof - SINK * (4.0 * out).min(1.0)
 }
 
 /// The top of an entrance's hood at (x, y), the highest where hoods overlap, or None where none is: rock falling water runs over
@@ -589,8 +606,27 @@ pub fn scenery(e: &Entrance, height: &dyn Fn(f32, f32) -> f32) -> Scenery {
     for i in 0..nu {
         for j in 0..nv {
             let c = [uv_at(i, j), uv_at(i + 1, j), uv_at(i + 1, j + 1), uv_at(i, j + 1)];
-            quad(&mut sc.top, c.map(|(u, v)| world(u, v, top(e, u, v, height))), [0.0, 0.0, 1.0]);
             quad(&mut sc.rock, c.map(|(u, v)| world(u, v, under(e, u, v))), [0.0, 0.0, -1.0]);
+        }
+    }
+    // The top: the rock's grid, and rows and columns on past its sides and back out to the hill ([`reach`]).
+    let r = reach(e);
+    let nr = (r / 0.5).ceil() as usize;
+    let top_at = |i: usize, j: usize| {
+        let v = if j < nr {
+            -vr - r + j as f32 * r / nr as f32
+        } else if j > nr + nv {
+            vr + (j - nr - nv) as f32 * r / nr as f32
+        } else {
+            -vr + (j - nr) as f32 * 2.0 * vr / nv as f32
+        };
+        let l = lip(e, v);
+        (if i <= nu { l + i as f32 * (e.depth - l) / nu as f32 } else { e.depth + (i - nu) as f32 * r / nr as f32 }, v)
+    };
+    for i in 0..nu + nr {
+        for j in 0..nv + 2 * nr {
+            let c = [top_at(i, j), top_at(i + 1, j), top_at(i + 1, j + 1), top_at(i, j + 1)];
+            quad(&mut sc.top, c.map(|(u, v)| world(u, v, top(e, u, v, height))), [0.0, 0.0, 1.0]);
         }
     }
     // The lip: from the underside up to the top, facing out.
@@ -1356,7 +1392,28 @@ mod tests {
         let (under_mid, top_mid, top_back) = (under(&e, 2.0, 0.0), top(&e, 2.0, 0.0, &h), top(&e, 3.9, 0.0, &h));
         assert!(top_mid > under_mid + 0.69 && top_back > top_mid);
         // js/entrance.js gives the same: keep them in step.
-        assert_eq!(format!("{:.4} {:.4} {:.4} {:.4}", lip(&e, 0.5), under_mid, top_mid, top_back), "-0.4495 2.8969 3.5969 4.5433");
+        assert_eq!(format!("{:.4} {:.4} {:.4} {:.4}", lip(&e, 0.5), under_mid, top_mid, top_back), "-0.4495 2.8969 3.5969 4.4853");
+    }
+
+    #[test]
+    fn the_roofs_top_runs_on_to_a_steep_hill_and_ends_under_it() {
+        // A cave at the foot of a hill rising 2 m a metre east of x = 20, the carve's rock 4.5 m high round its mouth: the roof read
+        // the hill 1.2 m behind and beside its rock and stood that high at the rock's edge, 2.4 m over the hill, with the carve's
+        // cut open behind it. (js/entrance.js's test the same.)
+        let e = Entrance { x: 20.0, y: 30.0, width: 4.0, depth: 4.0, floor: 0.0, ..Entrance::options(&serde_json::json!({})) };
+        let h = |x: f32, _y: f32| (2.0 * (x - 20.0)).max(4.5);
+        let (back, out) = (e.depth, e.depth + READ_OUT);
+        for v in [0.0, 1.5, 2.3] {
+            assert!((top(&e, out, v, &h) - (h(20.0 + out, 0.0) - SINK)).abs() < 1e-3, "past the rock at v {v}: under the hill");
+            assert!(top(&e, back, v, &h) - h(20.0 + back, 0.0) < 0.6, "at the rock's back at v {v}: about the hill's height");
+        }
+        for u in [1.0, 2.0, 3.0, 4.0] {
+            assert!(top(&e, u, 2.3 + READ_OUT, &h) <= h(20.0 + u, 0.0) - SINK + 1e-3, "beside the rock at u {u}: under the hill");
+        }
+        // (the top's mesh goes out there, the rock's does not)
+        let sc = scenery(&e, &h);
+        let far = |t: &[[[f32; 3]; 3]]| t.iter().flatten().map(|p| p[0]).fold(f32::MIN, f32::max);
+        assert!((far(&sc.top) - (20.0 + out)).abs() < 1e-3 && far(&sc.rock) <= 20.0 + back + 1e-3);
     }
 
     #[test]

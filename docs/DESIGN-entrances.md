@@ -149,6 +149,12 @@ with the shallower ones. Placed across a tile's edge instead, 20 of 22 such cave
 through the mouth to the edge cost over its limit, up to five times; for a cave in one tile, 1 of 18.) Under water the carve
 fills no ramp: the bed stays as it was, and the apron over it is a rock ledge.
 
+The hood's top (`entrance::top`, `top` in `entrance.js`) reads the hill 1.2 m behind and beside its rock, past the carve's cut
+faces. It used to end at the rock with those heights, so on a slope it stood 1.2 m times the slope over the hill at its back and
+sides, the cut open between them: at a wall's foot (a 2:1 slope), 2.4 m proud, and 3.6 m on a 3:1 cliff (issue #440). It now
+runs on over the cut to where it reads the hill and ends 0.08 m under it (`SINK`), so the ground covers it wherever the ground
+is not cut. Its rock (the underside, the lip) is as it was. A sinkhole's and a stair's roof, the ground's level, stays as it was.
+
 ### The other side
 
 `link` already names the door the entrance leads to. Batch 2 adds **Make the other side**: a new cave or interior area (or a
