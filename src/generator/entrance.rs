@@ -895,6 +895,7 @@ pub fn curtain(e: &Entrance, height: &dyn Fn(f32, f32) -> f32, origin: [f32; 3])
             // (bulging a little out as it falls)
             pts.push(at(u - 0.18 * (std::f32::consts::PI * s).sin() * (1.0 - 0.4 * s), v, tj + s * (-0.2 - tj)));
         }
+        off_rock(e, height, &mut pts);
         let mut along = vec![0.0f32];
         for k in 1..pts.len() {
             let (p, q) = (pts[k - 1], pts[k]);
@@ -939,6 +940,8 @@ pub fn curtain(e: &Entrance, height: &dyn Fn(f32, f32) -> f32, origin: [f32; 3])
                 [p[0] + b[0] * w, p[1] + b[1] * w, p[2]]
             })
             .collect();
+        let mut outer = outer;
+        off_rock(e, height, &mut outer);
         let fuv = |is_outer: bool, row: usize| coords(0.0, along, row, Some(is_outer));
         if k > 0.0 {
             falls::strip(&mut c.fringe, inner, &outer, &|on_a, row| fuv(!on_a, row), origin, true);
@@ -947,6 +950,26 @@ pub fn curtain(e: &Entrance, height: &dyn Fn(f32, f32) -> f32, origin: [f32; 3])
         }
     }
     c
+}
+
+/// How far the water over a mouth closed by it keeps off the rock (m), as a fall does (falls.rs `OFF_ROCK`).
+const WATER_OFF: f32 = 0.12;
+
+/// Moves a line of the water over a mouth (area points, top to bottom) out from the hill where the ground stands over it: the
+/// rock raised beside the mouth stands out past the sheet, which ran down through it; now it runs down the rock's face. Never
+/// further in lower down, so it doesn't turn back into the rock; its foot, under the apron, moves with the point over it.
+fn off_rock(e: &Entrance, height: &dyn Fn(f32, f32) -> f32, pts: &mut [[f32; 3]]) {
+    let (a, _) = e.axes();
+    let mut shift = 0.0f32;
+    for p in pts.iter_mut() {
+        let z = (p[2] - e.floor).max(0.3);
+        let inside = |d: f32| height(p[0] - a[0] * d, p[1] - a[1] * d) - e.floor + WATER_OFF > z;
+        while shift < 4.0 && inside(shift) {
+            shift += 0.05;
+        }
+        p[0] -= a[0] * shift;
+        p[1] -= a[1] * shift;
+    }
 }
 
 /// Where the water over a mouth closed by it falls (u).
@@ -1011,7 +1034,10 @@ pub fn spray() -> Vec<([f32; 3], f32)> {
         let n = (2.0 * hw / 1.5).ceil() as usize;
         for j in 0..=n {
             let (x, y) = e.at(u, -hw + 2.0 * hw * j as f32 / n as f32);
-            out.push(([x, y, e.floor], e.dir + std::f32::consts::PI));
+            // (at the foot of the rock beside the mouth, where the water runs down it)
+            let mut p = [[x, y, e.floor]];
+            off_rock(e, &|x, y| hm.at(x, y), &mut p);
+            out.push((p[0], e.dir + std::f32::consts::PI));
         }
     }
     out
@@ -1520,5 +1546,32 @@ mod tests {
         let lip = scenery(&e, &h).rock.iter().flatten().map(|p| p[0]).fold(f32::MAX, f32::min);
         let water = c.main.corners.iter().filter(|p| p[2] < 1.0).map(|p| p[0]).fold(f32::MAX, f32::min);
         assert!(water < lip, "the water at x {water}, the lip's front at {lip}");
+    }
+
+    #[test]
+    fn a_waterfalls_water_runs_down_the_rock_beside_its_mouth_not_through_it() {
+        // A cave cut at the foot of a cliff as the editor carves it: its floor and the apron level, and the rock raised beside the
+        // mouth standing out 1.5 m past its lip, as high as the hood, its front sloping down (js/entrance.js `outcrop`).
+        let e = read(serde_json::json!({ "id": 1, "x": 20, "y": 30, "dir": 0, "width": 4, "depth": 3.5, "floor": 0, "kind": "waterfall" }));
+        let h = |x: f32, y: f32| {
+            let (u, v) = e.local(x, y);
+            if v.abs() <= 2.0 && (-1.5..=3.5).contains(&u) {
+                return 0.0;
+            }
+            let rock = if v.abs() <= 3.4 && u >= -2.4 { (4.5 - 2.5 * (-0.75 - u).max(0.0)).max(0.0) } else { 0.0 };
+            (4.0 * (x - 20.0)).clamp(0.0, 12.0).max(rock)
+        };
+        let c = curtain(&e, &h, [0.0; 3]);
+        for p in c.main.corners.iter().chain(&c.fringe.corners).filter(|p| p[2] > 0.3) {
+            let (u, v) = e.local(p[0], p[1]);
+            assert!(p[2] > h(p[0], p[1]) + 0.05, "water at u {u:.2} v {v:.2} z {:.2} in the rock ({:.2})", p[2], h(p[0], p[1]));
+        }
+        // (and over the mouth itself it still falls where it did, in front of its lip)
+        let mid = c.main.corners.iter().filter(|p| (p[1] - 30.0).abs() < 0.3 && p[2] > 0.3 && p[2] < 3.0);
+        assert!(mid.clone().count() > 0 && mid.clone().all(|p| (p[0] - 20.0 - drop_u(&e)).abs() < 0.3));
+        // Its foam stands clear of that rock too.
+        let mut foam = [[20.0 + LIP - 0.9, 33.0, 0.0]];
+        off_rock(&e, &h, &mut foam);
+        assert!(h(foam[0][0], foam[0][1]) < 0.2, "foam on the rock at x {}", foam[0][0]);
     }
 }
