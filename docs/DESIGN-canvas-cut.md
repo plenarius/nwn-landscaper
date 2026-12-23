@@ -48,7 +48,7 @@ repository at `master` 5c9e1cf. Paths starting `js/`, `css/` or `index.html` are
 
 - The engine refuses any other size: `if !(3..=32).contains(&tiles) || !(3..=32).contains(&tiles_y)` (`src/heightmap.rs:234`).
   The editor enforces the same range only when a new area is made: `Math.min(32, Math.max(3, ...))` (`js/newarea.js:149`).
-  Nothing resizes, crops or extends an existing area.
+  Nothing resizes, crops or extends an existing area. (A canvas can be resized since: File → Resize canvas, `/api/canvas-resize`.)
 - The page holds exactly one area: `let area = null;` (`js/app.js:77`), swapped by `setArea` (`js/app.js:514`).
 - The grid is 16 samples a tile plus one, 0.625 m apart (`js/area.js:14`, `js/area.js:48`). A 32 by 32 area is 513 by 513 samples;
   the engine's chasm list is capped at that (`MAX_CHASM_RUNS = 513 * 513`, `src/heightmap.rs:492`).

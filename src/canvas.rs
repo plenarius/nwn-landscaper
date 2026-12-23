@@ -576,6 +576,14 @@ pub struct Planned {
     blocks: BTreeMap<String, String>,
 }
 
+/// A resized canvas, checked, before anything is written: its header's bytes and its blocks' files, and what they take
+/// together (for a team server's quota; the one it replaces is kept aside).
+pub struct Resized {
+    header: Vec<u8>,
+    blocks: Vec<(BlockId, Vec<u8>)>,
+    pub bytes: u64,
+}
+
 impl Canvas {
     /// Checks `save` against what is on disk (the caller holds [`lock`]): every base is the version there now, else [`Moved`]
     /// with all that moved; the header's name, size, ground and `created` don't change and no piece id comes back; and every
@@ -599,14 +607,7 @@ impl Canvas {
                     old.size.tiles_y,
                     old.ground
                 );
-                ensure!(old.created().is_none_or(|c| new.created() == Some(c)), "that is another canvas called {}", self.name);
-                // A piece's number is given once (question 6): one the canvas had before and took out never comes back.
-                let (was, counter) = old.piece_ids();
-                let (ids, next) = new.piece_ids();
-                if let Some(id) = ids.iter().find(|i| **i < counter && !was.contains(i)) {
-                    bail!("piece id {id} was a piece's that has been taken out: a new piece needs a new id ({counter} or more)");
-                }
-                new.json["pieceNextId"] = next.max(counter).into();
+                self.keep_identity(&old, &mut new)?;
                 let bytes = serde_json::to_vec(&new.json)?;
                 new.version = header_version(&bytes);
                 adding += bytes.len() as i64 - std::fs::metadata(self.dir.join(HEADER)).map_or(0, |m| m.len() as i64);
@@ -682,6 +683,19 @@ impl Canvas {
         Ok(Planned { writes, adding: adding.max(0) as u64, header, blocks: versions })
     }
 
+    /// Checks that `new` is still the canvas `old` is (its `created`), and that no piece's number comes back: each is given once
+    /// (question 6), so one the canvas had before and took out never does. Its counter goes on from both.
+    fn keep_identity(&self, old: &Header, new: &mut Header) -> Result<()> {
+        ensure!(old.created().is_none_or(|c| new.created() == Some(c)), "that is another canvas called {}", self.name);
+        let (was, counter) = old.piece_ids();
+        let (ids, next) = new.piece_ids();
+        if let Some(id) = ids.iter().find(|i| **i < counter && !was.contains(i)) {
+            bail!("piece id {id} was a piece's that has been taken out: a new piece needs a new id ({counter} or more)");
+        }
+        new.json["pieceNextId"] = next.max(counter).into();
+        Ok(())
+    }
+
     /// Writes what [`Canvas::plan`] checked, each file whole ([`crate::atomic::write`]); the versions now.
     pub fn write(&self, plan: Planned) -> Result<Versions> {
         for (path, bytes) in &plan.writes {
@@ -714,6 +728,80 @@ impl Canvas {
         }
         made.with_context(|| format!("making canvas {}", self.name))?;
         Ok(Versions { version: header_version(&bytes), blocks: BTreeMap::new() })
+    }
+
+    /// Checks a resize against the canvas on disk (the caller holds [`lock`], and has checked with [`Canvas::check_unchanged`]
+    /// that the editor holds all of it): `header` is the canvas's at its new size, with its ground height, its `created` and its
+    /// pieces' numbers as [`Canvas::plan`] wants them, and `blocks` is its whole ground (one left out is flat), every shared row
+    /// the same in both blocks. Nothing is written.
+    pub fn plan_resize(&self, header: Value, blocks: BTreeMap<BlockId, Block>) -> Result<Resized> {
+        let old = self.header()?;
+        let mut new = Header::parse(&self.name, header, String::new())?;
+        ensure!(new.ground.to_bits() == old.ground.to_bits(), "a canvas keeps its ground height ({} m)", old.ground);
+        self.keep_identity(&old, &mut new)?;
+        for (id, block) in &blocks {
+            ensure!(new.size.has(*id), "the resized canvas has no block {}", id.key());
+            let (w, h) = new.size.samples(*id);
+            ensure!((block.width, block.height) == (w, h), "block {} is {w} by {h} samples", id.key());
+        }
+        let at = |id: BlockId| -> std::borrow::Cow<'_, Block> {
+            blocks.get(&id).map_or_else(
+                || {
+                    let (w, h) = new.size.samples(id);
+                    std::borrow::Cow::Owned(Block::flat(w, h, new.ground))
+                },
+                std::borrow::Cow::Borrowed,
+            )
+        };
+        for id in new.size.all() {
+            let east = (BlockId { x: id.x + 1, y: id.y }, Side::East, Side::West, "column");
+            let north = (BlockId { x: id.x, y: id.y + 1 }, Side::North, Side::South, "row");
+            for (other, mine, theirs, what) in [east, north] {
+                if new.size.has(other) && at(id).side(mine) != at(other).side(theirs) {
+                    bail!(Seam(format!("blocks {} and {} differ on the sample {what} they share", id.key(), other.key())));
+                }
+            }
+        }
+        let header = serde_json::to_vec(&new.json)?;
+        let blocks: Vec<(BlockId, Vec<u8>)> = blocks.into_iter().map(|(id, b)| (id, b.encode())).collect();
+        let bytes = header.len() as u64 + blocks.iter().map(|(_, b)| b.len() as u64).sum::<u64>();
+        Ok(Resized { header, blocks, bytes })
+    }
+
+    /// Puts the canvas [`Canvas::plan_resize`] checked in place of the one there, which moves whole to `aside` (a path that is
+    /// free, in a folder that is there). It is written beside the canvases first and then renamed into place, so nobody sees
+    /// half of it; when that fails, the old one is put back.
+    pub fn resize(&self, plan: &Resized, aside: &Path) -> Result<Versions> {
+        let root = self.dir.parent().context("a canvas's folder")?;
+        let tmp = root.join(format!(".{}.resized-{}", self.name, crate::pid()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let done = (|| -> Result<()> {
+            std::fs::create_dir_all(tmp.join("blocks"))?;
+            for (id, bytes) in &plan.blocks {
+                crate::atomic::write(&tmp.join("blocks").join(id.file()), bytes)?;
+            }
+            crate::atomic::write(&tmp.join(HEADER), &plan.header)?;
+            // (what each piece was last published as goes with it)
+            match crate::atomic::read(&self.dir.join(crate::canvas_publish::PUBLISHED)) {
+                Ok(b) => crate::atomic::write(&tmp.join(crate::canvas_publish::PUBLISHED), &b)?,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
+            std::fs::rename(&self.dir, aside)?;
+            if let Err(e) = std::fs::rename(&tmp, &self.dir) {
+                std::fs::rename(aside, &self.dir).with_context(|| format!("putting canvas {} back after {e}", self.name))?;
+                return Err(e.into());
+            }
+            Ok(())
+        })();
+        if done.is_err() {
+            let _ = std::fs::remove_dir_all(&tmp);
+        }
+        done.with_context(|| format!("resizing canvas {}", self.name))?;
+        Ok(Versions {
+            version: header_version(&plan.header),
+            blocks: plan.blocks.iter().map(|(id, b)| (id.key(), trailer_version(b))).collect(),
+        })
     }
 
     /// Checks that `base` (the header's version) and `blocks` (each block's, a block left out counting as [`NONE`]) are the

@@ -44,6 +44,22 @@ What comes along:
 
 A cave or an interior can't become a canvas: only an open area grows past its edge. The underlay picture stays with the area.
 
+## Resize a canvas
+
+**File → Resize canvas…** adds tiles to any side of the open canvas, or takes them off with a minus. The small map shows the
+canvas as it is (dashed), as it would be, and its pieces.
+
+![Resize rszcv: 4 tiles added west, 8 east and 6 north, from 18 by 18 to 30 by 24 tiles](../assets/handbook/canvas-resize.webp)
+
+- **What is on the canvas stays where it is** on the ground. New room carries on from the ground at the edge, water included;
+  shape it as you like.
+- **Taking a side in** cuts off the ground past it, with what stands there. The editor lists what goes and asks first. It never
+  cuts into a piece: move its cut or take it out in Pieces mode first. A lake or a stream with water that the new edge cuts keeps
+  its ground and water, but the Draw tool no longer changes it.
+- **Changing the west or south side** moves the canvas's corner, from which the crossings between pieces are numbered. Their tags
+  change, so publish the pieces again together, and check scripts that name a crossing.
+- **Undo starts again** after a resize. The engine sets the canvas as it was aside with the deleted areas.
+
 ## Sculpt
 
 The canvas opens in **Sculpt**. Every sculpting and painting tool works on it as on an area, with undo. It is drawn at full
