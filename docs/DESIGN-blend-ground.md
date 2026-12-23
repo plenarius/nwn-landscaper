@@ -25,6 +25,9 @@ scenery's first ring. This prototype draws those tiles in the game's shader inst
   weighing nothing); light and dark where only one paint can show; a side of the three whose weight is under
   `BLEND_SIDE_FLOOR` (ground gentler than about 20 degrees is read from above alone); a hex cell weighing under `VARY_SKIP`
   (under 1% of the colour). Each paint is weighed in as it is read, so no paint's colour is kept: see "Frame rate".
+- **Shine**: the stock shader sets how a surface shines (its specular colour) when it reads texture0, before the ground is
+  blended. So the shader sets it again from the blended colour (`BLEND_SHINE`). Until 2026-12-22 it didn't, and a tile side
+  showed as a straight line at a slant wherever the two tiles' first paints differed.
 - **Material**: texture0 to 3 (and 4 to 6, 10) the paints, texture7 the shadow map as before, texture8 and 9 the score maps, the
   paints' repeat and mean luminance as parameters. The mesh is box mapped in its middle's paint, so viewers without the shader
   (Moonglow, nwn-bake) show that texture.
