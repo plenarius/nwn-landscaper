@@ -6,6 +6,7 @@
 //! - A 128 by 128 tile canvas: every block saved in one request, loaded back byte for byte, and its size on disk.
 //! - Saves at once from many tabs: of different blocks, all kept; of one block from one version, one kept and the others told.
 //! - A tab whose versions are stale: its save and its delete are refused with the versions there now, and nothing changes.
+//! - A resize: the canvas at another size in place of the old one, which is set aside whole; refused from a stale tab.
 //! - A damaged or unreadable block or header: named, never read as flat ground, never written over.
 //! - A team: a builder without the assignment of an area the canvas is built from can't save it; an admin reads it only.
 
@@ -407,6 +408,65 @@ fn a_stale_tab_is_refused_and_told_the_versions_there_now() {
     assert_eq!(aside.len(), 1);
     assert_eq!(files(&aside[0].join("canvases/rivl")), before, "set aside whole");
     assert_eq!(s.json(None, "GET", "/api/canvas?name=rivl", b"").0, 404);
+}
+
+#[test]
+fn a_resize_swaps_the_whole_canvas_and_sets_the_old_one_aside() {
+    let s = Server::start("resize", &[], false);
+    let mut h = header("rivl", 40);
+    h["pieces"] = json!([{ "id": 1, "name": "rivl01", "x": 0, "y": 0, "w": 20, "h": 20 }]);
+    let (_, made) = s.json(None, "POST", "/api/canvas-new?name=rivl", h.to_string().as_bytes());
+    let body = json!({ "blocks": [block(40, 0, 0, "none", &rolling, &no_pit), block(40, 1, 0, "none", &rolling, &no_pit),
+        block(40, 0, 1, "none", &rolling, &no_pit), block(40, 1, 1, "none", &rolling, &no_pit), block(40, 2, 0, "none", &rolling, &no_pit),
+        block(40, 2, 1, "none", &rolling, &no_pit), block(40, 0, 2, "none", &rolling, &no_pit), block(40, 1, 2, "none", &rolling, &no_pit),
+        block(40, 2, 2, "none", &rolling, &no_pit)] });
+    let (st, v) = s.json(None, "PUT", "/api/canvas-save?name=rivl", body.to_string().as_bytes());
+    assert_eq!(st, 200, "{v}");
+    let dir = s.data().join("canvases/rivl");
+    std::fs::write(dir.join("published.json"), "{}").unwrap();
+    let before = files(&dir);
+    let resize = |h: &Value, versions: &Value, blocks: Value| {
+        let body = json!({ "header": h, "base": made["version"], "versions": versions, "blocks": blocks }).to_string();
+        s.json(None, "POST", "/api/canvas-resize?name=rivl", body.as_bytes())
+    };
+    let mut small = header("rivl", 20);
+    small["pieces"] = h["pieces"].clone();
+    let all = |tiles: usize| {
+        let n = tiles.div_ceil(16);
+        json!((0..n * n).map(|k| block(tiles, k % n, k / n, "none", &rolling, &no_pit)).collect::<Vec<_>>())
+    };
+    // From a tab that holds an older block, with a seam that doesn't match, or with a piece past the edge: refused, nothing changed.
+    let mut stale = v["blocks"].clone();
+    stale["b01_01"] = "none".into();
+    let (st, e) = resize(&small, &stale, all(20));
+    assert!(st == 409 && e["moved"]["b01_01"] == v["blocks"]["b01_01"], "{st} {e}");
+    let (st, e) = resize(&small, &v["blocks"], json!([block(20, 0, 0, "none", &rolling, &no_pit)]));
+    assert!(st == 409 && e["error"].as_str().unwrap().contains("differ on the sample"), "{st} {e}");
+    let mut out = small.clone();
+    out["pieces"][0]["x"] = 4.into();
+    let (st, e) = resize(&out, &v["blocks"], all(20));
+    assert!(st == 400 && e["error"].as_str().unwrap().contains("goes past"), "{st} {e}");
+    let mut other = small.clone();
+    other["ground"] = 99.into();
+    assert_eq!(resize(&other, &v["blocks"], all(20)).0, 400, "another ground height");
+    assert_eq!(files(&dir), before, "nothing changed");
+    assert!(!s.data().join("deleted").exists() || std::fs::read_dir(s.data().join("deleted")).unwrap().next().is_none());
+    // Smaller: only its own blocks are left, the publish record came along, and the old canvas is set aside whole.
+    let (st, r) = resize(&small, &v["blocks"], all(20));
+    assert_eq!(st, 200, "{r}");
+    let (_, now) = s.json(None, "GET", "/api/canvas?name=rivl", b"");
+    assert_eq!((&now["version"], &now["blocks"]), (&r["version"], &r["blocks"]));
+    assert_eq!((&now["header"]["tiles"], now["blocks"].as_object().unwrap().len()), (&json!(20), 4));
+    assert!(dir.join("published.json").exists());
+    let aside: Vec<PathBuf> = std::fs::read_dir(s.data().join("deleted")).unwrap().flatten().map(|e| e.path()).collect();
+    assert_eq!(aside.len(), 1);
+    assert_eq!(files(&aside[0].join("canvases/rivl")), before, "set aside whole");
+    let left: Vec<_> = std::fs::read_dir(s.data().join("canvases")).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert_eq!(left, ["rivl"], "no half-made canvas left");
+    // And it saves on from there.
+    let edit = json!({ "blocks": [block(20, 1, 1, r["blocks"]["b01_01"].as_str().unwrap(), &rolling, &no_pit)] }).to_string();
+    let (st, e) = s.json(None, "PUT", "/api/canvas-save?name=rivl", edit.as_bytes());
+    assert_eq!(st, 200, "{e}");
 }
 
 #[test]

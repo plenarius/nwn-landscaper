@@ -12,6 +12,10 @@
 //!   with `base`, the version it started from; each block with its `base` and its heights (f32), paint, chasm mask and blend
 //!   layer (bytes, two a sample: soft paint's second texture and weight) in base64. Answers `{ saved, version, blocks }`: the header's version and each saved block's. 409 with `moved` when a base
 //!   is not the version there now: `{ moved: { canvas.json | b03_02: version there now }, version }`.
+//! - `POST /api/canvas-resize?name=` with `{ header, base, versions, blocks }`: the canvas at another size, whole, in place of
+//!   the one there: its header (with the new size), `base` and `versions` (block: version) what the editor holds of the old one,
+//!   as a delete's, and every block that isn't flat, as a save's (`base` `none`). The old one is set aside as a deleted one is.
+//!   Answers as a save.
 //! - `DELETE /api/canvas?name=` with `{ base, blocks }`, the versions the tab holds of the header and of every block it has
 //!   loaded or saved (one left out is `none`).
 //!
@@ -79,6 +83,22 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
             };
             match save(&name, &body) {
                 Ok(v) => {
+                    json_response(200, &serde_json::json!({ "saved": crate::assignments::now(), "version": v.version, "blocks": v.blocks }))
+                }
+                Err(e) => answer_error(&e),
+            }
+        }
+        (Method::Post, "/api/canvas-resize") => {
+            let name = query.text("name");
+            let (body, _turn) = match super::read_large_body(cx.req, super::body_max::CANVAS) {
+                Ok(b) => b,
+                Err(refused) => return Some(refused),
+            };
+            let done = resize(&name, &body);
+            let what = done.as_ref().map_or_else(|e| format!("{e:#}"), |(_, what)| what.clone());
+            crate::audit::log("canvas_resize", Some(&name), done.is_ok(), &what);
+            match done {
+                Ok((v, _)) => {
                     json_response(200, &serde_json::json!({ "saved": crate::assignments::now(), "version": v.version, "blocks": v.blocks }))
                 }
                 Err(e) => answer_error(&e),
@@ -337,6 +357,38 @@ struct BlockBody {
     blend: Option<String>,
 }
 
+/// Block `b` of canvas `name`, `size` tiles, as sent: its place, the version it started from, and its ground.
+fn ground(name: &str, size: canvas::Size, b: BlockBody) -> Result<(BlockId, String, canvas::Block)> {
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let id = BlockId::parse(&b.block).filter(|id| size.has(*id)).with_context(|| format!("canvas {name} has no block {:?}", b.block))?;
+    let (w, h) = size.samples(id);
+    let bytes = |what: &str, s: &str| b64.decode(s).with_context(|| format!("block {}: its {what} aren't base64", b.block));
+    let heights = bytes("heights", &b.heights)?;
+    anyhow::ensure!(heights.len() == w * h * 4, "block {}: {} bytes of heights, {} expected", b.block, heights.len(), w * h * 4);
+    let heights = heights.as_chunks::<4>().0.iter().map(|q| f32::from_le_bytes(*q)).collect();
+    let chasm = b.chasm.as_deref().map(|s| bytes("chasm mask", s)).transpose()?;
+    let blend = b.blend.as_deref().map(|s| bytes("blend layer", s)).transpose()?;
+    let block = canvas::Block::new(w, h, heights, bytes("paint", &b.paint)?, chasm)
+        .and_then(|b| b.with_blend(blend.as_deref()))
+        .with_context(|| format!("block {}", b.block))?;
+    Ok((id, b.base, block))
+}
+
+/// Checks the groups, layers and underlay pictures of a canvas header `h`, where it has them.
+fn check_lists(h: &serde_json::Value) -> Result<()> {
+    let list = |k: &str| h.get(k).filter(|v| !v.is_null());
+    if let Some(g) = list("groups") {
+        crate::groups::check(g)?;
+    }
+    if let Some(l) = list("layers") {
+        crate::layers::check(l)?;
+    }
+    if let Some(u) = list("underlays") {
+        crate::layers::check_pictures(u)?;
+    }
+    Ok(())
+}
+
 /// Saves what `body` changes of canvas `name`: all of it or, when a base is stale, a block damaged, a shared row would
 /// differ, or the workspace is full, none of it. The versions after.
 fn save(name: &str, body: &[u8]) -> Result<canvas::Versions> {
@@ -347,35 +399,13 @@ fn save(name: &str, body: &[u8]) -> Result<canvas::Versions> {
     let _turn = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let old = c.header()?;
     let size = old.size;
-    let b64 = base64::engine::general_purpose::STANDARD;
-    let mut blocks = Vec::new();
-    for b in sent.blocks {
-        let id =
-            BlockId::parse(&b.block).filter(|id| size.has(*id)).with_context(|| format!("canvas {name} has no block {:?}", b.block))?;
-        let (w, h) = size.samples(id);
-        let bytes = |what: &str, s: &str| b64.decode(s).with_context(|| format!("block {}: its {what} aren't base64", b.block));
-        let heights = bytes("heights", &b.heights)?;
-        anyhow::ensure!(heights.len() == w * h * 4, "block {}: {} bytes of heights, {} expected", b.block, heights.len(), w * h * 4);
-        let heights = heights.as_chunks::<4>().0.iter().map(|q| f32::from_le_bytes(*q)).collect();
-        let chasm = b.chasm.as_deref().map(|s| bytes("chasm mask", s)).transpose()?;
-        let blend = b.blend.as_deref().map(|s| bytes("blend layer", s)).transpose()?;
-        let block = canvas::Block::new(w, h, heights, bytes("paint", &b.paint)?, chasm)
-            .and_then(|b| b.with_blend(blend.as_deref()))
-            .with_context(|| format!("block {}", b.block))?;
-        blocks.push((id, b.base, block));
-    }
+    let blocks = sent.blocks.into_iter().map(|b| ground(name, size, b)).collect::<Result<Vec<_>>>()?;
     let header = match sent.header {
         Some(h) => Some((h, sent.base.context("base missing: the version of the header the editor started from")?)),
         None => None,
     };
-    if let Some(g) = header.as_ref().and_then(|h| h.0.get("groups")).filter(|g| !g.is_null()) {
-        crate::groups::check(g)?;
-    }
-    if let Some(l) = header.as_ref().and_then(|h| h.0.get("layers")).filter(|l| !l.is_null()) {
-        crate::layers::check(l)?;
-    }
-    if let Some(u) = header.as_ref().and_then(|h| h.0.get("underlays")).filter(|u| !u.is_null()) {
-        crate::layers::check_pictures(u)?;
+    if let Some((h, _)) = &header {
+        check_lists(h)?;
     }
     // (Checked against the header as it will be: a save can't add an import or a piece name its builder isn't assigned.)
     guard(name, header.as_ref().map_or(&old.json, |h| &h.0))?;
@@ -385,6 +415,75 @@ fn save(name: &str, body: &[u8]) -> Result<canvas::Versions> {
     let saved = c.write(plan)?;
     crate::quota::wrote(adding);
     Ok(saved)
+}
+
+/// A resize as the editor sends it: the canvas at its new size, and the versions it holds of the one there.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResizeBody {
+    header: serde_json::Value,
+    base: String,
+    #[serde(default)]
+    versions: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    blocks: Vec<BlockBody>,
+}
+
+/// Puts the resized canvas in `body` in place of canvas `name`, when `body` holds the versions on disk of all of it. The old one
+/// is set aside whole, as a deleted one is ([`delete`]). The versions after, and what was done, for the log.
+fn resize(name: &str, body: &[u8]) -> Result<(canvas::Versions, String)> {
+    let c = canvas(name)?;
+    let sent: ResizeBody = serde_json::from_slice(body).context("that isn't a canvas's resize")?;
+    guard_new_name(name)?;
+    let lock = canvas::lock(&c.dir);
+    let _turn = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let old = c.header()?;
+    guard(name, &old.json)?;
+    guard(name, &sent.header)?;
+    c.check_unchanged(&sent.base, &sent.versions)?;
+    check_lists(&sent.header)?;
+    let size = canvas::Header::parse(name, sent.header.clone(), String::new())?.size;
+    let mut blocks = std::collections::BTreeMap::new();
+    for b in sent.blocks {
+        let (id, _, block) = ground(name, size, b)?;
+        anyhow::ensure!(blocks.insert(id, block).is_none(), "block {} is in the resize twice", id.key());
+    }
+    let plan = c.plan_resize(sent.header, blocks)?;
+    crate::quota::room(name, plan.bytes)?;
+    let (deleted, aside) = aside(name)?;
+    let done = c.resize(&plan, &aside.join("canvases").join(name));
+    if done.is_err() {
+        // (only when nothing was moved there: a folder with something in it stays)
+        let _ = std::fs::remove_dir(aside.join("canvases"));
+        let _ = std::fs::remove_dir(&aside);
+    }
+    let versions = done?;
+    crate::quota::prune_deleted(&deleted, name);
+    crate::quota::forget();
+    let (was, now) = (old.size, size);
+    let what = format!(
+        "{} by {} tiles, from {} by {}: the old one set aside in {}",
+        now.tiles_x,
+        now.tiles_y,
+        was.tiles_x,
+        was.tiles_y,
+        crate::workspace::shown(&aside)
+    );
+    Ok((versions, what))
+}
+
+/// The workspace's folder of deleted things, and a new one in it for canvas `name`, with a `canvases` folder.
+fn aside(name: &str) -> Result<(std::path::PathBuf, std::path::PathBuf)> {
+    let deleted = crate::workspace::deleted_dir();
+    std::fs::create_dir_all(&deleted)?;
+    let now = crate::assignments::now();
+    // (One folder a delete: when the same name was deleted within the same second, the next second's.)
+    let aside = (now..now + 60)
+        .map(|at| deleted.join(format!("{name}-{at}")))
+        .find(|d| std::fs::create_dir(d).is_ok())
+        .with_context(|| format!("no folder for {name} in the deleted areas"))?;
+    std::fs::create_dir_all(aside.join("canvases"))?;
+    Ok((deleted, aside))
 }
 
 /// A delete as the editor sends it: the versions it holds.
@@ -407,15 +506,7 @@ fn delete(name: &str, body: &[u8]) -> Result<String> {
     let header = c.header()?;
     guard(name, &header.json)?;
     c.check_unchanged(&sent.base, &sent.blocks)?;
-    let deleted = crate::workspace::deleted_dir();
-    std::fs::create_dir_all(&deleted)?;
-    let now = crate::assignments::now();
-    // (One folder a delete: when the same name was deleted within the same second, the next second's.)
-    let aside = (now..now + 60)
-        .map(|at| deleted.join(format!("{name}-{at}")))
-        .find(|d| std::fs::create_dir(d).is_ok())
-        .with_context(|| format!("no folder for {name} in the deleted areas"))?;
-    std::fs::create_dir_all(aside.join("canvases"))?;
+    let (deleted, aside) = aside(name)?;
     std::fs::rename(&c.dir, aside.join("canvases").join(name)).with_context(|| format!("setting canvas {name} aside"))?;
     crate::quota::prune_deleted(&deleted, name);
     crate::quota::forget();

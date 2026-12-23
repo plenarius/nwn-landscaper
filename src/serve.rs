@@ -608,7 +608,7 @@ mod body_max {
     /// over most of the area is 3.5 MB of it, its samples packed), so an area with several is past [`AREA`]. One over that
     /// takes a [`Large`] turn.
     pub const BEDS: usize = 32 << 20;
-    /// A canvas save (`/api/canvas-save`), which takes a [`Large`] turn too: every block of a 128 by 128 tile canvas in one request, since a stroke that changes a
+    /// A canvas save (`/api/canvas-save`) or resize (`/api/canvas-resize`), which takes a [`Large`] turn too: every block of a 128 by 128 tile canvas in one request, since a stroke that changes a
     /// row two blocks share has to save both at once (64 blocks of 257 by 257 samples with a chasm mask, 0.53 MB each as
     /// base64: 34 MB), and a header as large as an area's whole body (a coast's sea over half that canvas keeps 22 MB in it).
     pub const CANVAS: usize = 72 << 20;
