@@ -90,12 +90,19 @@ it. The bed is deepest along its line (**Depth**, 0.25 to 10 m) and shallows to 
   along the bank that Walkable showed red and the game's paths went round.) A bed you ask to be steeper than that on flat
   ground, narrow and deep, is cut as you ask. A dry stream saved before 0.11.0 keeps the bed it was cut with until you change
   it.
-- With **Water**, the bed holds water **Water depth** deep (up to its **Depth**; empty, full). Its water stands at one level,
-  worked out from the lowest dry ground along the line, so there the bed is cut as a dry one is. Water higher than the ground
-  at the stream's low end would run out of it. Downhill, a stream with water is a level cut through the slope; there is no
-  flow. Above the water its banks slope up to the ground at 45 degrees, past its width where the cut is deep, rather than
-  standing as walls: the panel says how far the ground rises along the line and how wide the trench gets there. To follow a
-  slope, give a section its own water level where the stream should step down (see [Sections](draw.md#sections)).
+- With **Water**, the bed holds water **Water depth** deep (up to its **Depth**; empty, full). Down a slope the stream steps
+  down by itself (**Step down slopes**, on for a new stream): it splits into sections, each with one water level close under
+  its own ground, and the water falls from one to the next, 1.1 m or more at a step. The panel says how many steps there are,
+  and they are ringed on the line before you press Enter. Ground that falls less than that takes no step. Water never climbs:
+  drawn uphill, the stream steps down towards its start, and where the ground rises again past its lowest, the water runs on
+  level through the rise.
+- The steps are [sections](draw.md#sections) as you make them by hand. Click the stream to open it, then click a step's point to
+  move it or change its **Water** level. A saved stream keeps its steps, or its one level, until you tick **Step down slopes**
+  while it is open, which works the steps out anew from the ground. Setting a section's level by hand unticks it.
+- With **Step down slopes** off, the whole stream stands at one level, worked out from the lowest dry ground along the line, as
+  water higher than its low end would run out there: a level cut through the slope. Above the water its banks slope up to the
+  ground at 45 degrees, past its width where the cut is deep, rather than standing as walls. The panel says how far the ground
+  rises along the line and how wide the trench gets there.
 - **Paint its bed** paints the bed, dry or wet, with Paint's texture or mix, its edge as soft as you like: see
   [Paint a stream's bed](draw.md#paint-a-streams-bed).
 - A stream whose water reaches the area's edge runs on past it into the scenery band, straight on the way its line ends, bed
