@@ -67,12 +67,13 @@ single thin strand (a tri## Decisions
 - **Found falls.** From each wet sample on its water's edge, the export walks outward (`march`): level over its shelf; past a
   bank over 10 cm higher than the water, no fall (a lower rim spills over). The bank is read wherever the walk crosses a
   line of samples too, so a sill a sample wide holds its pond every time. At the brink (dry ground 30 cm under the water)
-  the water is thrown off at 1.1 m/s and falls; where it meets rock or a ledge it runs on 12 cm off the highest rock across
-  its width as the game's mesh draws it (85 cm each way, so the sheet's sides stand off a side wall too), and is thrown on
-  again from the next edge as fast as it ran down the rock, so the line bends with no kink. It ends in water at least 1 m
-  lower (a stream's step of less is no fall), where it reaches the water's surface, not where it first passes over the
-  water's edge. A dry ledge longer than 4 m, or water at the same level, ends the search: no fall. So a cascade of pools,
-  or one drop with ledges and no pools between, falls step by step.
+  the water is thrown off at 1.1 m/s and falls (not where the ground still rises: the bed of a deep pool, half a sample short of
+  its lip, was taken for the brink, and the sheet fell from inside the pool, hiding its water); where it meets rock or a
+  ledge it runs on 12 cm off the highest rock across its width as the game's mesh draws it (85 cm each way, so the sheet's
+  sides stand off a side wall too), and is thrown on again from the next edge as fast as it ran down the rock, so the line
+  bends with no kink. It ends in water at least 1 m lower (a stream's step of less is no fall), where it reaches the water's
+  surface, not where it first passes over the water's edge. A dry ledge longer than 4 m, or water at the same level, ends
+  the search: no fall. So a cascade of pools, or one drop with ledges and no pools between, falls step by step.
 - **Drawn falls** (`falls` in the area header, the editor's Draw > Waterfall): the lip, resampled a sample apart, falls to the
   side whose ground is lower, from the water's level there or 4 cm over the ground, down to level ground (1 m within a
   quarter metre of level) or its `height`. A cave's hood is rock to it (`entrance::hood_top`): it runs over the hood, never
@@ -101,24 +102,34 @@ single thin strand (a tri## Decisions
   water spreads (more read as a flared hem), with no streaks out at its edge (they ran along its waver as stacked lines), that
   fades out raggedly in broad soft tongues (thin strands read as wires from afar) (`ls_fallf`). Render only: the walkmesh is
   unchanged.
+- **A found fall's sides** keep within its water. Drawn out by the same measure everywhere (about 1.5 m with the fringe), a narrow
+  fall bowed out over the rock beside its channel, and a lake's spill stood past its lip as a glassy sheet on the grass. Each side
+  now runs smoothly from the edge of the water at its lip to the edge of the water at its foot (15 cm out at most a metre it
+  drops), the fringe fading out over at least the last 30 cm. At a lip's corner, where the fall goes on another way, a side
+  still overlaps it. A side's last one to three columns that land over 1 m further on than the ones beside them are left out:
+  they ran down the bank past the channel's edge. So is one falling slantwise from a lip's end along the shore, across the
+  whole fall. Up to the lip the sheet lies 3 cm under the upper water, so the shore is its front edge. A tile's sheet is
+  written from the top down, not column by column: over the lip, each column's foot showed through the next as pale teeth.
 - **The flow.** `ls_fl_vs` is the Landscaper's vertex shader with v += time × `lsFlow` (1.5 repeats a second), the clock taken a
   minute at a time so a float keeps its precision all day; v runs with the square root of the distance fallen, so the streaks run
   about 3 m/s at the lip and 8 m/s at the foot. `ls_flf_fs` foams each edge the water leaves and each place it lands, on a ledge
   or the water below, from the second texture coordinates (metres from the nearest edge, and to the nearest landing). The foam is
   two layers of noise moving with the texture, one against the other, so it churns; there is more of it nearer a landing. Over the
   upper water, behind the lip, the second coordinate's first is -20 and less, so no cascade ledge is taken for it and nothing of
-  the sheet shows there; it comes in over the brink by a ragged line, glassy and thin, thickening into streaks a varying way down,
-  so its top is no straight edge and no pale bar; where it curls over the brink it is a little brighter, catching the light, so
-  the curl shows. The distance from the lip runs on from ledge to ledge (each ledge's launch 3 m on), so no line shows across the
-  sheet at a ledge; a bump in the last 1.5 m of rock is no ledge (its foam showed as a band across). At its foot it fades out to
-  nothing, raggedly over its last 25 to 75 cm, its run on along the water or the ground it lands on (30 cm on the water, 60 cm on
-  the ground): any edge left there showed as a pale strip on the ground, and fading out before it, the rock behind showed as a
-  dark band. The texture (`ls_fallw`) is near-white streaks, dense, over thin grey-cyan water the rock shows through (alpha about
-  0.4 between the streaks: thinner, it read as grey glass), repeating both ways; its noise lattice shifted per column so no row
-  lines up across, and heavier and lighter bands of water across the sheet (about 60 cm wide), so the streaks aren't even. The
-  material's diffuse is the area's water tint, lightened, with a little self-illumination so a face the sun doesn't reach isn't as
-  dark as the rock. Seen edge on (from beside the fall) the sheet is thinner than face on, and thinner from 10 to 30 m away, so it
-  never reads as an opaque cloth or a pale box.
+  the sheet shows there; from the water's edge it lies 3 cm thick on the dry lip and counts from there (from the brink, the lip
+  showed as a strip of bare ground between the water and its fall); it comes in over the brink by a ragged line, glassy and
+  thin, thickening into streaks a varying way down, so its top is no straight edge and no pale bar; where it curls over the
+  brink it is a little brighter, catching the light, so the curl shows. The distance from the lip runs on from ledge to
+  ledge (each ledge's launch 3 m on), so no line shows across the sheet at a ledge; a bump in the last 1.5 m of rock is no
+  ledge (its foam showed as a band across). At its foot it fades out to nothing, raggedly over its last 25 to 75 cm, its run
+  on along the water or the ground it lands on (30 cm on the water, 60 cm on the ground): any edge left there showed as a
+  pale strip on the ground, and fading out before it, the rock behind showed as a dark band. The texture (`ls_fallw`) is
+  near-white streaks, dense, over thin grey-cyan water the rock shows through (alpha about 0.4 between the streaks: thinner,
+  it read as grey glass), repeating both ways; its noise lattice shifted per column so no row lines up across, and heavier
+  and lighter bands of water across the sheet (about 60 cm wide), so the streaks aren't even. The material's diffuse is the
+  area's water tint, lightened, with a little self-illumination so a face the sun doesn't reach isn't as dark as the rock.
+  Seen edge on (from beside the fall) the sheet is thinner than face on, and thinner from 10 to 30 m away, so it never reads
+  as an opaque cloth or a pale box.
 - **Spray and sound.** Each fall's foot gets the Ambience `waterfall` spray, one in each 2.5 m square of lip, at a foot a hash
   picks (the first foot in each read as an evenly spaced row of puffs), through the same plan as placed ambience: a ring of
   splashes thrown every way (`fxpa_splash` billboards, as the stock tiles' `em_wt_fall01`; the motion-blurred spray it had first
