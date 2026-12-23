@@ -2425,6 +2425,8 @@ mod tests {
                 style: crate::wall::Style::Coursed,
                 wear: 0.0,
                 moss: 0.0,
+                soil: 0.0,
+                weeds: 0.0,
                 seed: 1,
                 id: 0,
                 gates: Vec::new(),

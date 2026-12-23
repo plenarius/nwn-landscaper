@@ -23,6 +23,8 @@ pub struct Placed {
     pub normals: Vec<[f32; 3]>,
     /// How much moss grows at each position (0 to 1); empty: none ([`Flat::moss`]).
     pub moss: Vec<f32>,
+    /// The soil on a wall at each position; empty: none ([`Flat::soil`]).
+    pub soil: Vec<[f32; 2]>,
     /// (texture, first triangle, count, transparency hint).
     pub groups: Vec<(String, usize, usize, u32)>,
     /// Each group's self-illumination colour; empty: none glows.
@@ -108,6 +110,7 @@ fn place(o: &Object, f: &Flat, model: [u8; 20]) -> Placed {
         uvs: f.uvs.clone(),
         normals,
         moss: f.moss.clone(),
+        soil: f.soil.clone(),
         groups,
         glow: f.glow.clone(),
         footprint,

@@ -901,6 +901,17 @@ pub(super) fn shadow_strength() -> f32 {
     heightmap::current().map_or(0.0, |h| h.shadow.unwrap_or(default)).clamp(0.0, 1.0)
 }
 
+/// Whether square (i, j) has a shadow map: a wall's soil is in it too, whether the area has shadows or not.
+pub(super) fn shadowed(i: i64, j: i64, strength: f32) -> bool {
+    strength > 0.0 || heightmap::current().is_some_and(|h| soil(&h, i, j).is_some())
+}
+
+/// The soil at the foot of walls on square (i, j).
+fn soil(hm: &heightmap::Heightmap, i: i64, j: i64) -> Option<crate::wall::Soil<'_>> {
+    let (x, y) = (i as f32 * TILE, j as f32 * TILE);
+    crate::wall::Soil::near(&hm.walls, [x, y], [x + TILE, y + TILE])
+}
+
 /// A tile's baked shadow map.
 pub(super) fn shadow_name(tx: usize, ty: usize) -> String {
     format!("{}l", tile_name(tx, ty))
@@ -1161,6 +1172,7 @@ fn draw_shadow_map(tx: i64, ty: i64, size: u32, strength: f32) -> mg_image::Rgba
         if debug.is_none() { scene.as_ref().filter(|s| !shading(s, tx, ty).is_empty()).and_then(|s| s.occluders()) } else { None };
     let values = cast(tx, ty, size, strength, sun, occluders, &ground);
     let texel = TILE / size as f32;
+    let soil = terrain.as_ref().and_then(|h| soil(h, tx, ty));
     paint::picture(size, size, |px, py| {
         let (x, y) = (ox + (px as f32 + 0.5) * texel, oy + (py as f32 + 0.5) * texel);
         match debug.as_deref() {
@@ -1186,8 +1198,9 @@ fn draw_shadow_map(tx: i64, ty: i64, size: u32, strength: f32) -> mg_image::Rgba
             }
             None => {}
         }
-        let v = values[(py * size + px) as usize] * entrance::darkness(x, y, None);
-        [v, v, v]
+        let v = values[(py * size + px) as usize] * if strength > 0.0 { entrance::darkness(x, y, None) } else { 1.0 };
+        // (The shaders read all three colours of it.)
+        soil.as_ref().map_or([1.0; 3], |s| s.tint(x, y)).map(|c| c * v)
     })
 }
 
@@ -1590,6 +1603,7 @@ mod tests {
             uvs: vec![[0.0; 2]; n],
             normals: vec![[0.0, 0.0, 1.0]; n],
             moss: Vec::new(),
+            soil: Vec::new(),
             groups: vec![("ls_test_wall".into(), 0, n / 3, 0)],
             positions,
             glow: Vec::new(),

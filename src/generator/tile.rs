@@ -452,7 +452,18 @@ pub(super) fn tile_model(
                 let uvs: Vec<[f32; 2]> = verts.iter().map(|&v| flat(v)).collect();
                 let normals: Vec<[f32; 3]> = verts.iter().map(|v| ground_normal(v[0] + ox, v[1] + oy)).collect();
                 let uvs1: Vec<[f32; 2]> = verts.iter().map(|&v| behind(v)).collect();
-                mdl::trimesh_listed(&mut s, &format!("{name}_e{k}top"), name, &hill, &props, &verts, &uvs, Some(&normals), Some(&uvs1));
+                mdl::trimesh_listed(
+                    &mut s,
+                    &format!("{name}_e{k}top"),
+                    name,
+                    &hill,
+                    &props,
+                    &verts,
+                    &uvs,
+                    Some(&normals),
+                    Some(&uvs1),
+                    None,
+                );
             } else {
                 trimesh_with(&mut s, &format!("{name}_e{k}top"), name, &hill, "", &top, &top.tris, flat);
             }
@@ -497,6 +508,7 @@ pub(super) fn tile_model(
                         &mesh.uvs,
                         Some(&mesh.normals),
                         Some(&mesh.uvs1),
+                        None,
                     );
                 }
             }
@@ -587,7 +599,18 @@ pub(super) fn tile_model(
         for (mesh, node, bitmap) in [(&c.main, "fall", main), (&c.fringe, "falf", falls::FRINGE_MTR)] {
             if !mesh.corners.is_empty() {
                 let node = format!("{name}_{node}");
-                mdl::trimesh_listed(&mut s, &node, name, bitmap, &props, &mesh.corners, &mesh.uvs, Some(&mesh.normals), Some(&mesh.uvs1));
+                mdl::trimesh_listed(
+                    &mut s,
+                    &node,
+                    name,
+                    bitmap,
+                    &props,
+                    &mesh.corners,
+                    &mesh.uvs,
+                    Some(&mesh.normals),
+                    Some(&mesh.uvs1),
+                    None,
+                );
             }
         }
     }
@@ -642,7 +665,8 @@ fn baked_nodes<'a>(
         let short = |v: f32| if o.what.starts_with(objects::WALL) { (v * 1e3).round() / 1e3 } else { v };
         for (k, (texture, first, count, hint)) in o.groups.iter().enumerate() {
             let mossy = shading.is_some_and(|(m, _)| m.of(texture, true).is_some())
-                && o.moss.get(3 * first..3 * (first + count)).unwrap_or_default().iter().any(|v| *v > 0.0);
+                && (o.moss.get(3 * first..3 * (first + count)).unwrap_or_default().iter().any(|v| *v > 0.0)
+                    || o.soil.get(3 * first..3 * (first + count)).unwrap_or_default().iter().any(|v| v[0] > 0.0));
             let shade = shading.filter(|(m, _)| m.of(texture, mossy).is_some()).map(|(_, at)| at);
             // The solid part, then the part that fades.
             let mut parts: [mdl::Batch; 2] = Default::default();
@@ -659,8 +683,11 @@ fn baked_nodes<'a>(
                                 part.shade.extend(p.map(|v| short(at(i, v))));
                             }
                             if mossy {
-                                let moss = [o.moss[3 * t], o.moss[3 * t + 1], o.moss[3 * t + 2]];
+                                let corners = [3 * t, 3 * t + 1, 3 * t + 2];
+                                let moss = corners.map(|k| o.moss.get(k).copied().unwrap_or(0.0));
                                 part.moss.extend(p.map(|v| short(between(&tri, moss, v))));
+                                let soil = corners.map(|k| o.soil.get(k).copied().unwrap_or_default());
+                                part.soil.extend(p.map(|v| [0, 1].map(|k| short(between(&tri, soil.map(|s| s[k]), v)))));
                             }
                             part.verts.extend(p.map(|v| [v[0] - ox, v[1] - oy, v[2] - base].map(short)));
                             part.uvs.extend(u);
@@ -1236,6 +1263,7 @@ mod tests {
             uvs: positions.iter().map(|p| [p[0], p[1]]).collect(),
             normals: Vec::new(),
             moss: Vec::new(),
+            soil: Vec::new(),
             groups: vec![("fern".into(), 0, 2, 0), ("leaf".into(), 2, 2, 1), ("fern".into(), 4, 2, 0), ("fern".into(), 6, 2, 1)],
             glow: Vec::new(),
             footprint: Vec::new(),

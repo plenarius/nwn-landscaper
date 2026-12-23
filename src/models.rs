@@ -470,6 +470,10 @@ pub struct Flat {
     /// normals.
     #[serde(skip)]
     pub moss: Vec<f32>,
+    /// How much soil its foot has at each corner of a wall, and the corner's height (m) over the ground, one a position. Empty: none.
+    /// Not written either.
+    #[serde(skip)]
+    pub soil: Vec<[f32; 2]>,
 }
 
 /// An `obj_*.json` file as read: every field of `nwn_bake::Flat` and the four of [`Flat`] it keeps. (A field added to `nwn_bake::Flat` stops
@@ -508,13 +512,23 @@ impl From<FlatFile> for Flat {
             glow,
             normals: Vec::new(),
             moss: Vec::new(),
+            soil: Vec::new(),
         }
     }
 }
 
 impl From<nwn_bake::Flat> for Flat {
     fn from(mesh: nwn_bake::Flat) -> Self {
-        Flat { mesh, decal: None, fixed: false, footprint_ground: Vec::new(), glow: Vec::new(), normals: Vec::new(), moss: Vec::new() }
+        Flat {
+            mesh,
+            decal: None,
+            fixed: false,
+            footprint_ground: Vec::new(),
+            glow: Vec::new(),
+            normals: Vec::new(),
+            moss: Vec::new(),
+            soil: Vec::new(),
+        }
     }
 }
 
@@ -1011,6 +1025,7 @@ mod tests {
             glow: Vec::new(),
             normals: Vec::new(),
             moss: Vec::new(),
+            soil: Vec::new(),
         };
         let old = Before { positions, uvs, groups, transparency: vec![2], footprint, min, max, decal, fixed };
         (new, old)
@@ -1087,6 +1102,7 @@ mod tests {
             glow: Vec::new(),
             normals: vec![[0.0, 0.0, 1.0]; 3],
             moss: Vec::new(),
+            soil: Vec::new(),
         };
         assert_eq!(
             serde_json::to_string(&flat).unwrap(),

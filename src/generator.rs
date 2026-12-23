@@ -47,7 +47,7 @@ use self::mdl::{
 pub(crate) use self::painter::SCORE_RANGE;
 use self::painter::{
     MINIMAP, Painter, SHADOW_MAP_FINE, bake_size, entrance_rock, minimap, mtr_name, shadow_kept, shadow_map, shadow_name, shadow_strength,
-    tile_mtr,
+    shadowed, tile_mtr,
 };
 use self::plan::{
     CROSSING_LIMIT, choose_path_nodes, plan_digest, sim_area_of, simulate_clicks, tile_crossings_in, tile_mesh, walkmesh_raw,
@@ -191,10 +191,21 @@ mod water_look_tests {
         assert!(props.contains("  diffuse 0.5 1 0.25\n") && props.contains("  ambient 0.5 1 0.25\n") && props.contains("  alpha 0.8\n"));
         // (a tinted mesh's own colours replace the white ones; an untinted one keeps them)
         let mut s = String::new();
-        super::mdl::trimesh_listed(&mut s, "w", "r", &texture, &props, &[[0.0; 3]; 3], &[[0.0; 2]; 3], None, None);
+        super::mdl::trimesh_listed(&mut s, "w", "r", &texture, &props, &[[0.0; 3]; 3], &[[0.0; 2]; 3], None, None, None);
         assert!(!s.contains("diffuse 1 1 1") && s.contains("diffuse 0.5 1 0.25"));
         let mut s = String::new();
-        super::mdl::trimesh_listed(&mut s, "w", "r", "ttr01_water01", "  transparencyhint 1\n", &[[0.0; 3]; 3], &[[0.0; 2]; 3], None, None);
+        super::mdl::trimesh_listed(
+            &mut s,
+            "w",
+            "r",
+            "ttr01_water01",
+            "  transparencyhint 1\n",
+            &[[0.0; 3]; 3],
+            &[[0.0; 2]; 3],
+            None,
+            None,
+            None,
+        );
         assert!(s.contains("  ambient 1 1 1\n  diffuse 1 1 1\n"));
     }
 

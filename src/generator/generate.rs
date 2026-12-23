@@ -13,8 +13,8 @@ use mg_set::Tileset;
 
 use super::{
     MINIMAP, Painter, SHADOW_MAP_FINE, bake_size, baked_name, choose_path_nodes, crlf, edge, entrance, hak_name, in_parallel, minimap,
-    minimap_name, progress, set_file, shadow_kept, shadow_map, shadow_name, shadow_strength, start_point, surfaced, tile_level, tile_model,
-    tile_name, tile_wok, tiles_x, tiles_y, tileset_name, walkmesh,
+    minimap_name, progress, set_file, shadow_kept, shadow_map, shadow_name, shadow_strength, shadowed, start_point, surfaced, tile_level,
+    tile_model, tile_name, tile_wok, tiles_x, tiles_y, tileset_name, walkmesh,
 };
 use crate::{atmosphere, heightmap, import, models, objects, paint, settings, shared, skies, textures, things, workspace};
 
@@ -105,7 +105,7 @@ fn tile_work(tiles: &[(usize, usize)], painter: Option<&Painter>, strength: f32)
     }
     in_parallel(tiles, |(tx, ty)| progress::TileWork {
         bake: painter.is_some_and(|p| p.baked(tx, ty) && p.blend_paints(tx, ty).is_none() && !p.bake_kept(tx, ty, bake_size())),
-        shadow: strength > 0.0 && !shadow_kept(tx, ty, strength),
+        shadow: shadowed(tx as i64, ty as i64, strength) && !shadow_kept(tx, ty, strength),
         ktri: tris[ty * nx + tx] as f64 / 1000.0,
         smaller: painter.is_some_and(|p| p.hm.smaller_download()),
     })
@@ -305,7 +305,7 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
             _ => None,
         };
         phase(3);
-        let shadow = (strength > 0.0).then(|| shadow_map(tx, ty, strength));
+        let shadow = shadowed(tx as i64, ty as i64, strength).then(|| shadow_map(tx, ty, strength));
         let shadow_dds = shadow.as_ref().map(paint::dds);
         phase(2);
         let name = tile_name(tx, ty);
@@ -349,7 +349,7 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
             ty,
             &w,
             painter.as_ref(),
-            strength > 0.0,
+            shadow.is_some(),
             &mut mtrs,
             &mut more_maps,
             particles,
