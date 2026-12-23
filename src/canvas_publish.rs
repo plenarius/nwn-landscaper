@@ -27,9 +27,9 @@ pub const PUBLISHED: &str = "published.json";
 pub struct Print {
     /// Its own samples (heights, paint, blend, chasm), its palette and its water.
     pub ground: String,
-    /// The halo's samples and the objects standing on it.
+    /// The halo's samples and the objects, bridges and walls standing on it.
     pub edge: String,
-    /// The objects, things (not crossings), entrances, particles and lights in it.
+    /// The objects, bridges, walls, things (not crossings), entrances, particles and lights in it.
     pub objects: String,
     /// Its crossings' triggers and waypoints, by the neighbour they lead to or come from.
     pub crossings: BTreeMap<String, String>,
@@ -38,7 +38,7 @@ pub struct Print {
 }
 
 /// Header keys that name files or are counted by the export, not the landscape.
-const NOT_SETTINGS: [&str; 23] = [
+const NOT_SETTINGS: [&str; 25] = [
     "name",
     "module",
     "origin",
@@ -61,6 +61,8 @@ const NOT_SETTINGS: [&str; 23] = [
     "entrances",
     "ambience",
     "lights",
+    "bridges",
+    "walls",
     "imported",
 ];
 
@@ -88,6 +90,12 @@ fn hex(h: Sha256) -> String {
 fn crossing_neighbour(t: &Value) -> Option<String> {
     let name = t["name"].as_str()?;
     name.strip_prefix("To ").or_else(|| name.strip_prefix("From ")).map(str::to_string)
+}
+
+/// Whether the box round `points` reaches into the area of `size` (m).
+fn touches<'a>(points: impl Iterator<Item = &'a Value>, size: [f64; 2]) -> bool {
+    let all: Vec<[f64; 2]> = points.map(|q| [0, 1].map(|k| q[k].as_f64().unwrap_or(0.0))).collect();
+    (0..2).all(|k| all.iter().any(|q| q[k] >= 0.0) && all.iter().any(|q| q[k] <= size[k]))
 }
 
 /// The [`Print`] of an area: its `header` as the engine reads it and its grids (heights 4 bytes a sample, materials one, blend
@@ -133,6 +141,17 @@ pub fn print(header: &Value, heights: &[u8], materials: &[u8], blend: &[u8]) -> 
         let (x, y) = (o["x"].as_f64().unwrap_or(0.0), o["y"].as_f64().unwrap_or(0.0));
         let on_halo = x < 0.0 || y < 0.0 || x > w_m || y > h_m;
         (if on_halo { &mut edge } else { &mut objects }).update(canonical(o));
+    }
+    // A bridge or wall wholly past it is a neighbour's too. (Each summed only when there is one, so a piece without any sums as it
+    // did before canvases kept them.)
+    for b in header["bridges"].as_array().into_iter().flatten() {
+        let ends = [&b["from"], &b["to"]].into_iter().chain(b["via"].as_array().into_iter().flatten());
+        let own = touches(ends, [w_m, h_m]);
+        (if own { &mut objects } else { &mut edge }).update(canonical(b));
+    }
+    for w in header["walls"].as_array().into_iter().flatten() {
+        let own = touches(w["points"].as_array().into_iter().flatten(), [w_m, h_m]);
+        (if own { &mut objects } else { &mut edge }).update(canonical(w));
     }
     let mut by_neighbour: BTreeMap<String, Sha256> = BTreeMap::new();
     for t in header["things"].as_array().into_iter().flatten() {
@@ -562,6 +581,14 @@ mod tests {
         h7["water"] = json!([{ "i": 2, "j": 2, "level": 1.5, "bounds": [0, 0, 20, 20] }]);
         let q = print(&h7, &hs, &[], &[]).unwrap();
         assert!(q.edge == p.edge && q.ground != p.ground);
+        // A wall that reaches into it is its own, one only on the halo its neighbour's.
+        for (k, x, own) in [("walls", -5.0, true), ("walls", -8.0, false), ("bridges", -5.0, true), ("bridges", -8.0, false)] {
+            let mut h8 = h.clone();
+            let ends = json!([[x, 5.0], [x + 6.0, 5.0]]);
+            h8[k] = if k == "walls" { json!([{ "points": ends }]) } else { json!([{ "from": ends[0], "to": ends[1] }]) };
+            let q = print(&h8, &hs, &[], &[]).unwrap();
+            assert_eq!((q.objects != p.objects, q.edge != p.edge, q.settings == p.settings), (own, !own, true), "{k} {x}");
+        }
         let mut h6 = h.clone();
         h6["settings"] = json!({ "name": "Riverford" });
         assert!(print(&h6, &hs, &[], &[]).unwrap().settings != p.settings);

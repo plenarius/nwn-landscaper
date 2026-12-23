@@ -89,10 +89,11 @@ Click **Pieces** in the top bar. The canvas shows from above, with the pieces on
 A piece is 3 to 32 tiles a side. A cut or a move that would break that is refused while you drag, and the panel says which
 piece and why: "Riverford would be 36 tiles wide; the game takes 32 at most."
 
-While you drag, the panel lists **what moves**: the cave entrances, placeables, creatures and parts of lakes or chasms that
-change piece. Their tags don't change: tags start with the canvas's name (or, for a canvas made from an area, that area's),
-not the piece's, so a door or a script that names them keeps working. Something left in a gap is kept on the canvas but not
-exported; a trigger whose outline a cut runs through is refused at export.
+While you drag, the panel lists **what moves**: the cave entrances, bridges, walls, placeables, creatures and parts of lakes
+or chasms that change piece. Their tags don't change: tags start with the canvas's name (or, for a canvas made from an area,
+that area's), not the piece's, so a door or a script that names them keeps working. Something left in a gap is kept on the
+canvas but not exported; a trigger or a bridge that a cut runs through is refused at export. A wall, fence or hedge may cross
+a cut.
 
 **Undo** and **Redo** in Pieces mode undo each cut change.
 
@@ -118,7 +119,9 @@ list.
 
 Each piece exports as an area of one module named after the canvas, with 5 tiles of the canvas round it drawn past its edge,
 its share of the water, what stands in it, and a transition each way wherever open ground meets open ground along a cut. A
-trigger or a cave across a cut is refused by name. The route check then walks the transitions between the pieces.
+trigger, a cave or a bridge across a cut is refused, saying which. A wall, fence or hedge across a cut is built in both
+pieces, stone for stone the same, with each gate in the piece it stands in, and no transition runs through it. The route
+check then walks the transitions between the pieces.
 
 **Export to NWN** with a canvas open exports every piece. The box names the piece under way ("rivl02, piece 2 of 5"), its
 step and the time left; **Cancel export** stops it and leaves the last export as it was. When it ends, the box lists each

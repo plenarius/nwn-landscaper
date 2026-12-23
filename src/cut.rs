@@ -8,7 +8,7 @@
 //! The canvas header carries, besides what `crate::canvas` checks, the landscape's lists in canvas terms (metres from the
 //! canvas's south-west corner; samples on the canvas's grid, 16 a tile plus one):
 //!
-//! - `palette` (the blocks' paint and blend layer index it), `water` (`[{ i, j, level, bounds? }]`), `objects`, `things`, `entrances`, `ambience`, `falls`, `lights` (two a tile over
+//! - `palette` (the blocks' paint and blend layer index it), `water` (`[{ i, j, level, bounds? }]`), `objects`, `things`, `entrances`, `ambience`, `falls`, `bridges`, `walls`, `lights` (two a tile over
 //!   the whole canvas, rows from the south), `shadow`, `settings` and `atmosphere` (each piece's own, `pieces[k].settings` and
 //!   `pieces[k].atmosphere`, merged over the canvas's);
 //! - `crossingsOff`: stretches the builder turned off, by their key `x<i>_<j>` (the stretch's middle sample);
@@ -45,6 +45,8 @@ const SHALLOW: f32 = 0.5;
 const CROSS_SCRIPT: &str = "nw_g0_transition";
 /// A solid object this close to a cut (m) is walked through from the other side.
 const NEAR_CUT: f32 = 2.0;
+/// The most a wall, its soil and its weeds reach from its middle (m).
+const WALL_WIDE: f32 = 2.0;
 
 /// A piece of the canvas, in tiles from its south-west corner.
 #[derive(Clone, Debug, PartialEq)]
@@ -288,7 +290,7 @@ fn cuts(pieces: &[Piece]) -> Vec<Cut<'_>> {
 }
 
 /// Every crossing of the canvas: along each cut, each stretch where the ground is walkable on the cut and out to the arrival
-/// waypoints on both sides, and no solid object stands, becomes crossings of at most 2 tiles, one each way. Stretches in
+/// waypoints on both sides, and no solid object or wall stands, becomes crossings of at most 2 tiles, one each way. Stretches in
 /// `crossingsOff` are left out. Also the warnings: solid objects players walk through from the other side of a cut.
 pub fn crossings(canvas: &str, header: &Header, g: &Ground, pieces: &[Piece]) -> (Vec<Crossing>, Vec<Value>) {
     let prefix = tag_prefix(canvas, header);
@@ -303,6 +305,8 @@ pub fn crossings(canvas: &str, header: &Header, g: &Ground, pieces: &[Piece]) ->
             Some((o["x"].as_f64()? as f32, o["y"].as_f64()? as f32, r, o["model"].as_str().unwrap_or("an object").to_string()))
         })
         .collect();
+    // (walls that can't be read are refused by name when their piece is cut out)
+    let walls: Vec<[[f32; 2]; 3]> = walls_of(header).unwrap_or_default().iter().flat_map(|(_, w)| w.footprint()).collect();
     let mut out = Vec::new();
     let mut warnings = Vec::new();
     for cut in cuts(pieces) {
@@ -322,6 +326,18 @@ pub fn crossings(canvas: &str, header: &Header, g: &Ground, pieces: &[Piece]) ->
         }
         // (Off the pieces' corners by two samples: a trigger stays inside its piece.)
         let (t0, t1) = ((cut.lo * TILE_SAMPLES + 2) as isize, (cut.hi * TILE_SAMPLES - 2) as isize);
+        // A rectangle along the cut from `a0` to `a1`, across it from `o0` to `o1`.
+        let rect = |a0: f32, a1: f32, o0: f32, o1: f32| -> [[f32; 2]; 4] {
+            if cut.across { [[a0, o0], [a1, o0], [a1, o1], [a0, o1]] } else { [[o0, a0], [o0, a1], [o1, a1], [o1, a0]] }
+        };
+        let far = REACH as f32 * SPACING;
+        let side = usize::from(cut.across);
+        let walls: Vec<&[[f32; 2]; 3]> =
+            walls.iter().filter(|t| t.iter().any(|q| q[side] > cut_m - far) && t.iter().any(|q| q[side] < cut_m + far)).collect();
+        let walled = |along: f32| {
+            let [a, b, c, d] = rect(along - SPACING / 2.0, along + SPACING / 2.0, cut_m - far, cut_m + far);
+            walls.iter().any(|w| [[a, b, c], [a, c, d]].iter().any(|t| crate::objects::triangles_touch(w, t)))
+        };
         let open = |t: isize| -> bool {
             let along = t as f32 * SPACING;
             (-REACH..=REACH).all(|k| {
@@ -330,7 +346,7 @@ pub fn crossings(canvas: &str, header: &Header, g: &Ground, pieces: &[Piece]) ->
             }) && !solid.iter().any(|(x, y, r, _)| {
                 let (a, o) = if cut.across { (*x, *y - cut_m) } else { (*y, *x - cut_m) };
                 (a - along).abs() < *r && o.abs() < REACH as f32 * SPACING + r
-            })
+            }) && !walled(along)
         };
         let mut t = t0;
         while t <= t1 {
@@ -367,9 +383,6 @@ pub fn crossings(canvas: &str, header: &Header, g: &Ground, pieces: &[Piece]) ->
                 for (from, to, dir, d, side) in ways {
                     // The trigger 1.5 m deep in the piece left, its outer side 5 cm in from the cut.
                     let (near, far) = (cut_m + side * 0.05, cut_m + side * TRIGGER_DEPTH);
-                    let rect = |a0: f32, a1: f32, o0: f32, o1: f32| -> [[f32; 2]; 4] {
-                        if cut.across { [[a0, o0], [a1, o0], [a1, o1], [a0, o1]] } else { [[o0, a0], [o0, a1], [o1, a1], [o1, a0]] }
-                    };
                     let (o0, o1) = (near.min(far), near.max(far));
                     let outline = rect(lo, hi, o0, o1);
                     let arrive_off = cut_m - side * ARRIVE;
@@ -412,9 +425,9 @@ pub struct Area {
 
 /// Piece `p` of canvas `canvas` as an area: the canvas's ground in it and `halo` samples round it (past the canvas's own edge,
 /// its edge carried outward), one water seed for each part of the canvas's water in that grid (flooding inside it reaches the
-/// same samples, since each part is joined inside it), what stands in it moved to its own metres (objects round it on its halo
-/// too), and the crossings that leave it and arrive in it. Refused: a trigger or encounter whose outline crosses a cut, and a
-/// cave entrance whose cave does.
+/// same samples, since each part is joined inside it), what stands in it moved to its own metres (objects, bridges and walls round
+/// it on its halo too, a wall that crosses a cut whole in both pieces), and the crossings that leave it and arrive in it. Refused:
+/// a trigger or encounter whose outline crosses a cut, a cave entrance whose cave does, and a bridge that does.
 pub fn area(canvas: &str, header: &Header, g: &Ground, p: &Piece, crossings: &[Crossing], halo: usize) -> Result<Area> {
     let (nx, ny) = (p.w * TILE_SAMPLES + 1, p.h * TILE_SAMPLES + 1);
     let (fw, fh) = (nx + 2 * halo, ny + 2 * halo);
@@ -600,6 +613,51 @@ pub fn area(canvas: &str, header: &Header, g: &Ground, p: &Piece, crossings: &[C
     if !falls.is_empty() {
         h["falls"] = Value::Array(falls);
     }
+    // Bridges: those wholly in it, then those on its halo (drawn only in its edge scenery). One across its edge is refused: a
+    // player would change area half way over.
+    let mut bridges = Vec::new();
+    let mut beyond = Vec::new();
+    for (b, line) in bridges_of(header)? {
+        let sides = line.sides();
+        let mine = sides.iter().all(|q| p.covers(q[0], q[1]));
+        if !mine && line.over([west, south], [east, north]) {
+            let [x, y] = line.line.at(line.length() / 2.0, 0.0);
+            bail!("the bridge at ({x:.0}, {y:.0}) crosses the edge of piece {}: move it inside one piece", p.name);
+        }
+        let near = |q: &[f32; 2]| q[0] >= west - reach && q[0] <= east + reach && q[1] >= south - reach && q[1] <= north + reach;
+        if !mine && !(halo > 0 && sides.iter().all(near)) {
+            continue;
+        }
+        let mut b = b.clone();
+        for end in ["from", "to"] {
+            b[end] = json!(moved(&b[end]));
+        }
+        if let Some(via) = b["via"].as_array() {
+            b["via"] = json!(via.iter().map(moved).collect::<Vec<_>>());
+        }
+        (if mine { &mut bridges } else { &mut beyond }).push(b);
+    }
+    // (its own first: a check names a bridge by its place in the list)
+    bridges.append(&mut beyond);
+    if !bridges.is_empty() {
+        h["bridges"] = Value::Array(bridges);
+    }
+    // Walls: every one that comes near it, whole, so its stones, gates and joins are the same in each piece it runs through.
+    let mut walls = Vec::new();
+    for (w, wall) in walls_of(header)? {
+        let near = |q: &[f32; 2]| {
+            let by = reach + WALL_WIDE;
+            q[0] >= west - by && q[0] <= east + by && q[1] >= south - by && q[1] <= north + by
+        };
+        if wall.path().iter().any(near) {
+            let mut w = w.clone();
+            w["points"] = json!(w["points"].as_array().into_iter().flatten().map(moved).collect::<Vec<_>>());
+            walls.push(w);
+        }
+    }
+    if !walls.is_empty() {
+        h["walls"] = Value::Array(walls);
+    }
     if let Some(lights) = header.json["lights"].as_array().filter(|l| !l.is_empty()) {
         let tx = header.size.tiles_x;
         ensure!(
@@ -642,6 +700,18 @@ pub fn area(canvas: &str, header: &Header, g: &Ground, p: &Piece, crossings: &[C
         h["export"] = e.clone();
     }
     Ok(Area { name: p.name.clone(), header: h, heights, materials, blend })
+}
+
+/// The canvas's bridges, each as its header has it and as read (its heights are not: they come from the ground of its piece).
+fn bridges_of(header: &Header) -> Result<Vec<(&Value, crate::heightmap::Bridge)>> {
+    let list = &header.json["bridges"];
+    Ok(list.as_array().into_iter().flatten().zip(crate::heightmap::bridges_of(list, |_, _| 0.0)?).collect())
+}
+
+/// The canvas's walls, each as its header has it and as read.
+fn walls_of(header: &Header) -> Result<Vec<(&Value, crate::wall::Wall)>> {
+    let list = &header.json["walls"];
+    Ok(list.as_array().into_iter().flatten().zip(crate::wall::walls_of(list)?).collect())
 }
 
 /// `over` laid on `base`, object by object: what `over` sets wins, what it leaves out stays.
@@ -712,6 +782,20 @@ pub fn in_gaps(header: &Header, pieces: &[Piece]) -> Vec<Value> {
                 out.push(json!({ "kind": "in_gap", "what": what, "id": t["id"], "at": [x, y],
                     "why": format!("this {what} stands where no piece is: it isn't exported") }));
             }
+        }
+    }
+    let mut gap = |what: &str, v: &Value, at: [f32; 2]| {
+        out.push(json!({ "kind": "in_gap", "what": what, "id": v["id"], "at": at,
+            "why": format!("this {what} stands where no piece is: it isn't exported") }));
+    };
+    for (v, b) in bridges_of(header).unwrap_or_default() {
+        if !pieces.iter().any(|p| b.sides().iter().any(|q| p.within(q[0], q[1]))) {
+            gap("bridge", v, b.line.at(b.length() / 2.0, 0.0));
+        }
+    }
+    for (v, w) in walls_of(header).unwrap_or_default() {
+        if !pieces.iter().any(|p| w.path().iter().any(|q| p.covers(q[0], q[1]))) {
+            gap("wall", v, w.points[0]);
         }
     }
     out
@@ -808,6 +892,8 @@ pub fn summary(canvas: &Canvas) -> Result<Value> {
                 "things": a.header["things"].as_array().map_or(0, Vec::len),
                 "objects": a.header["objects"].as_array().map_or(0, Vec::len),
                 "entrances": a.header["entrances"].as_array().map_or(0, Vec::len),
+                "bridges": a.header["bridges"].as_array().map_or(0, Vec::len),
+                "walls": a.header["walls"].as_array().map_or(0, Vec::len),
                 "water": a.header["water"].as_array().map_or(0, Vec::len),
             })),
             Err(e) => rows.push(json!({ "name": p.name, "id": p.id, "refused": format!("{e:#}") })),
@@ -1097,6 +1183,59 @@ mod tests {
         let h = header(j);
         let e = format!("{:#}", area("rivl", &h, &g, &list[0], &[], 80).err().unwrap());
         assert!(e.contains("waterfall 0's lip crosses the edge of piece rivl01"), "{e}");
+    }
+
+    #[test]
+    fn a_wall_across_a_cut_is_whole_in_both_pieces_and_a_bridge_across_one_is_refused() {
+        let mut j = base(40, 10, json!([piece(1, 0, 0, 10, 10), piece(2, 10, 0, 10, 10), piece(3, 30, 0, 10, 10)]));
+        j["walls"] = json!([
+            // Across the first cut, and on past the west piece's halo.
+            { "id": 4, "points": [[60, 50], [100, 55], [190, 50]], "height": 1.2, "seed": 9, "gates": [{ "id": 1, "kind": "field", "at": 0.1 }] },
+            // In the west piece, out of the east one's sight; and in the gap, on the east pieces' halos.
+            { "id": 5, "points": [[10, 20], [30, 20]], "height": 1.2, "seed": 1 },
+            { "id": 6, "points": [[240, 20], [260, 20]], "height": 1.2, "seed": 1 },
+        ]);
+        j["bridges"] = json!([
+            { "id": 1, "from": [120, 20], "to": [140, 20], "via": [[130, 22]], "width": 3, "deck": 8 },
+            { "id": 2, "from": [70, 20], "to": [90, 20], "width": 3, "deck": 8 },
+            { "id": 3, "from": [220, 20], "to": [235, 20], "width": 3, "deck": 8 },
+        ]);
+        let h = header(j.clone());
+        let g = flat(h.size, &Value::Null);
+        let list = pieces(&h);
+        let made: Vec<Area> = list.iter().map(|p| area("rivl", &h, &g, p, &[], 80).unwrap()).collect();
+        let ids =
+            |a: &Area, k: &str| a.header[k].as_array().map_or_else(Vec::new, |l| l.iter().map(|t| t["id"].as_u64().unwrap()).collect());
+        assert_eq!(made.iter().map(|a| ids(a, "walls")).collect::<Vec<_>>(), [vec![4, 5], vec![4, 6], vec![6]]);
+        // (each piece's own bridge first, then those its edge scenery shows)
+        assert_eq!(made.iter().map(|a| ids(a, "bridges")).collect::<Vec<_>>(), [vec![2, 1], vec![1, 2, 3], vec![]]);
+        let mut whole = j["walls"][0].clone();
+        assert_eq!(made[0].header["walls"][0]["points"], json!([[60.0, 50.0], [100.0, 55.0], [190.0, 50.0]]));
+        whole["points"] = json!([[-40.0, 50.0], [0.0, 55.0], [90.0, 50.0]]);
+        assert_eq!(made[1].header["walls"][0], whole, "in the piece's metres, the rest as it was");
+        assert_eq!(made[1].header["bridges"][0]["via"], json!([[30.0, 22.0]]));
+        let gaps: Vec<_> = in_gaps(&h, &list).iter().map(|v| (v["what"].clone(), v["id"].clone())).collect();
+        assert_eq!(gaps, [(json!("bridge"), json!(3)), (json!("wall"), json!(6))]);
+        // No way through the wall: its stretch of the cut is closed, the rest open.
+        let (ways, _) = crossings("rivl", &h, &g, &list);
+        let east: Vec<&Crossing> = ways.iter().filter(|c| c.dir == 'e').collect();
+        assert!(east.iter().all(|c| c.outline.iter().all(|q| q[1] < 54.7) || c.outline.iter().all(|q| q[1] > 55.3)), "{east:?}");
+        assert!(east.iter().any(|c| c.arrive[1] < 50.0) && east.iter().any(|c| c.arrive[1] > 60.0));
+        // One along the cut shuts all it runs beside.
+        j["walls"] = json!([{ "id": 4, "points": [[102, 0.5], [102, 99.5]], "height": 1.2, "seed": 9 }]);
+        assert!(crossings("rivl", &header(j.clone()), &g, &list).0.is_empty());
+        // A bridge across the cut: refused by both, by its place; one that only reaches it is its piece's.
+        for (from, to, crosses) in [(90, 110, true), (90, 100, false)] {
+            j["bridges"] = json!([{ "id": 1, "from": [from, 20], "to": [to, 20], "width": 3, "deck": 8 }]);
+            let h = header(j.clone());
+            for p in &list[..2] {
+                let e = area("rivl", &h, &g, p, &[], 80).err().map(|e| format!("{e:#}"));
+                assert_eq!(
+                    e.is_some_and(|e| e.contains(&format!("the bridge at (100, 20) crosses the edge of piece {}", p.name))),
+                    crosses
+                );
+            }
+        }
     }
 
     #[test]

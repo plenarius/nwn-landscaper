@@ -371,6 +371,18 @@ const ROPE_CLEAR: f32 = 0.5;
 const ROPE_SINK: f32 = 0.25;
 
 impl Bridge {
+    /// Its sides (area metres), about half a metre apart.
+    pub fn sides(&self) -> Vec<[f32; 2]> {
+        let len = self.length();
+        let n = (len / 0.5).ceil().max(1.0) as usize;
+        (0..=n).flat_map(|k| [-0.5, 0.5].map(|t| self.line.at(len * k as f32 / n as f32, t * self.width))).collect()
+    }
+
+    /// Whether any of it is over the rectangle from `lo` to `hi`, its edges not counted.
+    pub fn over(&self, lo: [f32; 2], hi: [f32; 2]) -> bool {
+        self.sides().iter().any(|p| (0..2).all(|k| p[k] > lo[k] && p[k] < hi[k]))
+    }
+
     /// Its length (m), end to end along its middle line.
     pub fn length(&self) -> f32 {
         self.line.length()
@@ -687,6 +699,8 @@ pub struct Heightmap {
     pub objects: Vec<Object>,
     /// Bridges over lower ground (see the module comment).
     pub bridges: Vec<Bridge>,
+    /// Those wholly on the halo: a neighbouring piece's, drawn in the edge scenery and never walked.
+    pub halo_bridges: Vec<Bridge>,
     /// Dry-stone walls (wall.rs).
     pub walls: Vec<crate::wall::Wall>,
     /// Particle placements baked into the tiles (see `ambience`).
@@ -1091,6 +1105,7 @@ pub(crate) fn read(json_path: &Path) -> Result<Arc<Heightmap>> {
         normals: Default::default(),
         walk_deep: Default::default(),
         bridges: Vec::new(),
+        halo_bridges: Vec::new(),
         walls: Vec::new(),
     };
     hm.bridges = bridges_of(&j["bridges"], |x, y| hm.at(x, y))?;
@@ -1099,7 +1114,7 @@ pub(crate) fn read(json_path: &Path) -> Result<Arc<Heightmap>> {
     let mut bridges = std::mem::take(&mut hm.bridges);
     let under = |x: f32, y: f32| (!hm.in_chasm(x, y)).then(|| hm.at(x, y).max(hm.surface_at(x, y).unwrap_or(f32::MIN)));
     bridges.iter_mut().for_each(|b| b.fit_rope(&under));
-    hm.bridges = bridges;
+    (hm.halo_bridges, hm.bridges) = bridges.into_iter().partition(|b| hm.halo.is_some() && !b.over([0.0, 0.0], hm.size()));
     let hm = Arc::new(hm);
     in_range(&hm)?;
     Ok(hm)
@@ -1162,8 +1177,10 @@ fn in_range(hm: &Heightmap) -> Result<()> {
         anyhow::ensure!(a.z.is_finite() && a.bearing.is_finite(), "{}: its height and bearing must be numbers", what());
         anyhow::ensure!(SCALE.contains(&a.scale), "{}: its size is {}, not {} to {}", what(), a.scale, SCALE.start(), SCALE.end());
     }
-    // (A canvas piece has the whole of a wall that crosses into it, so its points may be on the halo.)
-    for (k, wall) in hm.walls.iter().enumerate() {
+    // (A canvas piece has the whole of a wall that crosses into it, however far it goes on in the next: its stones and gates are
+    // then the same on both sides of the cut. An area of its own has halo at most.)
+    let cut = hm.halo.as_ref().is_some_and(|h| h.cuts.contains(&true));
+    for (k, wall) in hm.walls.iter().enumerate().filter(|_| !cut) {
         if let Some(p) = wall.points.iter().find(|p| !on_ground(p[0], p[1])) {
             bail!("wall {k}: its point {} is outside the {w} by {h} m area and its halo", at(p[0], p[1]));
         }
@@ -1521,6 +1538,11 @@ impl Heightmap {
                 ceiling: &self.ceiling,
             },
         }
+    }
+
+    /// How large the area is (m), east and north.
+    pub fn size(&self) -> [f32; 2] {
+        [self.tiles, self.tiles_y].map(|t| t as f32 * crate::generator::TILE)
     }
 
     /// How far beyond the area's edge its ground reaches (m): the halo's, 0 without one.
@@ -2205,6 +2227,7 @@ pub(crate) mod tests {
             normals: Default::default(),
             walk_deep: Default::default(),
             bridges: Vec::new(),
+            halo_bridges: Vec::new(),
             walls: Vec::new(),
         };
         assert_eq!(hm.at(10.0, 0.0), 1.0);
@@ -2306,6 +2329,7 @@ pub(crate) mod tests {
             normals: Default::default(),
             walk_deep: Default::default(),
             bridges: Vec::new(),
+            halo_bridges: Vec::new(),
             walls: Vec::new(),
         }
     }

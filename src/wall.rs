@@ -305,6 +305,11 @@ impl Wall {
         runs.iter().flat_map(Line::legs).flat_map(|leg| self.strip(&leg)).chain(posts).collect()
     }
 
+    /// The points its middle runs through, curves and all (area metres).
+    pub fn path(&self) -> Vec<[f32; 2]> {
+        self.line().points.iter().map(|p| self.in_area(*p)).collect()
+    }
+
     /// Point `p` of its line's own metres in the area's.
     fn in_area(&self, p: P2) -> [f32; 2] {
         let [x, y] = self.points[0].map(f64::from);

@@ -509,14 +509,15 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
         let c = &o.counts;
         let get = |a: &std::sync::atomic::AtomicUsize| a.load(std::sync::atomic::Ordering::Relaxed);
         progress!(
-            "edge scenery: {} triangles past the edge (ground {}, water {}, {} trees as models {}, {} as cards {})",
-            get(&c.ground) + get(&c.water) + get(&c.trees) + get(&c.cards),
+            "edge scenery: {} triangles past the edge (ground {}, water {}, {} trees as models {}, {} as cards {}, walls and bridges {})",
+            get(&c.ground) + get(&c.water) + get(&c.trees) + get(&c.cards) + get(&c.built),
             get(&c.ground),
             get(&c.water),
             get(&c.model_trees),
             get(&c.trees),
             get(&c.card_trees),
-            get(&c.cards)
+            get(&c.cards),
+            get(&c.built)
         );
     }
     // The scenery the client draws beyond the edge (none when the area says so): with a halo, empty (the boundary tiles draw it).

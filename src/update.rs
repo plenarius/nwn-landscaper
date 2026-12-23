@@ -606,6 +606,7 @@ mod tests {
             normals: Default::default(),
             walk_deep: Default::default(),
             bridges: Vec::new(),
+            halo_bridges: Vec::new(),
             walls: Vec::new(),
         }
     }
@@ -1023,6 +1024,7 @@ mod entrance_door_tests {
             normals: Default::default(),
             walk_deep: Default::default(),
             bridges: Vec::new(),
+            halo_bridges: Vec::new(),
             walls: Vec::new(),
         };
         let u = update_installed(&installed, &fresh, "lsdoor", "lsdoor", None, &ground, &Changes::default()).unwrap();

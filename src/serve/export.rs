@@ -873,6 +873,7 @@ fn previous_heights(dir: &Path, name: &str) -> Option<crate::heightmap::Heightma
         normals: Default::default(),
         walk_deep: Default::default(),
         bridges: Vec::new(),
+        halo_bridges: Vec::new(),
         walls: Vec::new(),
     })
 }
