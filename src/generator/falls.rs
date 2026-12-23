@@ -48,6 +48,8 @@ const BESIDE: f32 = 0.85;
 /// the upper water its back edge starts.
 const OVERLAP: f32 = 0.3;
 const SINK: f32 = 0.08;
+/// How thick (m) the water lies on the dry lip it runs over from its edge to the brink.
+const FILM: f32 = 0.03;
 /// How far (m) at most the falling sheet bulges out from the line it falls on.
 const BULGE: f32 = 0.22;
 /// Rows of a column.
@@ -113,13 +115,14 @@ pub const STOCK_TEXTURE: &str = "trs02_wtfall01";
 pub const SOUND_SMALL: &str = "waterfallsmal";
 pub const SOUND_LARGE: &str = "waterfalllarge";
 
-/// One column's line down the fall: `ROWS` points (area metres), each one's distance along it (m), where along it the water
-/// first leaves an edge and where it lands, where along it it leaves each ledge's edge (`launches`, the first the brink) and
+/// One column's line down the fall: `ROWS` points (area metres), each one's distance along it (m), where along it the sheet comes
+/// out from under the upper water onto its dry lip (`shore`, 0 without one), where the water first leaves an edge and where it lands, where along it it leaves each ledge's edge (`launches`, the first the brink) and
 /// lands on each ledge (`ledges`), and where it lands (on water: `wet`; a drawn fall on level ground: `grounded`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Column {
     pub points: Vec<[f32; 3]>,
     pub along: Vec<f32>,
+    pub shore: f32,
     pub brink: f32,
     pub land: f32,
     pub launches: Vec<f32>,
@@ -238,6 +241,8 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
         d += STEP;
     }
     let (mut brink, mut land, mut foot) = (None, None, None);
+    // (how high the ground has come on the way to the brink, and where)
+    let mut shore = (f32::MIN, 0.0);
     let mut grounded = false;
     // The water: on its shelf until the first edge, then thrown, landing on rock or a ledge and thrown again from its edge.
     let mut z = top + 0.02;
@@ -253,8 +258,17 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
             if (if d > 0.0 { peak(t, at(d - STEP), [x, y]) } else { g }) > top + BANK {
                 return None;
             }
-            // (on dry ground past the water's edge: the bed under the upper water is no brink)
-            if g < top - BRINK && water.is_none_or(|l| l < top - MIN_DROP) {
+            // Out over its dry lip the water lies on it as a film, up to the brink.
+            // (its highest ground, where the line crosses a lip a little under the water, between two of its samples)
+            if ends == Ends::Water && g > shore.0 && shore.0 < top - FILM {
+                shore = (g, d);
+            }
+            if ends == Ends::Water && g >= top - FILM {
+                z = (t.drawn(x, y) + FILM).clamp(top + 0.02, top + BANK);
+            }
+            // (on dry ground past the water's edge: the bed under the upper water is no brink, nor where it rises to the lip)
+            let [ax, ay] = at(d + STEP);
+            if g < top - BRINK && water.is_none_or(|l| l < top - MIN_DROP) && t.ground(ax, ay) <= g {
                 brink = Some(d);
                 launches.push(d);
                 flight = Some((d, z));
@@ -433,6 +447,7 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
     };
     // (landed where its run on along the water or the ground ends, so it fades out there: fading out before, it left the rock
     // behind showing as a dark band over the water or the ground)
+    let shore_along = if shore.1 > 0.0 { along_at(shore.1) } else { 0.0 };
     let (brink_along, land_along) = (along_at(brink), if grounded || wet { *along.last()? } else { along_at(land) });
     // (a ledge's landing the curtain's last rock: not the water it lands in)
     // (nor a bump in the last 1.5 m of rock: part of the landing, where a ledge's foam showed as a band across)
@@ -452,7 +467,19 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
         points.push(std::array::from_fn(|c| line[k][c] + (line[k + 1][c] - line[k][c]) * f));
         at_rows.push(want);
     }
-    Some(Column { points, along: at_rows, brink: brink_along, land: land_along, launches, ledges, foot, wet, grounded, dir })
+    Some(Column {
+        points,
+        along: at_rows,
+        shore: shore_along,
+        brink: brink_along,
+        land: land_along,
+        launches,
+        ledges,
+        foot,
+        wet,
+        grounded,
+        dir,
+    })
 }
 
 fn smooth(t: f32) -> f32 {
@@ -731,13 +758,15 @@ fn emit(
     let second = |row: usize| {
         let a = me.along[row];
         let lip = match me.launches.iter().rposition(|&l| l <= a) {
+            // (with a dry lip, from where it comes out onto it: the sheet shows from there, not only over the brink)
+            None | Some(0) if me.shore > 0.0 => a - me.shore,
             None => a - me.brink,
             Some(0) => a - me.launches[0],
             Some(k) => a - me.launches[k] + LEDGE_LIP,
         };
         // (a ledge counted 0.8 m further, so its foam shows but the sheet doesn't fade out there as at its foot)
         let land = me.ledges.iter().map(|&l| (a - l).abs() + 0.8).fold(me.land - a, f32::min);
-        [if a < 0.0 { BACK + a } else { lip }, land]
+        [if a < me.shore { BACK + a } else { lip }, land]
     };
     let uv = |on_left: bool, row: usize| -> ([f32; 2], [f32; 2]) {
         let u = if on_left { ul } else { ur };
@@ -1197,6 +1226,43 @@ mod tests {
     }
 
     #[test]
+    fn a_fall_from_a_deep_pool_starts_at_its_lip_not_on_the_bed_rising_to_it() {
+        // A pool 1.5 m deep at 7.5 right up to a lip 2 cm over it, 0.6 m wide, then a drop to water at 0.8. As the area's grid
+        // gives it, the water ends half a sample before the lip, over the bed still rising to it.
+        let ground = |x: f32, _: f32| match x {
+            x if x < 0.0 => 6.0,
+            x if x < 0.6 => 6.0 + 1.52 * x / 0.6,
+            x if x < 1.2 => 7.52,
+            _ => 0.3,
+        };
+        let water = |x: f32, _: f32| {
+            if x < 0.3 {
+                Some(7.5)
+            } else if x > 1.5 {
+                Some(0.8)
+            } else {
+                None
+            }
+        };
+        let c = march(&T(ground, water), [0.0, 0.0], [1.0, 0.0], 7.5, Ends::Water).unwrap();
+        assert!(c.wet && c.brink > 1.15 && c.brink < 1.3, "leaves its lip, not the pool's bed: {}", c.brink);
+        assert!((c.shore - 0.6).abs() < 0.06, "comes out onto the lip at the water's edge: {}", c.shore);
+        for (p, a) in c.points.iter().zip(&c.along) {
+            assert!(p[0] > 0.55 || p[2] <= 7.53, "over the pool it lies at its water: {p:?}");
+            assert!(*a <= c.shore || *a >= c.brink || p[2] >= 7.545, "over the lip it covers it: {p:?}");
+        }
+        // Nothing of it shows over the pool: it shows from the water's edge on.
+        let mut out = Curtain::default();
+        emit(&mut out, &c, None, None, 0.3125, 0.0, Look::Flow, [0.0; 3]);
+        for (p, t) in out.main.corners.iter().zip(&out.main.uvs1) {
+            assert!((p[0] > 0.5 || t[0] < BACK + 1.0) && (p[0] < 0.65 || t[0] > 0.0), "{p:?}: {t:?}");
+        }
+        // A drawn fall is as it was: no lip of its own.
+        let d = march(&T(ground, water), [1.0, 0.0], [1.0, 0.0], 7.56, Ends::Drawn { height: 0.0 }).unwrap();
+        assert_eq!(d.shore, 0.0);
+    }
+
+    #[test]
     fn a_fall_beside_a_higher_wall_stays_under_its_water() {
         // (a wall to 12 m along its north side, inside its width: the sheet once climbed it, metres over the pool it fell from)
         let walled = |x: f32, y: f32| if y > 0.6 && (9.0..14.0).contains(&x) { 12.0 } else { cliff(x, y) };
@@ -1557,6 +1623,7 @@ mod tests {
                 Column {
                     points: vec![],
                     along: vec![],
+                    shore: 0.0,
                     brink: 0.0,
                     land: 0.0,
                     launches: vec![],
