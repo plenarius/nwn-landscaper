@@ -6,6 +6,55 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.29.0
+
+- Blended ground no longer shows faint straight lines along the sides of its tiles when seen at a slant. Each tile shone by its
+  main texture alone, so the shine changed where a neighbour's main texture was another. It now shines by the ground drawn.
+  Export an area again to get it: the fix is in the shared textures hak (`ls_textures.hak`), and the area's own hak is the same.
+- A cave's hood meets the slope behind and beside it: its top runs on over the carve's cut faces into the hill, where it stood
+  over a steep slope with a gap behind it (#440).
+- A cave behind a waterfall: its water runs down the face of the rock beside the mouth, where its sides fell through that rock,
+  so the sheet seemed to drop inside the rock framing the mouth; its foam stands at the rock's foot (#442).
+- Dry-stone walls: an area file's `walls` become field walls of single stones, straight, curved or closed in a ring, 0.6 to
+  1.8 m high with broad or pointed coping. They follow the ground, their courses running with a slope, block walking and come
+  out the same each export. `/api/wall` gives the editor the same stones. From ajh-finux's fork, with about a third of the
+  triangles.
+- A wall's `style` can be `rough`: weathered stones without courses and loose rocks along an uneven top, as field walls in the
+  Yorkshire Dales. Players download a little over half as much for it as for a coursed one.
+- An entrance's floor no longer hangs in the air over ground dug away before or in its mouth: the walkmesh there is the ground's,
+  or the water's, and joins the floor by a slope where the ground does. An entrance on the ground it was carved in exports the
+  walkmesh it did (nwn-module#1843), but for a sinkhole on a steep hillside, the head of whose way down hung over the slope: it
+  now follows the slope, and the game reaches caves there it could not.
+- Check paths and the export warn of an entrance whose floor no longer matches the ground in front of it
+  (`entrance_floor_off_ground`), with where they are furthest apart and by how much.
+- A tall or wide waterfall is as loud as it looks: the large sound for a high fall as well as a wide one, several along a wide
+  foot, and heard further the higher it falls. A sound placed near a fall no longer silences it unless it is a waterfall's too.
+- A fall found from the water (a stream stepping down, a lake spilling over) starts at its lip and keeps inside its channel. From
+  a pool deeper than about 0.6 m at the lip it started on the bed rising to it, a patch of ground showing in the pool's water,
+  and between the water and the fall the lip was a strip of bare ground: the water now runs over it. Its sides no longer stand
+  out over the banks. An area shows it once it is exported again. Falls drawn with **Draw > Waterfall** are unchanged
+  ([#452](https://github.com/plenarius/nwn-landscaper/issues/452)).
+- A wall's `style` can be a fence (`rail`, `picket`, `wattle`) or a clipped `hedge`, on the same line with the same corners, gates,
+  wear and joins. All timber and leaves are the game's own textures. A hedge can stand 2.5 m high.
+- A fence or hedge that meets a stone wall ends at its face, whichever was drawn first.
+- `/api/originals` and `/api/toolset-objects` give each object's height (`z`), so the editor can stand one on a dock, a bridge
+  or an upper floor rather than on the ground below it.
+- A wall can have corners: the points numbered in its `corners` turn at once instead of in a curve. A coursed wall's are bonded
+  with cornerstones, long and short by turns.
+- A wall that ends in another, or crosses it, is joined to it: its stones stop at the other's face instead of running through it.
+  `/api/wall` takes the walls beside it as `others`.
+- A wall, fence or hedge can have dark soil along its foot (`soil`, 0 to 1), in the tiles' shadow maps and splashed up its lowest
+  stones and posts by the walls' shader, at no triangles. And weeds there (`weeds`, 0 to 1), the game's own plants. Both are ajh's
+  ideas, from his Dry Stone branch.
+- A wall can have `gates`: a pair of field gates, a garden gate, iron gates or a plain gap, anywhere along it. Each gate hangs
+  between stone posts and is one of the game's own doors, so it opens, locks and costs players no download; what the toolset
+  gives it is kept on re-export. The kinds are ajh-finux's.
+- Check paths walks to and from both sides of every gate, and in and out of a walled ring, and names a gate the game's
+  pathfinding misses (`gate_not_reached`).
+- A wall can be worn (`wear`, 0 to 1): slumps in its top, coping stones gone, fallen stones at its foot. It is still as closed to
+  walking. And mossy (`moss`, 0 to 1), drawn by a new shader in the shared textures hak with the game's own moss, at no triangles.
+  Both are ajh's ideas, from his Dry Stone branch.
+
 ## 0.28.2
 
 - A drawn waterfall runs over a cave's hood and lands in front of its mouth, not down inside the cave (#436).
