@@ -484,24 +484,84 @@ pub fn floor_surface(x: f32, y: f32, painted: u32) -> Option<u32> {
     })
 }
 
-/// The floor's height in an entrance's mouth at (x, y), if (x, y) is in one: level from side to side, so the walkmesh walks
-/// its whole width, not only what the ground's 1 m samples leave between its walls.
-/// The apron before it is level too, and a sinkhole's pit (which reaches its lip) rises as the editor carves it.
-pub fn floor_at(x: f32, y: f32) -> Option<f32> {
-    let hm = heightmap::current()?;
-    hm.entrances.iter().find_map(|e| {
-        let (u, v) = e.local(x, y);
-        if e.approach == Approach::Spiral && u < 0.0 {
-            if let Some(s) = pit(e, u, v) {
-                return Some(e.floor + s);
-            }
-            // (beside the pit its mouth's floor starts at the lip: the pit's wall runs into the mouth's sides)
-            if u < LIP {
-                return None;
-            }
+/// How far (m) under an entrance's floor the ground may lie for the walkmesh to keep the floor there: as far as the walkmesh may
+/// stray from its ground anyway (plan.rs `WALK_ERROR`).
+const FLOOR_GAP: f32 = 0.25;
+/// The same for the way down a sinkhole's pit, one slope the carve cuts but never fills: on a hillside its head stands over the
+/// lower ground there as it was carved, 0.35 m on ground falling 1 in 10.
+const PIT_GAP: f32 = 0.5;
+/// Over how much more depth (m) the walkmesh comes down from the floor to ground deeper than that: a bank as steep as 1 in 1
+/// still walks in between.
+const FLOOR_FADE: f32 = 2.0;
+
+/// The walk surface in an entrance's mouth at (x, y), if (x, y) is in one: its height, and whether it is the entrance's floor. The
+/// floor is level from side to side, so the walkmesh walks its whole width, not only what the ground's 1 m samples leave between
+/// its walls. The apron before it is level too, and a sinkhole's pit (which reaches its lip) rises as the editor carves it.
+/// Where the ground was dug away under the floor since (nwn-module#1843), it is that ground's instead.
+pub fn floor_at(x: f32, y: f32) -> Option<(f32, bool)> {
+    let hm = heightmap::current().filter(|h| !h.entrances.is_empty())?;
+    hm.entrances.iter().find_map(|e| floor_over(e, hm.spacing, &super::terrain::walk_ground, x, y))
+}
+
+/// [`floor_at`] of entrance `e` over the walked ground `ground`, its samples `spacing` metres apart.
+fn floor_over(e: &Entrance, spacing: f32, ground: &dyn Fn(f32, f32) -> f32, x: f32, y: f32) -> Option<(f32, bool)> {
+    let floor = floor_of(e, x, y)?;
+    let sunk = |f: f32, ground: f32| sunk(f - ground, if f > e.floor { PIT_GAP } else { FLOOR_GAP });
+    // Judged at the ground's samples round it that are on the floor: between the last of them and lower ground beside it (a sea
+    // cave's apron over the water) the ground falls away under a floor as it was carved.
+    let (i, j) = ((x / spacing).floor(), (y / spacing).floor());
+    let (tx, ty) = (x / spacing - i, y / spacing - j);
+    let (mut sum, mut weight) = (0.0, 0.0);
+    for (di, dj, w) in [(0.0, 0.0, (1.0 - tx) * (1.0 - ty)), (1.0, 0.0, tx * (1.0 - ty)), (0.0, 1.0, (1.0 - tx) * ty), (1.0, 1.0, tx * ty)]
+    {
+        let (px, py) = ((i + di) * spacing, (j + dj) * spacing);
+        if let Some(f) = floor_of(e, px, py).filter(|_| w > 0.0) {
+            sum += w * sunk(f, ground(px, py));
+            weight += w;
         }
-        (v.abs() <= e.width / 2.0 && (APRON..=e.depth).contains(&u)).then_some(e.floor)
-    })
+    }
+    let down = if weight > 0.0 { sum / weight } else { sunk(floor, ground(x, y)) };
+    Some((floor - down, down == 0.0))
+}
+
+/// How far under the floor the walk surface lies where the ground is `gap` metres under it, the floor kept up to `near`.
+fn sunk(gap: f32, near: f32) -> f32 {
+    if gap <= near { 0.0 } else { gap - (near * (1.0 - (gap - near) / FLOOR_FADE)).max(0.0) }
+}
+
+/// Where entrance `e`'s floor no longer matches the ground: the ground's sample in its mouth and on its apron furthest under the
+/// floor, else the one in front of its mouth furthest over it ([x, y], how far under, less than 0 for over), if more than
+/// [`FLOOR_GAP`]. (Beside and behind the mouth the carve's rock is over the floor. A sinkhole's pit is measured from its lowest.)
+pub fn off_ground(e: &Entrance, spacing: f32, ground: &dyn Fn(f32, f32) -> f32) -> Option<([f32; 2], f32)> {
+    let far = e.depth + e.width + 2.0 * sink_radius(e) - sink_start(e);
+    let samples = |c: f32| ((c - far) / spacing).ceil() as i64..=((c + far) / spacing).floor() as i64;
+    let mut gaps = Vec::new();
+    for (i, j) in samples(e.y).flat_map(|j| samples(e.x).map(move |i| (i, j))) {
+        let (x, y) = (i as f32 * spacing, j as f32 * spacing);
+        let (u, v) = e.local(x, y);
+        // (not a sample on the floor's edge itself: the carve may have left it out)
+        if floor_of(e, x, y).is_some() && (v.abs() - e.width / 2.0).abs() > 1e-3 && (u - APRON).abs() > 1e-3 {
+            gaps.push(([x, y], e.floor - ground(x, y), u < LIP && e.approach != Approach::Spiral));
+        }
+    }
+    let under = gaps.iter().filter(|g| g.1 > FLOOR_GAP).max_by(|a, b| a.1.total_cmp(&b.1));
+    let over = || gaps.iter().filter(|g| g.2 && g.1 < -FLOOR_GAP).min_by(|a, b| a.1.total_cmp(&b.1));
+    under.or_else(over).map(|g| (g.0, g.1))
+}
+
+/// The floor of `e` at (x, y) as it was carved, if (x, y) is on it.
+fn floor_of(e: &Entrance, x: f32, y: f32) -> Option<f32> {
+    let (u, v) = e.local(x, y);
+    if e.approach == Approach::Spiral && u < 0.0 {
+        if let Some(s) = pit(e, u, v) {
+            return Some(e.floor + s);
+        }
+        // (beside the pit its mouth's floor starts at the lip: the pit's wall runs into the mouth's sides)
+        if u < LIP {
+            return None;
+        }
+    }
+    (v.abs() <= e.width / 2.0 && (APRON..=e.depth).contains(&u)).then_some(e.floor)
 }
 
 /// A sinkhole's pit's radius (m): 0.7 of its mouth's width, so a wider sinkhole has a wider pit (js/entrance.js `sinkRadius`).
@@ -1451,6 +1511,95 @@ mod tests {
         let (u, v) = e.local(dx, dy);
         assert!((u - 3.85).abs() < 1e-4 && v.abs() < 1e-4 && dz == 5.0);
         assert!((bearing - 0.7 + std::f32::consts::FRAC_PI_2).abs() < 1e-6);
+    }
+
+    /// The cave of nwn-module#1843: its floor at 14.9, 8 m wide, facing east at (20, 20), samples 0.625 m apart.
+    fn pool_cave() -> Entrance {
+        read(serde_json::json!({ "x": 20, "y": 20, "dir": 0, "width": 8, "depth": 4, "floor": 14.9 }))
+    }
+
+    #[test]
+    fn a_floor_over_dug_ground_comes_down_to_it() {
+        // The ground before the mouth dug into a pool since, 1 in 1 from 1 m inside it to 4.8 m under the floor.
+        let e = pool_cave();
+        let ground = |x: f32, _y: f32| 14.9 - (21.0 - x).clamp(0.0, 4.8);
+        let walk = |x: f32, y: f32| floor_over(&e, 0.625, &ground, x, y);
+        assert_eq!(walk(21.25, 20.0), Some((14.9, true)), "inside, the floor as it was");
+        let mut last = 14.9;
+        for k in (30..34).rev() {
+            let x = k as f32 * 0.625;
+            let (z, _) = walk(x, 20.0).unwrap();
+            assert!(z - ground(x, 20.0) <= FLOOR_GAP + 1e-3 && z >= ground(x, 20.0) - 1e-3, "at x {x}: {z} over {}", ground(x, 20.0));
+            // (no step: nowhere steeper than a creature walks)
+            assert!(last - z < 0.625 * 1.19 && last >= z, "at x {x}: {last} to {z}");
+            last = z;
+        }
+        // Dug sheer to 4.8 m under it, the apron and all: the ground's height.
+        let sheer = |x: f32, _y: f32| if x < 20.5 { 10.1 } else { 14.9 };
+        let (z, floor) = floor_over(&e, 0.625, &sheer, 18.75, 20.0).unwrap();
+        assert!((z - 10.1).abs() < 1e-3 && !floor, "{z}");
+    }
+
+    #[test]
+    fn a_floor_as_it_was_carved_is_kept_to_its_edges() {
+        // The mouth's rock 4.5 m high beside it, and ground 5 m lower a sample past the apron and its sides (a ledge over water).
+        let e = pool_cave();
+        let sample = |i: f32, j: f32| {
+            let (u, v) = e.local(i * 0.625, j * 0.625);
+            if v.abs() <= 4.0 && (APRON..=4.0).contains(&u) {
+                14.9
+            } else if u > LIP {
+                19.4
+            } else {
+                9.9
+            }
+        };
+        let ground = |x: f32, y: f32| {
+            let (i, j) = ((x / 0.625).floor(), (y / 0.625).floor());
+            let (tx, ty) = (x / 0.625 - i, y / 0.625 - j);
+            (1.0 - ty) * ((1.0 - tx) * sample(i, j) + tx * sample(i + 1.0, j))
+                + ty * ((1.0 - tx) * sample(i, j + 1.0) + tx * sample(i + 1.0, j + 1.0))
+        };
+        for k in 0..=55 {
+            for l in 0..=80 {
+                let (x, y) = (18.5 + k as f32 * 0.1, 16.0 + l as f32 * 0.1);
+                if let Some(f) = floor_over(&e, 0.625, &ground, x, y) {
+                    assert_eq!(f, (14.9, true), "at ({x}, {y}), the ground at {}", ground(x, y));
+                }
+            }
+        }
+        assert_eq!(off_ground(&e, 0.625, &ground), None);
+    }
+
+    #[test]
+    fn a_sinkholes_way_down_is_kept_on_a_gentle_hillside_and_not_over_a_steep_one() {
+        let e =
+            read(serde_json::json!({ "x": 20, "y": 20, "dir": 0, "width": 2.5, "depth": 1.5, "floor": 0, "kind": "sinkhole", "rise": 3 }));
+        // The ground falling away from the pit's middle, the pit cut into it.
+        let head = |fall: f32| {
+            let ground = |x: f32, y: f32| {
+                let hill = 3.0 + fall * (x - 20.0 + sink_radius(&e));
+                floor_of(&e, x, y).map_or(hill, |f| f.min(hill))
+            };
+            assert_eq!(off_ground(&e, 0.625, &ground), None);
+            floor_over(&e, 0.625, &ground, 15.625, 20.0).unwrap()
+        };
+        let carved = floor_of(&e, 15.625, 20.0).unwrap();
+        assert_eq!(head(0.1), (carved, true));
+        assert!(!head(0.6).1 && head(0.6).0 < carved - 1.0, "{:?} under {carved}", head(0.6));
+    }
+
+    #[test]
+    fn a_floor_off_its_ground_is_found_where_it_is_furthest() {
+        let e = pool_cave();
+        let off = |ground: &dyn Fn(f32, f32) -> f32| off_ground(&e, 0.625, ground);
+        assert_eq!(off(&|_, _| 14.9), None);
+        assert_eq!(off(&|x, _| if x > 19.0 { 14.7 } else { 14.9 }), None, "a hollow the walkmesh may miss anyway");
+        let (at, gap) = off(&|x, y| if (x, y) == (18.75, 21.25) { 10.1 } else { 14.0 }).unwrap();
+        assert!(at == [18.75, 21.25] && (gap - 4.8).abs() < 1e-3, "{at:?} {gap}");
+        // Ground heaped before the mouth; over the floor inside it, it is the carve's rock.
+        assert!((off(&|x, _| if x < 19.0 { 16.9 } else { 14.9 }).unwrap().1 + 2.0).abs() < 1e-3);
+        assert_eq!(off(&|x, _| if x > 19.5 { 19.4 } else { 14.9 }), None);
     }
 
     #[test]

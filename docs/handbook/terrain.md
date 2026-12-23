@@ -190,3 +190,7 @@ session. Escape closes it.
 
 Check paths walks to every entrance's door from outside it. A wider or deeper sinkhole or stairwell than a new one leaves
 less of its tile clear, and Check paths may then say its tile is too winding for the game's search.
+
+Ground dug or raised at an entrance after it was carved no longer matches its floor. Creatures then walk on the dug ground, not
+on the floor over it, and Check paths and the export say where the two are furthest apart and by how much. Raise or lower the
+ground back to the floor, or take the entrance out and carve it again.

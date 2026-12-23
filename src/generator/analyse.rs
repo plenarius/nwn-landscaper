@@ -861,6 +861,23 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
             })
             .collect()
     };
+    // Entrances whose ground was changed since they were carved: the walkmesh keeps a floor only where the ground is near it.
+    for e in &hm.entrances {
+        let Some((at, gap)) = super::entrance::off_ground(e, hm.spacing, &|x, y| hm.at(x, y)) else { continue };
+        let (how, then) = if gap > 0.0 {
+            ("under", "creatures walk on the ground there, not on the floor. Raise the ground back to the floor")
+        } else {
+            ("over", "creatures walk under the ground there, on the floor. Lower the ground back to the floor")
+        };
+        warnings.push(serde_json::json!({
+            "kind": "entrance_floor_off_ground", "entrance": e.id, "at": at, "floor": e.floor, "gap": gap,
+            "why": format!(
+                "entrance {}'s floor, at {:.1} m, no longer matches the ground: at ({:.1}, {:.1}) the ground is {:.1} m {how} it, so \
+                 {then}, or take the entrance out and carve it again",
+                e.id, e.floor, at[0], at[1], gap.abs()
+            ),
+        }));
+    }
     // Each entrance walked from where its approach starts (the foot of its steps, the head of its stair, a sinkhole's
     // rim) to 0.8 m before its door.
     let entrances: Vec<serde_json::Value> = {
