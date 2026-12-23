@@ -28,6 +28,8 @@ workspace on their own: invite them ([below](#invite-others-on-a-team-server)), 
   Ctrl+Z goes on to the change before it. Undo waits a moment after a change, until the change has reached the others.
 - **The connection drops:** the status bar says `connection lost: edits wait, reconnecting…`, the tools stop taking edits,
   and the editor reconnects by itself. Nothing is lost when the engine restarts.
+- **Where the others work:** each one's name stands on the ground they last changed. **Follow**, beside their name in the status
+  bar, takes the camera there and on to each next change, an AI's too. Moving the view yourself stops it.
 - **Chat:** while the area is shared, the chat at the lower right talks to everyone in the session. Its × closes it; **Chat**
   in the status bar opens it again. The chat is no part of the area: it isn't saved with it, and undo leaves it alone.
 - **An AI can join** through MCP, from Claude Code, Claude Desktop or another AI client: the list says `Claude (AI)`, and it
