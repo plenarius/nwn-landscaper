@@ -32,6 +32,7 @@ unpacked, its packages beside it. It needs [Node.js](https://nodejs.org/) 24 or 
     ```
 
 2. Start the Landscaper (the app, or `landscaper serve`), open the area and click **Share live**. The area must be saved once.
+   To start from nothing, ask the AI for a new area instead, then open it and click **Share live**.
 3. Add the server to your AI client, as below. Its options, or the same in the environment:
 
    | Option | Environment | What it is |
@@ -81,9 +82,10 @@ part it changed, the objects added).
 | Tools | What they do |
 |---|---|
 | `join_area`, `session_info` | Join an area's live session; the area's size, kind and textures, who is in, the last chat; an import's own objects by kind and its transitions, with where they lead; an import's baked pieces by kind |
+| `new_area` | Makes a new area from any of New area's starts, with its size, start height and module, and joins it; an area with that name is replaced only when asked, and never while someone is in it |
 | `view_map` | The map from above, drawn in a fraction of a second: textures, slopes, water, objects and things (an import's own too, transitions in yellow), a grid in metres |
 | `inspect_region` | A rectangle in numbers: heights, textures by share, water, objects, things and an import's own objects in it; each baked piece with its kind (tile, tree, plant, rock, structure), size and textures |
-| `list_textures`, `list_placeables`, `list_blueprints`, `list_starters` | What there is to paint (each texture with its colour, to keep one surface in textures of nearly one colour), place and add |
+| `list_textures`, `list_placeables`, `list_blueprints`, `list_starters` | What there is to paint (each texture with its colour, to keep one surface in textures of nearly one colour), place and add, and what `new_area` can start as |
 | `stroke` | A brush stroke: raise, lower, smooth, flatten, paint, dig, chasm (radius 0.5 to 50 m, at most 2,000 points); paint takes `turn` and `mirror` and fades at its edge by default (`softness` 0.6); a stroke that would move an import's cliffs is refused, naming the tiles, unless `over_cliffs` is set |
 | `fill_shape`, `draw_road`, `remove_road` | Paint an outline's inside, fading over 3 m at its edge by default (with `turn` and `mirror`, as every tool that takes a `texture`); a road along a curve (soft-edged, levelled, fording the streams it crosses, wider or narrower in sections), redrawn or removed by its id |
 | `draw_stream`, `remove_stream` | A stream's bed cut along a curve, dry or holding water, with pools or narrows in sections; cut anew or removed by its id |
