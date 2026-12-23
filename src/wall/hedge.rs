@@ -48,20 +48,31 @@ pub(super) struct Site<'a> {
 }
 
 /// A place on a leg, `s` metres along and `by` to its left, straight on past its ends; and the way it runs there.
-fn beside(leg: &Leg, s: f64, by: f64) -> (P2, P2) {
+pub(super) fn beside(leg: &Leg, s: f64, by: f64) -> (P2, P2) {
     let (p, t) = leg.line.at(s);
     let on = s - s.clamp(0.0, leg.line.len);
     (plus(plus(p, mul(t, on)), mul(left(t), by)), t)
 }
 
 /// Where a spray is: how far along the stretch, its middle, the way it looks and the way its width runs.
-struct Spot {
-    s: f64,
-    at: P3,
-    out: P3,
-    wide: P3,
+pub(super) struct Spot {
+    pub(super) s: f64,
+    pub(super) at: P3,
+    pub(super) out: P3,
+    pub(super) wide: P3,
     /// Whether it is on an edge, where its back shows over the hedge.
-    edge: bool,
+    pub(super) edge: bool,
+}
+
+/// What is behind a hedge's leaves, or a dead one's branches.
+pub(super) struct Inside {
+    /// How far from the middle the faces are, so high.
+    pub(super) face: fn(f64) -> f64,
+    /// How far (m) behind them it is, and under the hedge's top.
+    pub(super) inset: f64,
+    pub(super) under: f64,
+    /// Whether it is lit as what looks down is, so its gaps look deep.
+    pub(super) dark: bool,
 }
 
 /// Hedge `h`: `add` gets how far along each triangle is, which of [`LEAVES`] it has, and the triangle (its texture as metres).
@@ -70,14 +81,14 @@ pub(super) fn build(h: &Site<'_>, repeat: f64, add: &mut dyn FnMut(f64, usize, T
     // How high the middle of row `j` of a face's sprays is: the lowest reaches the ground, the highest the top.
     let row = |j: usize, rows: usize| between(0.16, h.height - 0.26, j as f64 / (rows - 1) as f64);
     for (k, leg) in h.legs.iter().enumerate() {
-        core(h, leg, add);
+        core(h, leg, &Inside { face: face_at, inset: INSIDE, under: INSIDE, dark: false }, add);
         let id = key!(id, "{k}|");
         // How steeply the ground climbs along it: its sprays lie with it.
         let slope = |s: f64| {
             let at = |by: f64| (h.ground)(leg.line.at(s + by).0);
             at(0.2).zip(at(-0.2)).map_or(0.0, |(a, b)| (a - b) / 0.4)
         };
-        let mut spray = |id: Key, spot: Spot| lay(h, id, &spot, repeat, add);
+        let mut spray = |id: Key, spot: Spot| lay(h, id, &spot, SPRAY, repeat, add);
         // Its two sides, each to where it meets the next leg's.
         for side in [1.0, -1.0] {
             let rows = ((h.height / EVERY).ceil() as usize).max(2);
@@ -154,9 +165,9 @@ pub(super) fn build(h: &Site<'_>, repeat: f64, add: &mut dyn FnMut(f64, usize, T
     }
 }
 
-/// Lays a spray at `spot`: a square picture of leaves turned and slanted its own way, bent out along its middle so light falls on it
+/// Lays a spray `across_it` metres wide at `spot`: a square picture of leaves turned and slanted its own way, bent out along its middle so light falls on it
 /// as on a tuft.
-fn lay(h: &Site<'_>, id: Key, spot: &Spot, repeat: f64, add: &mut dyn FnMut(f64, usize, Tri)) {
+pub(super) fn lay(h: &Site<'_>, id: Key, spot: &Spot, across_it: f64, repeat: f64, add: &mut dyn FnMut(f64, usize, Tri)) {
     let r = |of: &str| id.and(of);
     let norm = |v: P3| {
         let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-9);
@@ -172,7 +183,7 @@ fn lay(h: &Site<'_>, id: Key, spot: &Spot, repeat: f64, add: &mut dyn FnMut(f64,
     let (sin, cos) = (r("turn").random() * std::f64::consts::TAU).sin_cos();
     let axis = |x: f64, y: f64| norm([0, 1, 2].map(|k| wide[k] * x + high[k] * y + out[k] * (lean[0] * x + lean[1] * y)));
     let (u, v) = (axis(cos, sin), axis(-sin, cos));
-    let half = SPRAY / 2.0 * (1.0 + r("size").jitter(0.14));
+    let half = across_it / 2.0 * (1.0 + r("size").jitter(0.14));
     let off = r("off").jitter(0.025) + 0.10 * h.wear * r("stray").random().powi(2);
     let at = |x: f64, y: f64, by: f64| [0, 1, 2].map(|k| spot.at[k] + (u[k] * x + v[k] * y) * half + out[k] * (off + by));
     let looks = |x: f64, y: f64| [0, 1, 2].map(|k| out[k] + 0.35 * (u[k] * x + v[k] * y));
@@ -195,7 +206,7 @@ fn lay(h: &Site<'_>, id: Key, spot: &Spot, repeat: f64, add: &mut dyn FnMut(f64,
 }
 
 /// The dark inside of `leg`: a strip along it behind its leaves.
-fn core(h: &Site<'_>, leg: &Leg, add: &mut dyn FnMut(f64, usize, Tri)) {
+pub(super) fn core(h: &Site<'_>, leg: &Leg, inside: &Inside, add: &mut dyn FnMut(f64, usize, Tri)) {
     let line = &leg.line;
     let n = (line.len / STEP).ceil().max(1.0) as usize;
     let column = |k: usize| {
@@ -208,13 +219,13 @@ fn core(h: &Site<'_>, leg: &Leg, add: &mut dyn FnMut(f64, usize, Tri)) {
         let back = if corner.is_some() || h.closed || (k > 0 && k < n) {
             0.0
         } else if k == 0 {
-            INSIDE
+            inside.inset
         } else {
-            -INSIDE
+            -inside.inset
         };
-        let top = h.height - h.worn.drop(leg.from + s) - INSIDE;
+        let top = h.height - h.worn.drop(leg.from + s) - inside.under;
         let at = |side: f64, z: f64| {
-            let by = side * (face_at(z) - INSIDE);
+            let by = side * ((inside.face)(z) - inside.inset);
             [p[0] + t[0] * back + l[0] * by, p[1] + t[1] * back + l[1] * by, g + z]
         };
         Some((s, [at(1.0, -FOOT), at(1.0, top)], [at(-1.0, -FOOT), at(-1.0, top)]))
@@ -224,6 +235,7 @@ fn core(h: &Site<'_>, leg: &Leg, add: &mut dyn FnMut(f64, usize, Tri)) {
         let long = (q[1][0] - q[0][0]).hypot(q[1][1] - q[0][1]);
         let uv = [[s, q[0][2]], [s + long, q[1][2]], [s + long, q[2][2] + deep], [s, q[3][2] + deep]];
         let n = across([q[0], q[1], q[2]]);
+        let n = if inside.dark { [n[0] * 0.3, n[1] * 0.3, -n[0].hypot(n[1]).max(n[2].abs())] } else { n };
         add(leg.from + s, 1, ([q[0], q[1], q[2]], [uv[0], uv[1], uv[2]], [n; 3]));
         add(leg.from + s, 1, ([q[0], q[2], q[3]], [uv[0], uv[2], uv[3]], [n; 3]));
     };

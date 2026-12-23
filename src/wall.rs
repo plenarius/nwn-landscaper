@@ -11,8 +11,8 @@
 //! in a smooth curve (area metres). `closed` joins the last to the first. `height` is how much stands out of the ground
 //! ([`HEIGHT`]); the rest of the same 1.83 m wall is under it, so a slope never shows its foot. `cap` is `broad` (the default) or
 //! `pointed`, `seed` picks other stones. `style` is `coursed` (the default, ajh's) or `rough` ([`rough`]: rubble with loose rocks
-//! on top, which has no `cap`), a fence ([`fence`]: `rail`, `picket`, `wattle`) or a clipped `hedge` ([`hedge`]), which stand on the
-//! same line and take the same gates and corners. `corners` numbers the points (from 0) at which it turns at once instead of in a curve
+//! on top, which has no `cap`), a fence ([`fence`]: `rail`, `picket`, `wattle`; [`split`]: `zigzag`, `buck`), a clipped `hedge` ([`hedge`]) or a
+//! `deadhedge` ([`dead`]), which stand on the same line and take the same gates and corners. `corners` numbers the points (from 0) at which it turns at once instead of in a curve
 //! ([`corner`]). `gates` are its ways through ([`gate`]). A wall that ends in another or crosses it is joined to it ([`join`]).
 //! `wear` and `moss` (0 to 1) are how broken down and how mossy it is ([`wear`]), `soil` and `weeds` how much has gathered at its
 //! foot ([`foot`]). `textures` are the stone, wood or leaves it is made of in place of its style's own ([`Wall::looks`]), and
@@ -22,6 +22,7 @@
 //! behind them is coarser, and what is under the ground is left out.
 
 mod corner;
+mod dead;
 mod fence;
 mod fit;
 mod foot;
@@ -29,6 +30,7 @@ mod gate;
 mod hedge;
 mod join;
 mod rough;
+mod split;
 mod stone;
 mod wear;
 
@@ -70,9 +72,10 @@ const CORE_FOOT: f64 = 0.6;
 const CORE_STEP: f64 = 0.4;
 /// How far (m) to each side of a stone the slope it is lit by is measured.
 const SLOPE_STEP: f64 = 0.15;
-/// Half how wide (m) a wall blocks walking, and a hedge.
+/// Half how wide (m) a wall blocks walking, a hedge, and a fence with its rails or legs far out.
 const BLOCKS: f64 = 0.30;
 const HEDGE_BLOCKS: f64 = 0.40;
+const WIDE_BLOCKS: f64 = 0.45;
 /// The model is cut into parts this long (m). Under 4 m from top to bottom on any slope, so the game's tiles don't fade its top as
 /// a tree's crown (generator/tile.rs `FADE_HEIGHT`).
 const PART: f64 = 2.0;
@@ -90,7 +93,13 @@ pub enum Style {
     Picket,
     /// Rods woven between stakes.
     Wattle,
+    /// Split rails stacked crosswise.
+    Zigzag,
+    /// Poles on crossed legs.
+    Buck,
     Hedge,
+    /// Cut branches between stakes.
+    DeadHedge,
 }
 
 impl Style {
@@ -101,18 +110,25 @@ impl Style {
             "rail" => Style::Rail,
             "picket" => Style::Picket,
             "wattle" => Style::Wattle,
+            "zigzag" => Style::Zigzag,
+            "buck" => Style::Buck,
             "hedge" => Style::Hedge,
+            "deadhedge" => Style::DeadHedge,
             _ => return None,
         })
     }
 
     fn fence(self) -> bool {
-        matches!(self, Style::Rail | Style::Picket | Style::Wattle)
+        matches!(self, Style::Rail | Style::Picket | Style::Wattle | Style::Zigzag | Style::Buck)
     }
 
     /// Half how wide (m) it blocks walking.
     fn blocks(self) -> f64 {
-        if self == Style::Hedge { HEDGE_BLOCKS } else { BLOCKS }
+        match self {
+            Style::Hedge | Style::DeadHedge => HEDGE_BLOCKS,
+            Style::Zigzag | Style::Buck => WIDE_BLOCKS,
+            _ => BLOCKS,
+        }
     }
 }
 
@@ -194,7 +210,7 @@ impl Wall {
             v => v
                 .as_str()
                 .and_then(Style::of)
-                .with_context(|| format!("style is {v}, not coursed, rough, rail, picket, wattle or hedge"))?,
+                .with_context(|| format!("style is {v}, not coursed, rough, rail, picket, wattle, zigzag, buck, hedge or deadhedge"))?,
         };
         let most = if style == Style::Hedge { HEDGE_MOST } else { *HEIGHT.end() };
         ensure!((*HEIGHT.start()..=most).contains(&height), "its height is {height}, not {} to {most} m", HEIGHT.start());
@@ -252,7 +268,8 @@ impl Wall {
             Style::Coursed => STONES,
             Style::Rough => ROUGH,
             Style::Hedge => hedge::LEAVES,
-            Style::Rail | Style::Picket | Style::Wattle => fence::WOOD,
+            Style::DeadHedge => dead::BRUSH,
+            _ => fence::WOOD,
         };
         let [first, rest @ ..] = &self.textures[..] else { return own };
         if !self.missing().is_empty() {
@@ -420,6 +437,7 @@ pub fn model<'a>(w: &Wall, others: impl Iterator<Item = (&'a Wall, bool)>, groun
     let looks = w.looks();
     let ctx = Build { w, looks, bodies: join::cutters(w, others.into_iter()), ground };
     let mut out: Vec<Flat> = Vec::new();
+    let mut twigs: Vec<Flat> = Vec::new();
     let mut k = 0;
     for (run, legs) in runs {
         let worn = Wear::of(w, run, stretch_seed(w.seed, k), &joints);
@@ -428,6 +446,11 @@ pub fn model<'a>(w: &Wall, others: impl Iterator<Item = (&'a Wall, bool)>, groun
             Style::Coursed => out.extend(ctx.rubble(run, &worn)),
             Style::Rough => out.extend(ctx.rough(run, seed, &worn)),
             Style::Hedge => out.extend(ctx.hedge(run, seed, &worn)),
+            Style::DeadHedge => {
+                let [brush, bare] = ctx.dead(run, seed, &worn);
+                out.extend(brush);
+                twigs.extend(bare);
+            }
             _ => out.extend(ctx.fence(run, seed, &worn, seats)),
         }
         k += u32::from(w.style != Style::Coursed);
@@ -439,7 +462,7 @@ pub fn model<'a>(w: &Wall, others: impl Iterator<Item = (&'a Wall, bool)>, groun
     }
     out.extend(seats.iter().filter_map(|s| s.posts(w, &looks, ground)));
     if w.tone() != 0 {
-        for f in &mut out {
+        for f in out.iter_mut().chain(&mut twigs) {
             f.tones = vec![w.tone(); f.mesh.groups.len()];
         }
     }
@@ -453,6 +476,8 @@ pub fn model<'a>(w: &Wall, others: impl Iterator<Item = (&'a Wall, bool)>, groun
             f.soil = foot::stain(w, f, ground);
         }
     }
+    // (Neither moss nor soil on a cut-out picture.)
+    out.extend(twigs);
     if w.weeds > 0.0 {
         for (k, (run, _)) in runs.iter().enumerate() {
             out.extend(ctx.weeds(run, stretch_seed(w.seed, k as u32)));
@@ -569,6 +594,32 @@ impl Build<'_> {
         };
         hedge::build(&site, REPEAT, &mut |s, texture, t| self.add(&mut parts[part(s)], texture, t));
         flats(parts, &self.looks)
+    }
+
+    /// Stretch `line` of a dead hedge: its branches, and its twigs.
+    fn dead(&self, line: &Line, seed: u32, worn: &Wear) -> [Vec<Flat>; 2] {
+        let (parts, part) = Self::parts(line);
+        let parts = [parts, Self::parts(line).0].map(std::cell::RefCell::new);
+        let [ox, oy] = self.w.points[0].map(f64::from);
+        let site = hedge::Site {
+            legs: &line.legs(),
+            closed: line.closed,
+            height: f64::from(self.w.height),
+            seed,
+            wear: f64::from(self.w.wear),
+            worn,
+            ground: &|p| self.height(p[0], p[1]),
+            held: &|p, up| join::held(&self.bodies, [p[0] + ox, p[1] + oy], up),
+        };
+        let mut brush = |s: f64, look: Option<f64>, t: Tri| {
+            self.add(&mut parts[0].borrow_mut()[part(s)], look.map_or(0, |l| pick(&self.looks, l)), t);
+        };
+        let mut twig = |s: f64, look: Option<f64>, t: Tri| {
+            self.add(&mut parts[1].borrow_mut()[part(s)], look.map_or(2, |l| pick(&dead::SPRAYS, l)), t);
+        };
+        dead::build(&site, REPEAT, &mut brush, &mut twig);
+        let [brush, twigs] = parts.map(std::cell::RefCell::into_inner);
+        [flats(brush, &self.looks), flats(twigs, &dead::SPRAYS)]
     }
 
     /// The weeds along stretch `line`.

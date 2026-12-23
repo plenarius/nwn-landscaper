@@ -80,6 +80,10 @@ fn half(w: &Wall) -> f64 {
         Style::Coursed => fit::FOOT_THICK / 2.0 - fit::LEAN * (fit::CROWN - f64::from(w.height)),
         Style::Rough => rough::face_at(0.0),
         Style::Hedge => hedge::face_at(0.0),
+        Style::DeadHedge => super::dead::HALF,
+        // (Weeds and soil gather among the rails and legs, not beside them.)
+        Style::Zigzag => 0.15,
+        Style::Buck => 0.10,
         _ => super::fence::HALF,
     }
 }

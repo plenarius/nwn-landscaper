@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 
 use super::fit::{Key, Line, P2, between, key, left};
 use super::wear::Wear;
-use super::{Style, Tri, across};
+use super::{Style, Tri, across, split};
 
 type P3 = [f64; 3];
 
@@ -17,14 +17,19 @@ type P3 = [f64; 3];
 pub(super) const WOOD: [(&str, f64); 3] = [("twc03_wood02", 0.5), ("tno01_wood04", 0.3), ("ttd01_wood04", 0.2)];
 /// How much finer than a wall's stones (as many times) a timber's grain is.
 const GRAIN: f64 = 1.6;
-/// The furthest (m) one post stands from the next, and the nearest.
-const APART: f64 = 2.1;
-const NEAR: f64 = 0.5;
-/// How far (m) the ground, and the fence's line, may be off the straight between two posts.
-const HUMP: f64 = 0.12;
-const BOW: f64 = 0.05;
+/// How a fence's posts are spaced (m).
+pub(super) struct Pitch {
+    /// The furthest one stands from the next, and the nearest.
+    pub(super) apart: f64,
+    pub(super) near: f64,
+    /// How far the ground, and the fence's line, may be off the straight between two.
+    pub(super) hump: f64,
+    pub(super) bow: f64,
+}
+
+const POSTS: Pitch = Pitch { apart: 2.1, near: 0.5, hump: 0.12, bow: 0.05 };
 /// How deep (m) a post stands in the ground.
-const FOOT: f64 = 0.35;
+pub(super) const FOOT: f64 = 0.35;
 
 /// How far (m) a fence's faces are from its middle.
 pub(super) const HALF: f64 = 0.06;
@@ -46,22 +51,22 @@ pub(super) struct Site<'a> {
 
 /// Where a post stands: how far along, the place, the way the line runs there and the ground's height.
 #[derive(Clone, Copy)]
-struct Post {
-    s: f64,
-    at: P2,
-    way: P2,
-    ground: f64,
+pub(super) struct Post {
+    pub(super) s: f64,
+    pub(super) at: P2,
+    pub(super) way: P2,
+    pub(super) ground: f64,
 }
 
 /// A length of wood from `a` to `b` (its middle at each end), its section `side` by `up` metres at each end: `side` along `l`.
-struct Beam {
-    ends: [P3; 2],
-    l: P3,
-    size: [[f64; 2]; 2],
+pub(super) struct Beam {
+    pub(super) ends: [P3; 2],
+    pub(super) l: P3,
+    pub(super) size: [[f64; 2]; 2],
     /// How many sides it has; four: sawn or split, its faces flat.
-    sides: usize,
+    pub(super) sides: usize,
     /// Whether its ends show.
-    capped: [bool; 2],
+    pub(super) capped: [bool; 2],
 }
 
 fn unit(v: P3) -> P3 {
@@ -78,7 +83,7 @@ fn cross(a: P3, b: P3) -> P3 {
 }
 
 /// Adds `beam`, its grain along it, each from its own piece of the texture (`id`).
-fn beam(id: Key, b: &Beam, add: &mut dyn FnMut(Tri)) {
+pub(super) fn beam(id: Key, b: &Beam, add: &mut dyn FnMut(Tri)) {
     let along = unit([0, 1, 2].map(|k| b.ends[1][k] - b.ends[0][k]));
     let side = unit([0, 1, 2].map(|k| b.l[k] - along[k] * dot(b.l, along)));
     let up = cross(along, side);
@@ -120,27 +125,27 @@ fn beam(id: Key, b: &Beam, add: &mut dyn FnMut(Tri)) {
 }
 
 impl Site<'_> {
-    fn id(&self, of: &str) -> Key {
+    pub(super) fn id(&self, of: &str) -> Key {
         key!(Key::of("fence|"), "{}|{of}|", self.seed)
     }
 
-    fn post(&self, s: f64) -> Option<Post> {
+    pub(super) fn post(&self, s: f64) -> Option<Post> {
         let (at, way) = self.line.at(s);
         Some(Post { s, at, way, ground: (self.ground)(at)? })
     }
 
     /// Its posts in order along it; None where there is no ground. A ring's last is its first again.
-    fn posts(&self, apart: f64) -> Vec<Option<Post>> {
+    pub(super) fn posts(&self, pitch: &Pitch) -> Vec<Option<Post>> {
         let len = self.line.len;
         let mut stops = vec![0.0];
         stops.extend(self.line.corners.iter().filter(|c| **c > 1e-6 && **c < len - 1e-6));
         stops.push(len);
         let mut out = vec![self.post(0.0)];
         for w in stops.windows(2) {
-            let n = ((w[1] - w[0]) / apart).ceil().max(1.0) as usize;
+            let n = ((w[1] - w[0]) / pitch.apart).ceil().max(1.0) as usize;
             for k in 0..n {
                 let at = |k: usize| w[0] + (w[1] - w[0]) * k as f64 / n as f64;
-                self.between(at(k), at(k + 1), &mut out);
+                self.between(at(k), at(k + 1), pitch, &mut out);
                 out.push(self.post(at(k + 1)));
             }
         }
@@ -148,33 +153,33 @@ impl Site<'_> {
     }
 
     /// Adds the posts it takes from `a` to `b` metres along for the ground and the line to stay near the straight between two.
-    fn between(&self, a: f64, b: f64, out: &mut Vec<Option<Post>>) {
-        if b - a < 2.0 * NEAR {
+    fn between(&self, a: f64, b: f64, pitch: &Pitch, out: &mut Vec<Option<Post>>) {
+        if b - a < 2.0 * pitch.near {
             return;
         }
         // (A hair inside: at a corner the line's direction is neither leg's.)
-        let (Some(p), Some(q)) = (self.post(a), self.post(b)) else { return self.halve(a, b, out) };
+        let (Some(p), Some(q)) = (self.post(a), self.post(b)) else { return self.halve(a, b, pitch, out) };
         let off = (1..8).any(|k| {
             let t = f64::from(k) / 8.0;
             let Some(m) = self.post(between(a, b, t)) else { return true };
             let on = [between(p.at[0], q.at[0], t), between(p.at[1], q.at[1], t)];
-            (m.at[0] - on[0]).hypot(m.at[1] - on[1]) > BOW || (m.ground - between(p.ground, q.ground, t)).abs() > HUMP
+            (m.at[0] - on[0]).hypot(m.at[1] - on[1]) > pitch.bow || (m.ground - between(p.ground, q.ground, t)).abs() > pitch.hump
         });
         if off {
-            self.halve(a, b, out);
+            self.halve(a, b, pitch, out);
         }
     }
 
-    fn halve(&self, a: f64, b: f64, out: &mut Vec<Option<Post>>) {
+    fn halve(&self, a: f64, b: f64, pitch: &Pitch, out: &mut Vec<Option<Post>>) {
         let m = (a + b) / 2.0;
-        self.between(a, m, out);
+        self.between(a, m, pitch, out);
         out.push(self.post(m));
-        self.between(m, b, out);
+        self.between(m, b, pitch, out);
     }
 
     /// Adds its posts, `wide` across and as high as it is and `over`, `off` to the left of its line, each leaning as it is worn; `add` gets how far along, the look
     /// and a triangle.
-    fn stand(&self, posts: &[Option<Post>], [wide, over, off]: P3, round: bool, add: &mut dyn FnMut(f64, f64, Tri)) {
+    pub(super) fn stand(&self, posts: &[Option<Post>], [wide, over, off]: P3, round: bool, add: &mut dyn FnMut(f64, f64, Tri)) {
         let n = posts.len();
         for (k, p) in posts.iter().enumerate() {
             let Some(p) = p else { continue };
@@ -213,6 +218,8 @@ pub(super) fn build(f: &Site<'_>, style: Style, add: &mut dyn FnMut(f64, f64, Tr
     match style {
         Style::Picket => picket(f, add),
         Style::Wattle => wattle(f, add),
+        Style::Zigzag => split::zigzag(f, add),
+        Style::Buck => split::buck(f, add),
         _ => rails(f, add),
     }
 }
@@ -232,7 +239,7 @@ fn way(a: &Post, b: &Post) -> P2 {
 
 /// Split rails let into posts: two of them on a low fence, four on a high one. Worn, some have gone and some hang by one end.
 fn rails(f: &Site<'_>, add: &mut dyn FnMut(f64, f64, Tri)) {
-    let posts = f.posts(APART);
+    let posts = f.posts(&POSTS);
     f.stand(&posts, [0.13, 0.0, 0.0], false, add);
     let n = if f.height < 0.95 {
         2
@@ -292,7 +299,7 @@ fn b_s(w: &[Option<Post>]) -> f64 {
 fn picket(f: &Site<'_>, add: &mut dyn FnMut(f64, f64, Tri)) {
     const WIDE: f64 = 0.095;
     const EVERY: f64 = 0.145;
-    let posts = f.posts(APART);
+    let posts = f.posts(&POSTS);
     // (Behind the rails, so no pale stands in one.)
     f.stand(&posts, [0.11, -0.10, -0.045], false, add);
     for (k, w) in posts.windows(2).enumerate() {
@@ -371,12 +378,12 @@ fn picket(f: &Site<'_>, add: &mut dyn FnMut(f64, f64, Tri)) {
 
 /// Rods woven in and out of stakes, each row the other way round from the one under it. Worn, its top rows have gone in places.
 fn wattle(f: &Site<'_>, add: &mut dyn FnMut(f64, f64, Tri)) {
-    const STAKES: f64 = 0.42;
+    const STAKES: Pitch = Pitch { apart: 0.42, ..POSTS };
     const ROW: f64 = 0.060;
     const THICK: f64 = 0.064;
     /// How far (m) a rod passes from the stakes' middles.
     const WEAVE: f64 = 0.034;
-    let posts = f.posts(STAKES);
+    let posts = f.posts(&STAKES);
     f.stand(&posts, [0.055, 0.10, 0.0], true, add);
     let rows = ((f.height - 0.02) / ROW).floor().max(1.0) as usize;
     let n = posts.len();
