@@ -718,7 +718,7 @@ fn baked_nodes<'a>(
 }
 
 /// What `values`, one a corner of triangle `t`, come to at point `p` on it.
-fn between(t: &[[f32; 3]; 3], values: [f32; 3], p: [f32; 3]) -> f32 {
+pub(super) fn between(t: &[[f32; 3]; 3], values: [f32; 3], p: [f32; 3]) -> f32 {
     if let Some(k) = t.iter().position(|c| *c == p) {
         return values[k];
     }

@@ -163,7 +163,7 @@ pub fn scene() -> Option<Arc<Scene>> {
     let hm = crate::heightmap::current()?;
     // (an entrance's dressing after the area's own objects, so they keep their places: the generator matches them by index)
     let dressing: Vec<Object> = hm.entrances.iter().flat_map(crate::generator::entrance::dressing).collect();
-    if hm.objects.is_empty() && hm.bridges.is_empty() && hm.walls.is_empty() && dressing.is_empty() {
+    if hm.objects.is_empty() && hm.bridges.is_empty() && hm.walls.is_empty() && hm.halo_bridges.is_empty() && dressing.is_empty() {
         return None;
     }
     if let Some(s) = SCENE.read().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().filter(|s| s.serial == hm.serial) {
@@ -173,11 +173,11 @@ pub fn scene() -> Option<Arc<Scene>> {
     let list: std::borrow::Cow<'_, [Object]> =
         if dressing.is_empty() { (&hm.objects[..]).into() } else { [&hm.objects[..], &dressing[..]].concat().into() };
     let mut built = build(&list, hm.serial, area_of(&hm), hm.halo.is_some(), hm.export_settings().tree_placeables, &ground);
-    if !hm.bridges.is_empty() {
-        add_bridges(&mut built, &hm.bridges, &|x, y| (!hm.in_chasm(x, y)).then(|| hm.at(x, y)), area_of(&hm));
+    if !(hm.bridges.is_empty() && hm.halo_bridges.is_empty()) {
+        add_bridges(&mut built, hm.bridges.iter().chain(&hm.halo_bridges), &|x, y| (!hm.in_chasm(x, y)).then(|| hm.at(x, y)), area_of(&hm));
     }
     if !hm.walls.is_empty() {
-        add_walls(&mut built, &hm.walls, &ground, area_of(&hm));
+        add_walls(&mut built, &hm.walls, &ground, area_of(&hm), hm.reach());
     }
     built.lowest = hm.data.iter().copied().fold(f32::MAX, f32::min);
     let built = Arc::new(built);
@@ -193,7 +193,7 @@ pub fn missing() -> Vec<String> {
 
 /// The area's size in metres, east and north.
 fn area_of(hm: &crate::heightmap::Heightmap) -> [f32; 2] {
-    [hm.tiles as f32 * crate::generator::TILE, hm.tiles_y as f32 * crate::generator::TILE]
+    hm.size()
 }
 
 /// The cells of size `cell` from `lo` to `hi` metres, no further than a cell beyond the area's `size` either way: nothing
@@ -613,7 +613,12 @@ fn build_with(
 
 /// Adds `bridges`' models (bridge.rs) to `scene`, after the area's objects, baked: drawn into the tiles and casting shadows like
 /// them, their posts' and arch's feet blocking walking. Their decks are walked by stack.rs and the plan, not as walkable tops.
-fn add_bridges(scene: &mut Scene, bridges: &[crate::heightmap::Bridge], ground: &dyn Fn(f32, f32) -> Option<f32>, [aw, ah]: [f32; 2]) {
+fn add_bridges<'a>(
+    scene: &mut Scene,
+    bridges: impl Iterator<Item = &'a crate::heightmap::Bridge>,
+    ground: &dyn Fn(f32, f32) -> Option<f32>,
+    [aw, ah]: [f32; 2],
+) {
     for b in bridges {
         let flat = crate::bridge::model(b, ground);
         let o = Object {
@@ -631,6 +636,7 @@ fn add_bridges(scene: &mut Scene, bridges: &[crate::heightmap::Bridge], ground: 
         };
         let mut p = place(&o, &flat, model_digest(&flat));
         p.what = format!("bridge:{b:?}");
+        p.halo = past(&p, [aw, ah], 0.0);
         for t in &p.footprint {
             let (x0, x1) = (t.iter().map(|q| q[0]).fold(f32::MAX, f32::min), t.iter().map(|q| q[0]).fold(f32::MIN, f32::max));
             let (y0, y1) = (t.iter().map(|q| q[1]).fold(f32::MAX, f32::min), t.iter().map(|q| q[1]).fold(f32::MIN, f32::max));
@@ -645,12 +651,17 @@ fn add_bridges(scene: &mut Scene, bridges: &[crate::heightmap::Bridge], ground: 
     scene.occluders = crate::occluders::Occluders::build(&scene.objects);
 }
 
+/// Whether `p` is wholly more than `by` metres outside the area of `size`.
+fn past(p: &Placed, size: [f32; 2], by: f32) -> bool {
+    (0..2).any(|k| p.max[k] < -by || p.min[k] > size[k] + by)
+}
+
 /// What a wall's [`Placed::what`] starts with.
 pub const WALL: &str = "wall:";
 
 /// Adds `walls`' models (wall.rs) to `scene`, as [`add_bridges`] adds bridges'. A wall is thinner than the walkmesh's samples are
 /// apart, so its footprint also blocks every face it touches ([`Scene::masonry_intersects`]).
-fn add_walls(scene: &mut Scene, walls: &[crate::wall::Wall], ground: &crate::wall::Ground<'_>, [aw, ah]: [f32; 2]) {
+fn add_walls(scene: &mut Scene, walls: &[crate::wall::Wall], ground: &crate::wall::Ground<'_>, [aw, ah]: [f32; 2], reach: f32) {
     for (k, w) in walls.iter().enumerate() {
         let others = walls.iter().enumerate().filter(|(j, _)| *j != k).map(|(j, o)| (o, j > k));
         for t in w.missing() {
@@ -680,8 +691,11 @@ fn add_walls(scene: &mut Scene, walls: &[crate::wall::Wall], ground: &crate::wal
             let mut p = place(&o, &flat, model_digest(&flat));
             p.what = format!("{WALL}{w:?}");
             // (Beyond the area's edge: the neighbour's piece has it.)
-            let past = |k: usize, size: f32| p.max[k] < 0.0 || p.min[k] > size;
-            p.halo = past(0, aw) || past(1, ah);
+            p.halo = past(&p, [aw, ah], 0.0);
+            // (Beyond the halo there is no ground to stand it on. An area without one keeps what it had.)
+            if reach > 0.0 && past(&p, [aw, ah], reach) {
+                continue;
+            }
             scene.objects.push(p);
         }
         add_masonry(&mut scene.masonry_cells, &w.footprint(), [aw, ah]);
@@ -744,7 +758,7 @@ pub(crate) fn inside(t: &[[f32; 2]; 3], x: f32, y: f32) -> bool {
 
 /// Closed intersection of two nondegenerate XY triangles, by their separating axes.
 /// Use f64 for the edge tests; a contact on an edge counts as obstruction too.
-fn triangles_touch(a: &[[f32; 2]; 3], b: &[[f32; 2]; 3]) -> bool {
+pub(crate) fn triangles_touch(a: &[[f32; 2]; 3], b: &[[f32; 2]; 3]) -> bool {
     let separates = |p: &[[f32; 2]; 3], q: &[[f32; 2]; 3]| {
         (0..3).any(|i| {
             let [x, y] = p[i].map(f64::from);

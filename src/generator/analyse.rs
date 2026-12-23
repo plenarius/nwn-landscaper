@@ -1035,7 +1035,10 @@ fn gate_walks(
     };
     let mut out = Vec::new();
     for w in hm.walls.iter().filter(|w| !w.gates.is_empty()) {
-        let gates = crate::wall::doorsteps(w);
+        // (Those past the area's edge, on a canvas's piece, are the neighbour's to check.)
+        let [aw, ah] = hm.size();
+        let mut gates = crate::wall::doorsteps(w);
+        gates.retain(|(_, steps)| steps.iter().all(|p| (0.0..aw).contains(&p.0) && (0.0..ah).contains(&p.1)));
         let inside = crate::wall::ring(w).map(|(middle, far)| round(&[middle], middle, far + GATE_FROM / 2.0));
         let inside = inside.map_or((0, 0), |ends| (short(&ends), ends.len()));
         // (Its middle ground the builder joined to the gate, but the tiles don't: no walk to it to try.)

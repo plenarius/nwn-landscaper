@@ -232,6 +232,10 @@ which near a cut may be across it. The engine fits rims with the halo in view, s
   within 2 m of a cut gets a warning ("Players on the Ridge side can walk through this rock").
 - A trigger or encounter outline that crosses a cut is refused at export with its name, as an outline outside an area is today.
 - A cave entrance whose dug-out cave crosses a cut is refused the same way.
+- A bridge that crosses a cut is refused too: a player would change area half way over.
+- A wall may cross a cut. Every piece it comes near has the whole of it, so its stones, gates and joins are the same in each; a piece
+  builds what is inside it into its tiles and draws the rest, as far as its halo goes, in its edge scenery. A gate's door is placed
+  only in the piece its middle is in. A stretch of cut with a wall within reach of its transition gets no transition.
 - Creatures, waypoints and sounds go by their position.
 
 **Edge scenery.** Three ways to show a neighbour's real ground beyond a piece's edge:

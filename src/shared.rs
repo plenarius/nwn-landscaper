@@ -258,7 +258,8 @@ fn stamp() -> Result<String> {
 ///   lit per vertex, by blending the vertex shader's two lights. Without a texture7 the surface is drawn as fslit draws it.
 /// - `ls_tp_fs`: `ls_lm_fs` with its texture drawn from three sides by the slope ([`crate::triplanar`]), for library textures:
 ///   see [`patch_triplanar`].
-/// - [`MOSS_FS`]: `ls_lm_fs` with moss over its texture, for dry-stone walls: see [`patch_moss`].
+/// - [`MOSS_FS`]: `ls_lm_fs` with moss over its texture, for dry-stone walls: see [`patch_moss`]; [`FADED_MOSS_FS`] the
+///   same past the area's edge.
 /// - `ls_fd_fs`: `ls_lm_fs` fading to the fog colour past the area's edge, for the edge scenery over a halo; `ls_fdt_fs` the same
 ///   for the top of a tree's cards, which also fades out when seen edge-on: see [`patch_fade`].
 /// - `ls_bl_fs`, `ls_bl8_fs`: `ls_lm_fs` drawing a tile of up to four or eight library textures blended (an area's ground
@@ -267,7 +268,7 @@ fn stamp() -> Result<String> {
 ///
 /// An install without them (the dedicated server's download has no shaders) or with a different shape of them is an error that
 /// says so: without them the area would draw wrong, not only without shadows.
-pub fn shaders() -> Result<[(&'static str, String); 11]> {
+pub fn shaders() -> Result<[(&'static str, String); 12]> {
     let game = crate::models::game()?;
     // The browser build with no game folder given: placeholders, so the rest of the export still downloads. It draws wrong in the
     // game until exported again with the folder (docs/DESIGN-web-demo.md, question 5).
@@ -284,6 +285,7 @@ pub fn shaders() -> Result<[(&'static str, String); 11]> {
             "ls_blf_fs",
             "ls_blf8_fs",
             MOSS_FS,
+            FADED_MOSS_FS,
         ]
         .map(|n| (n, STUB_SHADER.to_string())));
     }
@@ -308,12 +310,15 @@ pub fn shaders() -> Result<[(&'static str, String); 11]> {
         ("ls_blf_fs", patch_fade(&patch_blend(&fs, 4)?, false)?),
         ("ls_blf8_fs", patch_fade(&patch_blend(&fs, 8)?, false)?),
         (MOSS_FS, patch_moss(&fs)?),
+        (FADED_MOSS_FS, patch_fade(&patch_moss(&fs)?, false)?),
         ("ls_lm_fs", fs),
     ])
 }
 
 /// The shader of a dry-stone wall's mossy stones: `ls_lm_fs` with moss grown over its texture ([`patch_moss`]).
 pub const MOSS_FS: &str = "ls_ms_fs";
+/// The same for a wall in the edge scenery, with its fade.
+pub const FADED_MOSS_FS: &str = "ls_msf_fs";
 
 /// `ls_lm_fs` with the game's moss (texture1) over its texture, as much as the second texture coordinates' v says (0 to 1;
 /// wall/wear.rs), laid on by the place in the area, so it runs on from stone to stone. The moss's own light and dark, read fine and

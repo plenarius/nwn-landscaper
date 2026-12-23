@@ -14,6 +14,7 @@
 //! - **Water:** the halo's wet samples as rectangles at their level.
 //! - **Trees:** the halo's baked objects, each drawn by the boundary tile nearest it with room for it ([`TILE_HALO_TRIANGLES`]).
 //!   A tree [`CARD_FROM`] or more past the edge is cards (`cards`), the rest their models.
+//! - **Walls and bridges:** the neighbour's, and what is past the edge of a wall that crosses it, with their moss and soil.
 //! - **A cave's:** its band's rock up to the roof is left out, black like the area's own rock tops (void), and its ceiling
 //!   (`ceiling`) carries on over the band.
 //! - **The fade:** everything here is drawn by `ls_fd_fs`, which mixes towards the fog colour from [`crate::shared::FADE`] metres past the area's
@@ -136,6 +137,8 @@ pub(super) struct Counts {
     pub(super) cards: AtomicUsize,
     pub(super) card_trees: AtomicUsize,
     pub(super) model_trees: AtomicUsize,
+    /// Walls and bridges.
+    pub(super) built: AtomicUsize,
 }
 
 /// The edge scenery of the loaded area, worked out once for every boundary tile.
@@ -149,6 +152,8 @@ pub(super) struct Overhang {
     trees: HashMap<(usize, usize), Vec<usize>>,
     /// The fade material of each texture the halo's tree models use.
     materials: BTreeMap<String, String>,
+    /// Those of walls with moss or soil on, or brighter or darker than their texture (by how much, percent).
+    mossy: BTreeMap<(String, i16), String>,
     /// The atlases of the models drawn as cards, and each one's number.
     atlases: BTreeMap<String, (Arc<Atlas>, usize)>,
     /// A cave's ceiling over the halo: its first texture and the metres a repeat; None when the area has none.
@@ -220,12 +225,32 @@ impl Overhang {
         }
         let (mut trees, mut materials, mut atlases): (HashMap<_, Vec<usize>>, BTreeMap<_, _>, BTreeMap<String, (Arc<Atlas>, usize)>) =
             Default::default();
+        let mut mossy = BTreeMap::new();
         if let Some(scene) = objects::scene() {
             // (each with what it costs its tile: its triangles, a card tree's as few as its cards)
             let mut drawn: Vec<(usize, f32, f32, usize)> = Vec::new();
-            for (i, o) in scene.objects.iter().enumerate().filter(|(_, o)| o.halo && o.baked) {
-                let Some(placed) = hm.objects.get(i) else { continue };
+            for (i, o) in scene.objects.iter().enumerate().filter(|(_, o)| o.baked) {
                 let triangles: usize = o.groups.iter().map(|g| g.2).sum();
+                let Some(placed) = hm.objects.get(i) else {
+                    // A wall's part or a bridge, which has no place of its own.
+                    if o.halo || (o.what.starts_with(objects::WALL) && crosses(o, hm.size())) {
+                        drawn.push((i, (o.min[0] + o.max[0]) / 2.0, (o.min[1] + o.max[1]) / 2.0, triangles));
+                        for (k, (texture, ..)) in o.groups.iter().enumerate() {
+                            let key = texture.to_ascii_lowercase();
+                            if let Some(tone) = mossy_tone(o, k) {
+                                let n = mossy.len();
+                                mossy.entry((key, tone)).or_insert_with(|| format!("{}_w{n}", tileset_name()));
+                            } else {
+                                let n = materials.len();
+                                materials.entry(key).or_insert_with(|| format!("{}_f{n}", tileset_name()));
+                            }
+                        }
+                    }
+                    continue;
+                };
+                if !o.halo {
+                    continue;
+                }
                 drawn.push((i, placed.x, placed.y, triangles));
                 // (one atlas a model however its name is cased: the game's resrefs aren't)
                 let model = placed.model.to_ascii_lowercase();
@@ -252,7 +277,7 @@ impl Overhang {
                 }
             }
             for d in &mut drawn {
-                let model = hm.objects[d.0].model.to_ascii_lowercase();
+                let Some(model) = hm.objects.get(d.0).map(|o| o.model.to_ascii_lowercase()) else { continue };
                 if atlases.contains_key(&model) && past(&hm, d.1, d.2) >= CARD_FROM {
                     d.3 = CARD_TRIANGLES;
                 }
@@ -264,7 +289,7 @@ impl Overhang {
                 .and_then(|p| p.ceiling_paints().first().map(|c| (c.bitmap.clone(), c.repeat.metres)))
                 .unwrap_or_else(|| ("ttr01_rock00".to_string(), paint::TEXTURE_METRES))
         });
-        Ok(Some(Overhang { hm, k, fine, trees, materials, atlases, ceiling, counts: Counts::default() }))
+        Ok(Some(Overhang { hm, k, fine, trees, materials, mossy, atlases, ceiling, counts: Counts::default() }))
     }
 
     /// Whether coarse cell (ci, cj) is drawn fine: a shore runs through it (wet and dry samples in it), or the coarse grid misses its
@@ -405,6 +430,12 @@ impl Overhang {
             if let Some(d) = txi {
                 txis.push((m.clone(), d));
             }
+        }
+        for ((t, tone), m) in &self.mossy {
+            let (bitmap, _) = game.map_or_else(|| (t.clone(), None), |g| tree_texture(g, t));
+            let tone = f32::from(*tone) / 100.0;
+            let mtr = fade_mtr(&bitmap, crate::shared::FADED_MOSS_FS);
+            mtrs.push((m.clone(), format!("{mtr}texture1 {}\nparameter float lsTone {tone:.2}\n", crate::wall::MOSS)));
         }
         let mut atlases = Vec::new();
         for (model, (a, n)) in &self.atlases {
@@ -599,6 +630,42 @@ impl Overhang {
         Some(out)
     }
 
+    /// Wall part or bridge `o` (the scene's object `i`), what of it is past the area's edge.
+    fn built_nodes(&self, models: &mut mdl::Batches, i: usize, o: &objects::Placed, [ox, oy, base]: [f32; 3]) {
+        // (to the millimetre, as a tile's own walls are)
+        let short = |v: f32| (v * 1e3).round() / 1e3;
+        let smooth = !o.normals.is_empty();
+        for (k, (texture, first, count, hint)) in o.groups.iter().enumerate() {
+            let tone = mossy_tone(o, k);
+            let plain = mdl::Look::new(texture, *hint, false, o.glow.get(k), smooth);
+            let look = mdl::Look { mossy: tone.is_some(), tone: tone.unwrap_or(0), ..plain };
+            let mut part = mdl::Batch::default();
+            for t in *first..first + count {
+                let c = [3 * t, 3 * t + 1, 3 * t + 2];
+                let tri = c.map(|k| o.positions[k]);
+                let piece = (tri, c.map(|k| o.uvs[k]), if smooth { c.map(|k| o.normals[k]) } else { [[0.0; 3]; 3] });
+                let pieces = if o.halo { vec![piece] } else { outside(piece, self.hm.size()) };
+                for (p, u, n) in pieces {
+                    if tone.is_some() {
+                        let moss = c.map(|k| o.moss.get(k).copied().unwrap_or(0.0));
+                        let soil = c.map(|k| o.soil.get(k).copied().unwrap_or_default());
+                        // (nothing past the edge is shaded, but the moss goes with the shade)
+                        part.shade.extend([1.0; 3]);
+                        part.moss.extend(p.map(|v| short(super::tile::between(&tri, moss, v))));
+                        part.soil.extend(p.map(|v| [0, 1].map(|k| short(super::tile::between(&tri, soil.map(|s| s[k]), v)))));
+                    }
+                    part.verts.extend(p.map(|v| [v[0] - ox, v[1] - oy, v[2] - base].map(short)));
+                    part.uvs.extend(u);
+                    if smooth {
+                        part.normals.extend(n);
+                    }
+                }
+            }
+            self.counts.built.fetch_add(part.verts.len() / 3, Ordering::Relaxed);
+            models.get(i, k, look).append(part);
+        }
+    }
+
     /// The halo's trees that boundary tile `origin` draws: cards past [`CARD_FROM`], else their models' triangles.
     fn tree_nodes(&self, s: &mut String, name: &str, list: &[usize], origin: [f32; 3]) {
         let Some(scene) = objects::scene() else { return };
@@ -609,8 +676,14 @@ impl Overhang {
         // The rest as their models, one node a look.
         let mut models = mdl::Batches::new();
         for &i in list {
-            let (Some(o), Some(p)) = (scene.objects.get(i), self.hm.objects.get(i)) else { continue };
-            if let Some((a, n)) = self.atlases.get(&p.model.to_ascii_lowercase()).filter(|_| past(&self.hm, p.x, p.y) >= CARD_FROM) {
+            let Some(o) = scene.objects.get(i) else { continue };
+            let card =
+                |p: &heightmap::Object| self.atlases.get(&p.model.to_ascii_lowercase()).filter(|_| past(&self.hm, p.x, p.y) >= CARD_FROM);
+            let Some(p) = self.hm.objects.get(i) else {
+                self.built_nodes(&mut models, i, o, origin);
+                continue;
+            };
+            if let Some((a, n)) = card(p) {
                 self.counts.card_trees.fetch_add(1, Ordering::Relaxed);
                 let (sn, cs) = p.bearing.sin_cos();
                 let turn =
@@ -644,7 +717,9 @@ impl Overhang {
             }
         }
         models.write(s, &format!("{name}_ht"), &mut 0, name, |look| {
-            self.materials.get(&look.texture.to_ascii_lowercase()).map_or_else(String::new, |m| format!("  materialname {m}\n"))
+            let key = look.texture.to_ascii_lowercase();
+            if look.mossy { self.mossy.get(&(key, look.tone)) } else { self.materials.get(&key) }
+                .map_or_else(String::new, |m| format!("  materialname {m}\n"))
         });
         for (top, map) in [(false, sides), (true, tops)] {
             for (n, (verts, normals, uvs)) in map {
@@ -677,6 +752,31 @@ impl Overhang {
             }
         }
     }
+}
+
+/// Whether `o` is partly past the edge of the area of `size` (m).
+fn crosses(o: &objects::Placed, size: [f32; 2]) -> bool {
+    (0..2).any(|k| o.min[k] < 0.0 || o.max[k] > size[k])
+}
+
+/// How much brighter (percent) group `k` of wall part `o` is than its texture, when that, moss or soil has it drawn by the walls'
+/// own shader; None when it is drawn plain.
+fn mossy_tone(o: &objects::Placed, k: usize) -> Option<i16> {
+    let tone = o.tones.get(k).copied().unwrap_or(0);
+    let (_, first, count, _) = o.groups[k];
+    let corners = 3 * first..3 * (first + count);
+    let grown = o.moss.get(corners.clone()).unwrap_or_default().iter().any(|v| *v > 0.0);
+    let soiled = o.soil.get(corners).unwrap_or_default().iter().any(|v| v[0] > 0.0);
+    (tone != 0 || grown || soiled).then_some(tone)
+}
+
+/// What of a triangle is past the edge of the area of `size` (m).
+fn outside(piece: objects::Piece, [w, h]: [f32; 2]) -> Vec<objects::Piece> {
+    const FAR: f32 = 1e5;
+    [[-FAR, 0.0, -FAR, FAR], [w, FAR, -FAR, FAR], [0.0, w, -FAR, 0.0], [0.0, w, h, FAR]]
+        .into_iter()
+        .flat_map(|[x0, x1, y0, y1]| objects::clip(piece, x0, x1, y0, y1))
+        .collect()
 }
 
 /// How far area point (x, y) is past the area's edge (m): 0 inside, else to the nearest point of the area, as the fade measures.
@@ -968,6 +1068,17 @@ mod tests {
             "along the south and east edges, the corner's: {:?}",
             got.keys().collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn what_is_past_the_edge_of_a_triangle_across_a_corner_is_all_of_it_but_the_area_s_part() {
+        let tri = [[30.0, 30.0, 0.0], [50.0, 30.0, 0.0], [50.0, 50.0, 0.0]];
+        let area = |t: &[[f32; 3]; 3]| ((t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[1][1] - t[0][1]) * (t[2][0] - t[0][0])).abs() / 2.0;
+        let out = outside((tri, [[0.0; 2]; 3], [[0.0; 3]; 3]), [40.0, 40.0]);
+        // (200 m2 in all, 50 of them inside)
+        assert!((out.iter().map(|p| area(&p.0)).sum::<f32>() - 150.0).abs() < 1e-2);
+        assert!(out.iter().all(|(t, ..)| t.iter().all(|v| v[0] >= 40.0) || t.iter().all(|v| v[1] >= 40.0)));
+        assert!(outside(([[1.0, 1.0, 0.0], [2.0, 1.0, 0.0], [2.0, 2.0, 0.0]], [[0.0; 2]; 3], [[0.0; 3]; 3]), [40.0, 40.0]).is_empty());
     }
 
     #[test]
