@@ -227,6 +227,12 @@ Building the kinds against it taught these, each now in the engine or the editor
   removed the rest: a 2.5 m cave stopped at its lip. The planner now takes a mouth's floor and apron at the floor's height
   side to side (`entrance::floor_at`) and keeps their edges. The floor's paint is the rock, a surface the game doesn't walk,
   so a mouth's floor takes stone footsteps wherever its paint would not be walked.
+- **The levelled floor needs ground under it.** Ground dug away before a mouth after it was carved left its floor in the air,
+  up to 4.8 m over a pool (nwn-module#1843). The walkmesh keeps the floor only where the ground's samples are at most 0.25 m
+  under it (0.5 m on a sinkhole's way down, whose head stands a little over a hillside as carved); over deeper ground it is the
+  ground's (or the swimmers'), and in between it comes down gradually enough that a bank as steep as 1 in 1 is still climbed
+  into the cave. Check paths and the export name such an entrance (`entrance_floor_off_ground`, with the place furthest off and
+  by how much), and one with ground heaped over its floor in front of its mouth.
 - **A ramp has a walkable middle at least 2.4 m wide, and walkable sides.** A causeway with steep sides is an island the
   game's path nodes don't reach when it meets open ground only across a tile's edge; the planner prunes it.
 - **No steep ring round a walkable top.** A barrow's dome had near-upright sides round a walkable crest: three times the

@@ -1625,7 +1625,10 @@ fn walkmesh_walled(
         (0..m * m).map(|k| deck(ox + ((k % m) as f32 - PAD as f32) * step, oy + ((k / m) as f32 - PAD as f32) * step)).collect();
     let on_deck = |i: f32, j: f32| decks[(j as isize + PAD as isize) as usize * m + (i as isize + PAD as isize) as usize];
     let floors: Vec<bool> = (0..m * m)
-        .map(|k| super::entrance::floor_at(ox + ((k % m) as f32 - PAD as f32) * step, oy + ((k / m) as f32 - PAD as f32) * step).is_some())
+        .map(|k| {
+            super::entrance::floor_at(ox + ((k % m) as f32 - PAD as f32) * step, oy + ((k / m) as f32 - PAD as f32) * step)
+                .is_some_and(|f| f.1)
+        })
         .collect();
     let on_floor = |i: f32, j: f32| floors[(j as isize + PAD as isize) as usize * m + (i as isize + PAD as isize) as usize];
     let mut heights = Vec::with_capacity(n * n);
