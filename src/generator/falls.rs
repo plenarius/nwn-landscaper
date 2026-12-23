@@ -65,10 +65,21 @@ const DRY_SPRAY: f32 = 0.7;
 /// after the brink (`ls_flf_fs` reads it).
 pub(super) const BACK: f32 = -20.0;
 const LEDGE_LIP: f32 = 3.0;
-/// A fall at least this wide (m) gets the large stock sound.
+/// A fall at least this wide (m), or dropping at least LARGE_DROP m, gets the large stock sound.
 const LARGE_SOUND: f32 = 4.0;
-/// A sound the builder placed within this far (m) of a fall's foot stands for its own.
-pub const OWN_SOUND_REACH: f32 = 8.0;
+const LARGE_DROP: f32 = 8.0;
+/// One sound every this many metres along a fall's foot, at most MOST_SOUNDS a fall: the client plays 8 looping sounds at a
+/// time (prioritygroups.2da), first come first served, and an area has others.
+const SOUND_EVERY: f32 = 5.0;
+const MOST_SOUNDS: usize = 4;
+/// Two falls' sounds keep this far (m) apart, the bigger fall's kept: a cascade over rough ledges is many small falls side by side.
+const FALLS_APART: f32 = 4.0;
+/// How far (m) a fall is heard: the stock sounds' reach, and as much further as it drops, up to FAR_HEARD. The client fades a
+/// sound evenly from 1 m to its MaxDistance and never reads its MinDistance, so reach is also how loud it is on the way.
+const HEARD: f32 = 10.0;
+const FAR_HEARD: f32 = 40.0;
+/// A waterfall sound the builder placed within this far (m) of one of a fall's stands for that one.
+pub const OWN_SOUND_REACH: f32 = 3.0;
 
 /// Whether `LS_FALL_DEBUG_BAR` asks for the debug texture ([`flow_texture`]).
 pub fn debug_bar() -> bool {
@@ -912,8 +923,9 @@ pub fn counts() -> (usize, usize) {
     (cols.len(), group(&cols, hm.spacing).len())
 }
 
-/// A fall: its columns' feet, the way it falls (a bearing, radians anticlockwise from east), whether it wants a sound (none when a drawn fall in it was turned silent).
-pub type Group = (Vec<[f32; 3]>, f32, bool);
+/// A fall: its columns' feet, the way it falls (a bearing, radians anticlockwise from east), whether it wants a sound (none when
+/// a drawn fall in it was turned silent), and its drop (m).
+pub type Group = (Vec<[f32; 3]>, f32, bool, f32);
 
 /// The loaded area's falls.
 pub fn groups() -> Vec<Group> {
@@ -941,16 +953,17 @@ pub fn group(cols: &[(Column, bool)], spacing: f32) -> Vec<Group> {
             }
         }
     }
-    let mut by: HashMap<usize, (Vec<[f32; 3]>, [f32; 2], bool)> = HashMap::new();
+    let mut by: HashMap<usize, (Vec<[f32; 3]>, [f32; 2], bool, f32)> = HashMap::new();
     for (k, (c, sound)) in cols.iter().enumerate() {
-        let e = by.entry(root(&mut parent, k)).or_insert_with(|| (Vec::new(), [0.0; 2], true));
+        let e = by.entry(root(&mut parent, k)).or_insert_with(|| (Vec::new(), [0.0; 2], true, 0.0));
         e.0.push(c.foot);
         e.1[0] += c.dir[0];
         e.1[1] += c.dir[1];
         // (a drawn fall turned silent keeps the fall it joins silent too)
         e.2 &= *sound;
+        e.3 = c.points.iter().fold(e.3, |d, p| d.max(p[2] - c.foot[2]));
     }
-    let mut out: Vec<Group> = by.into_values().map(|(f, d, s)| (f, d[1].atan2(d[0]), s)).collect();
+    let mut out: Vec<Group> = by.into_values().map(|(f, d, s, h)| (f, d[1].atan2(d[0]), s, h)).collect();
     out.sort_by(|a, b| a.0[0][0].total_cmp(&b.0[0][0]).then(a.0[0][1].total_cmp(&b.0[0][1])));
     out
 }
@@ -972,7 +985,7 @@ pub fn spray_points() -> Vec<([f32; 3], f32, f32)> {
 pub fn spray_of(groups: &[Group]) -> Vec<([f32; 3], f32)> {
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
-    for (feet, bearing, _) in groups {
+    for (feet, bearing, ..) in groups {
         // (in each cell the foot a hash picks, not the first: one every SPRAY_EVERY m exactly read as a row of evenly spaced puffs)
         let pick = |f: &[f32; 3]| ((f[0] * 7.31 + f[1] * 3.17).sin() * 43758.547).fract().abs();
         let mut best: std::collections::BTreeMap<(i64, i64), [f32; 3]> = std::collections::BTreeMap::new();
@@ -994,24 +1007,37 @@ pub fn spray_of(groups: &[Group]) -> Vec<([f32; 3], f32)> {
     out
 }
 
-/// The sounds at the feet of falls `groups`: (blueprint, point), one a fall that wants one, at its middle: the large stock
-/// sound for a fall LARGE_SOUND m wide or more. `own`: sounds the builder placed; a fall with one within OWN_SOUND_REACH of
-/// its foot keeps that instead.
-pub fn sounds(groups: &[Group], spacing: f32, own: &[[f32; 2]]) -> Vec<(&'static str, [f32; 3])> {
-    groups
-        .iter()
-        .filter(|g| g.2 && !g.0.is_empty())
-        .filter_map(|(feet, _, _)| {
-            let n = feet.len() as f32;
-            let mid = [0, 1, 2].map(|c| feet.iter().map(|f| f[c]).sum::<f32>() / n);
-            if own.iter().any(|o| (o[0] - mid[0]).hypot(o[1] - mid[1]) <= OWN_SOUND_REACH) {
-                return None;
-            }
-            // (its width: the feet's spread, and a column's own)
-            let spread = feet.iter().map(|f| (f[0] - mid[0]).hypot(f[1] - mid[1])).fold(0.0f32, f32::max) * 2.0 + spacing;
-            Some((if spread >= LARGE_SOUND { SOUND_LARGE } else { SOUND_SMALL }, mid))
-        })
-        .collect()
+/// A stock sound at a fall's foot: its blueprint, where it stands and how far it is heard (m).
+pub type Sound = (&'static str, [f32; 3], f32);
+
+/// The sounds at the feet of falls `groups`, for each that wants any: one every SOUND_EVERY m along its foot, the large stock
+/// sound for a wide or tall fall. `own`: waterfall sounds the builder placed; each stands for those within OWN_SOUND_REACH of it.
+pub fn sounds(groups: &[Group], spacing: f32, own: &[[f32; 2]]) -> Vec<Sound> {
+    let flat = |a: &[f32; 3], b: &[f32; 3]| (a[0] - b[0]).hypot(a[1] - b[1]);
+    let furthest = |feet: &[[f32; 3]], from: [f32; 3]| feet.iter().copied().max_by(|a, b| flat(a, &from).total_cmp(&flat(b, &from)));
+    let mut falls: Vec<(f32, Vec<Sound>)> = Vec::new();
+    for (feet, _, _, drop) in groups.iter().filter(|g| g.2) {
+        // (one end of the foot: the furthest from any of it)
+        let Some(end) = feet.first().and_then(|&f| furthest(feet, f)) else { continue };
+        let along: Vec<(f32, [f32; 3])> = feet.iter().map(|f| (flat(f, &end), *f)).collect();
+        // (its width: the feet's spread, and a column's own)
+        let width = along.iter().fold(0.0f32, |w, a| w.max(a.0)) + spacing;
+        let resref = if width >= LARGE_SOUND || *drop >= LARGE_DROP { SOUND_LARGE } else { SOUND_SMALL };
+        let n = ((width / SOUND_EVERY).round() as usize).clamp(1, MOST_SOUNDS);
+        // (the middle of each equal stretch of the foot)
+        let at = (0..n).map(|k| width * (k as f32 + 0.5) / n as f32 - spacing * 0.5);
+        let foot = |at: f32| along.iter().min_by(|a, b| (a.0 - at).abs().total_cmp(&(b.0 - at).abs())).map(|a| a.1);
+        falls.push((width * drop, at.filter_map(foot).map(|f| (resref, f, (HEARD + drop).min(FAR_HEARD))).collect()));
+    }
+    falls.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut out: Vec<Sound> = Vec::new();
+    for (_, mut fall) in falls {
+        fall.retain(|(_, f, _)| {
+            !own.iter().any(|o| (o[0] - f[0]).hypot(o[1] - f[1]) <= OWN_SOUND_REACH) && !out.iter().any(|o| flat(&o.1, f) < FALLS_APART)
+        });
+        out.append(&mut fall);
+    }
+    out
 }
 
 /// The curtain's colour: white water half way to the area's water tint (Atmosphere), lit from within a little since
@@ -1525,7 +1551,7 @@ mod tests {
     }
 
     #[test]
-    fn falls_are_grouped_by_their_feet_with_one_sound_each() {
+    fn falls_are_grouped_by_their_feet_with_sounds_along_them() {
         let col = |x: f32, sound: bool| {
             (
                 Column {
@@ -1552,6 +1578,22 @@ mod tests {
         let s = sounds(&g, 0.625, &[]);
         assert_eq!(s.iter().map(|s| s.0).collect::<Vec<_>>(), [SOUND_LARGE, SOUND_SMALL]);
         assert!((s[0].1[0] - 2.5).abs() < 1e-4);
+        assert_eq!((s[0].2, s[1].2), (HEARD, HEARD));
+        // A wide fall's stand along its foot, no more than MOST_SOUNDS; a tall one's is the large one, heard further.
+        let wide = |m: f32| (0..=(m / 0.625) as usize).map(|k| col(k as f32 * 0.625, true)).collect::<Vec<_>>();
+        let s = sounds(&group(&wide(15.0), 0.625), 0.625, &[]);
+        assert_eq!(s.len(), 3);
+        assert!(s.windows(2).all(|w| ((w[1].1[0] - w[0].1[0]).abs() - 5.0).abs() < 0.7), "{s:?}");
+        assert_eq!(sounds(&group(&wide(60.0), 0.625), 0.625, &[]).len(), MOST_SOUNDS);
+        // (a builder's by one of them stands for that one only)
+        assert_eq!(sounds(&group(&wide(15.0), 0.625), 0.625, &[[s[1].1[0], 2.0]]).len(), 2);
+        let mut tall = col(0.0, true);
+        tall.0.points = vec![[0.0, 1.0, 21.0], [0.0, 0.0, 1.0]];
+        let s = sounds(&group(std::slice::from_ref(&tall), 0.625), 0.625, &[]);
+        assert_eq!((s.len(), s[0].0, s[0].2), (1, SOUND_LARGE, HEARD + 20.0));
+        // Beside it, another fall's foot 2 m off: one sound for both, the taller's.
+        let s = sounds(&group(&[col(2.0, true), tall], 0.625), 0.625, &[]);
+        assert_eq!(s.iter().map(|s| s.1[0]).collect::<Vec<_>>(), [0.0]);
         // A sound the builder placed near a fall stands for it; a fall drawn without sound gets none.
         assert_eq!(sounds(&g, 0.625, &[[3.0, 2.0]]).len(), 1);
         let quiet: Vec<_> = cols.iter().map(|(c, _)| (c.clone(), false)).collect();

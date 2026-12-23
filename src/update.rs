@@ -453,7 +453,7 @@ pub fn update_installed(
             {
                 let mut sounds = git.root.list_mut("SoundList").map_or_default(std::mem::take);
                 sounds.retain(|s| !crate::things::is_fall_sound(s));
-                // (one the toolset placed near a fall's foot stands for its own, as at the export)
+                // (a waterfall's the toolset placed by one stands for it, as at the export)
                 let own = crate::things::own_sounds(&{
                     let mut g = Struct::new(0);
                     g.set("SoundList", Value::List(sounds.clone()));
@@ -858,9 +858,10 @@ mod tests {
     fn a_reexport_puts_the_waterfalls_sounds_where_the_falls_are_now() {
         let dir = scratch("fall-sounds");
         let (installed, fresh) = (dir.join("glen.mod"), dir.join("fresh.mod"));
-        // Installed: the last export's fall sound, and a sound of the builder's.
-        module(&installed, "glen", 1, &[], &[("SoundList", vec![fall_sound(5.0), placed("SoundList", "birds", [9.0, 9.0, 1.0])])]);
-        // The fall moved: its sound with it (and one beside a sound the builder placed in the toolset: theirs stands for it).
+        // Installed: the last export's fall sound, and two sounds of the builder's.
+        let own = [placed("SoundList", "birds", [20.0, 6.0, 1.0]), placed("SoundList", "my_waterfall", [9.0, 6.0, 1.0])];
+        module(&installed, "glen", 1, &[], &[("SoundList", [vec![fall_sound(5.0)], own.to_vec()].concat())]);
+        // The fall moved: its sound with it (and one beside a waterfall sound the builder placed in the toolset: theirs stands for it).
         module(&fresh, "lsupdt", 2, &[], &[("SoundList", vec![fall_sound(20.0), fall_sound(10.0)])]);
         let flat = ground(1.0);
         let u = update_installed(&installed, &fresh, "lsupdt", "lsupdt", Some(&flat), &flat, &Changes::default()).unwrap();
@@ -871,11 +872,11 @@ mod tests {
             sounds.iter().map(|s| (String::from_utf8_lossy(s.string("Tag").unwrap()).into_owned(), s.float("XPosition").unwrap())).collect()
         };
         let fall = crate::things::FALL_MARK.to_string();
-        assert_eq!(tags(&installed), [("birds".into(), 9.0), (fall, 20.0)]);
-        // The fall gone (or its sound turned off): its sound goes, the builder's stays.
+        assert_eq!(tags(&installed), [("birds".into(), 20.0), ("my_waterfall".into(), 9.0), (fall, 20.0)]);
+        // The fall gone (or its sound turned off): its sound goes, the builder's stay.
         module(&fresh, "lsupdt", 2, &[], &[]);
         update_installed(&installed, &fresh, "lsupdt", "lsupdt", Some(&flat), &flat, &Changes::default()).unwrap();
-        assert_eq!(tags(&installed), [("birds".into(), 9.0)]);
+        assert_eq!(tags(&installed), [("birds".into(), 20.0), ("my_waterfall".into(), 9.0)]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

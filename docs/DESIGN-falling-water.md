@@ -57,8 +57,8 @@ single thin strand (a tri## Decisions
    thin trickle.
 2. **Making falls:** all three ways. Found wherever water spills over a drop into lower water; Draw > Stream stepping down
    (a section with its own water level); and Draw > Waterfall, a lip drawn by hand.
-3. **Sound:** the stock `waterfallsmal` or `waterfalllarge` at each fall's foot, by width; a builder's own sound near the
-   foot stands for it, and the export setting `fall_sounds` turns them off.
+3. **Sound:** the stock `waterfallsmal` or `waterfalllarge` along each fall's foot, by width and drop; a builder's own waterfall
+   sound beside one stands for it, and the export setting `fall_sounds` turns them off.
 4. **Colour:** the area's water tint from Atmosphere.
 5. **Speed:** one speed for every fall, faster lower down within a fall (the square-root texture coordinate).
 
@@ -123,12 +123,17 @@ single thin strand (a tri## Decisions
   picks (the first foot in each read as an evenly spaced row of puffs), through the same plan as placed ambience: a ring of
   splashes thrown every way (`fxpa_splash` billboards, as the stock tiles' `em_wt_fall01`; the motion-blurred spray it had first
   drew streaks) and a mist rising from it (`fxpa_mist` billboards facing the camera: drawn `Billboard_to_World_Z` they lay flat,
-  and seen from beside the foot each was a thin streak sideways). Where a drawn fall lands on dry ground the spray is at 70% size:
-  full size, its splashes on grass read as grey shrubs. The spray stands at the feet of the columns the curtain draws (along the
-  grid, a fall at a bend had its mist beside it); the found columns' feet, grouped into falls, get one sound each at their middle.
-  A sound already in the area within 8 m stands for a fall's (one the editor placed, an imported area's own, or one the toolset
-  placed, at a re-export), and a drawn fall turned silent keeps a fall it joins silent. The sounds carry their own tag
-  (`ls_fall_sound`), so a re-export over an installed module takes the last export's out and puts this one's in.
+  and seen from beside the foot each was a thin streak sideways). Where a drawn fall lands on dry ground the spray is at 70%
+  size: full size, its splashes on grass read as grey shrubs. The spray stands at the feet of the columns the curtain draws
+  (along the grid, a fall at a bend had its mist beside it); the found columns' feet, grouped into falls, get the stock sounds:
+  one every 5 m along the foot, at most four a fall, and 4 m apart between falls, since a cascade over rough ledges is many
+  small falls side by side. The large sound is for a fall 4 m wide or dropping 8 m; each is heard 10 m and as much further as
+  the fall drops, to 40 m. The client fades a sound evenly from 1 m to its `MaxDistance` and never reads `MinDistance`, so the
+  reach is also the loudness on the way; it plays 8 looping sounds at a time, the first come (`prioritygroups.2da`), so more
+  would silence others. A waterfall sound already in the area within 3 m of one stands for it (one the editor placed, an
+  imported area's own, or one the toolset placed, at a re-export; told by its tag, blueprint or wave files), and a drawn fall
+  turned silent keeps a fall it joins silent. The sounds carry their own tag (`ls_fall_sound`), so a re-export over an installed
+  module takes the last export's out and puts this one's in.
 - **The shared hak** holds the shaders, materials and textures once; its stamp hashes every resource it makes, so a switch
   that changes one (`LS_FALL_DEBUG_BAR`) builds it again.
 - **The editor** shows each fall as a sheet whitening to its foot, with the same streaks scrolled down at the same speed as

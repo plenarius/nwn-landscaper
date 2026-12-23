@@ -788,18 +788,27 @@ pub fn instances(game: &GameData) -> Result<Vec<(&'static str, Struct)>> {
         .collect()
 }
 
-/// Where the sounds in area GIT `git` stand, but for waterfalls' the export placed: the editor's, and an imported area's own.
+/// Whether sound `s` is of falling water, by its blueprint, tag or wave files (the stock ones': `al_na_waterfall1`,
+/// `al_na_wtrflvoid1`): any other, a bird's, leaves a fall its own.
+fn is_waterfall(s: &Struct) -> bool {
+    let named = |n: &str| ["waterfall", "wtrfl", "cascade"].iter().any(|w| n.to_ascii_lowercase().contains(w));
+    s.string("Tag").is_some_and(|t| named(&String::from_utf8_lossy(t)))
+        || s.resref("TemplateResRef").is_some_and(|r| named(&r.to_string()))
+        || crate::settings::blueprint_sounds(s).iter().any(|w| named(w))
+}
+
+/// Where the waterfall sounds in area GIT `git` stand, but for those the export placed: the editor's, and an imported area's own.
 pub fn own_sounds(git: &Struct) -> Vec<[f32; 2]> {
     git.list("SoundList")
         .unwrap_or(&[])
         .iter()
-        .filter(|s| !is_fall_sound(s))
+        .filter(|s| !is_fall_sound(s) && is_waterfall(s))
         .filter_map(|s| Some([s.float("XPosition")?, s.float("YPosition")?]))
         .collect()
 }
 
 /// The stock waterfall sounds at the loaded area's falls (generator/falls.rs), as SoundList entries: none when the area turned
-/// them off; a fall with a sound already near its foot (`own`, [`own_sounds`]) keeps that one.
+/// them off; a waterfall sound already near one's place (`own`, [`own_sounds`]) stands for it.
 pub fn fall_sounds(game: &GameData, own: &[[f32; 2]]) -> Result<Vec<Struct>> {
     let Some(hm) = crate::heightmap::current() else { return Ok(Vec::new()) };
     if !hm.export_settings().fall_sounds {
@@ -813,14 +822,15 @@ pub fn fall_sounds(game: &GameData, own: &[[f32; 2]]) -> Result<Vec<Struct>> {
     for e in hm.entrances.iter().filter(|e| e.closure == crate::generator::entrance::Closure::Water) {
         let (x, y) = e.at(-1.2, 0.0);
         if !own.iter().any(|o| (o[0] - x).hypot(o[1] - y) < 3.0) {
-            list.push(("waterfallsmal", [x, y, e.floor]));
+            list.push((crate::generator::falls::SOUND_SMALL, [x, y, e.floor], 10.0));
         }
     }
     list.into_iter()
-        .map(|(resref, at)| {
+        .map(|(resref, at, heard)| {
             let mut bp = blueprint(game, ResType::UTS, resref)?.with_context(|| format!("no sound blueprint {resref} in the game"))?;
             bp.set("TemplateResRef", Value::resref(ResRef::from_str(resref)?));
             bp.set("Tag", Value::String(FALL_MARK.as_bytes().to_vec()));
+            bp.set("MaxDistance", Value::Float(heard));
             let at = mg_module::instances::Placement { position: at, rotation: 0.0 };
             mg_module::instances::instance(&placing, ResType::UTS, &bp, at, &[]).with_context(|| format!("placing sound {resref}"))
         })
@@ -981,7 +991,10 @@ mod tests {
         };
         // (an imported area's toolset sound has no mark of ours)
         let mut git = Struct::new(0);
-        git.set("SoundList", Value::List(vec![sound(1.0, false), sound(5.0, true)]));
+        // (nor is a bird a waterfall)
+        let mut bird = sound(7.0, false);
+        bird.set("Tag", Value::String(b"Birds".to_vec()));
+        git.set("SoundList", Value::List(vec![sound(1.0, false), sound(5.0, true), bird]));
         assert_eq!(own_sounds(&git), [[1.0, 2.0]]);
     }
 
