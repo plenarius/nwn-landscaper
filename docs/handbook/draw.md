@@ -4,7 +4,7 @@
 road, widen it, give it another texture or delete it, and the ground under it comes back. The same curves make
 [streams](terrain.md#streams), [lakes](#lakes), [coasts](#coasts), [cliffs](#cliffs), [forest edges](#forest-edges) and
 [waterfalls](#waterfalls); **Megalith** places a [stone circle](#stone-circles), **Bridge** lays a [bridge](#bridges)
-from one bank to the other, and **Wall** builds a [dry-stone wall](#walls).
+from one bank to the other, and **Wall** builds a [stone wall, a fence or a hedge](#walls).
 
 ## Draw a road
 
@@ -470,7 +470,7 @@ Kits are a server's: list them in `bridge_kits.json` in the data folder (`~/.loc
 
 ## Walls
 
-**Wall** builds a dry-stone field wall, stone by stone, along a line you click.
+**Wall** builds a dry-stone field wall, stone by stone, along a line you click, or a [fence or hedge](#fences-and-hedges).
 
 1. Set the wall's **Style** and its **Height** (0.6 to 1.8 m).
 2. Click the ground where the wall starts, then at each point along it. The wall curves smoothly through the points.
@@ -480,7 +480,7 @@ Kits are a server's: list them in `bridge_kits.json` in the data folder (`~/.loc
 - **Coursed** is squared stones in rows under a coping of stones on edge, **Broad** or **Pointed**. **Rough** is weathered rubble
   with loose stones along an uneven top, as in the Yorkshire Dales.
 - Click a wall to open it. Drag it to move it, or drag one of its points. Shift+click the wall to add a point, Shift+click a
-  point to take it away. Its fields apply as you change them, and **Other stones** lays the same wall with different stones.
+  point to take it away. Its fields apply as you change them, and **Reshuffle** lays the same wall with different stones.
 - **Delete wall** (or Delete) takes it away, **Escape** closes it. Every change is one Ctrl+Z, and is shared in a live session.
 - A wall follows the ground, and follows it again when you shape the ground under it. It moves nothing out of its way: clear
   plants and stones from its line yourself.
@@ -491,6 +491,21 @@ Kits are a server's: list them in `bridge_kits.json` in the data folder (`~/.loc
   appears outside.
 - Players download the stones with the area: about 8 MB for each 100 m of coursed wall, and a little over half that for a
   rough one.
+
+### Fences and hedges
+
+Pick one as the wall's **Style**. Everything else here is the same for them: curves, corners, rings, gates, and creatures can't
+cross them.
+
+- **Post and rail** is split rails between posts: two rails on a low fence, four on a high one. **Picket** is pointed pales, their
+  posts on the right of the line as you draw it. **Wattle** is rods woven between stakes.
+- **Clipped hedge** can be up to 2.5 m high, over anyone's head, for a maze or a garden nobody sees into.
+- They stand on the ground as it runs: posts stand closer where it rises, dips or the line bends.
+- **Wear %** makes a fence lean, takes rails and pales off it and breaks others; a wattle fence loses its top rows. It lets a hedge
+  grow ragged. **Moss %** grows on timber too, but not on a hedge.
+- One drawn into a stone wall ends at the wall's face, and a fence at a hedge's. Fences that meet are left whole.
+- For players, post and rail is about a tenth of the download of a coursed wall as long, picket a seventh and a hedge a fifth. Wattle,
+  with its hundreds of rods, is as much as a rough wall.
 
 ### Corners and junctions
 
@@ -516,14 +531,15 @@ Kits are a server's: list them in `bridge_kits.json` in the data folder (`~/.loc
   a way through, add a **Gap**.
 - **Moss %** grows moss on it in patches, most on top of the stones and near the ground. It adds nothing to what players
   download but one small shader in the textures hak, so build and send that hak again with the first mossy wall.
-- **Other stones** moves the slumps and the moss as well as the stones.
+- **Reshuffle** moves the slumps and the moss as well as the stones.
 
 ### Gates in a wall
 
 1. Click a wall to open it, then a kind under **Gates**: **Field** (a pair of barred farm gates, 3.7 m wide), **Garden** (a
    boarded gate with an arched top, 2 m), **Iron** (a pair of iron gates taller than the wall, 2 m) or **Gap** (a way through 2 m
    wide with nothing in it).
-2. Click the wall where it goes. The wall ends on either side of it, with a stone post at each side of a gate.
+2. Click the wall where it goes. The wall ends on either side of it, with a post at each side of a gate: stone in a wall,
+   timber in a fence or a hedge, where only **Iron** hangs on stone.
 
 - Click a gate of the open wall to choose it. Drag it along the wall, pick another kind to change it, **Other way** opens it to
   the other side, and **Delete gate** (or Delete) closes the wall again.
