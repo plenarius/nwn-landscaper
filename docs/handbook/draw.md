@@ -499,13 +499,18 @@ cross them.
 
 - **Post and rail** is split rails between posts: two rails on a low fence, four on a high one. **Picket** is pointed pales, their
   posts on the right of the line as you draw it. **Wattle** is rods woven between stakes.
+- **Zigzag rail** is split rails stacked across each other's ends, left and right of the line by turns, with no posts: a frontier farm's.
+  **Buck and rail** is poles on pairs of crossed legs, for ground too rocky or frozen to dig, most of its poles on the left of the
+  line as you draw it. Both are about 1 m across and block as wide a strip.
+- **Dead hedge** is cut branches, twigs and a few withered leaves piled between two rows of stakes. It is made of wood, so it takes a
+  fence's looks.
 - **Clipped hedge** can be up to 2.5 m high, over anyone's head, for a maze or a garden nobody sees into.
 - They stand on the ground as it runs: posts stand closer where it rises, dips or the line bends.
-- **Wear %** makes a fence lean, takes rails and pales off it and breaks others; a wattle fence loses its top rows. It lets a hedge
-  grow ragged. **Moss %** grows on timber too, but not on a hedge.
+- **Wear %** makes a fence lean, takes rails and pales off it and breaks others; a wattle fence loses its top rows, a zigzag its
+  top rails, and a dead hedge sinks. It lets a clipped hedge grow ragged. **Moss %** grows on timber too, but not on a clipped hedge.
 - One drawn into a stone wall ends at the wall's face, and a fence at a hedge's. Fences that meet are left whole.
-- For players, post and rail is about a tenth of the download of a coursed wall as long, picket a seventh and a hedge a fifth. Wattle,
-  with its hundreds of rods, is as much as a rough wall.
+- For players, post and rail is about a tenth of the download of a coursed wall as long, as are zigzag and buck, picket a seventh
+  and a clipped hedge a fifth. Wattle, with its hundreds of rods, is about a third, and a dead hedge a little under half.
 
 ### Stone, wood and leaves
 

@@ -5,7 +5,7 @@
 //! wall and no stone of one sticks out of the other. Nothing in the area file says so: it is where their lines are that does.
 
 use super::fit::{self, Line, P2, sub};
-use super::{Ground, Style, Tri, Wall, fence, gate, hedge};
+use super::{Ground, Style, Tri, Wall, dead, fence, gate, hedge};
 
 /// How far (m) from the other's middle a wall's end is in it.
 const IN: f64 = 0.36;
@@ -76,6 +76,7 @@ impl Body {
             }
             // (Leaves hide more of what goes into them.)
             Style::Hedge => hedge::face_at(up) - 0.10,
+            Style::DeadHedge => dead::HALF - 0.06,
             _ => fence::HALF,
         };
         self.off(p, 0.0).map_or(-1.0, |far| half - BEHIND - far)
@@ -114,7 +115,7 @@ pub(super) fn cutters<'a>(w: &Wall, others: impl Iterator<Item = (&'a Wall, bool
             let theirs = Body::of(o)?;
             let mine = own.get_or_insert_with(|| Body::of(w)).as_ref()?;
             let (a, b) = (ends_in(w, &theirs), ends_in(o, mine));
-            let hard = |w: &Wall| if w.style.fence() { 0 } else { 1 + u8::from(w.style != Style::Hedge) };
+            let hard = |w: &Wall| if w.style.fence() { 0 } else { 1 + u8::from(!matches!(w.style, Style::Hedge | Style::DeadHedge)) };
             let crossed = || mine.runs.iter().any(|r| theirs.crossed(&r.points));
             let cut = if hard(o) != hard(w) {
                 hard(o) > hard(w) && (a || b || crossed())

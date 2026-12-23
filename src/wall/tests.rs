@@ -406,7 +406,7 @@ fn a_corner_s_stones_look_outwards_and_do_not_overlap_the_legs_own() {
 
 #[test]
 fn a_garden_with_four_corners_and_a_gate_is_square_and_shut() {
-    for style in ["coursed", "rough", "rail", "picket", "wattle", "hedge"] {
+    for style in ["coursed", "rough", "rail", "picket", "wattle", "zigzag", "buck", "hedge", "deadhedge"] {
         let w = wall(
             serde_json::json!({ "points": [[5, 5], [15, 5], [15, 13], [5, 13]], "closed": true, "corners": [0, 1, 2, 3], "style": style,
             "gates": [{ "id": 1, "kind": "gap", "at": 5.0 / 36.0 }] }),
@@ -557,13 +557,15 @@ fn moss_costs_no_triangles_and_likes_what_looks_up_and_the_ground() {
     }
 }
 
-const SOFT: [&str; 4] = ["rail", "picket", "wattle", "hedge"];
+const SOFT: [&str; 7] = ["rail", "picket", "wattle", "zigzag", "buck", "hedge", "deadhedge"];
 
 #[test]
 fn a_fence_or_hedge_stands_its_height_on_any_slope_for_few_triangles() {
     // Ground that rises 1 in 4 to the east, with a hump in it.
     let ground = |x: f32, y: f32| Some(10.0 + x / 4.0 - y / 5.0 + 0.8 * (-(x - 12.0).powi(2) / 4.0).exp());
-    for (style, most) in [("rail", 60.0), ("picket", 260.0), ("wattle", 420.0), ("hedge", 330.0)] {
+    for (style, most) in
+        [("rail", 60.0), ("picket", 260.0), ("wattle", 420.0), ("zigzag", 100.0), ("buck", 170.0), ("hedge", 330.0), ("deadhedge", 480.0)]
+    {
         for j in [
             serde_json::json!({ "points": [[5, 5], [15, 9], [25, 5]], "height": 1.2 }),
             serde_json::json!({ "points": [[5, 5], [15, 5], [15, 15], [5, 15]], "closed": true, "height": 0.6 }),
@@ -592,7 +594,13 @@ fn a_fence_or_hedge_stands_its_height_on_any_slope_for_few_triangles() {
                 let (m, _) = line.at(along(p));
                 let off = (f64::from(p[0]) - ox - m[0]).hypot(f64::from(p[1]) - oy - m[1]);
                 // (A sprig of an overgrown hedge, at the outside of a corner.)
-                assert!(off < if style == "hedge" { 1.15 } else { 0.45 }, "{style}: something {off} m from its middle");
+                let most = match style {
+                    "hedge" | "deadhedge" => 1.15,
+                    // (What came off lies beside it.)
+                    "zigzag" | "buck" => 1.0,
+                    _ => 0.45,
+                };
+                assert!(off < most, "{style}: something {off} m from its middle");
             }
             assert_eq!(t, tris(&w, &ground), "{style}: the same each time");
         }
@@ -601,7 +609,7 @@ fn a_fence_or_hedge_stands_its_height_on_any_slope_for_few_triangles() {
 
 #[test]
 fn timber_faces_the_way_its_light_says() {
-    for style in ["rail", "picket", "wattle"] {
+    for style in ["rail", "picket", "wattle", "zigzag", "buck"] {
         let w = wall(serde_json::json!({ "points": [[5, 5], [12, 8], [20, 5]], "style": style, "wear": 0.5 }));
         for f in alone(&w, &|x, _| Some(x * 0.1)).unwrap() {
             for (p, n) in f.mesh.positions.as_chunks::<3>().0.iter().zip(f.normals.as_chunks::<3>().0) {
@@ -627,8 +635,16 @@ fn a_fence_or_hedge_has_gates_as_a_wall_does() {
         let deep = |p: &[f32]| (p[0] - 10.0).abs() < 0.8 || (p[0] - 20.0).abs() < 1.6;
         assert!(!tris(&w, &ground).iter().flatten().any(|p| deep(p)), "{style}: something in a gateway");
         // Its timber gate hangs on timber, iron on stone.
-        let posts: Vec<String> = alone(&w, &ground).unwrap().iter().rev().take(2).map(|f| f.mesh.groups[0].0.clone()).collect();
-        assert_eq!(posts, [fence::WOOD[0].0, STONES[0].0], "{style}");
+        let posts: Vec<String> = alone(&w, &ground)
+            .unwrap()
+            .iter()
+            .rev()
+            .map(|f| f.mesh.groups[0].0.clone())
+            .filter(|t| dead::SPRAYS.iter().all(|s| s.0 != t))
+            .take(2)
+            .collect();
+        let timber = if style == "deadhedge" { dead::BRUSH[0].0 } else { fence::WOOD[0].0 };
+        assert_eq!(posts, [timber, STONES[0].0], "{style}");
     }
 }
 
@@ -656,7 +672,7 @@ fn the_softer_of_two_that_meet_gives_way() {
     assert_eq!(cut("rail", "wattle"), [[0, 0]; 2], "fences leave each other whole");
     // No pale stands in the stone it runs into.
     let long = wall(serde_json::json!({ "points": [[5, 5], [25, 5]] }));
-    for style in ["rail", "picket", "wattle"] {
+    for style in ["rail", "picket", "wattle", "zigzag", "buck"] {
         let w = wall(serde_json::json!({ "points": [[15, 12], [15, 5]], "style": style }));
         let m = model(&w, [(&long, false)].into_iter(), &ground).unwrap();
         let t: Vec<_> = m.iter().flat_map(|f| f.mesh.positions.as_chunks::<3>().0.to_vec()).collect();
