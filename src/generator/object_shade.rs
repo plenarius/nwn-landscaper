@@ -50,7 +50,7 @@ pub(super) fn uv(v: f32, moss: Option<f32>) -> [f32; 2] {
 /// The baked textures an area's objects are shaded through: each one's MTR, by its name in lower case.
 pub(super) struct Materials {
     by_texture: BTreeMap<String, String>,
-    /// The same drawn with moss on, for those of mossy walls.
+    /// The same drawn with moss and soil on, for those of walls that have either.
     mossy: BTreeMap<String, String>,
 }
 
@@ -65,7 +65,7 @@ impl Materials {
         for o in scene.objects.iter().filter(|o| o.baked && !o.placeable && !o.halo) {
             for (texture, _, _, _) in &o.groups {
                 let key = texture.to_ascii_lowercase();
-                if !o.moss.is_empty() && !mossy.contains_key(&key) && shadeable(game, texture) {
+                if !(o.moss.is_empty() && o.soil.is_empty()) && !mossy.contains_key(&key) && shadeable(game, texture) {
                     let n = mossy.len();
                     mossy.insert(key.clone(), format!("{}_m{n}", tileset_name()));
                 }

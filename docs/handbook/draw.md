@@ -523,15 +523,19 @@ cross them.
   style and height; what is higher runs on over the lower one.
 - Move or bend a wall and the ends joined to it go with it, in the same step.
 
-### Wear and moss
+### Wear, moss, soil and weeds
 
 - **Wear %** breaks a wall down as the years do: its top slumps here and there, coping stones go missing, and fallen stones lie in
   the slumps and at its foot. At 30 it is an old wall someone still looks after, at 100 half of its height is gone in places.
 - It stays whole at its ends, corners and gates and where walls join, and creatures can't cross even the most worn one. For
   a way through, add a **Gap**.
 - **Moss %** grows moss on it in patches, most on top of the stones and near the ground. It adds nothing to what players
-  download but one small shader in the textures hak, so build and send that hak again with the first mossy wall.
-- **Reshuffle** moves the slumps and the moss as well as the stones.
+  download but one small shader in the textures hak, so build and send that hak again with the first wall that has moss or soil.
+- **Soil %** lays dark, damp soil on the ground along its foot, uneven at its edge, and splashes some up its lowest stones or posts.
+  Any style can have it. 100 m of stone wall is about 0.3 MB more for players to download with it, a fence a tenth of that.
+- **Weeds %** grows grass, nettles, ferns and a few blue flowers at its foot, on both sides, in patches: about 30 suits a field someone keeps,
+  100 one nobody does. They don't block walking, and leave gateways clear. At 100, 100 m is about 0.2 MB more to download.
+- **Reshuffle** moves the slumps, the moss, the soil and the weeds as well as the stones.
 
 ### Gates in a wall
 

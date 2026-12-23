@@ -317,13 +317,14 @@ pub const MOSS_FS: &str = "ls_ms_fs";
 
 /// `ls_lm_fs` with the game's moss (texture1) over its texture, as much as the second texture coordinates' v says (0 to 1;
 /// wall/wear.rs), laid on by the place in the area, so it runs on from stone to stone. The moss's own light and dark, read fine and
-/// blurred, breaks its edge up into tufts, and the stone beside it is damp. The editor draws it alike (js/mossy.js).
+/// blurred, breaks its edge up into tufts, and the stone beside it is damp. Under the moss, the soil splashed up its foot: the third
+/// coordinates' u says how much, their v the height over the ground (wall/foot.rs). The editor draws both alike (js/mossy.js).
 fn patch_moss(ls_lm_fs: &str) -> Result<String> {
     let s = replace_line(
         ls_lm_fs,
         "fslit",
         "varying vec2 vShadowUV;",
-        &["varying vec2 vShadowUV;", "uniform sampler2D texUnit1;", "uniform lowp int texture1Bound;"],
+        &["varying vec2 vShadowUV;", "varying vec2 vLsBlend;", "uniform sampler2D texUnit1;", "uniform lowp int texture1Bound;"],
     )?;
     replace_line(
         &s,
@@ -331,7 +332,9 @@ fn patch_moss(ls_lm_fs: &str) -> Result<String> {
         "SetupStandardShaderInputs();",
         &[
             "SetupStandardShaderInputs();",
-            "// The Landscaper's moss (its shared.rs, patch_moss).",
+            "// The Landscaper's soil and moss on a wall (its shared.rs, patch_moss).",
+            "float lsSoil = vLsBlend.x * (1.0 - smoothstep(0.0, 0.14 + 0.34 * vLsBlend.x, vLsBlend.y));",
+            "FragmentColor.rgb *= ApplyColorSpace(mix(vec3(1.0), vec3(0.52, 0.39, 0.27), clamp(lsSoil, 0.0, 1.0)));",
             "if (texture1Bound != 0 && vShadowUV.y > 0.0)",
             "{",
             "    highp vec3 lsP = (m_view_inv * vec4(vPosView, 1.0)).xyz;",
@@ -344,7 +347,7 @@ fn patch_moss(ls_lm_fs: &str) -> Result<String> {
             "    const vec3 lsGrey = vec3(0.3, 0.59, 0.11);",
             "    float lsTuft = 0.5 + (dot(lsMoss, lsGrey) - 0.285) * 0.9 + (dot(lsClump, lsGrey) - 0.285) * 4.5;",
             "    float lsOver = vShadowUV.y * 1.35 - 0.15 - lsTuft;",
-            "    FragmentColor.rgb *= 1.0 - 0.35 * smoothstep(-0.25, 0.1, lsOver);",
+            "    FragmentColor.rgb *= ApplyColorSpace(vec3(1.0 - 0.35 * smoothstep(-0.25, 0.1, lsOver)));",
             "    FragmentColor.rgb = mix(FragmentColor.rgb, ApplyColorSpace(lsMoss * vec3(0.92, 0.98, 0.85)), smoothstep(-0.02, 0.14, lsOver));",
             "}",
         ],
@@ -1170,6 +1173,9 @@ mod tests {
         let at = |l: &str| lines.iter().position(|x| x == l).unwrap_or_else(|| panic!("no `{l}` in\n{ms}"));
         let grown = at("if (texture1Bound != 0 && vShadowUV.y > 0.0)");
         assert!(at("SetupStandardShaderInputs();") < grown && grown < at("ApplyStandardShader();"));
+        // The soil is on the stone, so under the moss.
+        let soil = at("FragmentColor.rgb *= ApplyColorSpace(mix(vec3(1.0), vec3(0.52, 0.39, 0.27), clamp(lsSoil, 0.0, 1.0)));");
+        assert!(at("SetupStandardShaderInputs();") < soil && soil < grown);
         assert_eq!(ms.matches("uniform sampler2D texUnit1;").count(), 1);
     }
 

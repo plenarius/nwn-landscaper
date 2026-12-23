@@ -20,7 +20,7 @@ const MOST: f64 = 0.5;
 /// How near (m) an end, a corner or a joint a wall is whole, and how far from it it may be as worn as anywhere.
 const WHOLE: [f64; 2] = [0.4, 1.4];
 
-fn smooth(from: f64, to: f64, v: f64) -> f64 {
+pub(super) fn smooth(from: f64, to: f64, v: f64) -> f64 {
     let t = ((v - from) / (to - from)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
@@ -161,7 +161,7 @@ impl Wear {
 }
 
 /// A number from 0 to 1 that changes smoothly over about `every` metres.
-fn cloud(seed: u32, every: f64, p: [f64; 3]) -> f64 {
+pub(super) fn cloud(seed: u32, every: f64, p: [f64; 3]) -> f64 {
     let q = p.map(|v| v / every);
     let (cell, t) = (q.map(f64::floor), q.map(|v| smooth(0.0, 1.0, v - v.floor())));
     let knot = |dx: i64, dy: i64, dz: i64| {

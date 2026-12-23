@@ -66,13 +66,15 @@ fn halo_shadow_size(i: i64, j: i64, nx: i64, ny: i64) -> u32 {
 }
 
 /// Shadow map `m` at (u, v) over its square (0 to 1, rows from the south), bilinear between texel centres.
-fn sample(m: &mg_image::Rgba, u: f32, v: f32) -> f32 {
+fn sample(m: &mg_image::Rgba, u: f32, v: f32) -> [f32; 3] {
     let n = m.width as usize;
-    let at = |a: usize, b: usize| f32::from(m.data[(b * n + a) * 4]) / 255.0;
     let (fx, fy) = ((u * n as f32 - 0.5).clamp(0.0, (n - 1) as f32), (v * n as f32 - 0.5).clamp(0.0, (n - 1) as f32));
     let (a, b) = ((fx.floor() as usize).min(n - 2), (fy.floor() as usize).min(n - 2));
     let (tx, ty) = (fx - a as f32, fy - b as f32);
-    (at(a, b) * (1.0 - tx) + at(a + 1, b) * tx) * (1.0 - ty) + (at(a, b + 1) * (1.0 - tx) + at(a + 1, b + 1) * tx) * ty
+    [0, 1, 2].map(|k| {
+        let at = |a: usize, b: usize| f32::from(m.data[(b * n + a) * 4 + k]) / 255.0;
+        (at(a, b) * (1.0 - tx) + at(a + 1, b) * tx) * (1.0 - ty) + (at(a, b + 1) * (1.0 - tx) + at(a + 1, b + 1) * tx) * ty
+    })
 }
 
 /// The most triangles of the halo's objects one boundary tile draws. A built model takes about 87 bytes a triangle (a 294,511
@@ -343,8 +345,9 @@ impl Overhang {
         super::in_parallel(&tiles, |(i, j)| {
             let (ox, oy) = (i as f32 * TILE, j as f32 * TILE);
             // The area's own shadow map over the square, objects' shadows and all, so the shade runs on across the edge.
-            let shade = (strength > 0.0).then(|| super::painter::square_shadow_map(i, j, halo_shadow_size(i, j, nx, ny), strength));
-            let shade_at = |u: f32, v: f32| shade.as_ref().map_or(1.0, |m| sample(m, u, v));
+            let shade = super::painter::shadowed(i, j, strength)
+                .then(|| super::painter::square_shadow_map(i, j, halo_shadow_size(i, j, nx, ny), strength));
+            let shade_at = |u: f32, v: f32| shade.as_ref().map_or([1.0; 3], |m| sample(m, u, v));
             let name = halo_name(i, j, k);
             // Blended ground: score maps and the shade as a shadow map (texture7), drawn by `ls_blf_fs`.
             if let Some((p, paints)) = painter.and_then(|p| p.blend_square(i, j).map(|m| (p, m))) {
@@ -360,7 +363,7 @@ impl Overhang {
                 let shade_map = paint::picture(n, n, |px, py| {
                     let (u, v) = ((px as f32 + 0.5) / n as f32, (py as f32 + 0.5) / n as f32);
                     let dark = 1.0 - (hm.chasm_depth(ox + u * TILE, oy + v * TILE) / heightmap::CHASM_DEPTH * 2.0).clamp(0.0, 1.0);
-                    [shade_at(u, v) * dark; 3]
+                    shade_at(u, v).map(|s| s * dark)
                 });
                 let shade = format!("{name}l");
                 out.push((shade.clone(), ResType::DDS, paint::dds(&shade_map)));
@@ -380,8 +383,8 @@ impl Overhang {
                 // (A chasm in the halo darkens towards its floor, as its walls do in the area.) The shade multiplies the picture
                 // as the shader multiplies the light by a shadow map, both in the texture's colour space.
                 let dark = 1.0 - (hm.chasm_depth(ox + u * TILE, oy + v * TILE) / heightmap::CHASM_DEPTH * 2.0).clamp(0.0, 1.0);
-                let s = shade_at(u, v) * dark;
-                c.map(|c| c * s)
+                let s = shade_at(u, v);
+                [0, 1, 2].map(|k| c[k] * s[k] * dark)
             });
             let mtr = fade_mtr(&name, "ls_fd_fs");
             let dds = crate::dds::dds_with(&picture, hm.smaller_download());
@@ -517,7 +520,7 @@ impl Overhang {
                 let verts: Vec<[f32; 3]> = water.iter().map(|p| [p[0] - ox, p[1] - oy, p[2] - base]).collect();
                 let uvs: Vec<[f32; 2]> = water.iter().map(|p| [p[0] / WATER_METRES, p[1] / WATER_METRES]).collect();
                 let (wtex, wprops) = super::water_mesh();
-                mdl::trimesh_listed(&mut s, &format!("{name}_hw{n}"), name, &wtex, &wprops, &verts, &uvs, None, None);
+                mdl::trimesh_listed(&mut s, &format!("{name}_hw{n}"), name, &wtex, &wprops, &verts, &uvs, None, None, None);
             }
         }
         if let Some(list) = self.trees.get(&(tx, ty)) {
@@ -937,9 +940,9 @@ mod tests {
         let m = paint::picture(4, 4, |px, py| [0.2 * px as f32 + 0.05 * py as f32; 3]);
         for (px, py) in [(0u32, 0u32), (1, 2), (3, 3)] {
             let (u, v) = ((px as f32 + 0.5) / 4.0, (py as f32 + 0.5) / 4.0);
-            assert!((sample(&m, u, v) - f32::from(m.data[((py * 4 + px) * 4) as usize]) / 255.0).abs() < 1e-6, "({px}, {py})");
+            assert!((sample(&m, u, v)[0] - f32::from(m.data[((py * 4 + px) * 4) as usize]) / 255.0).abs() < 1e-6, "({px}, {py})");
         }
-        assert!((sample(&m, 0.25, 0.125) - (sample(&m, 0.125, 0.125) + sample(&m, 0.375, 0.125)) / 2.0).abs() < 1e-6, "between");
+        assert!((sample(&m, 0.25, 0.125)[0] - (sample(&m, 0.125, 0.125)[0] + sample(&m, 0.375, 0.125)[0]) / 2.0).abs() < 1e-6, "between");
     }
 
     #[test]

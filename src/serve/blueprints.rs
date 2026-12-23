@@ -264,7 +264,7 @@ fn model_response(f: &crate::models::Flat) -> Answer {
 /// [`model_response`] with each corner's normal: a wall's stones are shaded round, which its triangles alone don't tell.
 fn wall_response(f: &crate::models::Flat) -> Answer {
     let mut text = serde_json::to_vec(&short(f)).unwrap_or_default();
-    // (Written after the rest: a Flat keeps its normals and its moss to itself.)
+    // (Written after the rest: a Flat keeps its normals, its moss and its soil to itself.)
     let normals: Vec<[f32; 3]> = f.normals.iter().map(|n| n.map(|v| v + 0.0)).collect();
     text.pop();
     text.extend(b",\"normals\":");
@@ -272,6 +272,10 @@ fn wall_response(f: &crate::models::Flat) -> Answer {
     if !f.moss.is_empty() {
         text.extend(b",\"moss\":");
         text.extend(serde_json::to_vec(&f.moss).unwrap_or_default());
+    }
+    if !f.soil.is_empty() {
+        text.extend(b",\"soil\":");
+        text.extend(serde_json::to_vec(&f.soil).unwrap_or_default());
     }
     text.push(b'}');
     Response::from_data(text).with_header(response_header("Content-Type", "application/json"))
@@ -284,6 +288,7 @@ fn short(f: &crate::models::Flat) -> crate::models::Flat {
     let mut f = f.clone();
     f.normals = Vec::new();
     f.moss = Vec::new();
+    f.soil = Vec::new();
     for p in &mut f.mesh.positions {
         *p = p.map(|v| round(v, 1e3));
     }

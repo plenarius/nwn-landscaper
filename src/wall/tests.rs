@@ -683,3 +683,114 @@ fn a_hedge_may_be_over_ones_head_and_still_not_fade() {
         assert!(f.mesh.max[2] - f.mesh.min[2] < crate::objects::TREE_HEIGHT, "a part of it is a tree's height");
     }
 }
+
+#[test]
+fn soil_lies_along_the_foot_and_not_in_the_gateway() {
+    for (style, beside) in [("coursed", 0.45), ("rough", 0.45), ("rail", 0.2), ("hedge", 0.55)] {
+        let of = |soil: f32| {
+            wall(serde_json::json!({ "points": [[5, 5], [25, 5]], "style": style, "soil": soil,
+                "gates": [{ "id": 1, "kind": "gap", "at": 0.5 }] }))
+        };
+        assert!(Soil::near(&[of(0.0)], [0.0; 2], [30.0; 2]).is_none());
+        let walls = [of(1.0)];
+        assert!(Soil::near(&walls, [30.0, 0.0], [40.0, 10.0]).is_none(), "{style}: 5 m off");
+        let soil = Soil::near(&walls, [0.0; 2], [10.0; 2]).unwrap();
+        let light = |x: f32, y: f32| soil.tint(x, y)[1];
+        for k in 0..30 {
+            let x = 6.0 + k as f32 / 10.0;
+            assert!(light(x, 5.0 + beside) < 0.85, "{style}: beside it, {}", light(x, 5.0 + beside));
+            assert_eq!(light(x, 6.5), 1.0, "{style}: a metre and a half off");
+        }
+        assert_eq!(soil.tint(15.0, 5.0), [1.0; 3], "{style}: in the gateway");
+        // Brown: least blue.
+        let [r, g, b] = soil.tint(8.0, 5.0);
+        assert!(r > g && g > b, "{r} {g} {b}");
+    }
+}
+
+#[test]
+fn soil_on_a_wall_costs_no_triangles_and_tells_each_corners_height() {
+    let ground = |x: f32, _: f32| Some(x / 5.0);
+    for style in ["coursed", "picket", "hedge"] {
+        let of =
+            |soil: f32| alone(&wall(serde_json::json!({ "points": [[5, 5], [15, 5]], "style": style, "soil": soil })), &ground).unwrap();
+        let (clean, soiled) = (of(0.0), of(1.0));
+        assert!(clean.iter().all(|f| f.soil.is_empty()));
+        for (c, s) in clean.iter().zip(&soiled) {
+            assert_eq!(c.mesh.positions, s.mesh.positions);
+            if style == "hedge" {
+                assert!(s.soil.is_empty(), "leaves have none");
+                continue;
+            }
+            assert_eq!(s.soil.len(), s.mesh.positions.len());
+            for (p, [much, up]) in s.mesh.positions.iter().zip(&s.soil) {
+                assert!((0.5..=1.0).contains(much) && (up - (p[2] - p[0] / 5.0)).abs() < 0.006, "{p:?}: {much} {up}");
+            }
+        }
+    }
+}
+
+#[test]
+fn weeds_grow_beside_a_wall_on_the_ground_and_block_nothing() {
+    let ground = |x: f32, y: f32| Some(10.0 + x / 4.0 - y / 6.0);
+    let weeds = |parts: &[Flat]| -> Vec<[[f32; 3]; 3]> {
+        let mine = |f: &&Flat| f.mesh.groups.iter().all(|g| foot::WEEDS.iter().any(|w| w.0 == g.0));
+        parts.iter().filter(mine).flat_map(|f| f.mesh.positions.as_chunks::<3>().0.to_vec()).collect()
+    };
+    for style in ["coursed", "rough", "picket", "hedge"] {
+        // A garden with a gate, so inside corners too.
+        let of = |weeds: f32| {
+            wall(
+                serde_json::json!({ "points": [[5, 5], [15, 5], [15, 15], [5, 15]], "closed": true, "corners": [0, 1, 2, 3], "style": style,
+                "weeds": weeds, "gates": [{ "id": 1, "kind": "field", "at": 0.125 }] }),
+            )
+        };
+        let (none, some, full) = (alone(&of(0.0), &ground).unwrap(), alone(&of(0.4), &ground).unwrap(), alone(&of(1.0), &ground).unwrap());
+        let (a, b, c) = (weeds(&none).len(), weeds(&some).len(), weeds(&full).len());
+        assert!(a == 0 && b > 100 && c > 3 * b / 2, "{style}: {a} {b} {c}");
+        assert!((c as f32) < 40.0 * 80.0, "{style}: {c} triangles");
+        let half = if style == "picket" { 0.0 } else { 0.25 };
+        for t in weeds(&full) {
+            let foot =
+                t.iter().min_by(|a, b| (a[2] - ground(a[0], a[1]).unwrap()).total_cmp(&(b[2] - ground(b[0], b[1]).unwrap()))).unwrap();
+            assert!((foot[2] - ground(foot[0], foot[1]).unwrap() + 0.015).abs() < 0.02, "{style}: {foot:?} floats or is sunk");
+            assert!(t.iter().all(|p| p[2] - ground(p[0], p[1]).unwrap() < 0.8), "{style}: over a wall");
+            // (Its middle is off the wall and near it, and out of the 3.7 m gateway.)
+            let mid = [0, 1].map(|k| t.iter().map(|p| p[k]).sum::<f32>() / 3.0);
+            let off = ((mid[0] - 10.0).abs().max((mid[1] - 10.0).abs()) - 5.0).abs();
+            assert!((half - 0.15..1.2).contains(&off), "{style}: {off} m from its middle");
+            assert!(mid[1] > 6.5 || (mid[0] - 10.0).abs() > 1.5, "{style}: in the gateway");
+        }
+        assert_eq!(of(0.0).footprint(), of(1.0).footprint());
+    }
+}
+
+/// The walls whose soil the editor's own test (its tests/soil.test.js) works out too: these numbers are in both.
+#[test]
+fn the_editor_works_out_the_same_soil() {
+    let walls = [
+        wall(serde_json::json!({ "points": [[5, 5], [14, 8], [25, 5]], "style": "rough", "seed": 3, "soil": 0.6,
+            "gates": [{ "id": 1, "kind": "garden", "at": 0.3 }] })),
+        wall(serde_json::json!({ "points": [[8, 14], [18, 14], [18, 24], [8, 24]], "closed": true, "corners": [0, 1, 2, 3], "seed": 7,
+            "height": 0.9, "soil": 1.0, "gates": [{ "id": 1, "kind": "field", "at": 0.125 }] })),
+    ];
+    let soil = Soil::near(&walls, [0.0; 2], [30.0; 2]).unwrap();
+    let at = |x: f32, y: f32| ((1.0 - soil.tint(x, y)[2]) / (1.0 - foot::DARK[2] as f32) * 100.0).round() as i32;
+    let places: [[f32; 2]; 14] = [
+        [6.0625, 5.5625],
+        [7.5625, 6.9375],
+        [11.0625, 7.5625],
+        [16.0625, 8.4375],
+        [20.0625, 7.1875],
+        [25.1875, 5.0625],
+        [9.0625, 14.5625],
+        [13.0625, 14.0625],
+        [17.4375, 14.5625],
+        [18.5625, 19.0625],
+        [18.5625, 24.5625],
+        [8.0625, 20.0625],
+        [7.3125, 17.0625],
+        [12.0625, 24.6875],
+    ];
+    assert_eq!(places.map(|[x, y]| at(x, y)), [58, 9, 0, 26, 57, 47, 84, 0, 84, 76, 29, 86, 12, 19]);
+}

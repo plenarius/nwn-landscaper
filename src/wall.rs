@@ -14,7 +14,8 @@
 //! on top, which has no `cap`), a fence ([`fence`]: `rail`, `picket`, `wattle`) or a clipped `hedge` ([`hedge`]), which stand on the
 //! same line and take the same gates and corners. `corners` numbers the points (from 0) at which it turns at once instead of in a curve
 //! ([`corner`]). `gates` are its ways through ([`gate`]). A wall that ends in another or crosses it is joined to it ([`join`]).
-//! `wear` and `moss` (0 to 1) are how broken down and how mossy it is ([`wear`]).
+//! `wear` and `moss` (0 to 1) are how broken down and how mossy it is ([`wear`]), `soil` and `weeds` how much has gathered at its
+//! foot ([`foot`]).
 //!
 //! His own mesh is about 5,700 triangles a metre. Here it is about 2,000 at 1.2 m: stones have fewer sides and no backs, the core
 //! behind them is coarser, and what is under the ground is left out.
@@ -22,6 +23,7 @@
 mod corner;
 mod fence;
 mod fit;
+mod foot;
 mod gate;
 mod hedge;
 mod join;
@@ -35,6 +37,7 @@ use anyhow::{Context, Result, bail, ensure};
 
 use crate::models::Flat;
 use fit::{Kind, Leg, Line, P2, Stone, left};
+pub use foot::Soil;
 pub use gate::{Gate, GateKind, doors, doorsteps, gate_look, gated_ring, ring};
 use wear::Wear;
 
@@ -123,6 +126,9 @@ pub struct Wall {
     /// How broken down it is, and how mossy: 0 to 1 each.
     pub wear: f32,
     pub moss: f32,
+    /// How much soil and how many weeds have gathered at its foot: 0 to 1 each.
+    pub soil: f32,
+    pub weeds: f32,
     pub seed: u32,
     pub gates: Vec<Gate>,
 }
@@ -200,10 +206,10 @@ impl Wall {
             ensure!((0.0..=1.0).contains(&v), "{name} is 0 to 1");
             Ok(v)
         };
-        let (wear, moss) = (share("wear")?, share("moss")?);
+        let (wear, moss, soil, weeds) = (share("wear")?, share("moss")?, share("soil")?, share("weeds")?);
         let gates = gate::gates_of(&j["gates"])?;
         // (One that can't be built still opens: the export leaves it out and says why.)
-        Ok(Wall { id, points, closed, corners, height, pointed, style, wear, moss, seed, gates })
+        Ok(Wall { id, points, closed, corners, height, pointed, style, wear, moss, soil, weeds, seed, gates })
     }
 
     /// Its middle, from its first point at (0, 0): stones then come out the same wherever it is moved to.
@@ -376,6 +382,16 @@ pub fn model<'a>(w: &Wall, others: impl Iterator<Item = (&'a Wall, bool)>, groun
             f.moss = wear::moss(w, f, ground);
         }
     }
+    if w.soil > 0.0 && w.style != Style::Hedge {
+        for f in &mut out {
+            f.soil = foot::stain(w, f, ground);
+        }
+    }
+    if w.weeds > 0.0 {
+        for (k, (run, _)) in runs.iter().enumerate() {
+            out.extend(ctx.weeds(run, stretch_seed(w.seed, k as u32)));
+        }
+    }
     Ok(out)
 }
 
@@ -486,6 +502,17 @@ impl Build<'_> {
         };
         hedge::build(&site, REPEAT, &mut |s, texture, t| self.add(&mut parts[part(s)], texture, t));
         flats(parts, &hedge::LEAVES)
+    }
+
+    /// The weeds along stretch `line`.
+    fn weeds(&self, line: &Line, seed: u32) -> Vec<Flat> {
+        let (mut parts, part) = Self::parts(line);
+        let [ox, oy] = self.w.points[0].map(f64::from);
+        let held = |p: P2| join::held(&self.bodies, [p[0] + ox, p[1] + oy], 0.0);
+        foot::weeds(self.w, line, seed, &|p| self.height(p[0], p[1]), &held, &mut |s, texture, t| {
+            parts[part(s)].0[texture].extend(self.seen(t));
+        });
+        flats(parts, &foot::WEEDS)
     }
 
     /// The stones that came off coursed stretch `line`.
@@ -766,13 +793,13 @@ pub fn preview(j: &serde_json::Value) -> Result<Flat> {
         Some(a? + (b? - a?) * u)
     };
     let mut whole = Flat::default();
-    type Group = (String, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<[f32; 3]>, Vec<f32>);
+    type Group = (String, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<[f32; 3]>, Vec<f32>, Vec<[f32; 2]>);
     let mut groups: Vec<Group> = Vec::new();
     let gates = gate::hung(&w, &ground)?;
     for f in model(&w, others.iter().enumerate().map(|(k, o)| (o, later(k))), &ground)?.into_iter().chain(gates) {
         for (texture, first, count) in &f.mesh.groups {
             let k = groups.iter().position(|g| g.0 == *texture).unwrap_or_else(|| {
-                groups.push((texture.clone(), Vec::new(), Vec::new(), Vec::new(), Vec::new()));
+                groups.push((texture.clone(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()));
                 groups.len() - 1
             });
             groups[k].1.extend(&f.mesh.positions[3 * first..3 * (first + count)]);
@@ -783,6 +810,10 @@ pub fn preview(j: &serde_json::Value) -> Result<Flat> {
                 let moss = f.moss.get(3 * first..3 * (first + count));
                 groups[k].4.extend(moss.map_or_else(|| vec![0.0; 3 * count], <[f32]>::to_vec));
             }
+            if w.soil > 0.0 && w.style != Style::Hedge {
+                let soil = f.soil.get(3 * first..3 * (first + count));
+                groups[k].5.extend(soil.map_or_else(|| vec![[0.0; 2]; 3 * count], <[[f32; 2]]>::to_vec));
+            }
         }
         if whole.mesh.positions.is_empty() && whole.mesh.min == whole.mesh.max {
             (whole.mesh.min, whole.mesh.max) = (f.mesh.min, f.mesh.max);
@@ -792,13 +823,14 @@ pub fn preview(j: &serde_json::Value) -> Result<Flat> {
             whole.mesh.max[k] = whole.mesh.max[k].max(f.mesh.max[k]);
         }
     }
-    for (texture, positions, uvs, normals, moss) in groups {
+    for (texture, positions, uvs, normals, moss, soil) in groups {
         whole.mesh.groups.push((texture, whole.mesh.positions.len() / 3, positions.len() / 3));
         whole.mesh.transparency.push(0);
         whole.mesh.positions.extend(positions);
         whole.mesh.uvs.extend(uvs);
         whole.normals.extend(normals);
         whole.moss.extend(moss);
+        whole.soil.extend(soil);
     }
     whole.mesh.footprint = w.footprint();
     Ok(whole)
