@@ -44,6 +44,7 @@ pub(crate) use self::install::Before;
 use self::mdl::{
     Grid, Mapping, aabb_body, face_normal, grid, ground_blend, normal_z, num, terrain_mesh, trimesh, trimesh_full, trimesh_with,
 };
+pub(crate) use self::object_shade::shadeable;
 pub(crate) use self::painter::SCORE_RANGE;
 use self::painter::{
     MINIMAP, Painter, SHADOW_MAP_FINE, bake_size, entrance_rock, minimap, mtr_name, shadow_kept, shadow_map, shadow_name, shadow_strength,

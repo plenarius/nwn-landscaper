@@ -794,3 +794,71 @@ fn the_editor_works_out_the_same_soil() {
     ];
     assert_eq!(places.map(|[x, y]| at(x, y)), [58, 9, 0, 26, 57, 47, 84, 0, 84, 76, 29, 86, 12, 19]);
 }
+
+#[test]
+fn a_wall_is_built_of_its_own_textures_and_stays_the_same_shape() {
+    let ground = |x: f32, _: f32| Some(x / 8.0);
+    let names = |parts: &[Flat]| -> std::collections::BTreeSet<String> {
+        parts.iter().flat_map(|f| f.mesh.groups.iter().map(|g| g.0.clone())).collect()
+    };
+    let set = |list: &[&str]| -> std::collections::BTreeSet<String> { list.iter().map(|s| (*s).to_string()).collect() };
+    // (The game's own, so an install the tests can see has them.)
+    for (style, textures, all) in [
+        ("coursed", vec!["TTU01_rock3"], vec!["ttu01_rock3", CORE]),
+        ("rough", vec!["ttu01_rock3", "tdm01_rock03"], vec!["ttu01_rock3", "tdm01_rock03", CORE]),
+        ("rail", vec!["trm02_wood01", "trm02_wood04", "trm02_wood02"], vec!["trm02_wood01", "trm02_wood04", "trm02_wood02"]),
+        // (A hedge's one texture is its leaves; its gate still hangs on timber.)
+        ("hedge", vec!["ttr01_treefol04"], vec!["ttr01_treefol04", hedge::LEAVES[1].0, fence::WOOD[0].0]),
+        ("hedge", vec!["ttr01_treefol04", "ttd01_bark01"], vec!["ttr01_treefol04", "ttd01_bark01", fence::WOOD[0].0]),
+    ] {
+        let of = |textures: serde_json::Value| {
+            wall(serde_json::json!({ "points": [[5, 5], [25, 5]], "style": style, "textures": textures,
+                "gates": [{ "id": 1, "kind": "field", "at": 0.5 }] }))
+        };
+        let (plain, own) = (of(serde_json::Value::Null), of(serde_json::json!(textures)));
+        assert_eq!(names(&alone(&own, &ground).unwrap()), set(&all), "{style}");
+        let corners = |w: &Wall| {
+            let mut all: Vec<[u32; 3]> =
+                alone(w, &ground).unwrap().iter().flat_map(|f| f.mesh.positions.iter().map(|p| p.map(f32::to_bits))).collect();
+            all.sort_unstable();
+            all
+        };
+        assert!(corners(&plain) == corners(&own), "{style}: another texture moved a stone");
+    }
+}
+
+#[test]
+fn a_wall_made_darker_is_so_but_for_its_weeds() {
+    let ground = |_: f32, _: f32| Some(0.0);
+    let of = |brightness: f32| {
+        let j = serde_json::json!({ "points": [[5, 5], [15, 5]], "weeds": 1.0, "brightness": brightness });
+        alone(&wall(j), &ground).unwrap()
+    };
+    assert!(of(1.0).iter().all(|f| f.tones.is_empty()));
+    for f in of(0.65) {
+        let weeds = f.mesh.groups.iter().all(|g| foot::WEEDS.iter().any(|w| w.0 == g.0));
+        assert_eq!(f.tones, if weeds { Vec::new() } else { vec![-35; f.mesh.groups.len()] });
+    }
+    // The editor is told by group.
+    let mut j = serde_json::json!({ "points": [[5, 5], [15, 5]], "weeds": 1.0, "ground": [[0, 0, 0], [0, 0, 0]] });
+    assert!(preview(&j).unwrap().tones.is_empty());
+    j["brightness"] = 1.3.into();
+    let f = preview(&j).unwrap();
+    assert_eq!(f.tones.len(), f.mesh.groups.len());
+    for (g, tone) in f.mesh.groups.iter().zip(&f.tones) {
+        assert_eq!(*tone, if foot::WEEDS.iter().any(|w| w.0 == g.0) { 0 } else { 30 }, "{}", g.0);
+    }
+}
+
+#[test]
+fn a_walls_textures_and_brightness_are_checked() {
+    let err = |j: serde_json::Value| {
+        let mut w = serde_json::json!({ "points": [[5, 5], [15, 5]] });
+        w.as_object_mut().unwrap().extend(j.as_object().unwrap().clone());
+        format!("{:#}", Wall::of(&w).unwrap_err())
+    };
+    assert!(err(serde_json::json!({ "textures": "rock" })).contains("list of textures' names"));
+    assert!(err(serde_json::json!({ "textures": ["a", "b", "c", "d"] })).contains("not up to 3"));
+    assert!(err(serde_json::json!({ "textures": ["../rock"] })).contains("not a texture's name"));
+    assert!(err(serde_json::json!({ "brightness": 0.1 })).contains("0.4 to 1.6"));
+}

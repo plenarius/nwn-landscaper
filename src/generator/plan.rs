@@ -2427,6 +2427,8 @@ mod tests {
                 moss: 0.0,
                 soil: 0.0,
                 weeds: 0.0,
+                textures: Vec::new(),
+                brightness: 1.0,
                 seed: 1,
                 id: 0,
                 gates: Vec::new(),
