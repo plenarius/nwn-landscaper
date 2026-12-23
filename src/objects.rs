@@ -25,6 +25,8 @@ pub struct Placed {
     pub moss: Vec<f32>,
     /// The soil on a wall at each position; empty: none ([`Flat::soil`]).
     pub soil: Vec<[f32; 2]>,
+    /// How much brighter (percent) each group is than its texture; empty: as it is ([`Flat::tones`]).
+    pub tones: Vec<i16>,
     /// (texture, first triangle, count, transparency hint).
     pub groups: Vec<(String, usize, usize, u32)>,
     /// Each group's self-illumination colour; empty: none glows.
@@ -111,6 +113,7 @@ fn place(o: &Object, f: &Flat, model: [u8; 20]) -> Placed {
         normals,
         moss: f.moss.clone(),
         soil: f.soil.clone(),
+        tones: f.tones.clone(),
         groups,
         glow: f.glow.clone(),
         footprint,
@@ -650,6 +653,9 @@ pub const WALL: &str = "wall:";
 fn add_walls(scene: &mut Scene, walls: &[crate::wall::Wall], ground: &crate::wall::Ground<'_>, [aw, ah]: [f32; 2]) {
     for (k, w) in walls.iter().enumerate() {
         let others = walls.iter().enumerate().filter(|(j, _)| *j != k).map(|(j, o)| (o, j > k));
+        for t in w.missing() {
+            progress!("  wall {k}: no texture {t} in this install: built of its style's own");
+        }
         let parts = match crate::wall::model(w, others, ground) {
             Ok(parts) => parts,
             Err(e) => {

@@ -405,9 +405,27 @@ pub fn surface_texture(name: &str) -> bool {
     !NOT.iter().any(|p| name.starts_with(p)) && !name.contains("_env") && !name.contains("_ref")
 }
 
+/// Whether texture `name` is a cut-out picture: from a tenth to nine tenths of it see-through. Read once for each game.
+fn cut_out(game: &GameData, name: &str) -> bool {
+    type Kept = HashMap<(usize, String), bool>;
+    static KEPT: std::sync::LazyLock<Mutex<Kept>> = std::sync::LazyLock::new(Mutex::default);
+    let key = (game_key(game), name.to_string());
+    if let Some(known) = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&key) {
+        return *known;
+    }
+    let cut = nwn_bake::texture::rgba(game, name).is_ok_and(|t| {
+        let texels = t.data.as_chunks::<4>().0;
+        let clear = texels.iter().filter(|p| p[3] < 128).count();
+        (texels.len() / 10..=texels.len() * 9 / 10).contains(&clear)
+    });
+    KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(key, cut);
+    cut
+}
+
 /// The game's and haks' surface textures ([`surface_texture`]) whose names hold `q` (letters, digits and _; case aside), those
-/// starting with it first, at most `limit`: `[{ name, source }]`, `source` the hak's name or `game`.
-pub fn search_textures(game: &GameData, q: &str, limit: usize) -> Vec<serde_json::Value> {
+/// starting with it first, at most `limit`: `[{ name, source }]`, `source` the hak's name or `game`. `cut_out_only`: only pictures with
+/// see-through gaps ([`cut_out`]), as a hedge's leaves need.
+pub fn search_textures(game: &GameData, q: &str, limit: usize, cut_out_only: bool) -> Vec<serde_json::Value> {
     let q = q.trim().to_ascii_lowercase();
     let names = texture_names(game);
     let (first, rest): (Vec<&String>, Vec<&String>) =
@@ -415,6 +433,7 @@ pub fn search_textures(game: &GameData, q: &str, limit: usize) -> Vec<serde_json
     first
         .into_iter()
         .chain(rest)
+        .filter(|n| !cut_out_only || cut_out(game, n))
         .take(limit)
         .map(|n| {
             let origin = mg_core::ResRef::cut(n)
@@ -474,6 +493,10 @@ pub struct Flat {
     /// Not written either.
     #[serde(skip)]
     pub soil: Vec<[f32; 2]>,
+    /// How much brighter (percent) each group's texture is drawn than its picture, below 0 darker: a wall's. Empty: none. Not written
+    /// either.
+    #[serde(skip)]
+    pub tones: Vec<i16>,
 }
 
 /// An `obj_*.json` file as read: every field of `nwn_bake::Flat` and the four of [`Flat`] it keeps. (A field added to `nwn_bake::Flat` stops
@@ -513,6 +536,7 @@ impl From<FlatFile> for Flat {
             normals: Vec::new(),
             moss: Vec::new(),
             soil: Vec::new(),
+            tones: Vec::new(),
         }
     }
 }
@@ -528,6 +552,7 @@ impl From<nwn_bake::Flat> for Flat {
             normals: Vec::new(),
             moss: Vec::new(),
             soil: Vec::new(),
+            tones: Vec::new(),
         }
     }
 }
@@ -1026,6 +1051,7 @@ mod tests {
             normals: Vec::new(),
             moss: Vec::new(),
             soil: Vec::new(),
+            tones: Vec::new(),
         };
         let old = Before { positions, uvs, groups, transparency: vec![2], footprint, min, max, decal, fixed };
         (new, old)
@@ -1103,6 +1129,7 @@ mod tests {
             normals: vec![[0.0, 0.0, 1.0]; 3],
             moss: Vec::new(),
             soil: Vec::new(),
+            tones: Vec::new(),
         };
         assert_eq!(
             serde_json::to_string(&flat).unwrap(),

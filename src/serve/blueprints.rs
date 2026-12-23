@@ -215,11 +215,14 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                 Err(e) => fail(400, &e),
             }
         }
-        // The game's and haks' textures by name, for a bridge's own (`q`: part of a name).
+        // The game's and haks' textures by name, for a bridge's or a wall's own (`q`: part of a name; `cut`: only cut-out ones).
         (Method::Get, "/api/game-textures") => {
             let limit = query.number::<usize>("limit").unwrap_or(60).clamp(1, 200);
             match crate::models::game() {
-                Ok(g) => json_response(200, &serde_json::json!({ "textures": crate::models::search_textures(g, &query.text("q"), limit) })),
+                Ok(g) => {
+                    let found = crate::models::search_textures(g, &query.text("q"), limit, query.text("cut") == "1");
+                    json_response(200, &serde_json::json!({ "textures": found }))
+                }
                 Err(e) => fail(502, &e),
             }
         }
@@ -264,7 +267,7 @@ fn model_response(f: &crate::models::Flat) -> Answer {
 /// [`model_response`] with each corner's normal: a wall's stones are shaded round, which its triangles alone don't tell.
 fn wall_response(f: &crate::models::Flat) -> Answer {
     let mut text = serde_json::to_vec(&short(f)).unwrap_or_default();
-    // (Written after the rest: a Flat keeps its normals, its moss and its soil to itself.)
+    // (Written after the rest: a Flat keeps its normals, its moss, its soil and its tones to itself.)
     let normals: Vec<[f32; 3]> = f.normals.iter().map(|n| n.map(|v| v + 0.0)).collect();
     text.pop();
     text.extend(b",\"normals\":");
@@ -276,6 +279,10 @@ fn wall_response(f: &crate::models::Flat) -> Answer {
     if !f.soil.is_empty() {
         text.extend(b",\"soil\":");
         text.extend(serde_json::to_vec(&f.soil).unwrap_or_default());
+    }
+    if !f.tones.is_empty() {
+        text.extend(b",\"tones\":");
+        text.extend(serde_json::to_vec(&f.tones).unwrap_or_default());
     }
     text.push(b'}');
     Response::from_data(text).with_header(response_header("Content-Type", "application/json"))

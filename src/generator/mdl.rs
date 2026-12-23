@@ -217,12 +217,14 @@ pub(super) struct Look {
     pub(super) smooth: bool,
     /// With moss or soil on it ([`super::object_shade`]).
     pub(super) mossy: bool,
+    /// How much brighter (percent) than its texture, below 0 darker.
+    pub(super) tone: i16,
 }
 
 impl Look {
     pub(super) fn new(texture: &str, hint: u32, fade: bool, glow: Option<&[f32; 3]>, smooth: bool) -> Self {
         let glow = glow.filter(|c| c.iter().any(|&x| x > 0.0)).map_or([0; 3], |c| c.map(f32::to_bits));
-        Look { texture: texture.to_string(), hint, fade, glow, smooth, mossy: false }
+        Look { texture: texture.to_string(), hint, fade, glow, smooth, mossy: false, tone: 0 }
     }
 
     /// Its node properties, before the bitmap.

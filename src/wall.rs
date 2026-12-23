@@ -15,7 +15,8 @@
 //! same line and take the same gates and corners. `corners` numbers the points (from 0) at which it turns at once instead of in a curve
 //! ([`corner`]). `gates` are its ways through ([`gate`]). A wall that ends in another or crosses it is joined to it ([`join`]).
 //! `wear` and `moss` (0 to 1) are how broken down and how mossy it is ([`wear`]), `soil` and `weeds` how much has gathered at its
-//! foot ([`foot`]).
+//! foot ([`foot`]). `textures` are the stone, wood or leaves it is made of in place of its style's own ([`Wall::looks`]), and
+//! `brightness` ([`BRIGHTNESS`]) makes them darker or lighter.
 //!
 //! His own mesh is about 5,700 triangles a metre. Here it is about 2,000 at 1.2 m: stones have fewer sides and no backs, the core
 //! behind them is coarser, and what is under the ground is left out.
@@ -45,6 +46,8 @@ use wear::Wear;
 pub const HEIGHT: std::ops::RangeInclusive<f32> = 0.6..=1.8;
 const HEDGE_MOST: f32 = 2.5;
 const HEIGHT_USUAL: f32 = 1.2;
+/// How bright a wall's textures may be made: 1 is as they are.
+const BRIGHTNESS: std::ops::RangeInclusive<f32> = 0.4..=1.6;
 /// The most points a wall may run through, and the least there may be between two of them (m).
 pub const MAX_POINTS: usize = 64;
 const APART_MIN: f32 = 0.5;
@@ -53,6 +56,8 @@ const APART_MIN: f32 = 0.5;
 const STONES: [(&str, f64); 3] = [("tts01_stone18", 0.5), ("tts02_rock00", 0.34), ("ttf01_rock00", 0.16)];
 const ROUGH: [(&str, f64); 3] = [("tts02_rock00", 0.45), ("tts01_stone18", 0.35), ("ttf02_stone06", 0.20)];
 const CORE: &str = "trm02_rock01";
+/// A wall's three textures and the share of its pieces that have each.
+type Looks<'a> = [(&'a str, f64); 3];
 /// The game's moss, drawn on its stones by the shader.
 pub const MOSS: &str = "tdm01_moss01";
 /// How many metres one repeat of a stone's texture covers: finer than on the ground, so a 30 cm stone has grain.
@@ -129,6 +134,9 @@ pub struct Wall {
     /// How much soil and how many weeds have gathered at its foot: 0 to 1 each.
     pub soil: f32,
     pub weeds: f32,
+    /// The textures it is made of, up to three; empty: its style's own.
+    pub textures: Vec<String>,
+    pub brightness: f32,
     pub seed: u32,
     pub gates: Vec<Gate>,
 }
@@ -207,9 +215,61 @@ impl Wall {
             Ok(v)
         };
         let (wear, moss, soil, weeds) = (share("wear")?, share("moss")?, share("soil")?, share("weeds")?);
+        let textures: Vec<String> = match &j["textures"] {
+            serde_json::Value::Null => Vec::new(),
+            v => serde_json::from_value(v.clone()).with_context(|| format!("textures is {v}, not a list of textures' names"))?,
+        };
+        ensure!(textures.len() <= 3, "it has {} textures, not up to 3", textures.len());
+        for t in &textures {
+            ensure!(
+                (1..=16).contains(&t.len()) && t.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'),
+                "{t:?} is not a texture's name (up to 16 letters, digits and _)"
+            );
+        }
+        let textures = textures.iter().map(|t| t.to_ascii_lowercase()).collect();
+        let brightness = match &j["brightness"] {
+            serde_json::Value::Null => 1.0,
+            v => v.as_f64().with_context(|| format!("brightness is {v}, not a number"))? as f32,
+        };
+        ensure!(BRIGHTNESS.contains(&brightness), "its brightness is {brightness}, not {} to {}", BRIGHTNESS.start(), BRIGHTNESS.end());
         let gates = gate::gates_of(&j["gates"])?;
         // (One that can't be built still opens: the export leaves it out and says why.)
-        Ok(Wall { id, points, closed, corners, height, pointed, style, wear, moss, soil, weeds, seed, gates })
+        Ok(Wall { id, points, closed, corners, height, pointed, style, wear, moss, soil, weeds, textures, brightness, seed, gates })
+    }
+
+    /// Those of its own textures this install doesn't have (an area from another one may name a hak's): it is then built of its
+    /// style's.
+    pub fn missing(&self) -> Vec<&str> {
+        let Some(game) = crate::models::game().ok().filter(|_| !self.textures.is_empty()) else { return Vec::new() };
+        let names = crate::models::texture_names(game);
+        self.textures.iter().map(String::as_str).filter(|t| names.binary_search_by(|n| n.as_str().cmp(t)).is_err()).collect()
+    }
+
+    /// What it is made of: its own textures, or its style's. Of two the first is on more of it; three are shared out as its
+    /// style's are. A hedge's are its leaves, then its inside.
+    fn looks(&self) -> Looks<'_> {
+        let own = match self.style {
+            Style::Coursed => STONES,
+            Style::Rough => ROUGH,
+            Style::Hedge => hedge::LEAVES,
+            Style::Rail | Style::Picket | Style::Wattle => fence::WOOD,
+        };
+        let [first, rest @ ..] = &self.textures[..] else { return own };
+        if !self.missing().is_empty() {
+            return own;
+        }
+        match rest {
+            [] if self.style == Style::Hedge => [(first, 1.0), own[1], own[2]],
+            [] => [(first, 1.0), (first, 0.0), (first, 0.0)],
+            [second] if self.style == Style::Hedge => [(first, 1.0), (second, 0.0), own[2]],
+            [second] => [(first, 0.6), (second, 0.4), (first, 0.0)],
+            [second, third, ..] => [(first, own[0].1), (second, own[1].1), (third, own[2].1)],
+        }
+    }
+
+    /// How much brighter (percent) its textures are than their pictures; below 0, darker.
+    fn tone(&self) -> i16 {
+        ((self.brightness - 1.0) * 100.0).round() as i16
     }
 
     /// Its middle, from its first point at (0, 0): stones then come out the same wherever it is moved to.
@@ -357,7 +417,8 @@ pub fn model<'a>(w: &Wall, others: impl Iterator<Item = (&'a Wall, bool)>, groun
     let (runs, seats) = &*laid;
     let others: Vec<(&Wall, bool)> = others.collect();
     let joints = if w.wear > 0.0 { join::joints(w, others.iter().map(|o| o.0)) } else { Vec::new() };
-    let ctx = Build { w, bodies: join::cutters(w, others.into_iter()), ground };
+    let looks = w.looks();
+    let ctx = Build { w, looks, bodies: join::cutters(w, others.into_iter()), ground };
     let mut out: Vec<Flat> = Vec::new();
     let mut k = 0;
     for (run, legs) in runs {
@@ -376,7 +437,12 @@ pub fn model<'a>(w: &Wall, others: impl Iterator<Item = (&'a Wall, bool)>, groun
         }
         out.extend(ctx.corners(legs));
     }
-    out.extend(seats.iter().filter_map(|s| s.posts(w, ground)));
+    out.extend(seats.iter().filter_map(|s| s.posts(w, &looks, ground)));
+    if w.tone() != 0 {
+        for f in &mut out {
+            f.tones = vec![w.tone(); f.mesh.groups.len()];
+        }
+    }
     if w.moss > 0.0 && w.style != Style::Hedge {
         for f in &mut out {
             f.moss = wear::moss(w, f, ground);
@@ -398,12 +464,13 @@ pub fn model<'a>(w: &Wall, others: impl Iterator<Item = (&'a Wall, bool)>, groun
 /// A wall being built on the ground, and the walls it is cut off by.
 struct Build<'a> {
     w: &'a Wall,
+    looks: Looks<'a>,
     bodies: Vec<join::Body>,
     ground: &'a Ground<'a>,
 }
 
 /// The one of `looks` that a number from 0 to 1 picks.
-fn pick(looks: &[(&str, f64); 3], look: f64) -> usize {
+fn pick(looks: &Looks<'_>, look: f64) -> usize {
     let mut upto = 0.0;
     let at = looks.iter().position(|(_, share)| {
         upto += share;
@@ -457,12 +524,12 @@ impl Build<'_> {
         let under = |p: P2| self.height(p[0], p[1]);
         let held = |p: P2, up: f64| join::held(&self.bodies, [p[0] + ox, p[1] + oy], up);
         let mut add = |s: f64, look: Option<f64>, t: Tri| {
-            self.add(&mut parts.borrow_mut()[part(s)], look.map_or(STONES.len(), |l| pick(&ROUGH, l)), t);
+            self.add(&mut parts.borrow_mut()[part(s)], look.map_or(STONES.len(), |l| pick(&self.looks, l)), t);
         };
         // (Loose rocks are whole or not there: one cut through shows.)
-        let mut loose = |s: f64, look: f64, t: Tri| parts.borrow_mut()[part(s)].0[pick(&ROUGH, look)].extend(self.seen(t));
+        let mut loose = |s: f64, look: f64, t: Tri| parts.borrow_mut()[part(s)].0[pick(&self.looks, look)].extend(self.seen(t));
         rough::build(line, f64::from(self.w.height), seed, worn, &under, &held, &mut add, &mut loose);
-        flats(parts.into_inner(), &ROUGH)
+        flats(parts.into_inner(), &self.looks)
     }
 
     /// Stretch `line` of a fence, `seats` the wall's gates.
@@ -481,8 +548,8 @@ impl Build<'_> {
             ground: &|p| self.height(p[0], p[1]),
             held: &|p| join::held(&self.bodies, [p[0] + ox, p[1] + oy], 0.0),
         };
-        fence::build(&site, self.w.style, &mut |s, look, t| self.add(&mut parts[part(s)], pick(&fence::WOOD, look), t));
-        flats(parts, &fence::WOOD)
+        fence::build(&site, self.w.style, &mut |s, look, t| self.add(&mut parts[part(s)], pick(&self.looks, look), t));
+        flats(parts, &self.looks)
     }
 
     /// Stretch `line` of a hedge.
@@ -501,7 +568,7 @@ impl Build<'_> {
             held: &|p, up| join::held(&self.bodies, [p[0] + ox, p[1] + oy], up),
         };
         hedge::build(&site, REPEAT, &mut |s, texture, t| self.add(&mut parts[part(s)], texture, t));
-        flats(parts, &hedge::LEAVES)
+        flats(parts, &self.looks)
     }
 
     /// The weeds along stretch `line`.
@@ -522,9 +589,9 @@ impl Build<'_> {
         let top = |s: f64| fit::profile(fit::BED, self.w.pointed) - worn.drop(s) - self.sunk();
         let held = |p: P2, up: f64| join::held(&self.bodies, [p[0] + ox, p[1] + oy], up);
         worn.rubble(line, 6, &top, &|p| self.height(p[0], p[1]), &held, &mut |s, look, t| {
-            parts[part(s)].0[pick(&STONES, look)].extend(self.seen(t));
+            parts[part(s)].0[pick(&self.looks, look)].extend(self.seen(t));
         });
-        flats(parts, &STONES)
+        flats(parts, &self.looks)
     }
 
     /// The cornerstones and coping of a coursed stretch's corners, between its `legs`.
@@ -540,10 +607,10 @@ impl Build<'_> {
                 Some(self.height(p[0], p[1])? - self.sunk())
             };
             let mut part = Part::default();
-            corner::build(&turn, self.w.seed, self.w.pointed, &foot, &mut |look, t| self.add(&mut part, pick(&STONES, look), t));
+            corner::build(&turn, self.w.seed, self.w.pointed, &foot, &mut |look, t| self.add(&mut part, pick(&self.looks, look), t));
             parts.push(part);
         }
-        flats(parts, &STONES)
+        flats(parts, &self.looks)
     }
 
     /// `leg` of a coursed wall, of `stones`.
@@ -582,7 +649,7 @@ impl Build<'_> {
                 [at[0], at[1], g - sunk + fit::profile(s.z0 + p[2], w.pointed)]
             };
             for (look, tris) in stone::shape(s, w.pointed) {
-                let texture = pick(&STONES, look);
+                let texture = pick(&self.looks, look);
                 // Each stone from its own piece of the texture.
                 let from = [look * 7.0, k as f64 * 0.618_034].map(|v| v.fract() * REPEAT);
                 for t in tris {
@@ -601,12 +668,12 @@ impl Build<'_> {
             }
         }
         core(leg, w.pointed, &height, sunk, worn, &mut |s, t| add(part(s), STONES.len(), t));
-        flats(parts, &STONES)
+        flats(parts, &self.looks)
     }
 }
 
-/// The parts that have anything in them, their stones textured with `looks`.
-fn flats(parts: Vec<Part>, looks: &[(&str, f64); 3]) -> Vec<Flat> {
+/// The parts that have anything in them, textured with `looks`.
+fn flats(parts: Vec<Part>, looks: &Looks<'_>) -> Vec<Flat> {
     parts.into_iter().map(|p| p.flat(looks)).filter(|f| !f.mesh.positions.is_empty()).collect()
 }
 
@@ -726,7 +793,7 @@ impl<'a> Spots<'a> {
 }
 
 impl Part {
-    fn flat(self, looks: &[(&str, f64); 3]) -> Flat {
+    fn flat(self, looks: &Looks<'_>) -> Flat {
         let mut f = Flat::default();
         let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
         for (texture, tris) in looks.iter().map(|(t, _)| *t).chain([CORE]).zip(self.0) {
@@ -793,13 +860,18 @@ pub fn preview(j: &serde_json::Value) -> Result<Flat> {
         Some(a? + (b? - a?) * u)
     };
     let mut whole = Flat::default();
-    type Group = (String, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<[f32; 3]>, Vec<f32>, Vec<[f32; 2]>);
+    type Group = ((String, i16), Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<[f32; 3]>, Vec<f32>, Vec<[f32; 2]>);
     let mut groups: Vec<Group> = Vec::new();
     let gates = gate::hung(&w, &ground)?;
+    let game = crate::models::game().ok();
+    let drawn_by_us = |texture: &str| game.is_none_or(|g| crate::generator::shadeable(g, texture));
     for f in model(&w, others.iter().enumerate().map(|(k, o)| (o, later(k))), &ground)?.into_iter().chain(gates) {
-        for (texture, first, count) in &f.mesh.groups {
-            let k = groups.iter().position(|g| g.0 == *texture).unwrap_or_else(|| {
-                groups.push((texture.clone(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()));
+        for (n, (texture, first, count)) in f.mesh.groups.iter().enumerate() {
+            // (The game draws a texture with a material of its own as that says: neither moss nor brightness reaches it.)
+            let ours = drawn_by_us(texture);
+            let look = (texture.clone(), f.tones.get(n).copied().filter(|_| ours).unwrap_or(0));
+            let k = groups.iter().position(|g| g.0 == look).unwrap_or_else(|| {
+                groups.push((look, Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()));
                 groups.len() - 1
             });
             groups[k].1.extend(&f.mesh.positions[3 * first..3 * (first + count)]);
@@ -807,11 +879,11 @@ pub fn preview(j: &serde_json::Value) -> Result<Flat> {
             groups[k].3.extend(&f.normals[3 * first..3 * (first + count)]);
             if w.moss > 0.0 && w.style != Style::Hedge {
                 // (A gate's leaf has none.)
-                let moss = f.moss.get(3 * first..3 * (first + count));
+                let moss = f.moss.get(3 * first..3 * (first + count)).filter(|_| ours);
                 groups[k].4.extend(moss.map_or_else(|| vec![0.0; 3 * count], <[f32]>::to_vec));
             }
             if w.soil > 0.0 && w.style != Style::Hedge {
-                let soil = f.soil.get(3 * first..3 * (first + count));
+                let soil = f.soil.get(3 * first..3 * (first + count)).filter(|_| ours);
                 groups[k].5.extend(soil.map_or_else(|| vec![[0.0; 2]; 3 * count], <[[f32; 2]]>::to_vec));
             }
         }
@@ -823,7 +895,9 @@ pub fn preview(j: &serde_json::Value) -> Result<Flat> {
             whole.mesh.max[k] = whole.mesh.max[k].max(f.mesh.max[k]);
         }
     }
-    for (texture, positions, uvs, normals, moss, soil) in groups {
+    let toned = groups.iter().any(|g| g.0.1 != 0);
+    for ((texture, tone), positions, uvs, normals, moss, soil) in groups {
+        whole.tones.extend(toned.then_some(tone));
         whole.mesh.groups.push((texture, whole.mesh.positions.len() / 3, positions.len() / 3));
         whole.mesh.transparency.push(0);
         whole.mesh.positions.extend(positions);

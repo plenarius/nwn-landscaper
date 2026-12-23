@@ -507,6 +507,24 @@ cross them.
 - For players, post and rail is about a tenth of the download of a coursed wall as long, picket a seventh and a hedge a fifth. Wattle,
   with its hundreds of rods, is as much as a rough wall.
 
+### Stone, wood and leaves
+
+Under **Stone**, **Wood** or **Leaves**, choose what the open wall, or the next one you draw, is made of. The style's own is the first
+picture.
+
+- The ready-made looks are the game's own textures: dark stone, slate, limestone, sandstone, red stone and lichened stone; dark,
+  silver, red-brown, birch and whitewashed timber, or timber with its bark on; and olive, grey-green, light green, ivy, brown and autumn
+  leaves.
+- **Other…** finds any texture of the game's or your haks' by part of its name. For a hedge it shows only those with see-through gaps
+  between their leaves.
+- **Bright %** makes the wall darker (down to 40) or lighter (up to 160) when the texture is right and only its shade is wrong. Moss and
+  weeds keep their own colour. Its brightness changes only textures that have no material of their own (an `.mtr` file), as nearly
+  all of the game's do.
+- Another look moves no stone. Changing a stone wall to a fence or a hedge goes back to that style's own.
+- The gates themselves keep the game's look. Their posts are of the wall's stone or the fence's wood.
+- An area that names a hak's texture you don't have still opens and exports: that wall is made of its style's own, and the export
+  says so.
+
 ### Corners and junctions
 
 - **Corners at its points** makes the wall turn at once at every point instead of in a curve, as a square garden or a house plot

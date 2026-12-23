@@ -249,6 +249,7 @@ mod tests {
             normals: Vec::new(),
             moss: Vec::new(),
             soil: Vec::new(),
+            tones: Vec::new(),
             groups: vec![("solid".into(), 0, n / 3, 0)],
             glow: Vec::new(),
             footprint: Vec::new(),

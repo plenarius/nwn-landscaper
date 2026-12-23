@@ -664,10 +664,12 @@ fn baked_nodes<'a>(
         // A wall is many small stones: to the millimetre, its text is a third shorter.
         let short = |v: f32| if o.what.starts_with(objects::WALL) { (v * 1e3).round() / 1e3 } else { v };
         for (k, (texture, first, count, hint)) in o.groups.iter().enumerate() {
-            let mossy = shading.is_some_and(|(m, _)| m.of(texture, true).is_some())
-                && (o.moss.get(3 * first..3 * (first + count)).unwrap_or_default().iter().any(|v| *v > 0.0)
+            let tone = o.tones.get(k).copied().unwrap_or(0);
+            let mossy = shading.is_some_and(|(m, _)| m.of(texture, true, tone).is_some())
+                && (tone != 0
+                    || o.moss.get(3 * first..3 * (first + count)).unwrap_or_default().iter().any(|v| *v > 0.0)
                     || o.soil.get(3 * first..3 * (first + count)).unwrap_or_default().iter().any(|v| v[0] > 0.0));
-            let shade = shading.filter(|(m, _)| m.of(texture, mossy).is_some()).map(|(_, at)| at);
+            let shade = shading.filter(|(m, _)| m.of(texture, mossy, tone).is_some()).map(|(_, at)| at);
             // The solid part, then the part that fades.
             let mut parts: [mdl::Batch; 2] = Default::default();
             for t in *first..first + count {
@@ -700,14 +702,18 @@ fn baked_nodes<'a>(
             }
             for (fade, part) in [false, true].into_iter().zip(parts) {
                 if !part.verts.is_empty() {
-                    let look = mdl::Look { mossy, ..mdl::Look::new(texture, *hint, fade, o.glow.get(k), smooth) };
+                    let look = mdl::Look {
+                        mossy,
+                        tone: if mossy { tone } else { 0 },
+                        ..mdl::Look::new(texture, *hint, fade, o.glow.get(k), smooth)
+                    };
                     batches.get(i, k, look).append(part);
                 }
             }
         }
     }
     batches.write(s, &format!("{name}_o"), &mut 0, name, |look| {
-        shading.and_then(|(m, _)| m.of(&look.texture, look.mossy)).map_or_else(String::new, |m| format!("  materialname {m}\n"))
+        shading.and_then(|(m, _)| m.of(&look.texture, look.mossy, look.tone)).map_or_else(String::new, |m| format!("  materialname {m}\n"))
     });
 }
 
@@ -1264,6 +1270,7 @@ mod tests {
             normals: Vec::new(),
             moss: Vec::new(),
             soil: Vec::new(),
+            tones: Vec::new(),
             groups: vec![("fern".into(), 0, 2, 0), ("leaf".into(), 2, 2, 1), ("fern".into(), 4, 2, 0), ("fern".into(), 6, 2, 1)],
             glow: Vec::new(),
             footprint: Vec::new(),

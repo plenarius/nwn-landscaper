@@ -1604,6 +1604,7 @@ mod tests {
             normals: vec![[0.0, 0.0, 1.0]; n],
             moss: Vec::new(),
             soil: Vec::new(),
+            tones: Vec::new(),
             groups: vec![("ls_test_wall".into(), 0, n / 3, 0)],
             positions,
             glow: Vec::new(),

@@ -12,7 +12,7 @@
 use anyhow::{Context, Result, bail, ensure};
 
 use super::fit::{Line, P2};
-use super::{BLOCKS, Ground, Part, REPEAT, ROUGH, STONES, Style, Wall, across, fence};
+use super::{BLOCKS, Ground, Looks, Part, REPEAT, STONES, Style, Wall, across, fence};
 use crate::models::Flat;
 
 /// The most gates a wall may have.
@@ -195,15 +195,15 @@ impl Seat {
     }
 
     /// Its two posts, single stones dressed square with a weathered top, or timber in a fence or hedge (iron gates hang on stone); None for a gap, or where there is no ground.
-    pub(super) fn posts(&self, w: &Wall, ground: &Ground<'_>) -> Option<Flat> {
+    pub(super) fn posts(&self, w: &Wall, own: &Looks<'_>, ground: &Ground<'_>) -> Option<Flat> {
         let look = self.gate.kind.look()?;
         let [x, y] = w.in_area(self.middle);
         let g = f64::from(ground(x, y)?);
         let looks = match w.style {
-            Style::Coursed => &STONES,
-            Style::Rough => &ROUGH,
+            Style::Coursed | Style::Rough => own,
             _ if self.gate.kind == GateKind::Iron => &STONES,
-            _ => &fence::WOOD,
+            Style::Hedge => &fence::WOOD,
+            _ => own,
         };
         let mut part = Part::default();
         for (post, x) in Seat::posts_at(&look).into_iter().enumerate() {

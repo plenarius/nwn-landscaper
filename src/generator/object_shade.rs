@@ -50,8 +50,8 @@ pub(super) fn uv(v: f32, moss: Option<f32>) -> [f32; 2] {
 /// The baked textures an area's objects are shaded through: each one's MTR, by its name in lower case.
 pub(super) struct Materials {
     by_texture: BTreeMap<String, String>,
-    /// The same drawn with moss and soil on, for those of walls that have either.
-    mossy: BTreeMap<String, String>,
+    /// The same drawn with moss and soil on or brighter or darker (by how much, percent), for those of walls that are.
+    mossy: BTreeMap<(String, i16), String>,
 }
 
 impl Materials {
@@ -63,11 +63,13 @@ impl Materials {
         let game = crate::models::game().ok()?;
         let (mut by_texture, mut mossy) = (BTreeMap::new(), BTreeMap::new());
         for o in scene.objects.iter().filter(|o| o.baked && !o.placeable && !o.halo) {
-            for (texture, _, _, _) in &o.groups {
+            for (k, (texture, _, _, _)) in o.groups.iter().enumerate() {
                 let key = texture.to_ascii_lowercase();
-                if !(o.moss.is_empty() && o.soil.is_empty()) && !mossy.contains_key(&key) && shadeable(game, texture) {
+                let look = (key.clone(), o.tones.get(k).copied().unwrap_or(0));
+                let ours = look.1 != 0 || !(o.moss.is_empty() && o.soil.is_empty());
+                if ours && !mossy.contains_key(&look) && shadeable(game, texture) {
                     let n = mossy.len();
-                    mossy.insert(key.clone(), format!("{}_m{n}", tileset_name()));
+                    mossy.insert(look, format!("{}_m{n}", tileset_name()));
                 }
                 if !shaded || by_texture.contains_key(&key) || !shadeable(game, texture) {
                     continue;
@@ -79,16 +81,17 @@ impl Materials {
         (!by_texture.is_empty() || !mossy.is_empty()).then_some(Materials { by_texture, mossy })
     }
 
-    /// The MTR texture `texture`'s meshes are drawn through, if shaded or `mossy`.
-    pub(super) fn of(&self, texture: &str, mossy: bool) -> Option<&str> {
-        if mossy { &self.mossy } else { &self.by_texture }.get(&texture.to_ascii_lowercase()).map(String::as_str)
+    /// The MTR texture `texture`'s meshes are drawn through, if shaded or `mossy` (always so when their `tone` isn't 0).
+    pub(super) fn of(&self, texture: &str, mossy: bool, tone: i16) -> Option<&str> {
+        let key = texture.to_ascii_lowercase();
+        if mossy { self.mossy.get(&(key, tone)) } else { self.by_texture.get(&key) }.map(String::as_str)
     }
 
     /// Each MTR: (resref, text).
     pub(super) fn files(&self) -> Vec<(String, String)> {
         let ramp = ramp_name();
         let plain = self.by_texture.iter().map(|(t, m)| (m.clone(), mtr(t, &ramp)));
-        plain.chain(self.mossy.iter().map(|(t, m)| (m.clone(), moss_mtr(t, &ramp)))).collect()
+        plain.chain(self.mossy.iter().map(|((t, tone), m)| (m.clone(), moss_mtr(t, *tone, &ramp)))).collect()
     }
 }
 
@@ -101,9 +104,10 @@ fn mtr(texture: &str, ramp: &str) -> String {
     )
 }
 
-/// The shader of a mossy wall's stones ([`crate::shared::MOSS_FS`]), and the game's own moss.
-fn moss_mtr(texture: &str, ramp: &str) -> String {
-    mtr(texture, ramp).replace("ls_lm_fs", crate::shared::MOSS_FS) + &format!("texture1 {}\n", crate::wall::MOSS)
+/// The shader of a mossy wall's stones, or a brighter or darker one's ([`crate::shared::MOSS_FS`]), and the game's own moss.
+fn moss_mtr(texture: &str, tone: i16, ramp: &str) -> String {
+    let mtr = mtr(texture, ramp).replace("ls_lm_fs", crate::shared::MOSS_FS) + &format!("texture1 {}\n", crate::wall::MOSS);
+    if tone == 0 { mtr } else { mtr + &format!("parameter float lsTone {:.2}\n", f32::from(tone) / 100.0) }
 }
 
 /// The tree shader, `ls_tr_fs` ([`crate::shared::tree_shader`]): `ls_lm_fs` with its shade from [`TREE_PARAM`].
@@ -214,7 +218,7 @@ fn tree_material(textures: &[String], shade: [f32; 4]) -> mg_gff::Struct {
 /// Whether texture `name` can be drawn through our MTR as the game draws it by itself: a plain picture (a TGA or DDS), not a
 /// material of its own, and not one whose TXI makes it additive or an environment map (the stock shader's branches for those
 /// aren't ours). The rest stay as they were, unshaded.
-fn shadeable(game: &mg_rules::GameData, name: &str) -> bool {
+pub(crate) fn shadeable(game: &mg_rules::GameData, name: &str) -> bool {
     if game.resman.get_named(name, ResType::MTR).is_ok() {
         return false;
     }
@@ -243,6 +247,13 @@ mod tests {
         // Even shade: the same at both ends.
         let [a, b, ..] = fit(&pts, 2.0, 12.0, |_| 0.5);
         assert!((a - 0.5).abs() < 1e-4 && (b - 0.5).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_walls_material_says_how_bright_it_is_only_when_it_is_not_as_its_texture() {
+        assert!(!moss_mtr("rock", 0, "ramp").contains("lsTone"));
+        let dark = moss_mtr("rock", -35, "ramp");
+        assert!(dark.contains("parameter float lsTone -0.35\n") && dark.contains(crate::shared::MOSS_FS), "{dark}");
     }
 
     #[test]
