@@ -529,8 +529,8 @@ cross them.
   the slumps and at its foot. At 30 it is an old wall someone still looks after, at 100 half of its height is gone in places.
 - It stays whole at its ends, corners and gates and where walls join, and creatures can't cross even the most worn one. For
   a way through, add a **Gap**.
-- **Moss %** grows moss on it in patches, most on top of the stones and near the ground. It adds nothing to what players
-  download but one small shader in the textures hak, so build and send that hak again with the first wall that has moss or soil.
+- **Moss %** grows moss on it in patches, most on top of the stones and near the ground. It costs players no
+  more than one small shader in `ls_textures.hak`. An export rebuilds that file; NWSync or your hak download needs the new one.
 - **Soil %** lays dark, damp soil on the ground along its foot, uneven at its edge, and splashes some up its lowest stones or posts.
   Any style can have it. 100 m of stone wall is about 0.3 MB more for players to download with it, a fence a tenth of that.
 - **Weeds %** grows grass, nettles, ferns and a few blue flowers at its foot, on both sides, in patches: about 30 suits a field someone keeps,
