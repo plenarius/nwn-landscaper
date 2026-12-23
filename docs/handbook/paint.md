@@ -84,6 +84,19 @@ The mix brush paints a blend of textures in patches: grass with dry patches and 
 - **Clear** takes every texture out of the mix.
 - A mix has one turn, the panel's **Turn** and **Mirror**. A Shift-pick that starts a mix takes the turn of the ground it picks.
 
+### Pick a mix up from the ground
+
+To paint more of a mixed ground as it is, press Shift+I (or click **Pick the mix**) and click it. Every texture under the
+brush goes into the mix, its slider set by how much of that ground it covers, and Mix comes on; the status line names each
+with its share. Set the brush size first: the larger the brush, the more of the ground it measures.
+
+- A texture covering less than 5% of the ground under the brush is left out, and the mix keeps the 8 largest.
+- The sliders run from 1 to 10, so the shares are rounded: 73% and 27% come back as 71% and 29%.
+- Patch size, soft edge and the shuffle stay as the panel has them: the ground doesn't keep them.
+- The mix takes the turn of its largest texture, as laid there.
+- On an imported area its tiles' ground is left out: pick those textures one at a time with **Pick from the ground**.
+- Where only one texture is under the brush, it picks that one, as **Pick from the ground** does.
+
 ![The Paint tool painting a mix](../assets/handbook/mix.webp)
 
 ## Fill a shape
