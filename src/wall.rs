@@ -11,7 +11,8 @@
 //! in a smooth curve (area metres). `closed` joins the last to the first. `height` is how much stands out of the ground
 //! ([`HEIGHT`]); the rest of the same 1.83 m wall is under it, so a slope never shows its foot. `cap` is `broad` (the default) or
 //! `pointed`, `seed` picks other stones. `style` is `coursed` (the default, ajh's) or `rough` ([`rough`]: rubble with loose rocks
-//! on top, which has no `cap`). `corners` numbers the points (from 0) at which it turns at once instead of in a curve
+//! on top, which has no `cap`), a fence ([`fence`]: `rail`, `picket`, `wattle`) or a clipped `hedge` ([`hedge`]), which stand on the
+//! same line and take the same gates and corners. `corners` numbers the points (from 0) at which it turns at once instead of in a curve
 //! ([`corner`]). `gates` are its ways through ([`gate`]). A wall that ends in another or crosses it is joined to it ([`join`]).
 //! `wear` and `moss` (0 to 1) are how broken down and how mossy it is ([`wear`]).
 //!
@@ -19,8 +20,10 @@
 //! behind them is coarser, and what is under the ground is left out.
 
 mod corner;
+mod fence;
 mod fit;
 mod gate;
+mod hedge;
 mod join;
 mod rough;
 mod stone;
@@ -35,8 +38,9 @@ use fit::{Kind, Leg, Line, P2, Stone, left};
 pub use gate::{Gate, GateKind, doors, doorsteps, gate_look, gated_ring, ring};
 use wear::Wear;
 
-/// How far (m) a wall may stand out of the ground: from 2 to 6 feet.
+/// How far (m) a wall may stand out of the ground: from 2 to 6 feet; and the most a hedge may, over anyone's head.
 pub const HEIGHT: std::ops::RangeInclusive<f32> = 0.6..=1.8;
+const HEDGE_MOST: f32 = 2.5;
 const HEIGHT_USUAL: f32 = 1.2;
 /// The most points a wall may run through, and the least there may be between two of them (m).
 pub const MAX_POINTS: usize = 64;
@@ -58,11 +62,51 @@ const CORE_FOOT: f64 = 0.6;
 const CORE_STEP: f64 = 0.4;
 /// How far (m) to each side of a stone the slope it is lit by is measured.
 const SLOPE_STEP: f64 = 0.15;
-/// Half how wide (m) a wall blocks walking.
+/// Half how wide (m) a wall blocks walking, and a hedge.
 const BLOCKS: f64 = 0.30;
+const HEDGE_BLOCKS: f64 = 0.40;
 /// The model is cut into parts this long (m). Under 4 m from top to bottom on any slope, so the game's tiles don't fade its top as
 /// a tree's crown (generator/tile.rs `FADE_HEIGHT`).
 const PART: f64 = 2.0;
+
+/// What a wall is made of.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Style {
+    /// Stones in courses, ajh's.
+    Coursed,
+    /// Rubble.
+    Rough,
+    /// Split rails between posts.
+    Rail,
+    /// Pointed pales.
+    Picket,
+    /// Rods woven between stakes.
+    Wattle,
+    Hedge,
+}
+
+impl Style {
+    fn of(name: &str) -> Option<Style> {
+        Some(match name {
+            "coursed" => Style::Coursed,
+            "rough" => Style::Rough,
+            "rail" => Style::Rail,
+            "picket" => Style::Picket,
+            "wattle" => Style::Wattle,
+            "hedge" => Style::Hedge,
+            _ => return None,
+        })
+    }
+
+    fn fence(self) -> bool {
+        matches!(self, Style::Rail | Style::Picket | Style::Wattle)
+    }
+
+    /// Half how wide (m) it blocks walking.
+    fn blocks(self) -> f64 {
+        if self == Style::Hedge { HEDGE_BLOCKS } else { BLOCKS }
+    }
+}
 
 /// A wall as the area file has it.
 #[derive(Clone, Debug, PartialEq)]
@@ -75,7 +119,7 @@ pub struct Wall {
     pub corners: Vec<usize>,
     pub height: f32,
     pub pointed: bool,
-    pub rough: bool,
+    pub style: Style,
     /// How broken down it is, and how mossy: 0 to 1 each.
     pub wear: f32,
     pub moss: f32,
@@ -123,7 +167,6 @@ impl Wall {
             serde_json::Value::Null => HEIGHT_USUAL,
             v => v.as_f64().with_context(|| format!("height is {v}, not a number of metres"))? as f32,
         };
-        ensure!(HEIGHT.contains(&height), "its height is {height}, not {} to {} m", HEIGHT.start(), HEIGHT.end());
         let pointed = match &j["cap"] {
             serde_json::Value::Null => false,
             v => match v.as_str() {
@@ -132,14 +175,15 @@ impl Wall {
                 _ => bail!("cap is {v}, not broad or pointed"),
             },
         };
-        let rough = match &j["style"] {
-            serde_json::Value::Null => false,
-            v => match v.as_str() {
-                Some("coursed") => false,
-                Some("rough") => true,
-                _ => bail!("style is {v}, not coursed or rough"),
-            },
+        let style = match &j["style"] {
+            serde_json::Value::Null => Style::Coursed,
+            v => v
+                .as_str()
+                .and_then(Style::of)
+                .with_context(|| format!("style is {v}, not coursed, rough, rail, picket, wattle or hedge"))?,
         };
+        let most = if style == Style::Hedge { HEDGE_MOST } else { *HEIGHT.end() };
+        ensure!((*HEIGHT.start()..=most).contains(&height), "its height is {height}, not {} to {most} m", HEIGHT.start());
         let seed = match &j["seed"] {
             serde_json::Value::Null => 1,
             v => v.as_u64().and_then(|v| u32::try_from(v).ok()).with_context(|| format!("seed is {v}, not a whole number"))?,
@@ -159,7 +203,7 @@ impl Wall {
         let (wear, moss) = (share("wear")?, share("moss")?);
         let gates = gate::gates_of(&j["gates"])?;
         // (One that can't be built still opens: the export leaves it out and says why.)
-        Ok(Wall { id, points, closed, corners, height, pointed, rough, wear, moss, seed, gates })
+        Ok(Wall { id, points, closed, corners, height, pointed, style, wear, moss, seed, gates })
     }
 
     /// Its middle, from its first point at (0, 0): stones then come out the same wherever it is moved to.
@@ -201,6 +245,7 @@ impl Wall {
             }
         }
         points = kept;
+        let half = self.style.blocks();
         let last = points.len() - 2;
         points
             .windows(2)
@@ -208,11 +253,11 @@ impl Wall {
             .flat_map(|(k, w)| {
                 let d = [w[1][0] - w[0][0], w[1][1] - w[0][1]];
                 let len = d[0].hypot(d[1]).max(1e-9);
-                let n = [-d[1] / len * BLOCKS, d[0] / len * BLOCKS];
+                let n = [-d[1] / len * half, d[0] / len * half];
                 let at = |end: usize, s: f64| {
                     let corner = leg.ends[end].filter(|_| k == if end == 0 { 0 } else { last });
                     let way = [d[0] / len, d[1] / len];
-                    let by = corner.map_or([s * n[0], s * n[1]], |c| corner::miter(way, c, end, s * BLOCKS));
+                    let by = corner.map_or([s * n[0], s * n[1]], |c| corner::miter(way, c, end, s * half));
                     self.in_area(fit::add(w[end], by))
                 };
                 let [l, r, s, t] = [at(0, 1.0), at(0, -1.0), at(1, 1.0), at(1, -1.0)];
@@ -232,7 +277,7 @@ type Laid = Arc<(Vec<(Line, Vec<(Leg, Vec<Stone>)>)>, Vec<gate::Seat>)>;
 /// The stones of `w`. Laying them takes far longer than setting them on the ground, and only a wall's line, gates, coping and
 /// seed change them, so the last [`KEEP`] walls' are kept: moving the ground or the height under a wall lays nothing again.
 fn laid(w: &Wall) -> Result<Laid> {
-    type Shape = (Vec<[u32; 2]>, Vec<usize>, [bool; 3], u32, Vec<(u32, GateKind)>);
+    type Shape = (Vec<[u32; 2]>, Vec<usize>, [bool; 2], Style, u32, Vec<(u32, GateKind)>);
     const KEEP: usize = 64;
     static LAID: Mutex<Vec<(Shape, Laid)>> = Mutex::new(Vec::new());
     let [x, y] = w.points[0];
@@ -241,7 +286,8 @@ fn laid(w: &Wall) -> Result<Laid> {
     let shape: Shape = (
         w.points.iter().map(|p| [place(p[0], x).to_bits(), place(p[1], y).to_bits()]).collect(),
         w.corners.clone(),
-        [w.closed, w.pointed, w.rough],
+        [w.closed, w.pointed],
+        w.style,
         w.seed,
         w.gates.iter().map(|g| (g.at.to_bits(), g.kind)).collect(),
     );
@@ -269,7 +315,7 @@ fn laid(w: &Wall) -> Result<Laid> {
             return Err(no(why));
         }
         let mut legs = Vec::new();
-        for leg in if w.rough { Vec::new() } else { run.legs() } {
+        for leg in if w.style == Style::Coursed { run.legs() } else { Vec::new() } {
             let stones = fit::lay_leg(&leg.line, leg.ends, stretch_seed(w.seed, k), w.seed, w.pointed).map_err(no)?;
             legs.push((leg, stones));
             k += 1;
@@ -310,12 +356,14 @@ pub fn model<'a>(w: &Wall, others: impl Iterator<Item = (&'a Wall, bool)>, groun
     let mut k = 0;
     for (run, legs) in runs {
         let worn = Wear::of(w, run, stretch_seed(w.seed, k), &joints);
-        if w.rough {
-            out.extend(ctx.rough(run, stretch_seed(w.seed, k), &worn));
-            k += 1;
-        } else {
-            out.extend(ctx.rubble(run, &worn));
+        let seed = stretch_seed(w.seed, k);
+        match w.style {
+            Style::Coursed => out.extend(ctx.rubble(run, &worn)),
+            Style::Rough => out.extend(ctx.rough(run, seed, &worn)),
+            Style::Hedge => out.extend(ctx.hedge(run, seed, &worn)),
+            _ => out.extend(ctx.fence(run, seed, &worn, seats)),
         }
+        k += u32::from(w.style != Style::Coursed);
         for (leg, stones) in legs {
             out.extend(ctx.leg(leg, stones, &worn));
             k += 1;
@@ -323,7 +371,7 @@ pub fn model<'a>(w: &Wall, others: impl Iterator<Item = (&'a Wall, bool)>, groun
         out.extend(ctx.corners(legs));
     }
     out.extend(seats.iter().filter_map(|s| s.posts(w, ground)));
-    if w.moss > 0.0 {
+    if w.moss > 0.0 && w.style != Style::Hedge {
         for f in &mut out {
             f.moss = wear::moss(w, f, ground);
         }
@@ -376,7 +424,12 @@ impl Build<'_> {
 
     /// The parts `line` is cut into, and which of them is `s` metres along it.
     fn parts(line: &Line) -> (Vec<Part>, impl Fn(f64) -> usize) {
-        let (n, len) = ((line.len / PART).ceil().max(1.0) as usize, line.len);
+        Self::parts_of(line, PART)
+    }
+
+    /// The same, each `long` metres.
+    fn parts_of(line: &Line, long: f64) -> (Vec<Part>, impl Fn(f64) -> usize) {
+        let (n, len) = ((line.len / long).ceil().max(1.0) as usize, line.len);
         ((0..n).map(|_| Part::default()).collect(), move |s: f64| ((s / len * n as f64) as usize).min(n - 1))
     }
 
@@ -394,6 +447,45 @@ impl Build<'_> {
         let mut loose = |s: f64, look: f64, t: Tri| parts.borrow_mut()[part(s)].0[pick(&ROUGH, look)].extend(self.seen(t));
         rough::build(line, f64::from(self.w.height), seed, worn, &under, &held, &mut add, &mut loose);
         flats(parts.into_inner(), &ROUGH)
+    }
+
+    /// Stretch `line` of a fence, `seats` the wall's gates.
+    fn fence(&self, line: &Line, seed: u32, worn: &Wear, seats: &[gate::Seat]) -> Vec<Flat> {
+        let (mut parts, part) = Self::parts(line);
+        let [ox, oy] = self.w.points[0].map(f64::from);
+        let last = line.points.len() - 1;
+        let hung = [line.points[0], line.points[last]].map(|p| !line.closed && seats.iter().any(|s| s.has_post_by(p)));
+        let site = fence::Site {
+            line,
+            height: f64::from(self.w.height),
+            seed,
+            wear: f64::from(self.w.wear),
+            worn,
+            hung,
+            ground: &|p| self.height(p[0], p[1]),
+            held: &|p| join::held(&self.bodies, [p[0] + ox, p[1] + oy], 0.0),
+        };
+        fence::build(&site, self.w.style, &mut |s, look, t| self.add(&mut parts[part(s)], pick(&fence::WOOD, look), t));
+        flats(parts, &fence::WOOD)
+    }
+
+    /// Stretch `line` of a hedge.
+    fn hedge(&self, line: &Line, seed: u32, worn: &Wear) -> Vec<Flat> {
+        // (A tall one's parts are shorter, to stay too low to fade.)
+        let (mut parts, part) = Self::parts_of(line, PART / 2.0);
+        let [ox, oy] = self.w.points[0].map(f64::from);
+        let site = hedge::Site {
+            legs: &line.legs(),
+            closed: line.closed,
+            height: f64::from(self.w.height),
+            seed,
+            wear: f64::from(self.w.wear),
+            worn,
+            ground: &|p| self.height(p[0], p[1]),
+            held: &|p, up| join::held(&self.bodies, [p[0] + ox, p[1] + oy], up),
+        };
+        hedge::build(&site, REPEAT, &mut |s, texture, t| self.add(&mut parts[part(s)], texture, t));
+        flats(parts, &hedge::LEAVES)
     }
 
     /// The stones that came off coursed stretch `line`.
@@ -686,7 +778,7 @@ pub fn preview(j: &serde_json::Value) -> Result<Flat> {
             groups[k].1.extend(&f.mesh.positions[3 * first..3 * (first + count)]);
             groups[k].2.extend(&f.mesh.uvs[3 * first..3 * (first + count)]);
             groups[k].3.extend(&f.normals[3 * first..3 * (first + count)]);
-            if w.moss > 0.0 {
+            if w.moss > 0.0 && w.style != Style::Hedge {
                 // (A gate's leaf has none.)
                 let moss = f.moss.get(3 * first..3 * (first + count));
                 groups[k].4.extend(moss.map_or_else(|| vec![0.0; 3 * count], <[f32]>::to_vec));

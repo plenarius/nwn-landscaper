@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The ways through a wall: gates hung between stone posts, or a plain gap. A gate's leaf is one of the game's own doors, which the
+//! The ways through a wall: gates hung between posts, or a plain gap. A gate's leaf is one of the game's own doors, which the
 //! rural tilesets hang in their fences, so it opens, locks and leads somewhere as any door does and players download nothing for it.
 //! The kinds are those of ajh's Dry Stone walls.
 //!
@@ -12,7 +12,7 @@
 use anyhow::{Context, Result, bail, ensure};
 
 use super::fit::{Line, P2};
-use super::{BLOCKS, Ground, Part, REPEAT, ROUGH, STONES, Wall, across};
+use super::{BLOCKS, Ground, Part, REPEAT, ROUGH, STONES, Style, Wall, across, fence};
 use crate::models::Flat;
 
 /// The most gates a wall may have.
@@ -171,6 +171,15 @@ impl Seat {
         [-1.0, 1.0].map(|side| side * (look.wide / 2.0 + HINGE + look.post[0] / 2.0))
     }
 
+    /// Whether one of its posts ends the stretch of wall that ends at `p`.
+    pub(super) fn has_post_by(&self, p: P2) -> bool {
+        let Some(look) = self.gate.kind.look() else { return false };
+        Seat::posts_at(&look).into_iter().any(|x| {
+            let q = self.point(x, 0.0);
+            (q[0] - p[0]).hypot(q[1] - p[1]) < look.post[0] + 0.1
+        })
+    }
+
     /// The triangles its posts block walking with, as wide as the wall beside them.
     pub(super) fn blocks(&self) -> Vec<[P2; 3]> {
         let Some(look) = self.gate.kind.look() else { return Vec::new() };
@@ -185,12 +194,17 @@ impl Seat {
             .collect()
     }
 
-    /// Its two posts, single stones dressed square with a weathered top; None for a gap, or where there is no ground.
+    /// Its two posts, single stones dressed square with a weathered top, or timber in a fence or hedge (iron gates hang on stone); None for a gap, or where there is no ground.
     pub(super) fn posts(&self, w: &Wall, ground: &Ground<'_>) -> Option<Flat> {
         let look = self.gate.kind.look()?;
         let [x, y] = w.in_area(self.middle);
         let g = f64::from(ground(x, y)?);
-        let looks = if w.rough { &ROUGH } else { &STONES };
+        let looks = match w.style {
+            Style::Coursed => &STONES,
+            Style::Rough => &ROUGH,
+            _ if self.gate.kind == GateKind::Iron => &STONES,
+            _ => &fence::WOOD,
+        };
         let mut part = Part::default();
         for (post, x) in Seat::posts_at(&look).into_iter().enumerate() {
             let [side, tall] = look.post;

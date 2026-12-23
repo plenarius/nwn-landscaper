@@ -2422,7 +2422,7 @@ mod tests {
                 corners: Vec::new(),
                 height: 1.2,
                 pointed: false,
-                rough: false,
+                style: crate::wall::Style::Coursed,
                 wear: 0.0,
                 moss: 0.0,
                 seed: 1,
