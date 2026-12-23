@@ -6,6 +6,24 @@
 
 use super::*;
 
+/// Shared fall area `name` as a heightmap.
+pub(super) fn shared(name: &str) -> heightmap::Heightmap {
+    let f = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/data/falls/{name}.json"));
+    read(&serde_json::from_str(&std::fs::read_to_string(f).unwrap()).unwrap())
+}
+
+fn read(v: &serde_json::Value) -> heightmap::Heightmap {
+    let num = |k: &str| v[k].as_array().unwrap().iter().map(|x| x.as_f64().map_or(f32::NAN, |x| x as f32)).collect::<Vec<f32>>();
+    heightmap::Heightmap {
+        spacing: v["spacing"].as_f64().unwrap() as f32,
+        width: v["nx"].as_u64().unwrap() as usize,
+        height: v["ny"].as_u64().unwrap() as usize,
+        data: num("heights"),
+        water: num("water"),
+        ..heightmap::tests::plain()
+    }
+}
+
 #[test]
 fn the_shared_fall_areas_fall_where_the_editor_falls() {
     // (tests/data/falls: the same areas and columns as the editor's tests/fixtures/falls, as [i, j, dx, dy, wet])
@@ -15,16 +33,8 @@ fn the_shared_fall_areas_fall_where_the_editor_falls() {
     assert!(!files.is_empty());
     for f in files {
         let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
-        let num = |k: &str| v[k].as_array().unwrap().iter().map(|x| x.as_f64().map_or(f32::NAN, |x| x as f32)).collect::<Vec<f32>>();
-        let (nx, ny) = (v["nx"].as_u64().unwrap() as usize, v["ny"].as_u64().unwrap() as usize);
-        let hm = heightmap::Heightmap {
-            spacing: v["spacing"].as_f64().unwrap() as f32,
-            width: nx,
-            height: ny,
-            data: num("heights"),
-            water: num("water"),
-            ..heightmap::tests::plain()
-        };
+        let hm = read(&v);
+        let (nx, ny) = (hm.width, hm.height);
         let mut got = Vec::new();
         for j in 0..ny as i64 - 1 {
             for i in 0..nx as i64 - 1 {

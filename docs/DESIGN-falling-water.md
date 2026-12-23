@@ -102,6 +102,14 @@ single thin strand (a tri## Decisions
   water spreads (more read as a flared hem), with no streaks out at its edge (they ran along its waver as stacked lines), that
   fades out raggedly in broad soft tongues (thin strands read as wires from afar) (`ls_fallf`). Render only: the walkmesh is
   unchanged.
+- **A found fall's sides** keep within its water. Drawn out by the same measure everywhere (about 1.5 m with the fringe), a narrow
+  fall bowed out over the rock beside its channel, and a lake's spill stood past its lip as a glassy sheet on the grass. Each side
+  now runs smoothly from the edge of the water at its lip to the edge of the water at its foot (15 cm out at most a metre it
+  drops), the fringe fading out over at least the last 30 cm. At a lip's corner, where the fall goes on another way, a side
+  still overlaps it. A side's last one to three columns that land over 1 m further on than the ones beside them are left out:
+  they ran down the bank past the channel's edge. So is one falling slantwise from a lip's end along the shore, across the
+  whole fall. Up to the lip the sheet lies 3 cm under the upper water, so the shore is its front edge. A tile's sheet is
+  written from the top down, not column by column: over the lip, each column's foot showed through the next as pale teeth.
 - **The flow.** `ls_fl_vs` is the Landscaper's vertex shader with v += time × `lsFlow` (1.5 repeats a second), the clock taken a
   minute at a time so a float keeps its precision all day; v runs with the square root of the distance fallen, so the streaks run
   about 3 m/s at the lip and 8 m/s at the foot. `ls_flf_fs` foams each edge the water leaves and each place it lands, on a ledge
