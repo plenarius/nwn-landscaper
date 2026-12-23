@@ -683,9 +683,13 @@ pub const BLEND_CUT: f32 = 0.6;
 /// is read from above alone, a third of the reads, and steeper ground blends within a few per cent of `ls_tp_fs`.
 pub const BLEND_SIDE_FLOOR: f32 = 0.02;
 
+/// Sets a surface's shine from its colour, as `inc_standard` does once it has read texture0.
+const BLEND_SHINE: &str = "    SetupSpecularity(FragmentColor.rgb * materialFrontDiffuse.rgb);";
+
 /// `ls_lm_fs` drawing a tile of `n` paints (4 or 8): each paint's library texture triplanar and varied as `ls_tp_fs` draws one
 /// ([`crate::triplanar`]), weighed as the bake's soft paint (soft.rs, `colour`) from the scores in the score maps (texture8,
-/// texture9; the weight and, on a broken edge, its noise), the paint's own light and dark added on a broken edge.
+/// texture9; the weight and, on a broken edge, its noise), the paint's own light and dark added on a broken edge. Its shine is
+/// the blend's too, so it doesn't change where a tile's first paint does.
 fn patch_blend(ls_lm_fs: &str, n: usize) -> Result<String> {
     use crate::generator::{SCORE_RANGE, TILE_METRES};
     use crate::triplanar::SHARPNESS;
@@ -861,6 +865,9 @@ vec3 lsPaint(sampler2D t, highp vec3 p, vec3 w, float metres, float vary, bool l
         [
             "    FragmentColor.rgb = ApplyColorSpace(lsOut / max(lsTotal, 1e-6));",
             LIT_PER_FRAGMENT,
+            "    // Its shine again, from the blend: the stock read took it from texture0 alone, another paint on the next tile, and the",
+            "    // tiles' sides showed as straight lines at a slant.",
+            BLEND_SHINE,
             "    if (lsRelief) vFragmentNormal = (lsNo / max(lsTotal, 1e-6)) * mat3(m_view_inv);",
             "#endif",
             "}",
@@ -1193,6 +1200,31 @@ mod tests {
     }
 
     #[test]
+    fn a_blended_tile_shines_by_the_ground_it_draws_not_by_its_first_paint() {
+        let fs = patch_fslit(FSLIT).unwrap();
+        for n in [4, 8] {
+            let blend = patch_blend(&fs, n).unwrap();
+            for s in [patch_fade(&blend, false).unwrap(), blend] {
+                let lines = code(&s);
+                let at = |l: &str| lines.iter().position(|x| x == l).unwrap_or_else(|| panic!("no `{l}` in\n{s}"));
+                let shine = at("SetupSpecularity(FragmentColor.rgb * materialFrontDiffuse.rgb);");
+                assert!(at("FragmentColor.rgb = ApplyColorSpace(lsOut / max(lsTotal, 1e-6));") < shine, "{s}");
+                assert!(shine < at("ApplyStandardShader();"), "{s}");
+                // Lit per vertex, the game has no shine to set.
+                assert_eq!(lines[shine - 1], LIT_PER_FRAGMENT);
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "needs the game's files: NWN_ROOT=<the game> cargo test -- --ignored"]
+    fn the_game_sets_a_surface_s_shine_as_the_blended_ground_sets_it_again() {
+        let game = crate::models::game().unwrap();
+        let stock = game.resman.get_named("inc_standard", ResType::SHD).unwrap();
+        assert_eq!(String::from_utf8_lossy(&stock).matches(BLEND_SHINE.trim()).count(), 1);
+    }
+
+    #[test]
     fn the_tile_shaders_read_normal_maps_lit_per_fragment_only_and_keep_the_ground_as_bright() {
         let fs = patch_fslit(FSLIT).unwrap();
         // A library texture alone: its normal map in texture1, read once the colour is, only where a material binds one.
@@ -1232,7 +1264,8 @@ mod tests {
                 .iter()
                 .position(|l| l == "if (lsRelief) vFragmentNormal = (lsNo / max(lsTotal, 1e-6)) * mat3(m_view_inv);")
                 .expect(&bl);
-            assert_eq!((lines[set - 1].as_str(), lines[set + 1].as_str()), (LIT_PER_FRAGMENT, "#endif"));
+            // (The line between sets the blend's shine.)
+            assert_eq!((lines[set - 2].as_str(), lines[set + 1].as_str()), (LIT_PER_FRAGMENT, "#endif"));
             assert_eq!(bl.matches("uniform sampler2D texUnit10;").count(), usize::from(n == 8), "declared once");
         }
     }
