@@ -370,6 +370,13 @@ pub fn update_installed(
                         {
                             o.set("Appearance", v.clone());
                         }
+                        // (A gate lies along the slope it stands on now.)
+                        if crate::generator::engine_door(d).is_some_and(|of| of.0 == crate::generator::GATE_MARK) {
+                            match d.get("VisTransformList") {
+                                Some(v) => o.set("VisTransformList", v.clone()),
+                                None => _ = o.remove("VisTransformList"),
+                            }
+                        }
                         // (A door made before the mark existed gets it now, so it goes too once its entrance does.)
                         if crate::generator::door_mark(o).is_none()
                             && let Some(id) = crate::generator::door_mark(d)
@@ -744,6 +751,7 @@ mod tests {
             d
         };
         let mut locked = gate("PaddockGate", 1001, 8.0);
+        locked.set("VisTransformList", crate::objects::visual_transform(1.0, [0.0, 0.0, 9.0]));
         locked.set("Locked", Value::Byte(1));
         // (Gate 2 renamed in the toolset, then taken out of its wall in the editor; and a door of the builder's own.)
         let old = vec![locked, gate("OldGate", 1002, 20.0), placed("Door List", "lsupdt_w1g3", [30.0, 30.0, 1.0])];
@@ -758,6 +766,7 @@ mod tests {
         assert_eq!(tags, ["PaddockGate", "lsupdt_w1g3", "lsupdt_w2g1"]);
         let kept = doors.iter().find(|d| d.string("Tag") == Some(b"PaddockGate")).unwrap();
         assert_eq!((kept.float("X"), kept.get("Locked")), (Some(9.0), Some(&Value::Byte(1))));
+        assert_eq!(kept.get("VisTransformList"), None, "the ground there is level now");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

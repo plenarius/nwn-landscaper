@@ -25,6 +25,8 @@ const BEND: f64 = 0.985;
 const HINGE: f64 = 0.02;
 /// How deep a post goes (m), so it stands in the ground on a slope.
 const POST_FOOT: f64 = 0.6;
+/// The most a gate is tipped to follow a slope (radians, 20 degrees).
+const TILT_MOST: f64 = 0.349;
 
 /// What hangs in a gate.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -194,11 +196,25 @@ impl Seat {
             .collect()
     }
 
+    /// How it follows the ground from one end of its opening to the other.
+    fn lie(&self, w: &Wall, ground: &Ground<'_>) -> Option<Lie> {
+        let look = self.gate.kind.look()?;
+        let at = |x: f64| {
+            let [x, y] = w.in_area(self.point(x, 0.0));
+            ground(x, y).map(f64::from)
+        };
+        let half = look.wide / 2.0 + HINGE;
+        let (a, m, b) = (at(-half)?, at(0.0)?, at(half)?);
+        let tilt = (b - a).atan2(2.0 * half).clamp(-TILT_MOST, TILT_MOST);
+        // (Between the ground at its middle and at its ends: over a hump or a hollow it is off both by half.)
+        Some(Lie { z: f64::midpoint(m, f64::midpoint(a, b)), tilt })
+    }
+
     /// Its two posts, single stones dressed square with a weathered top, or timber in a fence or hedge (iron gates hang on stone); None for a gap, or where there is no ground.
     pub(super) fn posts(&self, w: &Wall, own: &Looks<'_>, ground: &Ground<'_>) -> Option<Flat> {
         let look = self.gate.kind.look()?;
-        let [x, y] = w.in_area(self.middle);
-        let g = f64::from(ground(x, y)?);
+        let lie = self.lie(w, ground)?;
+        let g = lie.z;
         let looks = match w.style {
             Style::Coursed | Style::Rough => own,
             _ if self.gate.kind == GateKind::Iron => &STONES,
@@ -213,7 +229,7 @@ impl Seat {
             let ring = |(z, r): (f64, f64)| {
                 [[-r, -r], [r, -r], [r, r], [-r, r]].map(|[u, v]| {
                     let p = w.in_area(self.point(x + u, v));
-                    [f64::from(p[0]), f64::from(p[1]), g + z]
+                    [f64::from(p[0]), f64::from(p[1]), g + x * lie.tilt.tan() + z]
                 })
             };
             let rings = up.map(ring);
@@ -228,7 +244,7 @@ impl Seat {
                 for k in 0..4 {
                     let j = (k + 1) % 4;
                     let u = k as f64 * side;
-                    let v = |p: [f64; 3]| p[2] - g;
+                    let v = |p: [f64; 3]| p[2] - g - x * lie.tilt.tan();
                     quad([lo[k], lo[j], hi[j], hi[k]], [[u, v(lo[k])], [u + side, v(lo[j])], [u + side, v(hi[j])], [u, v(hi[k])]]);
                 }
             }
@@ -237,16 +253,34 @@ impl Seat {
         Some(part.flat(looks))
     }
 
-    /// Its door, on the ground under its middle.
+    /// Its door, along the ground from post to post.
     fn door(&self, w: &Wall, ground: &Ground<'_>) -> Option<GateDoor> {
         let look = self.gate.kind.look()?;
-        let [x, y] = w.in_area(self.middle);
+        let lie = self.lie(w, ground)?;
+        // (Tipped about half its height, so its corners go into both upright posts alike and none comes out of one.)
+        let on = look.post[1] / 2.0 * lie.tilt.tan();
+        let [x, y] = w.in_area(self.point(on, 0.0));
         let turn = if self.gate.flip { std::f64::consts::PI } else { 0.0 };
         let bearing = self.way[1].atan2(self.way[0]) + turn;
         // (-pi to pi, as the toolset writes it)
         let bearing = bearing.sin().atan2(bearing.cos()) as f32;
-        Some(GateDoor { wall: w.id, gate: self.gate.id, position: [x, y, ground(x, y)?], bearing, look: look.row, model: look.model })
+        let tilt = if self.gate.flip { -lie.tilt } else { lie.tilt };
+        Some(GateDoor {
+            wall: w.id,
+            gate: self.gate.id,
+            position: [x, y, (lie.z + on * lie.tilt.tan()) as f32],
+            bearing,
+            tilt: tilt as f32,
+            look: look.row,
+            model: look.model,
+        })
     }
+}
+
+/// How a gate lies on a slope: how high the ground at its middle is, and how far it is tipped up along it (radians).
+struct Lie {
+    z: f64,
+    tilt: f64,
 }
 
 /// A gate's door as the game places it.
@@ -257,9 +291,19 @@ pub struct GateDoor {
     pub position: [f32; 3],
     /// Which way the leaf's width runs from its hinge (radians from east).
     pub bearing: f32,
+    /// How far it is tipped up that way, to lie along a slope (radians).
+    pub tilt: f32,
     /// Its doortypes.2da row.
     pub look: u32,
     model: &'static str,
+}
+
+impl GateDoor {
+    /// Its size and lean (degrees) in the game, or None when it hangs level. (Larger by as much as tipping shortens it, so it spans its
+    /// opening. The game leans a model about its Y, so up along its width is less than none.)
+    pub fn lies(&self) -> Option<(f32, f32)> {
+        (self.tilt.abs() > 0.005).then(|| (1.0 / self.tilt.cos(), -self.tilt.to_degrees()))
+    }
 }
 
 /// Each of `w`'s gates: its number, and where who goes through it stands on each side, a step off the wall's line.
@@ -305,7 +349,12 @@ pub(super) fn hung(w: &Wall, ground: &Ground<'_>) -> Result<Vec<Flat>> {
     for d in of(w, ground)? {
         let mut f = (*crate::models::flat(game, d.model)?).clone();
         let (s, c) = d.bearing.sin_cos();
-        let turn = |p: [f32; 3]| [c * p[0] - s * p[1], s * p[0] + c * p[1], p[2]];
+        // (As the game draws it: GateDoor::lies.)
+        let (up, on) = d.tilt.sin_cos();
+        let turn = |p: [f32; 3]| {
+            let p = [on * p[0] - up * p[2], p[1], up * p[0] + on * p[2]];
+            [c * p[0] - s * p[1], s * p[0] + c * p[1], p[2]]
+        };
         if f.normals.len() != f.mesh.positions.len() {
             f.normals = f
                 .mesh
@@ -322,7 +371,7 @@ pub(super) fn hung(w: &Wall, ground: &Ground<'_>) -> Result<Vec<Flat>> {
         }
         f.normals.iter_mut().for_each(|n| *n = turn(*n));
         f.mesh.positions.iter_mut().for_each(|p| {
-            let q = turn(*p);
+            let q = turn(p.map(|v| v / on));
             *p = [0, 1, 2].map(|k| q[k] + d.position[k]);
         });
         (f.mesh.min, f.mesh.max) = ([f32::MAX; 3], [f32::MIN; 3]);

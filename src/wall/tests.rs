@@ -240,7 +240,7 @@ fn a_gate_opens_the_wall_and_hangs_a_door_between_its_posts() {
     let d = doors(std::slice::from_ref(&w), &ground);
     let ids: Vec<_> = d.iter().map(|d| (d.wall, d.gate, d.look)).collect();
     assert_eq!(ids, [(4, 1, 5029), (4, 2, 5028)]);
-    assert!((d[0].position[0] - 10.0).abs() < 1e-3 && (d[0].position[2] - 1.2).abs() < 1e-3, "{d:?}");
+    assert!((d[0].position[0] - 10.0).abs() < 0.03 && (d[0].position[2] - 1.2).abs() < 1e-3, "{d:?}");
     assert!((d[0].bearing.abs() - std::f32::consts::PI).abs() < 1e-3 && d[1].bearing.abs() < 1e-3, "{d:?}");
     // The leaves' own room: no stone in it, and nothing blocks there but the door.
     let inside = |p: &[f32]| (p[0] - 10.0).abs() < 1.02 || (p[0] - 20.0).abs() < 1.84;
@@ -257,6 +257,46 @@ fn a_gate_opens_the_wall_and_hangs_a_door_between_its_posts() {
         let x = 5.0 + k as f32 * 0.1;
         assert!(blocked(x) || (x - 10.0).abs() < 1.05 || (x - 20.0).abs() < 1.87, "a way through at {x}");
     }
+}
+
+#[test]
+fn a_gate_follows_the_slope_between_upright_posts() {
+    let at = |slope: f32, flip: bool, kind: &str| {
+        let gate = serde_json::json!({ "id": 1, "kind": kind, "at": 0.5, "flip": flip });
+        let w = wall(serde_json::json!({ "id": 4, "points": [[5, 5], [25, 5]], "gates": [gate] }));
+        let ground = move |x: f32, _: f32| Some(1.0 + x * slope);
+        let d = doors(std::slice::from_ref(&w), &ground).remove(0);
+        // (Where the game draws a point of the leaf: moonglow's visual_matrix, matched against the client.)
+        let (size, lean) = d.lies().unwrap_or((1.0, 0.0));
+        let drawn = move |x: f32, z: f32| {
+            let (s, c) = lean.to_radians().sin_cos();
+            let (x, z) = ((c * x + s * z) * size, (-s * x + c * z) * size);
+            (d.position[0] + x * d.bearing.cos(), d.position[2] + z)
+        };
+        (w, ground, drawn, size)
+    };
+    for flip in [false, true] {
+        for (kind, wide, tall) in [("field", 3.69_f32, 1.4), ("garden", 2.05, 1.6), ("iron", 2.04, 2.1)] {
+            let (w, ground, drawn, size) = at(0.2, flip, kind);
+            assert!((size - 1.0198).abs() < 1e-3, "{size}");
+            for end in [-1.0_f32, 1.0] {
+                let (x, z) = drawn(end * wide / 2.0, 0.0);
+                assert!((z - ground(x, 5.0).unwrap()).abs() < 0.01, "{kind}: its foot is {z} at {x}");
+                // Each corner is in its post or short of it, never out the other side.
+                let post = if kind == "iron" { 0.42 } else { 0.28 };
+                for up in [0.0, tall] {
+                    let (x, _) = drawn(end * wide / 2.0, up);
+                    assert!((x - 15.0).abs() < wide / 2.0 + 0.02 + post, "{kind}: a corner at {x}");
+                }
+            }
+            // The posts are upright: no wider from their foot to their head than they are thick.
+            let posts: Vec<_> = tris(&w, &ground).into_iter().flatten().filter(|p| (p[0] - 15.0).abs() < wide / 2.0 + 0.32).collect();
+            assert!(posts.iter().all(|p| (p[0] - 15.0).abs() > wide / 2.0), "a post leans into the gateway");
+        }
+    }
+    // Level ground: as the game has it, no transform; a cliff: no more than 20 degrees.
+    assert_eq!(at(0.0, false, "field").3, 1.0);
+    assert!((at(2.0, false, "field").3 - 1.0 / 20.0_f32.to_radians().cos()).abs() < 1e-3);
 }
 
 #[test]
