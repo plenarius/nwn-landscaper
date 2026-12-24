@@ -114,6 +114,7 @@ part it changed, the objects added).
 | `add_reference` | Keeps a picture file on the MCP's machine with the area, as a look to match (with a note) or a map laid over it, so everyone in the session has it |
 | `review_area` | The area reviewed as a player would find it before the work is called done: eye-level pictures at each transition and entrance, past each edge (in a cave, of its halls), of its walls and along the roads, and checks for streaks past the edge, floating or sunk objects, bare steep faces, empty ground and the paths; and what the game will make of it that no picture shows: its sky as the module's `skyboxes.2da` gives it, where each door and transition leads (on a server with the review service), and models the engine can't load; the area's looks to match come after its pictures, to judge them against |
 | `look_in_game` | The area as the game draws it (below) |
+| `export_area` | Builds the area into its module, once a person in the chat has asked for it or said yes: it reads the chat itself, and asks there when nobody has. A yes covers the areas it was asked for or names, for half an hour. It never publishes |
 
 ## Rebuild an imported area
 
