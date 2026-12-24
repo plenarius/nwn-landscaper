@@ -1271,6 +1271,23 @@ mod tests {
     }
 
     #[test]
+    fn a_piece_read_back_from_its_export_file_sums_as_cut() {
+        // Crossings carry f32 numbers (an outline 5 cm off the cut, a bearing of pi/2); the export's file must give them back
+        // to the bit, or every piece holding one reads as changed since its export.
+        let h = header(base(20, 20, json!([piece(1, 0, 0, 10, 10), piece(2, 10, 0, 10, 10), piece(3, 0, 10, 10, 10)])));
+        let g = flat(h.size, &Value::Null);
+        let list = pieces(&h);
+        let (all, _) = crossings("rivl", &h, &g, &list);
+        for p in &list {
+            let a = area("rivl", &h, &g, p, &all, HALO).unwrap();
+            let now = crate::canvas_publish::print(&a.header, &a.heights, &a.materials, &a.blend).unwrap();
+            let file: Value = serde_json::from_str(&serde_json::to_string_pretty(&a.header).unwrap()).unwrap();
+            let read = crate::canvas_publish::print(&file, &a.heights, &a.materials, &a.blend).unwrap();
+            assert_eq!(read, now, "{}", p.name);
+        }
+    }
+
+    #[test]
     fn crossings_cover_the_open_ground_of_each_cut_both_ways() {
         let mut j = base(20, 20, json!([piece(1, 0, 0, 10, 10), piece(2, 10, 0, 10, 10), piece(3, 0, 10, 10, 10)]));
         let h = header(j.clone());
