@@ -53,8 +53,8 @@ pub fn original(name: &str) -> Option<Original> {
 }
 
 /// The original area's fields and objects into `are` and `git` (a fresh
-/// export's): its identity and scripts, and everything placed in it.
-pub fn adopt(o: &Original, are: &mut mg_gff::Struct, git: &mut mg_gff::Struct) {
+/// export's): its identity and scripts, and everything placed in it. `sills`: its doorways, for a door moved into one.
+pub fn adopt(o: &Original, sills: &super::Sills, are: &mut mg_gff::Struct, git: &mut mg_gff::Struct) {
     for f in KEPT {
         if let Some(v) = o.are.get(f) {
             are.set(f, v.clone());
@@ -77,6 +77,7 @@ pub fn adopt(o: &Original, are: &mut mg_gff::Struct, git: &mut mg_gff::Struct) {
             let mut s = s.clone();
             if let Some(m) = edits["moved"].get(&key) {
                 crate::things::apply_move(list, &mut s, m, &ground);
+                sills.hang(list, &mut s);
             }
             if let (Some(e), Some(kind)) = (edits["edited"].get(&key), crate::things::kind_of_list(list)) {
                 crate::things::apply_edit(kind, &mut s, e);

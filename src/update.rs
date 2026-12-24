@@ -266,6 +266,7 @@ pub fn update_installed(
         .collect();
     // The imported area's own objects, as they were.
     let orig_git = crate::import::original(tileset).and_then(|o| o.git);
+    let sills = crate::import::Sills::new(orig_git.is_some().then_some(tileset));
     let (width, height) = (new.tiles as f32 * 10.0, new.tiles_y as f32 * 10.0);
 
     let mut out = Updated {
@@ -498,6 +499,7 @@ pub fn update_installed(
                             });
                             if let Some(m) = target {
                                 crate::things::apply_move(list, &mut s, &m, &ground);
+                                sills.hang(list, &mut s);
                             }
                             // Its properties: as the editor has them now; or, edited at the last export and not now, as the
                             // original had them.

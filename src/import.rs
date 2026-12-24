@@ -15,6 +15,7 @@
     allow(unused_imports, unused_variables, dead_code, reason = "importing needs mg-area, which the browser build leaves out")
 )]
 
+mod doorways;
 mod files;
 // (not in the browser build: no threads there, and nothing to upload a model to)
 mod as_imported;
@@ -36,6 +37,7 @@ use mg_image::Rgba;
 use mg_rules::GameData;
 
 pub use self::as_imported::{FixedGround, as_imported, tri_key};
+pub use self::doorways::{Sills, doorways};
 pub use self::files::{ground_surfaces, pick_at};
 pub use self::original::{KEPT, adopt, legacy_tiles, original, production_name, recorded, remove_imports_of};
 use self::picture::{fill_gaps, fill_holes, inpaint, load_texture, patch, pick_blocks, raster, sample};

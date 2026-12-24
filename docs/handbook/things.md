@@ -15,6 +15,10 @@ A thing keeps only what you change. Each box you leave empty shows the blueprint
 one), and the export writes that value. Type in a box to give the thing its own; **Use the blueprint's** beside it takes yours
 out again.
 
+A door goes where a door fits. With one picked, the free doorways of an imported area's buildings show in yellow, and the one under
+the pointer lights: click, and the door hangs in it at its height, facing the right way. A room's wall lights the same way in an
+interior. Drag a door beside a doorway or a wall and it goes in; anywhere else it stands where you click.
+
 Doors and placeables stand as their models, and creatures as theirs, dressed as the game shows them, on a team server that bakes
 them (the rest, and a creature it can't bake, are markers). A selected creature's picture is at the top of its properties. An
 imported object standing on a dock, a bridge or an upper floor is drawn there.

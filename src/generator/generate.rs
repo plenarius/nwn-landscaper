@@ -776,12 +776,13 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
         are.root.set("SkyBox", Value::Byte(0));
         are.root.set("TileBrdrDisabled", Value::Byte(1));
     }
+    let sills = import::Sills::new(import_name().as_deref());
     // An imported area: the original's identity, scripts and objects. (LS_NO_ORIGINAL: without them, to test pathing alone.)
     let original = import_name().filter(|_| std::env::var_os("LS_NO_ORIGINAL").is_none()).and_then(|n| import::original(&n));
     if let Some(o) = &original {
         let git_key = ResKey { resref: area, restype: ResType::GIT };
         let mut git = m.gff(&git_key).context("no GIT")??;
-        import::adopt(o, &mut are.root, &mut git.root);
+        import::adopt(o, &sills, &mut are.root, &mut git.root);
         // (The original's sky, unless this is now a cave: a new area starts with none.)
         if !underground && let Some(sky) = o.are.get("SkyBox") {
             are.root.set("SkyBox", sky.clone());
@@ -839,7 +840,8 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
     if !things.is_empty() {
         let git_key = ResKey { resref: area, restype: ResType::GIT };
         let mut git = m.gff(&git_key).context("no GIT")??;
-        for (list, s) in things {
+        for (list, mut s) in things {
+            sills.hang(list, &mut s);
             let mut items = git.root.list(list).map_or_default(<[_]>::to_vec);
             items.push(s);
             git.root.set(list, Value::List(items));
