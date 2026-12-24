@@ -51,8 +51,9 @@ colour. Night-only kinds show when **Sky & fog** shows the area by night (`L`, *
 `A` brings the Ambience panel back with the view still by night); while the Ambience panel is open, kinds out of their hours
 show as grey dots.
 
-The view only sketches where the particles go. The game draws the particle pack's own emitters, so look at the result in the game
-before you call an area done.
+Water mist and ground fog show in the view as the game draws them, in drifting sheets, and keep no particles alive. For the other
+kinds the view only sketches where the particles go. The game draws the particle pack's own emitters, so look at the result in the
+game before you call an area done.
 
 !!! note "The particle pack"
     The kinds come from the particle pack built into the engine. A team can ship its own pack instead
