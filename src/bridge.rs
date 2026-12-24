@@ -17,9 +17,14 @@
 //! an end piece), laid end to end along the span, the start at `from`, the end at `to` and as many middles between as fit, these
 //! stretched along the bridge so the whole is exactly its length ([`fit`]). They are described in `bridge_kits.json`, never in
 //! code; none ship with the Landscaper.
+//!
+//! One can be old (its `age`, as a baked object's): its wear breaks it ([`worn`]), and its stains, moss and ivy are ageing.rs's.
+
+mod worn;
 
 use crate::heightmap::{Bridge, BridgeStyle};
 use crate::models::Flat;
+use worn::{Deck, Worn};
 
 /// The planks on the deck (the starter library's `floorPlank`) and the timber of the beams, posts and rails (`wallWood`).
 const PLANKS: &str = "tin01_plank";
@@ -162,11 +167,13 @@ struct Frame<'a> {
     line: &'a crate::heightmap::Line,
     /// The deck's texture, and whether it is laid with its width across the deck rather than along it ([`deck_turned`]).
     deck: Option<(&'a str, bool)>,
+    /// How far (m) either side of its middle an old bridge's deck is trodden, where less moss grows.
+    tread: Option<f32>,
 }
 
 impl<'a> Frame<'a> {
     fn of(b: &'a Bridge) -> Frame<'a> {
-        Frame { line: &b.line, deck: None }
+        Frame { line: &b.line, deck: None, tread: None }
     }
 
     fn at(&self, s: f32, t: f32, z: f32) -> [f32; 3] {
@@ -212,6 +219,14 @@ fn sweep(
         let (ta, tb, ba, bb) = (top(a), top(b), bottom(a), bottom(b));
         let q = [f.at(a, t0, ta), f.at(b, t0, tb), f.at(b, t1, tb), f.at(a, t1, ta)];
         match deck_uv {
+            // (an old one's in strips, for the moss beside its trodden middle)
+            Some(uv) if f.tread.is_some_and(|x| t0 < -x && t1 > x) => {
+                let x = f.tread.unwrap_or_default();
+                for [l, r] in [[t0, -x], [-x, x], [x, t1]] {
+                    let q = [f.at(a, l, ta), f.at(b, l, tb), f.at(b, r, tb), f.at(a, r, ta)];
+                    m.quad_uv(top_tex, q, [uv(a, l), uv(b, l), uv(b, r), uv(a, r)], [0.0, 0.0, 1.0]);
+                }
+            }
             Some(uv) => m.quad_uv(top_tex, q, [uv(a, t0), uv(b, t0), uv(b, t1), uv(a, t1)], [0.0, 0.0, 1.0]),
             None => m.quad(top_tex, q, [0.0, 0.0, 1.0], top_uv),
         }
@@ -306,12 +321,84 @@ impl<'a> Textures<'a> {
 /// Bridge `b`'s model in area metres. `ground` gives the ground's height at an area point, None where there is none to stand on
 /// (a chasm): no post or arch foot goes there.
 pub fn model(b: &Bridge, ground: &dyn Fn(f32, f32) -> Option<f32>) -> Flat {
+    let flat = as_new(b, ground);
+    match b.age {
+        Some(age) => aged(b, &flat, age, ground),
+        None => flat,
+    }
+}
+
+/// How far (m) either side of its middle the deck of `b` is trodden.
+fn tread(b: &Bridge) -> f32 {
+    (b.width / 2.0 - 0.45).max(b.width * 0.25)
+}
+
+/// `flat`, the model of `b`, stained, mossy and grown over: moss least where it is trodden, ivy from its banks along its sides, never
+/// over the deck.
+fn aged(b: &Bridge, flat: &Flat, age: crate::ageing::Age, ground: &dyn Fn(f32, f32) -> Option<f32>) -> Flat {
+    let len = b.length();
+    // (The ground under its middle to the centimetre, all the editor knows of it: the same ivy in the view and the export.)
+    let n = (len / STEP).ceil().max(1.0) as usize;
+    let under: Vec<Option<f32>> = (0..=n)
+        .map(|k| {
+            let p = b.line.at(len * k as f32 / n as f32, 0.0);
+            ground(p[0], p[1]).map(|g| (g * 100.0).round() / 100.0)
+        })
+        .collect();
+    let tread = tread(b);
+    // (How far over the deck a place is, and across it.)
+    let on = |p: [f32; 3]| {
+        let (s, t) = b.frame(p[0], p[1]);
+        (s, t, p[2] - b.height_along(s.clamp(0.0, len)) - LIFT)
+    };
+    let up = |p: [f32; 3]| profile_at(&under, b.frame(p[0], p[1]).0 / len * n as f32).map_or(ARCH_DEPTH, |g| p[2] - g);
+    crate::ageing::bridge(
+        flat,
+        age,
+        &crate::ageing::Span {
+            long: len,
+            up: &up,
+            moss: &|p, n| {
+                let (_, t, over) = on(p);
+                if n[2] > 0.6 && over.abs() < 0.1 && t.abs() < tread + 0.02 { 0.45 } else { 1.0 }
+            },
+            // (over the deck, and close under it, only on what faces away from it: anything else would hang into the way across, or
+            // come up through its boards)
+            grows: &|p, n| {
+                let (s, t, over) = on(p);
+                let d = b.line.tangent(s.clamp(0.0, len));
+                over < -0.8 || (n[1] * d[0] - n[0] * d[1]) * t.signum() > 0.5
+            },
+            roots: &|p| {
+                let (s, _, _) = on(p);
+                up(p) < 0.5 && (s < 2.5 || s > len - 2.5)
+            },
+        },
+    )
+}
+
+/// The height `k` steps along the ground under a bridge's middle, `profile`; None in a chasm.
+fn profile_at(profile: &[Option<f32>], k: f32) -> Option<f32> {
+    let k = k.clamp(0.0, (profile.len() - 1) as f32);
+    let (i, t) = (k.floor() as usize, k.fract());
+    let (a, b) = (profile[i], profile[(i + 1).min(profile.len() - 1)]);
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a + (b - a) * t),
+        (Some(a), None) if t < 0.5 => Some(a),
+        (None, Some(b)) if t >= 0.5 => Some(b),
+        _ => None,
+    }
+}
+
+/// Bridge `b` whole but for what its wear has broken (see [`model`]).
+fn as_new(b: &Bridge, ground: &dyn Fn(f32, f32) -> Option<f32>) -> Flat {
     if let BridgeStyle::Kit(kit) = &b.style {
         let game = crate::models::game();
         return kit_model(b, kit, &|model| game.as_ref().map_err(|e| anyhow::anyhow!("{e:#}")).and_then(|g| crate::models::flat(g, model)));
     }
     let tex = Textures::of(b);
-    let f = Frame { deck: Some((tex.deck, deck_turned(tex.deck) != b.turn)), ..Frame::of(b) };
+    let f = Frame { deck: Some((tex.deck, deck_turned(tex.deck) != b.turn)), tread: b.age.map(|_| tread(b)), ..Frame::of(b) };
+    let worn = b.age.and_then(Worn::of);
     let len = b.length();
     let half = b.width / 2.0;
     let deck = |s: f32| b.height_along(s) + LIFT;
@@ -320,7 +407,11 @@ pub fn model(b: &Bridge, ground: &dyn Fn(f32, f32) -> Option<f32>) -> Flat {
         BridgeStyle::Kit(_) => unreachable!("built above"),
         BridgeStyle::Planks => {
             let under = |s: f32| deck(s) - PLANK_THICK;
-            sweep(&mut m, &f, [0.0, len], [-half, half], &deck, &under, [tex.deck, tex.wood], true);
+            let d = Deck { len, half, top: &deck };
+            match worn {
+                Some(w) => worn::boards(&mut m, &f, &tex, &d, w),
+                None => sweep(&mut m, &f, [0.0, len], [-half, half], &deck, &under, [tex.deck, tex.wood], true),
+            }
             // Two beams under the deck's edges.
             let beam = |s: f32| under(s) - BEAM_DEEP;
             for t in [-half + 0.1, half - 0.35] {
@@ -358,7 +449,9 @@ pub fn model(b: &Bridge, ground: &dyn Fn(f32, f32) -> Option<f32>) -> Flat {
                     true,
                 );
             }
-            if b.rails {
+            if let Some(w) = worn.filter(|_| b.rails) {
+                worn::rails(&mut m, &f, &tex, &d, w);
+            } else if b.rails {
                 let posts = (len / RAIL_SPAN).ceil().max(1.0) as usize;
                 for side in [-1.0f32, 1.0] {
                     let t = side * (half - 0.08);
@@ -381,19 +474,22 @@ pub fn model(b: &Bridge, ground: &dyn Fn(f32, f32) -> Option<f32>) -> Flat {
                 }
             }
         }
-        BridgeStyle::Arch => arch_bridge(&mut m, b, &tex, &f, &deck, ground),
-        BridgeStyle::Rope { .. } => rope_bridge(&mut m, b, &tex, &f, &deck),
+        BridgeStyle::Arch => arch_bridge(&mut m, b, &tex, &f, &deck, ground, worn),
+        BridgeStyle::Rope { .. } => rope_bridge(&mut m, b, &tex, &f, &deck, worn),
     }
     m.flat()
 }
 
 /// A rope bridge's slats, ropes and posts (see [`model`]): `deck(s)`, its slats' top `s` metres along.
-fn rope_bridge(m: &mut Mesh, b: &Bridge, tex: &Textures<'_>, f: &Frame<'_>, deck: &dyn Fn(f32) -> f32) {
+fn rope_bridge(m: &mut Mesh, b: &Bridge, tex: &Textures<'_>, f: &Frame<'_>, deck: &dyn Fn(f32) -> f32, worn: Option<Worn>) {
     let len = b.length();
     let half = b.width / 2.0;
     let n = (len / SLAT_EVERY).floor().max(1.0) as usize;
     let gap = (len - SLAT_LONG) / n.max(1) as f32;
-    for k in 0..=n {
+    if let Some(w) = worn {
+        worn::slats(m, f, tex, &Deck { len, half, top: deck }, w);
+    }
+    for k in (0..=n).filter(|_| worn.is_none()) {
         let s0 = (k as f32 * gap).min(len - SLAT_LONG).max(0.0);
         let s1 = (s0 + SLAT_LONG).min(len);
         sweep(m, f, [s0, s1], [-half, half], deck, &|s| deck(s) - SLAT_THICK, [tex.deck, tex.deck], true);
@@ -408,11 +504,13 @@ fn rope_bridge(m: &mut Mesh, b: &Bridge, tex: &Textures<'_>, f: &Frame<'_>, deck
     for side in [-1.0f32, 1.0] {
         rope(m, tex.rope, &along(side * (half - 0.2), under), ROPE_HALF);
         if b.rails {
-            rope(m, tex.rope, &along(side * half, RAIL_HIGH), RAIL_ROPE_HALF);
+            let high = |s: f32| deck(s) + RAIL_HIGH - worn::slack(worn, len, side, s);
+            let rail: Vec<[f32; 3]> = stations.iter().map(|&s| f.at(s, side * half, high(s))).collect();
+            rope(m, tex.rope, &rail, RAIL_ROPE_HALF);
             let ties = (len / TIE_EVERY).round().max(1.0) as usize;
-            for k in 1..ties {
+            for k in (1..ties).filter(|&k| !worn::untied(worn, side, k)) {
                 let s = len * k as f32 / ties as f32;
-                rope(m, tex.rope, &[f.at(s, side * (half - 0.2), deck(s) + under), f.at(s, side * half, deck(s) + RAIL_HIGH)], TIE_HALF);
+                rope(m, tex.rope, &[f.at(s, side * (half - 0.2), deck(s) + under), f.at(s, side * half, high(s))], TIE_HALF);
             }
         }
         // A post either side of each bank's edge it hangs from, beside the deck, into the bank; it blocks walking where it stands.
@@ -442,6 +540,7 @@ fn arch_bridge(
     f: &Frame<'_>,
     deck: &dyn Fn(f32) -> f32,
     ground: &dyn Fn(f32, f32) -> Option<f32>,
+    worn: Option<Worn>,
 ) {
     let len = b.length();
     let half = b.width / 2.0;
@@ -553,7 +652,9 @@ fn arch_bridge(
         m.footprint.push([[c[0][0], c[0][1]], [c[1][0], c[1][1]], [c[2][0], c[2][1]]]);
         m.footprint.push([[c[0][0], c[0][1]], [c[2][0], c[2][1]], [c[3][0], c[3][1]]]);
     }
-    if b.rails {
+    if let Some(w) = worn.filter(|_| b.rails) {
+        worn::parapets(m, f, tex, &Deck { len, half, top: deck }, 0.3, w);
+    } else if b.rails {
         for t in [-half, half - 0.3] {
             sweep(m, f, [0.0, len], [t, t + 0.3], &|s| deck(s) + PARAPET_HIGH, deck, [tex.stone, tex.stone], true);
         }
@@ -604,17 +705,6 @@ pub fn preview(j: &serde_json::Value) -> anyhow::Result<Flat> {
     let profile: Vec<Option<f32>> =
         j["ground"].as_array().map_or_else(Vec::new, |a| a.iter().map(|h| h.as_f64().map(|h| h as f32)).collect());
     anyhow::ensure!(profile.len() >= 2 && profile.len() <= 4096, "bridge: ground is its heights along it, 2 to 4096 of them");
-    let along = |k: f32| -> Option<f32> {
-        let k = k.clamp(0.0, (profile.len() - 1) as f32);
-        let (i, t) = (k.floor() as usize, k.fract());
-        let (a, b) = (profile[i], profile[(i + 1).min(profile.len() - 1)]);
-        match (a, b) {
-            (Some(a), Some(b)) => Some(a + (b - a) * t),
-            (Some(a), None) if t < 0.5 => Some(a),
-            (None, Some(b)) if t >= 0.5 => Some(b),
-            _ => None,
-        }
-    };
     let ends = profile.first().copied().flatten().zip(profile.last().copied().flatten());
     let mut list = crate::heightmap::bridges_of(&serde_json::Value::Array(vec![j.clone()]), |_, _| 0.0)?;
     let mut b = list.pop().expect("one bridge in, one out");
@@ -623,7 +713,7 @@ pub fn preview(j: &serde_json::Value) -> anyhow::Result<Flat> {
         b.z = [a, z];
     }
     let frame = (b.clone(), (profile.len() - 1) as f32 / len);
-    let ground = |x: f32, y: f32| along(frame.0.frame(x, y).0 * frame.1);
+    let ground = |x: f32, y: f32| profile_at(&profile, frame.0.frame(x, y).0 * frame.1);
     // (A rope's sag was fitted to no ground: again, to this.)
     b.fit_rope(&ground);
     Ok(model(&b, &ground))
@@ -939,6 +1029,7 @@ mod tests {
             textures: Default::default(),
             turn: false,
             surface: None,
+            age: None,
         }
     }
 
@@ -1237,6 +1328,91 @@ mod tests {
         assert!((f.mesh.min[2] - (6.0 - 2.0 - SLAT_THICK - 2.0 * ROPE_HALF)).abs() < 0.1, "sags 2 m: {:?}", f.mesh.min);
     }
 
+    fn old(wear: f32, moss: f32, ivy: f32, seed: u32) -> Option<crate::ageing::Age> {
+        Some(crate::ageing::Age { wear, moss, ivy, seed, state: crate::ageing::State::Standing })
+    }
+
+    #[test]
+    fn a_worn_bridge_is_broken_to_look_at_and_walked_as_before() {
+        let gully = |x: f32, _: f32| Some(if (20.0..40.0).contains(&x) { 3.0 } else { 8.0 });
+        for style in [BridgeStyle::Planks, BridgeStyle::Arch, BridgeStyle::Rope { sag: 1.0, hang: [0.2, 0.8] }] {
+            let new = bridge(style.clone());
+            let worn = Bridge { age: old(1.0, 0.0, 0.0, 3), ..new.clone() };
+            let (a, b) = (model(&new, &gully), model(&worn, &gully));
+            assert!(b.mesh.positions.iter().flatten().chain(b.normals.iter().flatten()).all(|v| v.is_finite()), "{style:?}");
+            assert_eq!(a.mesh.footprint, b.mesh.footprint, "{style:?}: what blocks walking stays");
+            assert_ne!(a.mesh.positions, b.mesh.positions, "{style:?} is broken");
+            assert_eq!(b.mesh.positions, model(&worn, &gully).mesh.positions, "{style:?}: the same each time");
+            let other = model(&Bridge { age: old(1.0, 0.0, 0.0, 4), ..new.clone() }, &gully);
+            assert_ne!(b.mesh.positions, other.mesh.positions, "{style:?}: another seed, other damage");
+            // It hides nothing a player walks on: no hole wider than two boards, a rope bridge's wider than two slats.
+            let deck = Textures::of(&worn).deck;
+            let &(_, first, count) = b.mesh.groups.iter().find(|g| g.0 == deck).unwrap();
+            let covered = |s: f32| {
+                (first..first + count).any(|t| {
+                    let xs = [0, 1, 2].map(|k| b.mesh.positions[t * 3 + k][0] - 16.0);
+                    b.normals[t * 3][2] > 0.6 && xs.iter().any(|x| *x <= s) && xs.iter().any(|x| *x >= s)
+                })
+            };
+            let (mut hole, mut widest) = (0.0f32, 0.0f32);
+            for k in 1..280 {
+                hole = if covered(k as f32 * 0.1) { 0.0 } else { hole + 0.1 };
+                widest = widest.max(hole);
+            }
+            let most = if matches!(style, BridgeStyle::Rope { .. }) { 2.0 * SLAT_EVERY } else { 0.5 };
+            assert!(widest <= most, "{style:?}: a hole {widest} m long");
+        }
+    }
+
+    #[test]
+    fn an_old_bridge_is_mossy_and_grown_over_beside_its_trodden_middle() {
+        let gully = |x: f32, _: f32| Some(if (20.0..40.0).contains(&x) { 3.0 } else { 8.0 });
+        for style in [BridgeStyle::Planks, BridgeStyle::Arch, BridgeStyle::Rope { sag: 1.0, hang: [0.2, 0.8] }] {
+            let b = Bridge { age: old(0.0, 0.9, 1.0, 5), ..bridge(style.clone()) };
+            let f = model(&b, &gully);
+            assert_eq!(f.moss.len(), f.mesh.positions.len(), "{style:?}");
+            // The most moss on the deck's top within `t` metres of its middle, and beside its edges.
+            let most = |lo: f32, hi: f32| {
+                (0..f.mesh.positions.len())
+                    .filter(|&k| f.normals[k][2] > 0.9 && (lo..hi).contains(&(f.mesh.positions[k][1] - 25.0).abs()))
+                    .map(|k| f.moss[k])
+                    .fold(0.0, f32::max)
+            };
+            let (trodden, beside) = (most(0.0, 1.56), most(1.6, 2.01));
+            assert!(trodden > 0.0 && trodden < beside * 0.6, "{style:?}: {trodden} {beside}");
+            let ivy: Vec<[f32; 3]> = f
+                .mesh
+                .groups
+                .iter()
+                .filter(|g| g.0.contains("ivy"))
+                .flat_map(|g| f.mesh.positions[g.1 * 3..(g.1 + g.2) * 3].to_vec())
+                .collect();
+            if !matches!(style, BridgeStyle::Rope { .. }) {
+                assert!(!ivy.is_empty(), "{style:?} has ivy");
+            }
+            let trodden = ivy.iter().filter(|p| (p[1] - 25.0).abs() < 1.3 && p[2] > b.height_along(p[0] - 16.0) + 0.05).count();
+            assert_eq!(trodden, 0, "{style:?}: none over where it is walked");
+        }
+    }
+
+    #[test]
+    fn the_editor_and_the_export_age_a_bridge_alike() {
+        // The editor sends the ground under the bridge every half metre; the export reads its own.
+        let ground = |x: f32| if (20.0..40.0).contains(&x) { 3.0 } else { 8.0 };
+        let profile: Vec<f32> = (0..57).map(|k| ground(16.0 + k as f32 * 0.5)).collect();
+        let j = serde_json::json!({ "from": [16, 25], "to": [44, 25], "width": 4, "deck": 8, "style": "planks",
+            "age": { "wear": 0.7, "moss": 0.5, "ivy": 0.8, "seed": 9, "state": "ruined" }, "ground": profile });
+        let b = crate::heightmap::bridges_of(&serde_json::json!([j]), |x, _| ground(x)).unwrap().remove(0);
+        assert_eq!(b.age, old(0.7, 0.5, 0.8, 9), "never one of an object's states");
+        let ivy = |f: &Flat| f.mesh.groups.iter().filter(|g| g.0 != PLANKS && g.0 != TIMBER).map(|g| g.2).sum::<usize>();
+        let (seen, made) = (preview(&j).unwrap(), model(&b, &|x, _| Some(ground(x))));
+        assert!(ivy(&made) > 0);
+        assert_eq!(ivy(&seen), ivy(&made));
+        // Nothing set is as new.
+        let none = serde_json::json!([{ "from": [16, 25], "to": [44, 25], "age": { "wear": 0, "seed": 4 } }]);
+        assert_eq!(crate::heightmap::bridges_of(&none, |x, _| ground(x)).unwrap()[0].age, None);
+    }
+
     #[test]
     fn rails_off_leaves_only_the_deck_and_its_supports() {
         let flat = |_: f32, _: f32| Some(8.0);
@@ -1250,7 +1426,7 @@ mod tests {
     fn slab(len: f32) -> Flat {
         let mut m = Mesh::default();
         let line = crate::heightmap::Line::of([0.0, -len / 2.0], &[], [0.0, len / 2.0]);
-        let f = Frame { line: &line, deck: None };
+        let f = Frame { line: &line, deck: None, tread: None };
         sweep(&mut m, &f, [0.0, len], [-1.5, 1.5], &|_| 0.5, &|_| 0.0, ["stand_in", "stand_in"], true);
         m.flat()
     }

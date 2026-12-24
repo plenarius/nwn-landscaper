@@ -406,6 +406,10 @@ game's waterfall sound.
 - **Footsteps** is the deck's walkmesh surface, which sets the sound of feet on it: the style's (wood for planks and rope,
   stone for an arch, a kit's own, unless the server sets others with `LANDSCAPER_BRIDGE_SURFACES`; see
   [Configuration](../CONFIGURATION.md)) or any of the game's walkable surfaces (`surfacemat.2da`, with a hak's rows).
+- **Age and growth** makes it old, as it does [a building](scatter.md#age-and-growth). **Wear** stains it and breaks it: boards gone or
+  snapped and rails off or hanging on a plank bridge, slats and ties gone on a rope one, stones off an arch's parapets. **Moss**
+  grows most beside the trodden middle of the deck, **Ivy** climbs in from the banks. **Reshuffle** breaks and grows it another
+  way. Creatures cross it as before, however worn. A kit's pieces take the stains, moss and ivy.
 - The deck ramps up or down from each bank to its height, so creatures walk on and off it; a deck higher than the bank needs
   room for its ramp. (A rope bridge hangs instead.)
 - **Bends**: on an open bridge, Shift+click its deck to add a bend point there, and drag it to bend the bridge round a rock or

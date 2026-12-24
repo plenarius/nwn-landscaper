@@ -584,6 +584,7 @@ mod tests {
             textures: Default::default(),
             turn: false,
             surface: None,
+            age: None,
         }
     }
 
