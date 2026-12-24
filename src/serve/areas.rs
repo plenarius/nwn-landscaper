@@ -342,6 +342,16 @@ pub(super) fn area_lock(path: &std::path::Path) -> std::sync::Arc<std::sync::Mut
 ///
 /// Returns when it was saved (Unix seconds) and its new [`version`].
 pub(super) fn save_area(name: &str, body: &[u8], new: bool, replace: bool, base: Option<&str>) -> Result<(u64, String)> {
+    save_checked(name, body, new, replace, base, false)
+}
+
+/// Saves `body`, a new area, in the place of area `name` while its live session has people in it: as [`save_area`] replaces one,
+/// but the invites to it stand, as those people are the ones invited.
+pub(super) fn replace_live(name: &str, body: &[u8]) -> Result<(u64, String)> {
+    save_checked(name, body, true, true, None, true)
+}
+
+fn save_checked(name: &str, body: &[u8], new: bool, replace: bool, base: Option<&str>, keep_invites: bool) -> Result<(u64, String)> {
     anyhow::ensure!(area_name_ok(name), "bad area name {name:?}");
     guard_new_name(name)?;
     let v: serde_json::Value = serde_json::from_slice(body).context("the area isn't JSON")?;
@@ -381,7 +391,9 @@ pub(super) fn save_area(name: &str, body: &[u8], new: bool, replace: bool, base:
         for id in super::underlay::pictures_in(&dir, name) {
             let _ = std::fs::remove_file(super::underlay::picture_path(&dir, name, &id));
         }
-        super::invites::end_area(name);
+        if !keep_invites {
+            super::invites::end_area(name);
+        }
     }
     if let Some(old) = &old {
         if replacing > 0 {
