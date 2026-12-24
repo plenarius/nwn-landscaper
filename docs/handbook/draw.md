@@ -571,7 +571,8 @@ picture.
 - Click a gate of the open wall to choose it. Drag it along the wall, pick another kind to change it, **Other way** opens it to
   the other side, and **Delete gate** (or Delete) closes the wall again.
 - A gate needs 1.2 m of wall on each side and a fairly straight stretch.
-- A gate hangs level, so on a slope one end stands off the ground: [flatten](terrain.md) the ground under it first.
+- A gate follows the slope it stands on, up to 20 degrees, between upright posts. On steeper ground one end stands off it:
+  [flatten](terrain.md) the ground under it first. An area exported before this takes it on its next export.
 - The gates are the game's own, so players download nothing more for them. In the module each is a door, tagged
   `<area>_w<wall>g<gate>`: lock it, give it a key or a script in the toolset, and it keeps them when you export again. Creatures
   open one that isn't locked by themselves; a player clicks it.

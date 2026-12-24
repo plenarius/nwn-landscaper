@@ -834,6 +834,28 @@ pub fn tag(id: u32) -> String {
 /// Placed trees' shade (generator/object_shade.rs), by their index in the scene: the `Material` struct each placeable carries.
 pub type TreeShades = std::collections::BTreeMap<usize, mg_gff::Struct>;
 
+/// A visual transform as Aurora writes one: the model at size `scale`, turned by `rotate` (degrees). The game turns it about its
+/// upright axis by the first, tips it about its X by the second and leans it about its Y by the third.
+pub fn visual_transform(scale: f32, rotate: [f32; 3]) -> mg_gff::Value {
+    use mg_gff::Value;
+    let axis = |v: f32| {
+        let mut a = mg_gff::Struct::new(0);
+        a.set("TimerType", Value::Int(0));
+        a.set("ValueTo", Value::Float(v));
+        a.set("LerpType", Value::Int(0));
+        Value::Struct(a)
+    };
+    let mut entry = mg_gff::Struct::new(6);
+    entry.set("Scope", Value::Int(0));
+    entry.set("AnimationSpeed", axis(1.0));
+    for (prefix, v) in [("Scale", [scale; 3]), ("Rotate", rotate), ("Translate", [0.0; 3])] {
+        for (a, v) in ["X", "Y", "Z"].iter().zip(v) {
+            entry.set(&format!("{prefix}{a}"), axis(v));
+        }
+    }
+    Value::List(vec![entry])
+}
+
 /// The object-mode placeables, as the toolset places a blueprint: the blueprint with their appearance, not static, at their place and
 /// bearing, tagged by `tag`, scaled by a visual transform as Aurora writes one. Then the trees Trees as placeables takes out of the
 /// tiles ([`Placed::placeable`]), the same way but static, unless `shades` shades them or they are sized.
@@ -872,22 +894,7 @@ pub fn instances(game: &mg_rules::GameData, shades: Option<&TreeShades>) -> Resu
             s.set("Material", Value::Struct(material.clone()));
         }
         if sized {
-            let axis = |v: f32| {
-                let mut a = mg_gff::Struct::new(0);
-                a.set("TimerType", Value::Int(0));
-                a.set("ValueTo", Value::Float(v));
-                a.set("LerpType", Value::Int(0));
-                Value::Struct(a)
-            };
-            let mut entry = mg_gff::Struct::new(6);
-            entry.set("Scope", Value::Int(0));
-            entry.set("AnimationSpeed", axis(1.0));
-            for (prefix, v) in [("Scale", o.scale), ("Rotate", 0.0), ("Translate", 0.0)] {
-                for a in ["X", "Y", "Z"] {
-                    entry.set(&format!("{prefix}{a}"), axis(v));
-                }
-            }
-            s.set("VisTransformList", Value::List(vec![entry]));
+            s.set("VisTransformList", visual_transform(o.scale, [0.0; 3]));
         }
         out.push(s);
     }

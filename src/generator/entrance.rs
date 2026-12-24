@@ -1437,6 +1437,9 @@ pub fn gates(game: &mg_rules::GameData) -> anyhow::Result<Vec<mg_gff::Struct>> {
             continue;
         }
         let mut door = placed_door(game, GATE_BLUEPRINT, d.position, d.bearing, (d.look, 0))?;
+        if let Some((size, lean)) = d.lies() {
+            door.set("VisTransformList", crate::objects::visual_transform(size, [0.0, 0.0, lean]));
+        }
         let number = gate_number(d.wall, d.gate);
         door.set("Tag", mg_gff::Value::String(engine_door_tag(&crate::generator::tag_prefix(), (GATE_MARK, number)).into_bytes()));
         crate::things::add_var(&mut door, GATE_MARK, &serde_json::json!({ "type": "int", "value": number }));
