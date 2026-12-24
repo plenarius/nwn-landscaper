@@ -253,6 +253,7 @@ fn scratch(tag: &str) -> PathBuf {
 fn landscaper(root: &Path) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_landscaper"));
     cmd.env_clear()
+        .env("LANDSCAPER_DEFAULT_SKIES", "off")
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("HOME", root.join("home"))
         .env("XDG_DATA_HOME", root.join("xdg"))

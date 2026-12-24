@@ -1,9 +1,9 @@
 # Sky packs
 
 A sky pack adds skies to the Landscaper: new rows of `skyboxes.2da`, each with its four models (dawn, day, dusk, night) and
-their textures. It is a sibling of [texture packs](TEXTURE-PACKS.md): the same index, download, sha256 checks and install in one
-step, with its own checks, its own library (`skies` in the data folder) and its own hak, `ls_skies.hak`. The design is
-[DESIGN-ambience.md](DESIGN-ambience.md), question 4.
+their textures (and, since format 2, materials and shaders). It is a sibling of [texture packs](TEXTURE-PACKS.md): the same
+index, download, sha256 checks and install in one step, with its own checks, its own library (`skies` in the data folder) and
+its own hak, `ls_skies.hak`. The design is [DESIGN-ambience.md](DESIGN-ambience.md), question 4.
 
 ## Install, list and remove
 
@@ -53,22 +53,29 @@ own table by its number (`"skyRow": 3`), which the export writes as the area's `
 sky isn't installed picks the game's row nearest to it. An imported area keeps its original's sky as its `skyRow`, or as the
 installed sky's id when the row is one's.
 
-- **`GET /api/skies`:** the installed skies (`id`, `name`, `preset`, `pack`, `row`), their packs, and the module's own rows
-  (`game`: `row` and `name`, the installed skies' rows left out).
+- **`GET /api/skies`:** the installed skies (`id`, `name`, `preset`, `pack`, `row`), their packs, the module's own rows (`game`:
+  `row` and `name`, the installed skies' rows left out), and `fetching` while the default pack downloads (`pack`, `done` and
+  `total` bytes), else null.
 - **`GET /api/sky-picture/<sky>?time=day&kind=strip`:** a PNG of the sky, an installed sky's id or `row-<n>`, at `dawn`, `day`,
   `dusk` or `night`. The game draws a sky's model around the camera, so the picture is the model's textured triangles seen from
   its origin, laid out by direction: 6 px a degree, the columns turning from east towards north. `strip` is the horizon from 5°
   below to 25° above, 720 by 60 px; `panorama` is all around from overhead to 30° below, 2,160 by 720 px, and clear where the
-  model draws nothing. Each picture is made once for its model's and textures' bytes, and kept in `pictures` in the sky library.
+  model draws nothing. A mesh with a material shows the material's first texture. The stars Layonara skies' shader draws are
+  drawn in, and such a sky's panorama is twice as fine (4,320 by 1,440 px). Each picture is made once for its model's and
+  textures' bytes, and kept in `pictures` in the sky library.
 
 ## What an install checks
 
 Everything a texture pack's install checks about the download, the index's hash, each file's sha256 and the zip's names, and:
 
-- **Files:** each `<name>.mdl` or `<name>.dds`, the name 1 to 16 lower-case letters, digits and `_`, starting with the pack's
-  `prefix`. At most 15 MB each (NWSync's limit) and 512 a pack.
-- **Textures:** each DDS reads as the game reads it (BioWare's header or the standard one), at most 8,192 px a side.
-- **Models:** each reads (text or compiled), is named as its file, and draws only with textures the pack or the game has.
+- **Files:** each `<name>.mdl` or `<name>.dds`, in format 2 also `.mtr`, `.shd`, `.tga` and `.txi`, the name 1 to 16 lower-case
+  letters, digits and `_`, starting with the pack's `prefix`. At most 15 MB each (NWSync's limit) and 512 a pack.
+- **Textures:** each DDS or TGA reads as the game reads it (a DDS with BioWare's header or the standard one), at most 8,192 px a
+  side, and none is there as both. A `.txi` goes with a texture of the pack.
+- **Models:** each reads (text or compiled), is named as its file, and draws only with textures or materials the pack or the
+  game has.
+- **Materials and shaders:** a material's textures and shaders, and what a shader includes, are in the pack or the game. The
+  shader isn't compiled: try it in the game.
 - **Skies:** at most 64 a pack, each with an id (1 to 32 lower-case letters, digits and `-`), a name and four models the pack
   or the game has.
 - **Adding, never replacing:** a file the game or a module hak already has is refused, and so is a sky id or a prefix another
@@ -104,7 +111,9 @@ Everything a texture pack's install checks about the download, the index's hash,
 }
 ```
 
-`preset` is the Sky & fog preset the sky suits. A model may be the game's own (`skyn_001` above).
+`format` is 2 for a pack with materials, shaders or TGA files (`skies pack` sets it), else 1. A Landscaper from before format 2
+refuses such a pack, asking to be updated. `preset` is the Sky & fog preset the sky suits. A model may be the game's own
+(`skyn_001` above).
 
 ## The index
 
@@ -124,6 +133,9 @@ don't read:
 }
 ```
 
+Packs of format 2 are in a list of their own, `shader_skies`, with the same entries and `"format": 2`. A Landscaper that can't
+install them doesn't read it, so it never offers one.
+
 ## Making a pack
 
 ```sh
@@ -133,7 +145,9 @@ landscaper skies pack skies.json --out dist --index dist/index.json
 The list has the fields of `pack.json`, with `files` the paths of the pack's files, relative to the list. A `.dds` goes in as it
 is; a `.mdl` too, but with `ignorefog 1` after its `classification` when it hasn't the line (a compiled model gets the flag), as
 every stock sky has. A `.tga` or `.png` picture becomes a DDS (DXT1, with mipmaps) of the same name, halved until it is at most
-8,192 px a side. The pack is checked as an install checks it, with the game when the Landscaper finds it. The same list makes
-the same bytes.
+8,192 px a side; with `"keep_tga": true` in the list, `.tga` files go in as they are, for a texture a shader reads as data.
+`.mtr`, `.shd` and `.txi` files go in as they are too. The pack is checked as an install checks it, with the game when the
+Landscaper finds it. The same list makes the same bytes.
 
-[Preset skies](PRESET-SKIES.md), the first pack, is made this way from a script's list.
+[Preset skies](PRESET-SKIES.md), the first pack, and [Layonara skies](LAYONARA-SKIES.md), the one every Landscaper fetches by
+itself, are made this way from a script's list.

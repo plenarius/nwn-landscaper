@@ -41,6 +41,8 @@
 //!   are empty; see [`has_game`].
 //! - `LANDSCAPER_PARTICLES`: another particle pack's folder for an area's ambience. Default: the one built into the program
 //!   (`packs/particles`); see [`crate::ambience::installed`].
+//! - `LANDSCAPER_DEFAULT_SKIES`: `off` keeps the server from fetching the default sky pack by itself; see
+//!   [`crate::skies::standard`].
 //!
 //! The command line's `--root`, `--user`, `--tlk`, `--haks` and `--jobs` win over their variables: [`set_given`].
 //!
@@ -81,13 +83,18 @@ fn given() -> &'static Given {
 /// The game install `--root` named, else the settings file's `NWN_ROOT` when the environment has none (taken as `--root` is);
 /// None leaves it to `NWN_ROOT` and the usual places.
 pub fn game_root() -> Option<PathBuf> {
-    given().root.clone().or_else(settings_root)
+    given().root.clone().or_else(|| web_folder("NWN_ROOT")).or_else(settings_root)
 }
 
 /// The user folder `--user` named, else the settings file's `NWN_HOME` (or `NWN_USER_DIRECTORY`) when the environment has
 /// neither; None leaves it to `NWN_HOME` and the game's own rule.
 pub fn game_user() -> Option<PathBuf> {
-    given().user.clone().or_else(settings_user)
+    given().user.clone().or_else(|| web_folder("NWN_HOME")).or_else(settings_user)
+}
+
+/// In the browser, the folder the environment names as `name`: nwn-bake looks for none there by itself.
+fn web_folder(name: &str) -> Option<PathBuf> {
+    cfg!(target_family = "wasm").then(|| std::env::var_os(name)).flatten().map(PathBuf::from)
 }
 
 /// The settings file's game folder, when the environment has no `NWN_ROOT` (what [`game_root`] takes without `--root`).

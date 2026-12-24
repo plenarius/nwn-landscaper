@@ -1,9 +1,10 @@
 # Preset skies
 
-Preset skies is the first [sky pack](SKY-PACKS.md): a sky for each outdoor Sky & fog preset but Clear day (which keeps the game's
-Grass Clear), so an area's sky matches its light. The design is [DESIGN-ambience.md](DESIGN-ambience.md), question 2. Five skies
-re-use the pictures of Savant1974's [Real Skies](https://neverwintervault.org/project/nwnee/hakpak/real-skies-hak-version) at
-other times of day, with thanks to Savant1974. Thick mist and Swamp are painted by the script from their presets' colours.
+Preset skies is the first [sky pack](SKY-PACKS.md): a sky for each outdoor Sky & fog preset but Clear day, so an area's sky
+matches its light. (Clear day, and Dark night first, take theirs from [Layonara skies](LAYONARA-SKIES.md).) The design is
+[DESIGN-ambience.md](DESIGN-ambience.md), question 2. Five skies re-use the pictures of Savant1974's [Real
+Skies](https://neverwintervault.org/project/nwnee/hakpak/real-skies-hak-version) at other times of day, with thanks to
+Savant1974. Thick mist and Swamp are painted by the script from their presets' colours.
 
 ## Installing it
 

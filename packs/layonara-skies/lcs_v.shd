@@ -1,0 +1,19 @@
+// SPDX-FileCopyrightText: 2026 Layonara
+// SPDX-License-Identifier: CC-BY-4.0
+
+// Layonara skies, the night dome: the way from the camera to each point of the dome, for lcs_f.
+#define SHADER_TYPE 1
+#define LIGHTING 0
+#define FOG 0
+#define KEYHOLING 0
+#define NORMAL_MAP 0
+#define ENVIRONMENT_MAP 0
+#define POSITION_VIEW 1
+#include "inc_standard"
+varying highp vec3 vSkyRay;
+
+void main()
+{
+    ApplyStandardShader();
+    vSkyRay = mat3(m_view_inv) * vPosView;
+}

@@ -1,0 +1,87 @@
+// SPDX-FileCopyrightText: 2026 Layonara
+// SPDX-License-Identifier: CC-BY-4.0
+
+// Layonara skies, the night dome: its picture, painted without stars, and the stars over it, each drawn from a catalogue about a
+// pixel wide on any screen (a star painted in the picture would be a blurred square).
+#define SHADER_TYPE 2
+#define LIGHTING 0
+#define FOG 0
+#define KEYHOLING 0
+#define NORMAL_MAP 0
+#define SPECULAR_MAP 0
+#define ROUGHNESS_MAP 0
+#define HEIGHT_MAP 0
+#define SELF_ILLUMINATION_MAP 0
+#define ENVIRONMENT_MAP 0
+#include "inc_standard"
+#include "inc_uniforms"
+uniform lowp vec4 globalColor;
+uniform sampler2D texUnit1; // the star catalogue (see Stars)
+varying highp vec3 vSkyRay;
+const float DEG = 0.01745329;
+
+float Hash(float n)
+{
+    n = fract(n * 0.1031);
+    n *= n + 33.33;
+    n *= n + n;
+    return fract(n);
+}
+
+float Noise(float x)
+{
+    float i = floor(x), f = x - i;
+    return mix(Hash(i), Hash(i + 1.0), f * f * (3.0 - 2.0 * f));
+}
+
+// The stars toward d: the catalogue holds one star per cell of the dome (place in the cell, square root of the brightness, warm
+// to cool), north at the left edge and the horizon near the bottom. Most are steady; now and then one flickers for a few
+// seconds, more of them low down. t: the client's clock in seconds.
+vec3 Stars(highp vec3 d, highp float t)
+{
+    highp float el = asin(clamp(d.z, -1.0, 1.0)) / DEG;
+    highp ivec2 n = textureSize(texUnit1, 0);
+    highp vec2 p = vec2(atan(d.x, d.y) / 6.2831853, 0.041 + el / 92.4) * vec2(n);
+    highp vec2 cell = vec2(360.0 * max(sqrt(1.0 - d.z * d.z), 0.02), 92.4) / vec2(n); // degrees
+    highp float px = max(length(dFdx(d)), length(dFdy(d))) / DEG;
+    highp float sig = max(0.68 * px, 0.012);
+    float low = 1.0 - smoothstep(3.0, 16.0, el);
+    vec3 sum = vec3(0.0);
+    highp ivec2 base = ivec2(floor(p - 0.5));
+    for (int i = 0; i < 4; i++)
+    {
+        highp ivec2 c = base + ivec2(i & 1, i >> 1);
+        if (c.y < 0 || c.y >= n.y)
+            continue;
+        vec4 s = texelFetch(texUnit1, ivec2((c.x + n.x) % n.x, c.y), 0);
+        float b = s.z * s.z;
+        if (b <= 0.0)
+            continue;
+        highp float r = length((vec2(c) + s.xy - p) * cell);
+        float w = 1.0 - smoothstep(0.3, 0.5, r / cell.y);
+        highp float sg = sig * (1.0 + 0.55 * b * b);
+        float shape = exp(-0.5 * r * r / (sg * sg)) + 0.13 * b * exp(-r / (2.6 * sig));
+        float h = Hash(float((c.x + n.x) % n.x) + 131.0 * float(c.y));
+        float spell = smoothstep(mix(0.90, 0.74, low), 0.97, Noise(t * 0.17 + h * 913.0)) * step(0.10, b);
+        float fast = Noise(t * 9.0 + h * 517.0) - 0.5;
+        vec3 tint = s.w < 0.5 ? mix(vec3(1.0, 0.74, 0.50), vec3(1.0, 0.97, 0.94), s.w * 2.0)
+                              : mix(vec3(1.0, 0.97, 0.94), vec3(0.68, 0.80, 1.0), s.w * 2.0 - 1.0);
+        tint += spell * 0.35 * (Noise(t * 7.0 + h * 291.0) - 0.5) * vec3(1.0, 0.0, -1.0);
+        sum += tint * b * shape * w * (1.0 + (0.10 + 0.25 * low) * fast + spell * (0.25 + 1.3 * fast));
+    }
+    // dimmer and warmer through the thick air low down
+    float air = smoothstep(-0.5, 11.0, el);
+    return sum * mix(vec3(0.30, 0.24, 0.18), vec3(1.0), air) * step(0.0, el);
+}
+
+void main()
+{
+    FragmentColor = globalColor;
+    SetupStandardShaderInputs();
+    ApplyStandardShader();
+    FragmentColor.rgb += Stars(normalize(vSkyRay), float(worldtimerTimeOfDay % 4096000) * 0.001);
+    // a dark smooth sky shows bands without a little grain
+    float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    FragmentColor.rgb += (grain - 0.5) / 255.0;
+    gl_FragColor = FragmentColor;
+}

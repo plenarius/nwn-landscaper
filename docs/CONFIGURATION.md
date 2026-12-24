@@ -95,6 +95,7 @@ fill it otherwise (see SELF-HOSTING.md, "Textures"). Texture packs add to it ([T
 | Variable | What it is | Default |
 |----------|------------|---------|
 | `LANDSCAPER_PACKS_URL` | The list of texture and sky packs on offer (a URL or a file); a pack's `url` in it may be relative to it | the `texture-packs` release of nwn-landscaper on GitHub |
+| `LANDSCAPER_DEFAULT_SKIES` | `off` keeps the server from fetching the default sky pack, [Layonara skies](LAYONARA-SKIES.md), by itself | on |
 | `LANDSCAPER_PACK_MAX_MB` | The largest pack downloaded, in MB | 512 |
 
 ## Running it for yourself
