@@ -101,6 +101,7 @@ part it changed, the objects added).
 | `draw_descent` | A cave's way down of several floors: halls side by side, each lower than the last, joined by walkable ramps; it says where each hall is and how deep |
 | `edit_by_rule` | Paint, raise, lower, scatter or replace one texture with another wherever the ground meets conditions (slope, height, distance from water, cliffs, objects or a texture), broken into patches by noise (below) |
 | `rebuild_brief`, `clear_for_rebuild`, `move_originals`, `remove_originals`, `refill_band`, `check_paths` | Rebuild an imported area on a clean slate in its spirit, its transitions kept and joined (below) |
+| `fill_ambience`, `place_ambience`, `clear_ambience` | Particles where the area calls for them (mist, fireflies, light shafts), or one kind at points; birds. Its pictures sketch them as dots |
 | `place_objects`, `scatter`, `remove_objects` | Objects one by one, or scattered along a stroke from a seed |
 | `paint_lights` | The tiles' own lights, as the Light tool gives them: a look or two colours, on some tiles or all |
 | `add_things`, `edit_thing`, `remove_things` | Creatures, waypoints, triggers, doors and the rest |
