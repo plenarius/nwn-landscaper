@@ -20,6 +20,7 @@ mod atomic;
 mod audit;
 mod blueprints;
 mod bridge;
+mod buildings;
 mod canvas;
 mod canvas_publish;
 mod cli;

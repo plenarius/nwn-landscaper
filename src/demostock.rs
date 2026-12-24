@@ -44,7 +44,8 @@ pub fn write(out: &Path) -> Result<()> {
     for (name, t) in START {
         start.push(put(name, t, &game.resman.get_named(name, t).with_context(|| format!("the game has no {name}"))?)?);
     }
-    let list = crate::models::placeables(game)?;
+    // (Not the buildings: each would bring whole tiles for every visitor to fetch.)
+    let list: Vec<_> = crate::models::placeables(game)?.iter().filter(|p| p.row.is_some()).cloned().collect();
     let mut models: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut textures: BTreeMap<String, String> = BTreeMap::new();
     let mut unread = BTreeSet::new();
@@ -118,7 +119,7 @@ pub fn write(out: &Path) -> Result<()> {
     }
     let index = serde_json::json!({ "start": start, "models": models, "textures": textures, "skies": skies });
     std::fs::write(out.join("index.json"), serde_json::to_vec(&index)?)?;
-    std::fs::write(out.join("placeables.json"), serde_json::to_vec(&serde_json::json!({ "placeables": &*list }))?)?;
+    std::fs::write(out.join("placeables.json"), serde_json::to_vec(&serde_json::json!({ "placeables": list }))?)?;
     let plants = crate::plants::plants(game)?;
     let groups = serde_json::json!({ "large_from": crate::plants::LARGE_FROM, "max_width": crate::plants::MAX_WIDTH, "plants": &*plants });
     std::fs::write(out.join("placeable-groups.json"), serde_json::to_vec(&groups)?)?;

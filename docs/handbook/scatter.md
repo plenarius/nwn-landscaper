@@ -37,6 +37,21 @@ but Place, Scatter and Things still show it, and the area and its export keep it
 
 - **Walkable top** (baked only): creatures walk on the model's top instead of round it. See [Walkable tops](#walkable-tops).
 
+### Buildings
+
+The **building** button lists 47 whole buildings: cottages, farms, inns, town houses, towers, temples, windmills, market stalls and
+tents. (**Buildings**, in the list beside the search, shows only those.) They are cut from the tiles of the game you have, so
+there is nothing to download, and no module needs a hak for them.
+
+- They are always baked into the terrain: the game has no placeable of them. What moves on the tile stands still (a windmill's
+  sails), and its lights, smoke and sounds stay behind: add them with [Things](things.md).
+- A door is part of the picture. For one that opens or leads inside, put a door or an area transition from Things in front of it.
+- Creatures walk round a building, with **Blocks walking** on, along its walls.
+- A building stands on the lowest ground under it: level the ground first, or raise it with `H`.
+- One is left out when a hak of yours replaces a tile it is cut from with another.
+
+### Change one that is placed
+
 Click a placed model to select it, then:
 
 | Key | Does |
