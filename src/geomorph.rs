@@ -232,6 +232,7 @@ pub fn transform_block(b: &Block, t: Transform) -> Block {
         paint: transform_grid(&b.paint, n, t),
         chasm: b.chasm.as_ref().map(|c| transform_grid(c, n, t)),
         blend: b.blend.as_ref().map(|c| transform_grid(c, n, t)),
+        cover: b.cover.as_ref().map(|c| transform_grid(c, n, t)),
     }
 }
 

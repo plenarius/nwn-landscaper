@@ -199,6 +199,7 @@ fn pictures(debug_bar: bool) -> Result<Vec<Resource>> {
         (ResRef::from_str(falls::FRINGE_MTR)?, ResType::MTR, falls::flow_mtr(falls::FRINGE_TEXTURE).into_bytes()),
         (ResRef::from_str(falls::FRINGE_TEXTURE)?, ResType::TGA, falls::flow_texture(true, debug_bar)),
     ];
+    out.push((ResRef::from_str(crate::cover::TEXTURE)?, ResType::DDS, crate::cover::dds().to_vec()));
     for o in &crate::generator::water::OWN {
         out.push((ResRef::from_str(o.texture)?, ResType::TGA, crate::generator::water::texture(o)));
         out.push((ResRef::from_str(o.texture)?, ResType::TXI, crate::generator::water::TXI.as_bytes().to_vec()));

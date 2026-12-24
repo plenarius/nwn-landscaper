@@ -250,6 +250,15 @@ pub fn fingerprints(hm: &Heightmap) -> (String, Vec<String>) {
                     t.update(format!("w {w:?}").as_bytes());
                 }
             }
+            // Painted cover (nothing without any, so an import from before it keeps its tiles).
+            if !hm.cover.is_empty() {
+                let (n, fw) = hm.halo.as_ref().map_or((0, hm.width), |h| (h.n, h.width));
+                let mine = (j0..=j1).flat_map(|j| (i0..=i1).map(move |i| (j + n) * fw + i + n)).map(|k| hm.cover[k]);
+                if mine.clone().any(|v| v != 0) {
+                    t.update(b"c");
+                    t.update(mine.collect::<Vec<u8>>());
+                }
+            }
             // The edge band is drawn by the boundary tiles' own models, when the export builds it (an import records none).
             if edge && (tx == 0 || ty == 0 || tx + 1 == w || ty + 1 == h) {
                 t.update(b"halo");

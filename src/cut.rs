@@ -124,6 +124,8 @@ pub struct Ground {
     pub chasm: Vec<bool>,
     /// The soft paint's blend layer, [second, weight] a sample; empty: no block has one.
     pub blend: Vec<[u8; 2]>,
+    /// Painted ground cover, one byte a sample (crate::cover), none under the curves; empty: no block has any.
+    pub cover: Vec<u8>,
     /// Each sample's water level (NaN: dry), as `crate::heightmap::flood` gives it.
     pub water: Vec<f32>,
     /// The water bodies, each sample's level (as f32 bits) to the body's own.
@@ -143,6 +145,7 @@ impl Ground {
         let mut paint = vec![0u8; w * h];
         let mut chasm = vec![false; w * h];
         let mut blend: Vec<[u8; 2]> = Vec::new();
+        let mut cover: Vec<u8> = Vec::new();
         for id in header.size.all() {
             let (b, _) = c.block(header, id)?;
             let (x0, y0) = (id.x * BLOCK_TILES * TILE_SAMPLES, id.y * BLOCK_TILES * TILE_SAMPLES);
@@ -161,10 +164,20 @@ impl Ground {
                     }
                     blend[to..to + b.width].copy_from_slice(&l[from..from + b.width]);
                 }
+                if let Some(l) = &b.cover {
+                    if cover.is_empty() {
+                        cover = vec![0; w * h];
+                    }
+                    cover[to..to + b.width].copy_from_slice(&l[from..from + b.width]);
+                }
             }
         }
         let mut g = Ground::new(w, h, heights, paint, chasm, &header.json["water"])?;
         g.blend = blend;
+        if !cover.is_empty() {
+            crate::cover::clear_curves(&mut cover, &header.json["curves"]);
+        }
+        g.cover = cover;
         let s = crate::export_settings::Settings::of(header.json.get("export"), None);
         g.deep_water = s.deep_water;
         g.wade_to = s.wade_to();
@@ -186,7 +199,19 @@ impl Ground {
         let levels = bodies.iter().map(|b| ((b.level as f32).to_bits(), b.level)).collect();
         let walled: Vec<f32> = heights.iter().zip(&chasm).map(|(&v, &c)| if c { f32::INFINITY } else { v }).collect();
         let water = if bodies.is_empty() { Vec::new() } else { crate::heightmap::flood(&walled, w, &bodies) };
-        Ok(Ground { w, h, heights, paint, chasm, blend: Vec::new(), water, levels, deep_water: DeepWater::Blocked, wade_to: None })
+        Ok(Ground {
+            w,
+            h,
+            heights,
+            paint,
+            chasm,
+            blend: Vec::new(),
+            cover: Vec::new(),
+            water,
+            levels,
+            deep_water: DeepWater::Blocked,
+            wade_to: None,
+        })
     }
 
     /// The sample nearest (i, j), which may be off the canvas: its own edge carries on outward there.
@@ -462,6 +487,13 @@ pub fn area(canvas: &str, header: &Header, g: &Ground, p: &Piece, crossings: &[C
     }
     if !runs.is_empty() {
         h["chasm"] = json!(runs);
+    }
+    if !g.cover.is_empty() {
+        use base64::Engine;
+        let mine: Vec<u8> = src.iter().map(|&s| g.cover[s]).collect();
+        if mine.iter().any(|v| *v != 0) {
+            h["cover"] = base64::engine::general_purpose::STANDARD.encode(mine).into();
+        }
     }
     if !g.water.is_empty() {
         h["water"] = Value::Array(water_seeds(g, &src, fw));

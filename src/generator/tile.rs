@@ -661,8 +661,9 @@ fn baked_nodes<'a>(
     for (i, o) in list.filter(|(_, o)| o.baked && !o.placeable) {
         let cut = fade_cut(o.min[2], o.max[2]);
         let smooth = !o.normals.is_empty();
-        // A wall is many small stones: to the millimetre, its text is a third shorter.
-        let short = |v: f32| if o.what.starts_with(objects::WALL) { (v * 1e3).round() / 1e3 } else { v };
+        // A wall is many small stones, cover many small plants: to the millimetre, its text is a third shorter.
+        let short =
+            |v: f32| if o.what.starts_with(objects::WALL) || o.what.starts_with(objects::COVER) { (v * 1e3).round() / 1e3 } else { v };
         for (k, (texture, first, count, hint)) in o.groups.iter().enumerate() {
             let tone = o.tones.get(k).copied().unwrap_or(0);
             let mossy = shading.is_some_and(|(m, _)| m.of(texture, true, tone).is_some())

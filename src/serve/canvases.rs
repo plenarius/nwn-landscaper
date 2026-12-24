@@ -8,7 +8,7 @@
 //! - `POST /api/canvas-new?name=` with the header as the body: the canvas, every block flat at its `ground`. Answers the versions.
 //! - `GET /api/canvas?name=`: `{ header, version, blocks: { b03_02: version } }` (blocks without a file left out: `none`).
 //! - `GET /api/canvas-block?name=&block=b03_02`: the block file (see `crate::canvas`), its version in `X-Landscaper-Version`.
-//! - `PUT /api/canvas-save?name=` with `{ header?, base?, blocks: [{ block, base, heights, paint, chasm?, blend? }] }`: `header`
+//! - `PUT /api/canvas-save?name=` with `{ header?, base?, blocks: [{ block, base, heights, paint, chasm?, blend?, cover? }] }`: `header`
 //!   with `base`, the version it started from; each block with its `base` and its heights (f32), paint, chasm mask and blend
 //!   layer (bytes, two a sample: soft paint's second texture and weight) in base64. Answers `{ saved, version, blocks }`: the header's version and each saved block's. 409 with `moved` when a base
 //!   is not the version there now: `{ moved: { canvas.json | b03_02: version there now }, version }`.
@@ -355,6 +355,8 @@ struct BlockBody {
     chasm: Option<String>,
     #[serde(default)]
     blend: Option<String>,
+    #[serde(default)]
+    cover: Option<String>,
 }
 
 /// Block `b` of canvas `name`, `size` tiles, as sent: its place, the version it started from, and its ground.
@@ -368,8 +370,10 @@ fn ground(name: &str, size: canvas::Size, b: BlockBody) -> Result<(BlockId, Stri
     let heights = heights.as_chunks::<4>().0.iter().map(|q| f32::from_le_bytes(*q)).collect();
     let chasm = b.chasm.as_deref().map(|s| bytes("chasm mask", s)).transpose()?;
     let blend = b.blend.as_deref().map(|s| bytes("blend layer", s)).transpose()?;
+    let cover = b.cover.as_deref().map(|s| bytes("ground cover", s)).transpose()?;
     let block = canvas::Block::new(w, h, heights, bytes("paint", &b.paint)?, chasm)
         .and_then(|b| b.with_blend(blend.as_deref()))
+        .and_then(|b| b.with_cover(cover.as_deref()))
         .with_context(|| format!("block {}", b.block))?;
     Ok((id, b.base, block))
 }
