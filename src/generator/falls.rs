@@ -44,10 +44,12 @@ const GROUND_RUN: f32 = 0.6;
 /// How far (m) either side of a column's line the rock it runs down is looked at: a sample's half width and the fringe, so
 /// the curtain's sides stand off a side wall too.
 const BESIDE: f32 = 0.85;
-/// The fastest the water is thrown off the edge over a cave's mouth, to fall clear (m) of the rock over it, and how far beside the
-/// mouth the fall still leaves faster, less and less, so it stays one sheet.
+/// The fastest the water is thrown off the edge over a cave's mouth, to fall clear (m) of the rock over it, down and out (its
+/// ragged lip comes further out between the columns than on them), and how far beside the mouth the fall still leaves faster, less and
+/// less, so it stays one sheet.
 const THROW_MAX: f32 = 3.0;
 const THROW_CLEAR: f32 = 0.3;
+const THROW_OUT: f32 = 0.2;
 const THROW_BESIDE: f32 = 2.5;
 /// How far (m) the curtain starts back over the upper water and runs on into the lower, hiding both joins; how deep (m) under
 /// the upper water its back edge starts.
@@ -263,7 +265,7 @@ fn throw_speed(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], z: f32) -> f32 {
             if g < floor + 1.0 || z - g < MIN_DROP {
                 continue;
             }
-            let over = d / ((z - g - OFF_ROCK - THROW_CLEAR) / 4.9).sqrt();
+            let over = (d + THROW_OUT) / ((z - g - OFF_ROCK - THROW_CLEAR) / 4.9).sqrt();
             speed = speed.max(LIP_SPEED + (over - LIP_SPEED) * (1.0 - b.abs() / THROW_BESIDE));
         }
     }
@@ -1878,6 +1880,22 @@ mod tests {
             let air: Vec<_> = c.points.iter().filter(|p| p[2] < 11.0 && p[2] > 1.0).collect();
             assert!(air.len() > 3 && air.windows(2).all(|w| w[0][2] - w[1][2] > (w[0][0] - w[1][0]).abs()), "{air:?}");
             assert!(air.iter().all(|p| p[2] > t.ground(p[0], p[1]) + OFF_ROCK), "{air:?}");
+        }
+        // Nor does the ragged lip of that rock come through the sheet between two columns.
+        for k in 0..=60 {
+            let y = 23.6 + 0.04 * k as f32;
+            let v = e.local(e.x, y).1;
+            let u = crate::generator::entrance::lip(&e, v);
+            let z = e.floor + crate::generator::entrance::top(&e, u, v, &t.1);
+            let across = (y - 23.5) / 0.5;
+            let sheet = |c: &Column| {
+                let w = c.points.windows(2).find(|w| w[0][2] >= z && w[1][2] < z).expect("water at the lip's height");
+                w[0][0] + (w[1][0] - w[0][0]) * (w[0][2] - z) / (w[0][2] - w[1][2])
+            };
+            let (n, f) = (across as usize, across.fract());
+            let x = sheet(&lines[n]) + (sheet(&lines[n + 1]) - sheet(&lines[n])) * f;
+            let out = u - e.local(x, y).0;
+            assert!(out > 0.05, "the lip is {out} m behind the water at {y}");
         }
         // So the mouth has no water of its own; it has where the fall is only beside it.
         let covered = |from: usize| crate::generator::entrance::covered(&e, lines[from..].iter().map(|c| c.points.as_slice()));
