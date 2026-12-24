@@ -23,8 +23,8 @@ Doors and placeables stand as their models, and creatures as theirs, dressed as 
 whose model can't be loaded, are markers). A selected creature's picture is at the top of its properties. An
 imported object standing on a dock, a bridge or an upper floor is drawn there.
 
-The flames, smoke and glows of doors and placeables are drawn too, moving while they are within 60 m of the camera. The light a
-torch throws on the ground, and the star around its lamp, show in the game only.
+The flames, smoke and glows of doors and placeables are drawn too, moving while they are within 60 m of the camera, and the star
+the game draws at a lamp, which fades out at 30 m. The light a lamp throws on the ground shows in the game only.
 
 A torch that shows no flame here has none in the game either. Some flames burn only while their model is animated, and the game
 doesn't animate a placeable that is **Static**: clear Static in its properties, and a wall torch burns. Others burn only in a

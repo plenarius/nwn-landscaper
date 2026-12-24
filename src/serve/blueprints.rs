@@ -54,7 +54,7 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                 crate::newbp::resref_ok(&resref),
             ) {
                 (Some(k), true) => match crate::models::game().and_then(|g| crate::things::model_of(g, k, &resref)) {
-                    Ok((m, state, still)) => json_response(200, &serde_json::json!({ "model": m, "state": state, "static": still })),
+                    Ok(m) => json_response(200, &m),
                     Err(e) => fail(404, &e),
                 },
                 _ => refuse(400, "a placeable or door resref, please"),

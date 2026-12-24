@@ -89,4 +89,7 @@ fn a_model_says_what_burns_on_it_and_not_the_dust_it_breaks_into() {
     assert_eq!(effects("plc_i06"), ["fxpa_flame00", "fxpa_smoke01"], "a campfire");
     assert_eq!(effects("plc_j03"), ["fxpa_flame00"], "a torch bracket");
     assert!(effects("plc_c05").is_empty(), "a boulder");
+    let torch = s.get("/api/blueprint-model?kind=placeable&resref=plc_freetorch");
+    assert_eq!(torch["model"], "plc_j03");
+    assert!(torch["lamp"]["at"][2].as_f64().is_some_and(|z| z > 3.0), "its light is at its top: {torch}");
 }

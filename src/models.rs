@@ -365,6 +365,30 @@ pub struct Placeable {
     /// The hak its model is in, `game` for the game's own files (its data, `override/`, `development/`), None when there is no such
     /// model (it can't be drawn or baked).
     pub source: Option<String>,
+    /// The light the game hangs on it, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lamp: Option<Lamp>,
+}
+
+/// The light the game hangs on a placeable by its placeables.2da row (`LightColor`, `LightOffsetX` to `Z`), in every state. The
+/// client draws a star there.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
+pub struct Lamp {
+    /// Its colour (lightcolor.2da), 1 the full light; some rows go over.
+    pub color: [f32; 3],
+    /// Its place in the model (m): x east, y north, z up.
+    pub at: [f32; 3],
+}
+
+/// The [`Lamp`] of placeables.2da row `row`; None when it has none, or a black one.
+pub fn lamp_of(game: &GameData, row: usize) -> Option<Lamp> {
+    let t = game.table("placeables").ok()?;
+    let light: usize = t.get(row, "LightColor")?.trim().parse().ok()?;
+    let colors = game.table("lightcolor").ok()?;
+    let number = |v: Option<&str>| v.and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| v.is_finite()).unwrap_or(0.0);
+    let color = ["RED", "GREEN", "BLUE"].map(|c| number(colors.get(light, c)));
+    let at = ["LightOffsetX", "LightOffsetY", "LightOffsetZ"].map(|c| number(t.get(row, c)));
+    color.iter().any(|&c| c > 0.0).then_some(Lamp { color, at })
 }
 
 /// placeables.2da's rows with a model, from the haks' table when they have one, each with its model's [`Placeable::source`]. Read
@@ -380,7 +404,7 @@ pub fn placeables(game: &GameData) -> Result<Arc<Vec<Placeable>>> {
         .into_iter()
         .map(|p| {
             let source = sources.entry(p.model.clone()).or_insert_with(|| source_of(game, &p.model)).clone();
-            Placeable { row: p.row, label: p.label, name: p.name, model: p.model, source }
+            Placeable { row: p.row, label: p.label, name: p.name, model: p.model, source, lamp: lamp_of(game, p.row) }
         })
         .collect();
     let list = Arc::new(list);
@@ -1208,6 +1232,26 @@ mod tests {
             rm.add(priority, *label, class, mem);
         }
         mg_rules::GameData::new(rm, mg_tlk::Tlk::new(mg_core::Language::ENGLISH))
+    }
+
+    #[test]
+    fn a_placeables_light_is_its_rows_colour_and_place() {
+        let mut mem = mg_resman::MemContainer::new();
+        for (name, text) in [
+            (
+                "placeables",
+                "2DA V2.0\n\n Label StrRef ModelName LightColor LightOffsetX LightOffsetY LightOffsetZ\n0 Torch **** plc_j03 1 0.5 -0.25 3\n\
+                 1 Rock **** plc_rock **** **** **** ****\n2 Dark **** plc_dark 0 0 0 1\n",
+            ),
+            ("lightcolor", "2DA V2.0\n\n RED GREEN BLUE LABEL\n0 0 0 0 Black\n1 1.9 1.9 1 PaleYellow\n"),
+        ] {
+            mem.insert(mg_resman::ResKey::parse(name, mg_core::ResType::TWODA).unwrap(), text.as_bytes().to_vec());
+        }
+        let mut rm = mg_resman::ResMan::new();
+        rm.add(mg_resman::priority::KEY, "key:data/nwn_base", mg_resman::LayerClass::Key, mem);
+        let game = mg_rules::GameData::new(rm, mg_tlk::Tlk::new(mg_core::Language::ENGLISH));
+        assert_eq!(super::lamp_of(&game, 0), Some(super::Lamp { color: [1.9, 1.9, 1.0], at: [0.5, -0.25, 3.0] }));
+        assert_eq!([1, 2, 9].map(|r| super::lamp_of(&game, r)), [None; 3], "none, a black one, no such row");
     }
 
     /// With a hak's placeables.2da over the game's, its rows are offered (the game's own table is not), each saying where its

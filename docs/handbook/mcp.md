@@ -154,7 +154,7 @@ seconds), each one after takes a fraction of a second. Without a GPU it draws in
 - **It only reads:** the hidden page asks the engine for textures, models and the import's objects, and saves nothing.
 - **What it can't draw it names:** creatures need a team server, which has their looks.
 - **Torches burn in it:** the flames and smoke of doors, placeables and objects not baked into the ground are drawn, held at one
-  moment, so the same area gives the same picture. Weather isn't drawn.
+  moment, so the same area gives the same picture. The light they throw on the ground isn't drawn, nor is the weather.
 - **It is the editor's drawing,** not the game's: for that, `look_in_game`.
 
 ## Edit by rule
