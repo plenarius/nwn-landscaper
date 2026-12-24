@@ -485,7 +485,12 @@ impl Work {
             let v = f.c.map(|c| field(c.p));
             let (depth, inner) = thick(self, &f);
             // Each side of the line as a fan of (corner, the way it looks).
-            let look = f.c.map(|c| looks.get(&spot(c.p)).copied().unwrap_or(c.n).normalize_or(c.n));
+            let upright = self.meshes[f.mesh].kind == Kind::Wall && f.cross().normalize_or_zero().z.abs() < 0.5;
+            let look = f.c.map(|c| {
+                let l = looks.get(&spot(c.p)).copied().unwrap_or(c.n).normalize_or(c.n);
+                // (A wall's inside goes straight in: over a ledge it would be lifted off it.)
+                if upright { l.with_z(0.0).normalize_or(l) } else { l }
+            });
             let side = |keep: bool| {
                 let (mut poly, mut seam) = (Vec::with_capacity(4), Vec::with_capacity(2));
                 for k in 0..3 {
