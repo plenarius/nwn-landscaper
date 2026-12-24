@@ -83,17 +83,17 @@ fn unit(a: P2) -> P2 {
 
 /// A hash of text as it is written (FNV-1a), carried on from the text before it.
 #[derive(Clone, Copy)]
-pub(super) struct Key(u32);
+pub(crate) struct Key(u32);
 
 impl Key {
-    pub(super) fn of(text: &str) -> Key {
+    pub(crate) fn of(text: &str) -> Key {
         Key(2_166_136_261).and(text)
     }
-    pub(super) fn and(self, text: &str) -> Key {
+    pub(crate) fn and(self, text: &str) -> Key {
         Key(text.bytes().fold(self.0, |h, b| (h ^ u32::from(b)).wrapping_mul(16_777_619)))
     }
     /// A number from 0 to 1 that depends only on the text.
-    pub(super) fn random(self) -> f64 {
+    pub(crate) fn random(self) -> f64 {
         let mut a = self.0;
         a ^= a >> 16;
         a = a.wrapping_mul(0x7feb_352d);
@@ -103,7 +103,7 @@ impl Key {
         f64::from(a) / 4_294_967_296.0
     }
     /// A number from `-by` to `by` that depends only on the text.
-    pub(super) fn jitter(self, by: f64) -> f64 {
+    pub(crate) fn jitter(self, by: f64) -> f64 {
         by * (self.random() * 2.0 - 1.0)
     }
 }
@@ -123,7 +123,7 @@ macro_rules! key {
         k
     }};
 }
-pub(super) use key;
+pub(crate) use key;
 
 /// A line as points: how far along each is, and its direction there.
 #[derive(Clone)]

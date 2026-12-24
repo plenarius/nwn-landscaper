@@ -449,19 +449,19 @@ fn rocks(
 }
 
 /// A loose rock: its middle, the way its length runs, its foot's height, its size (m) and how it tips along and across.
-pub(super) struct Boulder {
-    pub(super) at: P2,
-    pub(super) t: P2,
-    pub(super) foot: f64,
-    pub(super) long: f64,
-    pub(super) deep: f64,
-    pub(super) high: f64,
-    pub(super) lean: P2,
-    pub(super) sides: usize,
+pub(crate) struct Boulder {
+    pub(crate) at: P2,
+    pub(crate) t: P2,
+    pub(crate) foot: f64,
+    pub(crate) long: f64,
+    pub(crate) deep: f64,
+    pub(crate) high: f64,
+    pub(crate) lean: P2,
+    pub(crate) sides: usize,
 }
 
 /// Adds rock `b`, shaped by `id`: `add` gets a number from 0 to 1 to pick its look by and each triangle.
-pub(super) fn boulder(id: Key, b: &Boulder, add: &mut dyn FnMut(f64, Tri)) {
+pub(crate) fn boulder(id: Key, b: &Boulder, add: &mut dyn FnMut(f64, Tri)) {
     turned_boulder(id, b, [0.0, 1.0], add);
 }
 

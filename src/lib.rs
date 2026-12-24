@@ -12,6 +12,7 @@ use std::path::PathBuf;
 
 #[macro_use]
 pub mod say;
+mod ageing;
 mod ambience;
 mod areafile;
 mod assignments;

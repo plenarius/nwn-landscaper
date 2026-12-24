@@ -23,19 +23,19 @@
 
 mod corner;
 mod dead;
-mod fence;
-mod fit;
+pub(crate) mod fence;
+pub(crate) mod fit;
 mod foot;
 mod gate;
 mod hedge;
 mod iron;
-mod ivy;
+pub(crate) mod ivy;
 mod join;
 mod plinth;
-mod rough;
+pub(crate) mod rough;
 mod split;
 mod stone;
-mod wear;
+pub(crate) mod wear;
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -66,7 +66,7 @@ type Looks<'a> = [(&'a str, f64); 3];
 /// The game's moss, drawn on its stones by the shader.
 pub const MOSS: &str = "tdm01_moss01";
 /// How many metres one repeat of a stone's texture covers: finer than on the ground, so a 30 cm stone has grain.
-const REPEAT: f64 = 1.5;
+pub(crate) const REPEAT: f64 = 1.5;
 /// Triangles this far (m) under the ground are left out: the export's ground is within a few centimetres of the area's.
 const BURIED: f64 = 0.08;
 /// The core goes this far (m) under the wall's foot, so ground falling away across the wall opens no gap.
@@ -477,7 +477,7 @@ fn stretch_seed(seed: u32, k: u32) -> u32 {
 }
 
 /// A triangle's positions, texture coordinates and normals.
-type Tri = ([[f64; 3]; 3], [[f64; 2]; 3], [[f64; 3]; 3]);
+pub(crate) type Tri = ([[f64; 3]; 3], [[f64; 2]; 3], [[f64; 3]; 3]);
 
 /// A part of a wall's triangles by texture ([`STONES`], then [`CORE`]).
 #[derive(Default)]

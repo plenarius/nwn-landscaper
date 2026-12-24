@@ -106,6 +106,10 @@ fn mtr(texture: &str, ramp: &str) -> String {
 
 /// The shader of a mossy wall's stones, or a brighter or darker one's ([`crate::shared::MOSS_FS`]), and the game's own moss.
 fn moss_mtr(texture: &str, tone: i16, ramp: &str) -> String {
+    if tone == crate::ageing::AGED {
+        let mtr = mtr(texture, ramp).replace("ls_lm_fs", crate::shared::AGED_FS);
+        return mtr + &format!("texture1 {}\ntexture8 {}\n", crate::wall::MOSS, crate::ageing::BRICKS);
+    }
     let mtr = mtr(texture, ramp).replace("ls_lm_fs", crate::shared::MOSS_FS) + &format!("texture1 {}\n", crate::wall::MOSS);
     if tone == 0 { mtr } else { mtr + &format!("parameter float lsTone {:.2}\n", f32::from(tone) / 100.0) }
 }

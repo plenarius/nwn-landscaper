@@ -238,6 +238,9 @@ pub fn fingerprints(hm: &Heightmap) -> (String, Vec<String>) {
                 if o.tilt != [0.0; 2] {
                     t.update(format!("t {:?}", o.tilt.map(|v| steps(v, TURN))).as_bytes());
                 }
+                if let Some(a) = o.age {
+                    t.update(format!("a {a:?}").as_bytes());
+                }
             }
             for p in hm.ambience.iter().filter(|p| near(saved(p.x), saved(p.y))) {
                 let at = [steps(p.x, MM), steps(p.y, MM), steps(p.z, CM), steps(p.scale, TURN), steps(p.bearing, TURN)];

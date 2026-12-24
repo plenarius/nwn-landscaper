@@ -156,6 +156,9 @@ fn place(o: &Object, f: &Flat, model: [u8; 20]) -> Placed {
     if o.tilt != [0.0; 2] {
         what += &format!(":{:?}", o.tilt);
     }
+    if let Some(a) = o.age {
+        what += &format!(":{a:?}");
+    }
     Placed {
         positions,
         uvs: f.uvs.clone(),
@@ -599,6 +602,8 @@ fn build_with(
                 Arc::new(Flat::default())
             }
         };
+        let aged = o.age.filter(|_| o.baked);
+        let flat = aged.map_or_else(|| flat.clone(), |a| crate::ageing::aged(&flat, a));
         let model = digests.entry(Arc::as_ptr(&flat)).or_insert_with(|| (model_digest(&flat), flat.clone())).0;
         let upright = flat;
         let tilted = tilted(o, &upright);
@@ -618,7 +623,8 @@ fn build_with(
         // (A sliver a cut leaves, its corners in a line, would block its whole cell: `inside` holds anywhere for it.)
         p.footprint.retain(|t| area_2d(&t.map(|q| [q[0], q[1], 0.0])).abs() > 1e-6);
         // (A placeable can't stand past the edge, and needs a placeables.2da row and a tag.)
-        p.placeable |= trees && o.baked && !p.halo && o.top.is_none() && o.appearance.is_some() && o.id.is_some() && is_tree(&p);
+        p.placeable |=
+            trees && aged.is_none() && o.baked && !p.halo && o.top.is_none() && o.appearance.is_some() && o.id.is_some() && is_tree(&p);
         if p.placeable && !p.halo {
             // (The game places the appearance's walkmesh as it is: a visual transform's scale and tilt change only the model drawn,
             // `CNWSPlaceable::AddToArea`.)
@@ -687,6 +693,7 @@ fn add_bridges<'a>(
             z: 0.0,
             bearing: 0.0,
             tilt: [0.0; 2],
+            age: None,
             scale: 1.0,
             solid: true,
             baked: true,
@@ -742,6 +749,7 @@ fn add_walls(scene: &mut Scene, walls: &[crate::wall::Wall], ground: &crate::wal
                 z: 0.0,
                 bearing: 0.0,
                 tilt: [0.0; 2],
+                age: None,
                 scale: 1.0,
                 solid: true,
                 baked: true,
@@ -782,6 +790,7 @@ fn add_cover(scene: &mut Scene, hm: &crate::heightmap::Heightmap) {
             z: 0.0,
             bearing: 0.0,
             tilt: [0.0; 2],
+            age: None,
             scale: 1.0,
             solid: false,
             baked: true,
@@ -1124,6 +1133,7 @@ mod tests {
             z: 0.0,
             bearing: 0.0,
             tilt: [0.0; 2],
+            age: None,
             scale: 1.0,
             solid: true,
             baked: true,
@@ -1171,6 +1181,7 @@ mod tests {
             z: 0.5,
             bearing: 0.0,
             tilt: [0.0; 2],
+            age: None,
             scale: 1.0,
             solid: true,
             baked,
@@ -1214,6 +1225,7 @@ mod tests {
             z: 0.0,
             bearing,
             tilt,
+            age: None,
             scale: 1.0,
             solid: true,
             baked: true,
@@ -1255,6 +1267,7 @@ mod tests {
             z: 0.0,
             bearing: 0.0,
             tilt: [0.0; 2],
+            age: None,
             scale: 1.0,
             solid: true,
             baked: true,
@@ -1338,6 +1351,7 @@ mod tests {
             z,
             bearing: 0.3,
             tilt: [0.0; 2],
+            age: None,
             scale: 1.0,
             solid: true,
             baked: true,
@@ -1375,6 +1389,7 @@ mod tests {
             z: 0.0,
             bearing: 0.0,
             tilt: [0.0; 2],
+            age: None,
             scale: 1.0,
             solid: true,
             baked: true,
@@ -1424,6 +1439,7 @@ mod tests {
             z: 0.0,
             bearing: 0.0,
             tilt: [0.0; 2],
+            age: None,
             scale: 1.0,
             solid: true,
             baked: true,
@@ -1477,6 +1493,7 @@ mod tests {
             z: 0.0,
             bearing: 0.0,
             tilt: [0.0; 2],
+            age: None,
             scale: 1.0,
             solid: true,
             baked: true,

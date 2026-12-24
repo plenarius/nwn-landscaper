@@ -51,6 +51,27 @@ there is nothing to download, and no module needs a hak for them.
 - A building stands on the lowest ground under it: level the ground first, or raise it with `H`.
 - One is left out when a hak of yours replaces a tile it is cut from with another.
 
+### Age and growth
+
+Anything baked can be old: a building, a headstone, a statue, a well. Under **Age and growth** in Place, set the next one you put down
+or the one selected. In [Select](#select-several) the same controls age everything baked in the selection at once, each its own way, so
+a scattered graveyard doesn't look copied.
+
+| Control | Does |
+| --- | --- |
+| **Wear** | Stains it, takes the plaster off walls to the brick and makes a roof sag. A headstone or a statue leans and sinks a little |
+| **Moss** | Grows moss in patches, most on the roof, near the ground and on the north side |
+| **Ivy** | Climbs it from the ground, round windows and doors |
+| **Ruined** | Its walls broken off, with fallen stones and beams about it |
+| **Abandoned** | Holes in its roof with the rafters showing, its windows boarded up |
+| **Burnt out** | Most of its roof gone, soot over its windows |
+| **Reshuffle** | Ages it another way: other stains, other ivy, other holes |
+
+- All at 0 and **Standing** is the model as it was made.
+- A placeable can't age: the game draws it from its own model. Nor can an imported area's own pieces.
+- A ruin blocks walking as the whole building does: no one can go inside.
+- A big building in ruins has several times the triangles it was made with. A few in view are nothing to the game; a town of them is.
+
 ### Change one that is placed
 
 Click a placed model to select it, then:

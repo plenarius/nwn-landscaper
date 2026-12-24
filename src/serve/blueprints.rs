@@ -238,7 +238,10 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
             if !imported && !building && !super::query::resource_name_ok(&name) {
                 refuse(400, "bad resref")
             } else if p.starts_with("/api/model/") {
+                // (`age`: a baked object's, as its place in the area says: ageing.rs)
+                let age = serde_json::from_str(&query.text("age")).ok().and_then(|a| crate::ageing::Age::read(&a));
                 match crate::models::game().and_then(|g| crate::models::flat(g, &name)) {
+                    Ok(f) if age.is_some() => wall_response(&age.map_or_else(|| f.clone(), |a| crate::ageing::aged(&f, a))),
                     Ok(f) => model_response(&f),
                     Err(e) => fail(404, &e),
                 }
