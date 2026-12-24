@@ -23,6 +23,9 @@ Doors and placeables stand as their models, and creatures as theirs, dressed as 
 whose model can't be loaded, are markers). A selected creature's picture is at the top of its properties. An
 imported object standing on a dock, a bridge or an upper floor is drawn there.
 
+The flames, smoke and glows of doors and placeables are drawn too, moving while they are within 60 m of the camera. The light a
+torch throws on the ground, and the star around its lamp, show in the game only.
+
 Click a marker to select it from any tool; right-click it for its menu. A selected thing takes `Q` and `E` (turn), `Delete` and
 `Esc`. The **Show** menu says which markers show outside the Things tool. In an imported building, **Show > Cut away roofs and
 upper floors** hides what is above a height, so you can see inside.

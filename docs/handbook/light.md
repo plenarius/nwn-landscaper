@@ -72,4 +72,5 @@ On a cliff the pool lies along the top; the wall below takes a gentle wash, not 
 ## Light from what you bake
 
 A placeable baked into the tiles (with [Scatter or Place](scatter.md)) keeps its glow: a glowing crystal or mushroom still glows
-in the tile.
+in the tile. It loses its flame and smoke, in the game as in the 3D view: for a fire that burns, add it in
+[Things](things.md).
