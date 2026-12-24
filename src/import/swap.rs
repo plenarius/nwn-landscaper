@@ -18,7 +18,7 @@ use anyhow::{Context, Result};
 use base64::Engine as _;
 use mg_rules::GameData;
 
-use super::{Imported, PICK, import};
+use super::{Imported, PICK, import_as};
 use crate::heightmap::Heightmap;
 use crate::paint;
 
@@ -201,7 +201,6 @@ pub fn swap(game: &GameData, dir: &Path, x: usize, y: usize, to: Choice, before:
     anyhow::ensure!(fitting(&ts, now).contains(&to), "tile {} turned {} doesn't fit at ({x}, {y})", to.id, to.orientation);
     set_choice(&mut are.root, i, to);
     let (win, x0, y0) = window(&are.root, x, y);
-    let imp = import(game, &win)?;
     let lt = (y - y0) * 3 + (x - x0);
     let name = dir.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".import")).context("not an import's folder")?;
     let key = format!("{x:02}{y:02}");
@@ -209,6 +208,7 @@ pub fn swap(game: &GameData, dir: &Path, x: usize, y: usize, to: Choice, before:
     // Which of the tile and its neighbours matched the area as saved, before anything changes.
     let keep_path = dir.join("keep.json");
     let mut rec: crate::keep::Record = serde_json::from_slice(&std::fs::read(&keep_path)?)?;
+    let imp = import_as(game, &win, rec.mouths)?;
     let fps = before.map_or_default(|hm| crate::keep::fingerprints(hm).1);
     let mut matched = Vec::new();
     for ty in y.saturating_sub(1)..=(y + 1).min(h - 1) {
@@ -559,7 +559,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("ls-swap-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (exports, saved, again) = (root.join("exports"), root.join("saved"), root.join("again"));
-        let imp = import(&game, &are.root).unwrap();
+        let imp = super::super::import(&game, &are.root).unwrap();
         super::super::files::write(&imp, "swp", &exports).unwrap();
         let dir = exports.join("swp.import");
         std::fs::write(dir.join("area.are"), are.to_bytes().unwrap()).unwrap();

@@ -108,7 +108,9 @@ pub fn as_imported(name: &str) -> Option<Arc<AsImported>> {
         } else {
             (|| -> Result<AsImported> {
                 let game = game_for(&dir)?;
-                Ok(AsImported::of(&super::import(&game.data, &read_are(&dir)?.root)?))
+                let rec = std::fs::read(dir.join("keep.json")).ok().and_then(|b| serde_json::from_slice::<crate::keep::Record>(&b).ok());
+                let mouths = rec.is_some_and(|r| r.mouths);
+                Ok(AsImported::of(&super::import_as(&game.data, &read_are(&dir)?.root, mouths)?))
             })()
         };
         found.map_err(|e| progress!("{name}: the area as imported can't be found again ({e:#})")).ok().map(Arc::new)
