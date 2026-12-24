@@ -1034,7 +1034,7 @@ pub fn door_appearances(game: &GameData) -> Result<Vec<serde_json::Value>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Decal, EditorHaks, Effect, Flat, effects_of, import_file, normals_of, surface_texture};
+    use super::{Decal, EditorHaks, Flat, effects_of, import_file, normals_of, surface_texture};
     use crate::config::Haks;
 
     /// A hak replaced on disk as a deployment does (written beside it, then renamed over it) is opened again at the first look
