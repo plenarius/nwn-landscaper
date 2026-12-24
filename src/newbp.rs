@@ -78,6 +78,7 @@ const FIELDS: &[(&str, &str, char)] = &[
     ("utp", "Conversation", 'r'),
     ("utp", "Static", 'b'),
     ("utp", "Useable", 'b'),
+    ("utp", "AnimationState", 'b'),
     ("utp", "Plot", 'b'),
     ("utp", "HasInventory", 'b'),
     ("utp", "BodyBag", 'b'),

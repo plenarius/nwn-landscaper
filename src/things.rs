@@ -257,6 +257,8 @@ const FIELDS: &[(&str, &str, char)] = &[
     ("placeable", "Plot", 'b'),
     ("placeable", "Static", 'b'),
     ("placeable", "Useable", 'b'),
+    // (the state it starts in: `state_of`)
+    ("placeable", "AnimationState", 'b'),
     // placeable and door: lock, trap, how hard to destroy
     ("placeable", "Lockable", 'b'),
     ("placeable", "KeyRequired", 'b'),
@@ -916,6 +918,16 @@ mod tests {
     }
 
     #[test]
+    fn a_placeable_starts_in_the_state_it_is_given() {
+        let (_, ty) = fields_of(ObjectKind::Placeable).into_iter().find(|(l, _)| *l == "AnimationState").unwrap();
+        let mut s = Struct::new(0);
+        for (n, state) in [(0, "default"), (1, "open"), (2, "close"), (4, "on"), (5, "off")] {
+            set_field(&mut s, "AnimationState", ty, &serde_json::json!(n)).unwrap();
+            assert_eq!((s.get("AnimationState"), state_of(&s)), (Some(&Value::Byte(n)), state));
+        }
+    }
+
+    #[test]
     fn no_field_is_listed_twice_and_resrefs_are_scripts_or_conversations() {
         let mut seen = std::collections::HashSet::new();
         for (k, l, t) in FIELDS {
@@ -975,6 +987,9 @@ mod tests {
         let f = &chest["fields"];
         assert_eq!((f["Useable"].as_i64(), f["Locked"].as_i64(), f["OpenLockDC"].as_i64()), (Some(1), Some(0), Some(18)), "{chest}");
         assert_eq!(f["OnOpen"].as_str(), Some("nw_o2_classlow"));
+        // The game's elven lantern starts off.
+        let lantern = blueprint_fields(game, ObjectKind::Placeable, "tm_pl_lantern02").unwrap();
+        assert_eq!(lantern["fields"]["AnimationState"].as_i64(), Some(5), "{lantern}");
         // Only the kind's settings, none of another kind's.
         assert!(f.get("Type").is_none() && f.get("ScriptSpawn").is_none());
         let goblin = blueprint_fields(game, ObjectKind::Creature, "nw_goblina").unwrap();
