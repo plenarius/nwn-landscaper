@@ -14,6 +14,7 @@
 //!   `op` already taken: a retry).
 //! - `GET /api/session/events?area=&pid=&session=&after=` (`&fresh=1` after a reload): the session's events as Server-Sent
 //!   Events, from command `after + 1` on.
+//! - `POST /api/session/replace?area=&pid=` (a new area's JSON): saved in the place of the session's area, which everyone loads.
 //! - `POST /api/session/report?area=&pid=` (`{ seq, fingerprint }`): answers `{ upload, resync, saved }`.
 //! - `GET /api/session/snapshot?area=`: the area as last saved, with `X-Landscaper-Seq` and `X-Landscaper-Version`.
 //! - `PUT /api/session/snapshot?area=&pid=&seq=&fingerprint=`: the area at command `seq`, to save.
@@ -186,6 +187,24 @@ fn refused(status: u16, why: &str) -> Refused {
     Refused(status, serde_json::json!({ "error": why }))
 }
 
+/// A new area in this one's place: the session goes on under a new id, and everyone in it joins again.
+#[derive(Debug)]
+struct Replaced {
+    why: String,
+    /// The session's id until then, and who was in it.
+    before: String,
+    pids: Vec<String>,
+    /// The session stays open this long ([`JOIN_GRACE`]) with nobody in it, for them to come back to its chat.
+    at: Instant,
+}
+
+impl Replaced {
+    /// What an editor of the area that was replaced is told: it loads the new one, and drops the changes it had not sent.
+    fn told(&self) -> serde_json::Value {
+        serde_json::json!({ "why": self.why, "replaced": true })
+    }
+}
+
 #[derive(Debug)]
 struct State {
     /// The session's id: a session dropped and opened again numbers its log afresh, and an editor of the old one reloads.
@@ -212,6 +231,8 @@ struct State {
     last_save: Option<Instant>,
     /// Why the session ended under its editors (the area saved past it), who then reload.
     ended: Option<String>,
+    /// The last time a new area took this one's place under its editors ([`State::replace`]).
+    replaced: Option<Replaced>,
     /// Participants taken out of the session (an invite revoked or ended), with why: their streams say so and end.
     removed: VecDeque<(String, String)>,
     /// The last [`CHAT_KEEP`] chat messages, and the number the last one took.
@@ -238,10 +259,23 @@ impl State {
             reports: BTreeMap::new(),
             last_save: None,
             ended: None,
+            replaced: None,
             removed: VecDeque::new(),
             chat: VecDeque::new(),
             chat_no: now_ms(),
         }
+    }
+
+    /// Starts the session afresh on another area, saved as `version` in this one's place: a new id and an empty log, the chat
+    /// as it was. Everyone in it has to join again, so no command made for the old area reaches the new one.
+    fn replace(&mut self, version: String, why: String) {
+        let old = std::mem::replace(self, State::new(new_id(), version));
+        self.replaced =
+            Some(Replaced { why, before: old.id, pids: old.participants.into_iter().map(|p| p.pid).collect(), at: Instant::now() });
+        self.note_no = old.note_no;
+        self.removed = old.removed;
+        self.chat = old.chat;
+        self.chat_no = old.chat_no;
     }
 
     fn unsaved(&self) -> usize {
@@ -342,6 +376,10 @@ impl State {
     /// Checks that `pid` is in the session and is `user`'s.
     fn member(&self, pid: &str, user: &str) -> Result<(), Refused> {
         match self.participant(pid) {
+            None if self.replaced.as_ref().is_some_and(|r| r.pids.iter().any(|p| p == pid)) => {
+                let why = self.replaced.as_ref().map_or("", |r| &r.why);
+                Err(Refused(409, serde_json::json!({ "error": why, "rejoin": true, "replaced": true })))
+            }
             None => Err(Refused(
                 409,
                 serde_json::json!({ "error": "not in this area's live session (it restarted, or you were away too long): join again", "rejoin": true }),
@@ -678,7 +716,7 @@ fn find(name: &str, open: bool) -> Result<Option<Arc<Session>>, Refused> {
 fn close_if_idle(s: &Arc<Session>) {
     let mut all = sessions();
     let st = s.lock();
-    if !st.participants.is_empty() || st.unsaved() > 0 {
+    if !st.participants.is_empty() || st.unsaved() > 0 || st.replaced.as_ref().is_some_and(|r| r.at.elapsed() < JOIN_GRACE) {
         return;
     }
     drop(st);
@@ -828,6 +866,14 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                 Err(refused) => refused,
             }
         }
+        (Method::Post, "/api/session/replace") => match super::read_large_body(cx.req, super::body_max::BEDS) {
+            Ok((body, _turn)) => {
+                let done = replace(&name, &pid, &user, &body);
+                crate::audit::log("replace", Some(&name), done.is_ok(), &format!("a new area in the place of {name}, open live"));
+                answer(done)
+            }
+            Err(refused) => refused,
+        },
         _ => refuse(405, "not a route of the live session"),
     })
 }
@@ -1135,6 +1181,30 @@ fn snapshot_put(name: &str, pid: &str, user: &str, seq: u64, fingerprint: &str, 
     Ok(serde_json::json!({ "saved": seq, "version": version, "unsaved": unsaved }))
 }
 
+/// Saves `body`, a new area, in the place of the live session's, whose people then load it ([`State::replace`]). The old one is
+/// kept beside it (`areas/<name>.json.replaced-<Unix seconds>`), so it is refused while the session has changes not saved yet.
+fn replace(name: &str, pid: &str, user: &str, body: &[u8]) -> Result<serde_json::Value, Refused> {
+    let s = find(name, false)?
+        .ok_or_else(|| Refused(409, serde_json::json!({ "error": "no live session on this area: join it first", "rejoin": true })))?;
+    let mut st = s.lock();
+    st.member(pid, user)?;
+    if crate::workspace::guest_of().is_some() {
+        return Err(refused(403, "only the area's owner can replace it"));
+    }
+    if st.unsaved() > 0 {
+        return Err(Refused(409, serde_json::json!({ "error": "the area has changes not saved yet: save them first", "unsaved": true })));
+    }
+    let by = st.participant(pid).map_or_default(|p| p.by.clone());
+    let (_, version) = super::areas::replace_live(name, body)
+        .map_err(|e| refused(if e.downcast_ref::<crate::quota::Full>().is_some() { 413 } else { 400 }, &format!("{e:#}")))?;
+    st.replace(version.clone(), format!("{by} put a new area in the place of this one"));
+    if let Err(e) = s.rewrite(&st, &[]) {
+        progress!("{}: {e:#}", s.log_path().display());
+    }
+    s.wake.notify_all();
+    Ok(serde_json::json!({ "replaced": name, "version": version }))
+}
+
 /// An event stream, once the request is checked: run on a thread of its own ([`EventStream::run`]).
 pub(super) struct EventStream {
     session: Arc<Session>,
@@ -1179,6 +1249,12 @@ pub(super) fn events(cx: &mut Ask<'_>) -> Reply {
     {
         let mut st = s.lock();
         st.sweep();
+        // (An editor of an area another has replaced doesn't take its place again: it joins afresh.)
+        if st.replaced.as_ref().is_some_and(|r| r.pids.contains(&pid))
+            && let Err(Refused(status, body)) = st.member(&pid, &user)
+        {
+            return json_response(status, &body).into();
+        }
         // (After a restart nobody is in the session: an editor coming back takes its place again.)
         if let Err(Refused(status, body)) = st.enter(&pid, &by, &user, kind, after) {
             return json_response(status, &body).into();
@@ -1253,6 +1329,8 @@ impl EventStream {
         let s = &self.session;
         let (mut sent, mut note_no, mut chat_no) = (self.after, 0, 0);
         let mut first = true;
+        // (the session's id as this stream began: another since means a new area took this one's place)
+        let mut id = String::new();
         loop {
             let mut out = String::new();
             let mut end = false;
@@ -1274,12 +1352,11 @@ impl EventStream {
                     if first {
                         first = false;
                         note_no = st.note_no;
+                        id.clone_from(&st.id);
                         if !self.wanted.is_empty() && self.wanted != st.id {
-                            event(
-                                &mut out,
-                                "reload",
-                                &serde_json::json!({ "why": "the live session restarted afresh: load the area again" }),
-                            );
+                            let told = st.replaced.as_ref().filter(|r| r.before == self.wanted).map(Replaced::told);
+                            let afresh = || serde_json::json!({ "why": "the live session restarted afresh: load the area again" });
+                            event(&mut out, "reload", &told.unwrap_or_else(afresh));
                             end = true;
                             break;
                         }
@@ -1289,6 +1366,11 @@ impl EventStream {
                         hello["chat"] = st.chat_history().into();
                         chat_no = st.chat_no;
                         event(&mut out, "hello", &hello);
+                    }
+                    if id != st.id {
+                        event(&mut out, "reload", &st.replaced.as_ref().map_or_default(Replaced::told));
+                        end = true;
+                        break;
                     }
                     if let Some(why) = &st.ended {
                         event(&mut out, "reload", &serde_json::json!({ "why": why }));
@@ -1352,7 +1434,8 @@ impl EventStream {
                     }
                     // (Waking at least every GRACE: a participant who left without a word is swept and the others told.)
                     st = s.wake.wait_timeout(st, left.min(GRACE)).unwrap_or_else(PoisonError::into_inner).0;
-                    if !st.participants.iter().any(|p| p.pid == self.pid) && !st.removed.iter().any(|(p, _)| *p == self.pid) {
+                    if id == st.id && !st.participants.iter().any(|p| p.pid == self.pid) && !st.removed.iter().any(|(p, _)| *p == self.pid)
+                    {
                         // (They left, or were swept as away: the stream ends, and an editor awake again opens another.)
                         end = true;
                         break;

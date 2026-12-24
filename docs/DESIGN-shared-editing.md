@@ -60,6 +60,7 @@ the session sees them (see "Invites" below).
 | `POST /api/session/report?area=&pid=` | `{ seq, fingerprint }` | `{ upload, resync, saved }` |
 | `GET /api/session/snapshot?area=` | | the area as saved; `X-Landscaper-Seq`, `X-Landscaper-Version`, `X-Landscaper-Session` |
 | `PUT /api/session/snapshot?area=&pid=&seq=&fingerprint=` | the area's JSON | `{ saved, version, unsaved }` |
+| `POST /api/session/replace?area=&pid=` | a new area's JSON | `{ replaced, version }` |
 | `GET /api/session?area=` | | `{ active, participants, unsaved }` |
 | `POST /api/session/chat?area=&pid=` | `{ text }` | `{ no }` |
 | `POST /api/session/look?area=&pid=&view=` | the area as a save holds it | `{ job, running, eta_s }` (202), or the picture (200) |
@@ -80,7 +81,7 @@ The stream's events, each one line of JSON:
 | `chat` | `{ no, at, pid, by, kind, text }` |
 | `saved` | `{ seq, version, fingerprint }` |
 | `resync` | `{ why }`: this editor differs from the save |
-| `reload` | `{ why }`, then the stream ends: the editor is too far behind, ahead of the log, or the session it knew is gone |
+| `reload` | `{ why }`, then the stream ends: the editor is too far behind, ahead of the log, or the session it knew is gone. With `replaced: true`, a new area took this one's place |
 | `removed` | `{ why }`, then the stream ends: an invitee's invite was revoked or ran out; they don't join again |
 | `ping` | `{ head }`, every 5 s when nothing else is sent |
 
@@ -88,6 +89,14 @@ The stream's events, each one line of JSON:
 command twice. The engine keeps 512 commands before the last save for that; an editor further behind is told to reload. A
 session dropped and opened again has a new id (`session`), so an editor that knew the old one reloads instead of reading another
 log's numbers.
+
+## Replacing the area
+
+`POST /api/session/replace` puts a new area in the place of the one being edited (the MCP server's `new_area` with `replace`,
+once a person in the chat has said yes). The engine keeps the old one beside it, as any replaced area, so it refuses while the
+log holds changes not saved yet (`{ unsaved: true }`: save a snapshot, then ask again). The session gets a new id and an empty log;
+its chat and the area's invites stay. Everyone in it is told `reload` with `replaced: true`, joins again and loads the new area:
+their unsent changes and their undo belonged to the old one, and go. An invitee can't replace the owner's area.
 
 ## Chat
 

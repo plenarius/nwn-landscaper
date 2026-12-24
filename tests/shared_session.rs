@@ -347,6 +347,53 @@ fn a_snapshot_is_saved_through_the_areas_own_save_and_lets_the_log_go() {
 }
 
 #[test]
+fn a_new_area_takes_the_place_of_one_being_edited_and_everyone_loads_it() {
+    let s = Server::start("replace");
+    assert_eq!(s.save("cave", r#","n":0"#), 200);
+    let a = s.join("cave", "Ann");
+    let b = s.join("cave", "Bob");
+    let (pa, pb) = (a["pid"].as_str().unwrap(), b["pid"].as_str().unwrap());
+    let old = a["session"].as_str().unwrap();
+    let mut eb = s.events(&format!("area=cave&pid={pb}&session={old}&after=0"));
+    s.post(&format!("/api/session/chat?area=cave&pid={pb}"), &json!({ "text": "yes" }));
+    s.command("cave", pb, "b1", &stroke(1));
+    let new = json!({ "name": "cave", "tiles": 5, "heights": "BBBB" });
+    let replace = |pid: &str| s.post(&format!("/api/session/replace?area=cave&pid={pid}"), &new);
+    // Not over changes that no copy holds yet, and not from outside the session.
+    let (st, v) = replace(pa);
+    assert_eq!((st, v["unsaved"].as_bool()), (409, Some(true)), "{v}");
+    assert_eq!(replace("p0123456789abcdef").0, 409);
+    let snap = br#"{"name":"cave","tiles":3,"heights":"AAAA","n":3}"#;
+    let fp = "fd51ff1e840f0f11";
+    for pid in [pa, pb] {
+        s.post(&format!("/api/session/report?area=cave&pid={pid}"), &json!({ "seq": 1, "fingerprint": fp }));
+    }
+    let target = format!("/api/session/snapshot?area=cave&pid={pa}&seq=1&fingerprint={fp}");
+    assert_eq!(s.send("PUT", &target, snap).0, 200);
+    let (st, v) = replace(pa);
+    assert_eq!(st, 200, "{v}");
+    assert_eq!(serde_json::from_slice::<Value>(&std::fs::read(s.areas().join("cave.json")).unwrap()).unwrap(), new);
+    let kept = std::fs::read_dir(s.areas()).unwrap().map(|f| f.unwrap()).find(|f| f.file_name().to_string_lossy().contains(".replaced-"));
+    assert_eq!(std::fs::read(kept.expect("the old area kept").path()).unwrap(), snap);
+    // Bob is told, and nothing he made for the old area is taken, nor his place given back by a reconnect.
+    let told = eb.next_named("reload", SEC).unwrap();
+    assert!(told["replaced"] == true && told["why"].as_str().unwrap().starts_with("Ann put a new area"), "{told}");
+    let (st, v) = s.command("cave", pb, "b2", &stroke(2));
+    assert_eq!((st, v["replaced"].as_bool()), (409, Some(true)), "{v}");
+    let (st, _, body) = s.send("GET", &format!("/api/session/events?area=cave&pid={pb}&session={old}&after=1"), b"");
+    assert!(st == 409 && body.contains("\"replaced\":true"), "{body}");
+    // He joins again: the new area, a log from its start, and the chat as it was.
+    let b = s.join("cave", "Bob");
+    assert!(b["session"] != old && b["head"] == 0 && b["chat"][0]["text"] == "yes", "{b}");
+    let (_, _, body) = s.send("GET", "/api/session/snapshot?area=cave", b"");
+    assert_eq!(serde_json::from_str::<Value>(&body).unwrap(), new);
+    assert_eq!(s.command("cave", b["pid"].as_str().unwrap(), "b3", &stroke(3)).1["seq"], 1);
+    // The new log outlives a restart.
+    let s = s.restart();
+    assert_eq!(s.join("cave", "Ann")["head"], 1);
+}
+
+#[test]
 fn the_unsaved_log_outlives_a_restart_and_the_editors_carry_on() {
     let s = Server::start("restart");
     assert_eq!(s.save("cave", ""), 200);
