@@ -674,6 +674,15 @@ fn list_areas() -> serde_json::Value {
     serde_json::json!({ "areas": out.into_iter().map(|(_, v)| v).collect::<Vec<_>>(), "unlisted": unlisted })
 }
 
+/// The `width` samples across in the middle of `grid` (`bytes` each), which has `halo` more on every side. None when it isn't whole rows.
+fn middle(grid: &[u8], bytes: usize, width: usize, halo: usize) -> Option<Vec<u8>> {
+    let row = (width + 2 * halo) * bytes;
+    let rows = grid.len() / row;
+    (grid.len().is_multiple_of(row) && rows > 2 * halo).then(|| {
+        grid.chunks_exact(row).skip(halo).take(rows - 2 * halo).flat_map(|r| &r[halo * bytes..(halo + width) * bytes]).copied().collect()
+    })
+}
+
 /// An area as the editor keeps one (Area.toJSON), as JSON: its saved working copy as it was saved, else its last export (header,
 /// heights and paint in base64). With the working copy's [`version`] ([`NO_COPY`] for an export).
 pub(super) fn load_area(name: &str) -> Result<(Vec<u8>, String)> {
@@ -689,12 +698,29 @@ pub(super) fn load_area(name: &str) -> Result<(Vec<u8>, String)> {
     let mut h: serde_json::Value =
         serde_json::from_str(&crate::atomic::read_to_string(&dir.join(format!("{name}.json"))).context("no such exported area")?)?;
     let b64 = base64::engine::general_purpose::STANDARD;
-    h["heights"] = b64.encode(crate::atomic::read(&dir.join(format!("{name}.f32")))?).into();
+    let mut grids = vec![("heights", 4, crate::atomic::read(&dir.join(format!("{name}.f32")))?)];
     if let Ok(m) = crate::atomic::read(&dir.join(format!("{name}.materials"))) {
-        h["materials"] = b64.encode(m).into();
+        grids.push(("materials", 1, m));
     }
     if let Some(f) = h["blend"].as_str().map(str::to_string) {
-        h["blend"] = crate::atomic::read(&dir.join(f)).map_or(serde_json::Value::Null, |b| b64.encode(b).into());
+        h["blend"] = serde_json::Value::Null;
+        grids.extend(crate::atomic::read(&dir.join(f)).ok().map(|b| ("blend", 2, b)));
+    }
+    // An export with ground past the area's edge has it in the same grids, the area in their middle: the editor keeps it apart, as
+    // the area's band.
+    let halo = h["halo"].as_u64().unwrap_or(0) as usize;
+    if halo > 0 {
+        let width = h["width"].as_u64().context("the export has no width")? as usize;
+        let mut band = serde_json::json!({ "n": halo });
+        for (key, bytes, grid) in &mut grids {
+            band[*key] = b64.encode(&grid).into();
+            *grid = middle(grid, *bytes, width, halo).with_context(|| format!("the export's {key} don't fit its size"))?;
+        }
+        h["band"] = band;
+        h.as_object_mut().context("the export's header isn't an object")?.remove("halo");
+    }
+    for (key, _, grid) in grids {
+        h[key] = b64.encode(grid).into();
     }
     if h["palette"].is_null() {
         h["palette"] = serde_json::json!(["grassMedium"]);
@@ -846,6 +872,15 @@ fn resref_ok(n: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 3 by 2 samples of two bytes, one more on every side: the area's own, row by row; a grid that isn't whole rows is refused.
+    #[test]
+    fn the_area_is_the_middle_of_a_grid_with_ground_past_its_edge() {
+        let grid: Vec<u8> = (0..20u8).flat_map(|k| [k, 100 + k]).collect();
+        assert_eq!(middle(&grid, 2, 3, 1).unwrap(), [6u8, 7, 8, 11, 12, 13].map(|k| [k, 100 + k]).concat());
+        assert!(middle(&grid[..38], 2, 3, 1).is_none());
+        assert!(middle(&grid[..20], 2, 3, 1).is_none());
+    }
 
     #[test]
     fn an_originals_links_are_those_its_export_keeps_with_the_tags_it_gives() {
