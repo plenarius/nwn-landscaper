@@ -52,6 +52,7 @@ pub(super) fn top_view(
     // Faces looking down (a cave's ceiling, generator/ceiling.rs) are back faces seen from above, which the game does not draw;
     // nwn-bake draws both sides.
     scene.triangles.retain(|t| !looks_down(t.p));
+    leave_out_mist(&mut scene);
     let size = scene.size();
     if std::env::var_os("LS_TIMING").is_some() {
         progress!("  minimap: game opened {t_open:.1}s, scene {:.1}s", t0.elapsed().as_secs_f32() - t_open);
@@ -68,6 +69,16 @@ pub(super) fn top_view(
     };
     let rendered = nwn_bake::iso::render(&scene, &o)?;
     rendered.pictures.into_iter().next().context("no top view")
+}
+
+/// Takes the mist ([`crate::mist`]) out of `scene`: only its shader makes it faint, and nwn-bake, without it, draws solid white.
+pub(crate) fn leave_out_mist(scene: &mut nwn_bake::area::Scene) {
+    drop_mist(&scene.textures, &mut scene.triangles);
+}
+
+fn drop_mist(textures: &[nwn_bake::area::SceneTexture], faces: &mut Vec<nwn_bake::area::Triangle>) {
+    let mist: Vec<bool> = textures.iter().map(|t| [crate::mist::NOISE, crate::mist::GATE].contains(&t.name.as_str())).collect();
+    faces.retain(|t| !mist.get(t.texture as usize).is_some_and(|m| *m));
 }
 
 /// Whether a face looks down more than it looks sideways (its unit normal's up part under -0.7).
@@ -163,6 +174,25 @@ pub(super) fn slice(top: &Picture, tiles: [usize; 2], under: &[mg_image::Rgba]) 
 mod tests {
     use super::*;
     use nwn_bake::iso::Transform;
+
+    #[test]
+    fn mist_is_left_out_and_the_rest_stays() {
+        let texture = |name: &str| nwn_bake::area::SceneTexture { name: name.into(), image: None };
+        let mut textures: Vec<_> = ["grass", crate::mist::NOISE, crate::mist::GATE].map(texture).into();
+        let face = |texture: u32| nwn_bake::area::Triangle {
+            p: [[0.0; 3]; 3],
+            uv: [[0.0; 2]; 3],
+            texture,
+            part: nwn_bake::area::Part::Tile(0),
+            chasm: false,
+        };
+        let mut faces: Vec<_> = [0, 1, 0, 2].map(face).into();
+        drop_mist(&textures, &mut faces);
+        assert_eq!(faces.iter().map(|t| t.texture).collect::<Vec<_>>(), [0, 0]);
+        textures.truncate(1);
+        drop_mist(&textures, &mut faces);
+        assert_eq!(faces.len(), 2);
+    }
 
     /// A top view of a `tiles` area at [`OVERSAMPLE`], each pixel coloured by where it is: red the column, green the row (from
     /// the top), blue 255 in the south-west tile only; transparent in the north-east tile.
