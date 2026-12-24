@@ -450,6 +450,44 @@ pub fn search_textures(game: &GameData, q: &str, limit: usize, cut_out_only: boo
         .collect()
 }
 
+/// One of [`hak_textures`]: its name and its hak's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HakTexture {
+    /// The texture.
+    pub name: String,
+    /// The hak it comes from.
+    pub hak: String,
+}
+
+/// The haks' own surface textures ([`surface_texture`]), by name: what a builder may add to the texture library. A map that goes
+/// with another picture (`<name>_n`, its normal map; `_s`, `_r`, `_h`, `_i` likewise) is left out. Read once for each game.
+pub fn hak_textures(game: &GameData) -> Arc<Vec<HakTexture>> {
+    type Kept = Vec<(usize, Arc<Vec<HakTexture>>)>;
+    static KEPT: Mutex<Kept> = Mutex::new(Vec::new());
+    let key = game_key(game);
+    if let Some((_, l)) = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().find(|(k, _)| *k == key) {
+        return l.clone();
+    }
+    let names = texture_names(game);
+    let list: Vec<HakTexture> = names
+        .iter()
+        .filter(|n| surface_texture(n) && !is_map_of(n, |base| names.binary_search_by(|x| x.as_str().cmp(base)).is_ok()))
+        .filter_map(|n| {
+            let r = mg_core::ResRef::cut(n)?;
+            let label = [ResType::DDS, ResType::TGA].iter().find_map(|&t| game.resman.origin(&mg_resman::ResKey::new(r, t)))?;
+            Some(HakTexture { name: n.clone(), hak: label.strip_prefix("hak:")?.to_ascii_lowercase() })
+        })
+        .collect();
+    let list = Arc::new(list);
+    KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((key, list.clone()));
+    list
+}
+
+/// Whether texture `name` is another's map: that one's name, which `there` knows, and `_n`, `_s`, `_r`, `_h` or `_i`.
+fn is_map_of(name: &str, there: impl Fn(&str) -> bool) -> bool {
+    ["_n", "_s", "_r", "_h", "_i"].iter().any(|t| name.strip_suffix(t).is_some_and(&there))
+}
+
 /// Where model `model` comes from: the hak's name, `game`, or None when no layer has it.
 fn source_of(game: &GameData, model: &str) -> Option<String> {
     let r = mg_core::ResRef::cut(model)?;
@@ -874,6 +912,13 @@ mod tests {
         {
             assert!(!surface_texture(n), "{n}");
         }
+    }
+
+    #[test]
+    fn a_map_that_goes_with_a_picture_is_no_texture_of_its_own() {
+        let there = |n: &str| n == "road";
+        assert!(super::is_map_of("road_n", there) && super::is_map_of("road_s", there));
+        assert!(!super::is_map_of("road", there) && !super::is_map_of("wall_n", there) && !super::is_map_of("road_x", there));
     }
 
     #[test]

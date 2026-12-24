@@ -220,7 +220,7 @@ fn content_key(img: &Rgba, metres: f64) -> String {
 impl Library {
     /// Whether `id` can join this library as it is: no texture has it or its resref in the hak, and it isn't the starter set's or
     /// starts with an installed pack's prefix (a later install of the starter set, or of the pack, would take it as theirs).
-    fn free_for(&self, id: &str, starter: &[String]) -> bool {
+    pub(super) fn free_for(&self, id: &str, starter: &[String]) -> bool {
         let hak = paint::resref(id);
         let lower = id.to_ascii_lowercase();
         !self.entries.iter().filter_map(|e| e["id"].as_str()).any(|i| i.eq_ignore_ascii_case(id) || paint::resref(i) == hak)
@@ -241,7 +241,7 @@ impl Library {
     }
 
     /// Whether the library's texture `id` is `img` with `metres`.
-    fn same_picture(&self, id: &str, img: &Rgba, metres: f64) -> bool {
+    pub(super) fn same_picture(&self, id: &str, img: &Rgba, metres: f64) -> bool {
         self.metres_of(id) == metres
             && self.render_of(id).filter(|r| crate::packs::plain_name(r)).and_then(|r| paint::read_png(&self.dir.join(r)).ok()).is_some_and(
                 |mine| {
@@ -321,11 +321,11 @@ pub fn list() -> Result<Vec<Value>> {
     Ok(Library::open(&paint::texture_dir())?.entries.into_iter().filter(|e| e.get("brought").is_some()).collect())
 }
 
-/// A brought-in texture that areas still paint with (answered 409, as a pack's).
+/// A texture that was to be taken out and that areas still paint with (answered 409, as a pack's).
 #[derive(Debug)]
 pub struct InUse {
-    /// The texture's id.
-    pub id: String,
+    /// The texture's name in the palette.
+    pub name: String,
     /// The areas, as `area` or `user: area` on a team server.
     pub areas: Vec<String>,
 }
@@ -339,7 +339,7 @@ impl std::fmt::Display for InUse {
             "{} paint{} with {}: {}{more}. Paint over it and export again first: an area whose textures are gone doesn't export",
             if self.areas.len() == 1 { "1 area" } else { "areas" },
             if self.areas.len() == 1 { "s" } else { "" },
-            self.id,
+            self.name,
             shown.join(", ")
         )
     }
@@ -354,21 +354,31 @@ pub fn remove(id: &str) -> Result<Value> {
 }
 
 fn remove_from(dir: &Path, id: &str, used: &dyn Fn(&[String]) -> Vec<String>) -> Result<Value> {
+    take_out(dir, id, used, &|e| {
+        ensure!(e.get("brought").is_some(), "{id} wasn't brought in with an area: only those are taken out one by one");
+        Ok(())
+    })
+}
+
+/// Takes the texture `id` out of the library in `dir`: its entry, then its pictures. Refused where `may` refuses its entry, and
+/// ([`InUse`]) while an area paints with it.
+pub(super) fn take_out(dir: &Path, id: &str, used: &dyn Fn(&[String]) -> Vec<String>, may: &dyn Fn(&Value) -> Result<()>) -> Result<Value> {
     let _one = super::lock();
     let mut library = Library::open(dir)?;
     let at = library.entries.iter().position(|e| e["id"].as_str().is_some_and(|i| i.eq_ignore_ascii_case(id)));
     let at = at.with_context(|| format!("the library has no texture {id}"))?;
     let entry = library.entries[at].clone();
-    ensure!(entry.get("brought").is_some(), "{id} wasn't brought in with an area: only those are taken out one by one");
+    may(&entry)?;
     let id = entry["id"].as_str().unwrap_or(id).to_string();
     let areas = used(std::slice::from_ref(&id));
     if !areas.is_empty() {
-        return Err(InUse { id, areas }.into());
+        let name = entry["name"].as_str().unwrap_or(&id).to_string();
+        return Err(InUse { name, areas }.into());
     }
     library.entries.remove(at);
     library.save()?;
     // (After the catalog: it never names a picture that is gone.)
-    for k in ["render", "file", "swatch"] {
+    for k in ["render", "file", "swatch", "normal"] {
         if let Some(f) = entry[k].as_str().filter(|f| crate::packs::plain_name(f)) {
             let _ = std::fs::remove_file(dir.join(f));
         }

@@ -24,6 +24,7 @@ mod import;
 mod invites;
 mod look;
 mod open_files;
+mod own_textures;
 mod packs;
 mod previews;
 mod query;
@@ -359,6 +360,9 @@ fn takes_turn(method: &Method, path: &str) -> bool {
                 | "/api/area-file"
                 | "/api/textures/starter"
                 | "/api/textures/brought/remove"
+                | "/api/textures/own"
+                | "/api/textures/own/picture"
+                | "/api/textures/own/remove"
                 | "/api/textures/packs/remove"
         ),
         Method::Delete => path == "/api/area",
@@ -626,6 +630,9 @@ mod body_max {
     pub const FIELDS: usize = 256 << 10;
     /// An area's underlay picture (`/api/underlay`): a battlemat or a scanned map page.
     pub const UNDERLAY: usize = 16 << 20;
+    /// A picture for the texture library and its normal map (`/api/textures/own/picture`): a 4096 px TGA is 64 MB. Over
+    /// [`AREA`] it takes a [`Large`] turn.
+    pub const PICTURE: usize = 144 << 20;
     /// A file the app saves where the person chooses (`/api/app/save`): an area file (at most 128 MB) or a package, which
     /// carries the area's haks.
     pub const SAVE: usize = 1 << 30;
@@ -844,13 +851,14 @@ struct Ask<'a> {
 
 /// The API's areas, asked in turn: each answers the requests that are its own and returns `None` for the rest. No two
 /// match the same request; anything left is a file of the editor (GET) or refused with 405.
-const ROUTES: [fn(&mut Ask<'_>) -> Option<Answer>; 20] = [
+const ROUTES: [fn(&mut Ask<'_>) -> Option<Answer>; 21] = [
     team::route,
     invites::route,
     handover::route,
     session::route,
     app::route,
     haks::route,
+    own_textures::route,
     packs::route,
     skies::route,
     areas::route,

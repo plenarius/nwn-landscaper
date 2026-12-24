@@ -194,5 +194,13 @@ one, at `textures/<id>_n.png` beside `textures/<id>.png`, the same size, green u
   would with their lines of `src/starter_textures.json`, and answers `{ added, kept, problems }`. A library texture of that id
   is kept as it is.
 
+- **`GET /api/textures/own`**: `{ add, own, haks, haks_error }`: whether this user may add, the library's own textures, and the
+  editor's haks that have textures. **`GET /api/textures/own/haks?q=&hak=&skip=`** lists those, 200 at a time.
+- **`POST /api/textures/own`** (admins): `{ textures: [{ resref, name }], category, surface, metres }` adds textures of the haks or
+  the game; `{ textures: [{ id, name, how }], problems }`, `how` being `added`, `updated` or `kept`.
+- **`POST /api/textures/own/picture?file=&name=&category=&surface=&metres=`** (admins): adds the picture file in the body. With
+  `normal=<file name>`, its normal map follows it there, the first `colour=<bytes>` being the picture's own.
+- **`POST /api/textures/own/remove?id=<id>`** (admins): takes one out, or 409 with `{ error, areas }` while areas paint with it.
+
 On a team server, installs and removals go into the activity log (`texture_pack`), and starter textures added
 (`texture_starter`), by an admin or by an area file that paints with one the library lacks.

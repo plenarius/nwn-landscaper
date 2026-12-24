@@ -36,7 +36,8 @@ All the settings are in [CONFIGURATION.md](CONFIGURATION.md).
 
 The editor paints with a texture library, a folder in the data folder. The Landscaper ships none: on the first run with no library
 it builds a starter set (about 40 ground, rock, sand, snow, floor and wall textures) from your own game files, so a fresh
-install works. To add your own:
+install works. To add your own, use **Add your own…** in the Paint panel ([Your own
+textures](handbook/paint.md#your-own-textures)), or the command line:
 
 ```sh
 landscaper textures build path/to/pictures --category Grass      # PNG, TGA or DDS; a subfolder is a category

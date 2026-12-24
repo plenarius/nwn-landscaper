@@ -48,7 +48,7 @@ enum Reach {
 
 /// The routes an invitee's editor reads as itself: none reads a workspace's areas (the game's content, the texture library,
 /// skies, the particle pack, previews the review service bakes). Anything not here or in [`reach`] is refused.
-const OWN_ROUTES: [&str; 19] = [
+const OWN_ROUTES: [&str; 20] = [
     "/api/me",
     "/api/things-meta",
     "/api/blueprints",
@@ -64,6 +64,7 @@ const OWN_ROUTES: [&str; 19] = [
     "/api/door-appearances",
     "/api/game-textures",
     "/api/skies",
+    "/api/textures/own",
     "/api/textures/packs",
     "/api/textures/starter",
     "/api/preview/item",
@@ -563,6 +564,8 @@ mod tests {
             post("/api/view-as?user=alice"),
             get("/api/dev-trial"),
             post("/api/textures/packs/install?id=x"),
+            post("/api/textures/own"),
+            post("/api/textures/own/picture?file=a.png"),
             get("/api/haks"),
         ];
         for r in forbidden {
