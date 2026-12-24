@@ -145,6 +145,7 @@ fn ground_json(b: &Block, lights: Option<&Value>) -> Value {
         "materials": paint,
         "chasm": b.chasm.as_ref().map(|c| b64.encode(c)),
         "blend": b.blend.as_ref().map(|c| b64.encode(c.as_flattened())),
+        "cover": b.cover.as_ref().map(|c| b64.encode(c)),
         "lights": lights,
     })
 }
@@ -175,6 +176,8 @@ struct GroundBody {
     chasm: Option<String>,
     #[serde(default)]
     blend: Option<String>,
+    #[serde(default)]
+    cover: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -212,8 +215,11 @@ fn block_of(g: &GroundBody) -> Result<Block> {
     let heights = heights.as_chunks::<4>().0.iter().map(|q| f32::from_le_bytes(*q)).collect();
     let chasm = g.chasm.as_deref().map(|s| bytes("chasm mask", s)).transpose()?;
     let blend = g.blend.as_deref().map(|s| bytes("blend layer", s)).transpose()?;
+    let cover = g.cover.as_deref().map(|s| bytes("ground cover", s)).transpose()?;
     let paint = g.paint.as_deref().or(g.materials.as_deref()).context("the ground's paint (or materials)")?;
-    Block::new(n, n, heights, bytes("paint", paint)?, chasm).and_then(|b| b.with_blend(blend.as_deref()))
+    Block::new(n, n, heights, bytes("paint", paint)?, chasm)
+        .and_then(|b| b.with_blend(blend.as_deref()))
+        .and_then(|b| b.with_cover(cover.as_deref()))
 }
 
 fn save(root: &std::path::Path, set: &str, id: &str, body: &[u8]) -> Result<Value> {

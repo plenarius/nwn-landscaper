@@ -387,6 +387,13 @@ pub(crate) fn request(text: &str) -> Result<Request> {
     {
         extra.insert("walls", w.clone());
     }
+    // Painted ground cover, none under the curves (js/cover.js coverShown).
+    if let Some(mut c) = o["cover"].as_str().and_then(|c| b64.decode(c).ok()).filter(|c| c.len() == n) {
+        crate::cover::clear_curves(&mut c, &o["curves"]);
+        if c.iter().any(|v| *v != 0) {
+            extra.insert("cover", raw_of(&b64.encode(&c)));
+        }
+    }
     // The export settings as saved; none when never chosen (crate::export_settings reads an older area's from its atmosphere).
     if o["export"].is_object()
         && let Some(e) = r.get("export")

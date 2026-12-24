@@ -24,6 +24,8 @@
 //! way. A sample under less than [`WET_DEPTH`] is dry ground to walk and paint ([`Heightmap::water_level`]), but the water's
 //! surface is drawn over it too ([`Heightmap::surface_level`]), so the shore is where the ground comes up through it.
 //!
+//! Ground cover, optional: `"cover"`, painted pebbles, grass, weeds and flowers, one byte a sample in base64 (see `cover`).
+//!
 //! Chasms, optional: `"chasm": [[first, count], ...]`, runs of samples (indices in the order above) that drop away into a bottomless
 //! chasm: each is lowered to [`CHASM_DEPTH`] under its rim (the nearest sample that is not in a chasm, see [`fit_chasm`]), nothing
 //! walks there, and it is drawn fading to black. Water never fills a chasm.
@@ -691,6 +693,8 @@ pub struct Heightmap {
     pub palette: Vec<String>,
     /// Each sample's second texture and its weight (see the module comment); empty when the area has none.
     pub blend: Vec<[u8; 2]>,
+    /// Painted ground cover, one byte a sample of the halo's grid (the area's without one; see `cover`); empty: none.
+    pub cover: Vec<u8>,
     /// Each sample's water level (NaN: dry), from the water bodies, the shallows under [`WET_DEPTH`] included.
     pub water: Vec<f32>,
     /// Cave entrances, from the editor.
@@ -1059,6 +1063,7 @@ pub(crate) fn read(json_path: &Path) -> Result<Arc<Heightmap>> {
         materials,
         palette,
         blend,
+        cover: crate::cover::of(&j["cover"], width, height, n, spacing)?,
         atmosphere: j.get("atmosphere").filter(|a| a.is_object()).cloned(),
         export: j.get("export").filter(|a| a.is_object()).cloned(),
         things: j["things"]
@@ -2203,6 +2208,7 @@ pub(crate) mod tests {
             data: vec![0.0, 1.0, 2.0, 0.0, 1.0, 2.0, 4.0, 5.0, 6.0],
             materials: vec![],
             blend: vec![],
+            cover: vec![],
             palette: vec![],
             atmosphere: None,
             export: None,
@@ -2305,6 +2311,7 @@ pub(crate) mod tests {
             data: vec![0.0; 9],
             materials: vec![],
             blend: vec![],
+            cover: vec![],
             palette: vec![],
             atmosphere: None,
             export: None,

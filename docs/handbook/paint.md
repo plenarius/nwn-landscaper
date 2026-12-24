@@ -122,6 +122,25 @@ To paint a whole part of the area at once (a meadow, a rock face, a road's verge
 
 ![A shape filled with grey rock](../assets/handbook/shape.webp)
 
+## Ground cover
+
+**Ground cover**, above the textures, grows small things out of the ground where you paint: a few blades of grass here, a flower
+there. They are part of the ground in the game, not placeables, so they cost no objects and nobody can click them or bump into
+them.
+
+1. Pick **Pebbles**, **Grass**, **Weeds**, **Flowers** or **Mixed** (mostly grass, with some of each of the others).
+2. Set **Amount**: a few here and there at a third, thick at full. They grow in loose patches, never evenly.
+3. Paint with the brush or fill a shape. The texture goes down too; tick **Cover only** to keep the ground as it is.
+
+To take cover off, pick **None** and paint over it. With **Cover only** ticked, None takes the plants and leaves the texture.
+
+- Nothing grows on steep ground, under water, in a chasm, under walls or solid objects, or on a road, stream or other curve drawn
+  over it. Move the road and the cover is there again. Cover painted onto a road after it was drawn does grow on it.
+- Cover at the area's edge goes on thinning out over the scenery past it.
+- A tile covered thickly adds up to about 380 KB of model. Paint it where players walk, not over the whole of a large area.
+
+![Mixed ground cover painted on grass](../assets/handbook/ground-cover.webp)
+
 ## Edges in the game
 
 Where two textures meet, the export doesn't draw the paint's grid (a point every 0.625 m). Hard paint is smoothed over about

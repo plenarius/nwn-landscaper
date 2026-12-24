@@ -26,7 +26,7 @@
 //! |---|---|
 //! | 4 | `LSCB` |
 //! | 2 | format, 1 |
-//! | 2 | flags: 1 when a chasm mask follows, 2 when a blend layer does |
+//! | 2 | flags: 1 when a chasm mask follows, 2 when a blend layer does, 4 when ground cover does |
 //! | 2, 2 | width and height in samples |
 //! | 4 a sample | heights in metres (f32), rows from the south, each west to east |
 //! | 1 a sample | paint: an index into the header's `palette` |
@@ -156,13 +156,15 @@ pub struct Block {
     pub chasm: Option<Vec<u8>>,
     /// The blend layer, [second, weight] a sample; None: no sample has a second texture.
     pub blend: Option<Vec<[u8; 2]>>,
+    /// Painted ground cover, one byte a sample (crate::cover); None: none in this block.
+    pub cover: Option<Vec<u8>>,
 }
 
 impl Block {
     /// Flat ground at `ground`, unpainted and without chasm: a block that was never saved.
     pub fn flat(width: usize, height: usize, ground: f32) -> Block {
         let n = width * height;
-        Block { width, height, heights: vec![ground; n], paint: vec![0; n], chasm: None, blend: None }
+        Block { width, height, heights: vec![ground; n], paint: vec![0; n], chasm: None, blend: None, cover: None }
     }
 
     /// A block from its parts, checked: each part one value a sample, heights numbers, the chasm mask 0 or 1. A mask without
@@ -179,7 +181,7 @@ impl Block {
             ensure!(c.iter().all(|v| *v <= 1), "the chasm mask holds 0 or 1 a sample");
         }
         let chasm = chasm.filter(|c| c.contains(&1));
-        Ok(Block { width, height, heights, paint, chasm, blend: None })
+        Ok(Block { width, height, heights, paint, chasm, blend: None, cover: None })
     }
 
     /// The block with blend layer `bytes` (two a sample), checked. A sample of weight 0 is stored as [0, 0] and a layer with
@@ -197,13 +199,27 @@ impl Block {
         Ok(self)
     }
 
+    /// The block with ground cover `bytes` (one a sample), checked; dropped when nothing is painted, as the other layers.
+    pub fn with_cover(mut self, bytes: Option<&[u8]>) -> Result<Block> {
+        self.cover = match bytes {
+            None => None,
+            Some(b) => {
+                let n = self.width * self.height;
+                ensure!(b.len() == n, "{} cover values for a {} by {} block: {n} expected", b.len(), self.width, self.height);
+                ensure!(b.iter().all(|v| *v == 0 || crate::cover::read(*v).is_some()), "the cover holds a sample of no known kind");
+                b.iter().any(|v| *v != 0).then(|| b.to_vec())
+            }
+        };
+        Ok(self)
+    }
+
     /// The block file's bytes (see the module comment).
     pub fn encode(&self) -> Vec<u8> {
         let n = self.width * self.height;
         let mut out = Vec::with_capacity(HEAD_BYTES + n * 6 + TRAILER_BYTES);
         out.extend_from_slice(MAGIC);
         out.extend_from_slice(&FORMAT.to_le_bytes());
-        let flags = u16::from(self.chasm.is_some()) | u16::from(self.blend.is_some()) << 1;
+        let flags = u16::from(self.chasm.is_some()) | u16::from(self.blend.is_some()) << 1 | u16::from(self.cover.is_some()) << 2;
         out.extend_from_slice(&flags.to_le_bytes());
         for side in [self.width, self.height] {
             out.extend_from_slice(&u16::try_from(side).unwrap_or(u16::MAX).to_le_bytes());
@@ -217,6 +233,9 @@ impl Block {
         }
         if let Some(b) = &self.blend {
             out.extend_from_slice(b.as_flattened());
+        }
+        if let Some(c) = &self.cover {
+            out.extend_from_slice(c);
         }
         let hash = fnv(&out);
         out.extend_from_slice(&hash.to_le_bytes());
@@ -232,7 +251,7 @@ impl Block {
         let u16_at = |k: usize| usize::from(u16::from_le_bytes([body[k], body[k + 1]]));
         ensure!(u16_at(4) == usize::from(FORMAT), "format {} (this engine reads {FORMAT})", u16_at(4));
         let flags = u16_at(6);
-        ensure!(flags <= 3, "unknown flags {flags}");
+        ensure!(flags <= 7, "unknown flags {flags}");
         ensure!(
             (u16_at(8), u16_at(10)) == (width, height),
             "{} by {} samples where the canvas has {width} by {height}",
@@ -240,29 +259,34 @@ impl Block {
             u16_at(10)
         );
         let n = width * height;
-        let (has_chasm, has_blend) = (flags & 1 == 1, flags & 2 == 2);
-        let want = HEAD_BYTES + n * (5 + usize::from(has_chasm) + 2 * usize::from(has_blend));
+        let (has_chasm, has_blend, has_cover) = (flags & 1 == 1, flags & 2 == 2, flags & 4 == 4);
+        let want = HEAD_BYTES + n * (5 + usize::from(has_chasm) + 2 * usize::from(has_blend) + usize::from(has_cover));
         ensure!(body.len() == want, "{} bytes, {} expected", bytes.len(), want + TRAILER_BYTES);
         let (heights, rest) = body[HEAD_BYTES..].split_at(n * 4);
         let (paint, rest) = rest.split_at(n);
-        let (chasm, blend) = rest.split_at(if has_chasm { n } else { 0 });
+        let (chasm, rest) = rest.split_at(if has_chasm { n } else { 0 });
+        let (blend, cover) = rest.split_at(if has_blend { n * 2 } else { 0 });
         let heights = heights.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect();
         let chasm = has_chasm.then(|| chasm.to_vec());
         ensure!(chasm.as_ref().is_none_or(|c| c.contains(&1)), "a chasm mask without a chasm sample");
-        let block = Block::new(width, height, heights, paint.to_vec(), chasm)?.with_blend(has_blend.then_some(blend))?;
+        let block = Block::new(width, height, heights, paint.to_vec(), chasm)?
+            .with_blend(has_blend.then_some(blend))?
+            .with_cover(has_cover.then_some(cover))?;
         ensure!(!has_blend || block.blend.is_some(), "a blend layer without a weight above 0");
+        ensure!(!has_cover || block.cover.is_some(), "a cover layer with nothing painted");
         Ok(block)
     }
 
     /// The samples along one side: `West`'s column 0, `East`'s last column, `South`'s row 0, `North`'s last row. Each as
-    /// (height bits, paint, chasm, blend), so two sides compare exactly.
-    fn side(&self, side: Side) -> Vec<(u32, u8, u8, [u8; 2])> {
+    /// (height bits, paint, chasm, blend, cover), so two sides compare exactly.
+    fn side(&self, side: Side) -> Vec<(u32, u8, u8, [u8; 2], u8)> {
         let at = |k: usize| {
             (
                 self.heights[k].to_bits(),
                 self.paint[k],
                 self.chasm.as_ref().map_or(0, |c| c[k]),
                 self.blend.as_ref().map_or([0, 0], |b| b[k]),
+                self.cover.as_ref().map_or(0, |c| c[k]),
             )
         };
         let (w, h) = (self.width, self.height);
@@ -524,8 +548,8 @@ impl Canvas {
             };
             let (w, h) = header.size.samples(id);
             let len = f.metadata().map_err(|e| self.damaged(&file, e))?.len();
-            // (Without and with a chasm mask, then the same with a blend layer.)
-            let sizes = [5, 6, 7, 8].map(|b| HEAD_BYTES + w * h * b + TRAILER_BYTES);
+            // (Each with and without a chasm mask, a blend layer and ground cover.)
+            let sizes = [5, 6, 7, 8, 9].map(|b| HEAD_BYTES + w * h * b + TRAILER_BYTES);
             if !sizes.iter().any(|s| *s as u64 == len) {
                 return Err(self.damaged(&file, format!("{len} bytes, one of {sizes:?} expected")));
             }
@@ -936,6 +960,16 @@ mod tests {
         let zero = plain.clone().with_blend(Some(&[9u8, 0].repeat(17 * 33))).unwrap();
         assert_eq!(zero.encode(), plain.encode());
         assert!(plain.clone().with_blend(Some(&[1, 2, 3])).is_err());
+        // Cover, last, with every other layer or none; none of it: today's bytes.
+        let mut grown = vec![0u8; 17 * 33];
+        grown[60] = 2 << 5 | 9;
+        for under in [plain.clone(), b.clone().with_blend(Some(&layer)).unwrap()] {
+            let c = under.clone().with_cover(Some(&grown)).unwrap();
+            assert_eq!(c.encode().len(), under.encode().len() + 17 * 33);
+            assert_eq!(Block::decode(&c.encode(), 17, 33).unwrap(), c);
+            assert_eq!(under.clone().with_cover(Some(&[0; 17 * 33])).unwrap().encode(), under.encode());
+        }
+        assert!(plain.clone().with_cover(Some(&[1, 2, 3])).is_err());
     }
 
     #[test]

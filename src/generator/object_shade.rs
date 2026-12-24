@@ -219,6 +219,9 @@ fn tree_material(textures: &[String], shade: [f32; 4]) -> mg_gff::Struct {
 /// material of its own, and not one whose TXI makes it additive or an environment map (the stock shader's branches for those
 /// aren't ours). The rest stay as they were, unshaded.
 pub(crate) fn shadeable(game: &mg_rules::GameData, name: &str) -> bool {
+    if name == crate::cover::TEXTURE {
+        return true;
+    }
     if game.resman.get_named(name, ResType::MTR).is_ok() {
         return false;
     }

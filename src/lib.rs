@@ -25,6 +25,7 @@ mod canvas_publish;
 mod cli;
 mod clock;
 mod config;
+mod cover;
 mod cut;
 mod dds;
 mod demostock;

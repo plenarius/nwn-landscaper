@@ -38,7 +38,7 @@ pub struct Print {
 }
 
 /// Header keys that name files or are counted by the export, not the landscape.
-const NOT_SETTINGS: [&str; 25] = [
+const NOT_SETTINGS: [&str; 26] = [
     "name",
     "module",
     "origin",
@@ -52,6 +52,7 @@ const NOT_SETTINGS: [&str; 25] = [
     "data",
     "materials",
     "blend",
+    "cover",
     "entranceNextId",
     "palette",
     "water",
@@ -112,6 +113,8 @@ pub fn print(header: &Value, heights: &[u8], materials: &[u8], blend: &[u8]) -> 
     // (All weights 0 is no layer, as the export writes it.)
     let blend = if blend.len() == n * 2 && blend.chunks(2).any(|p| p[1] > 0) { blend } else { &[] };
     let chasm = crate::heightmap::chasm_of(&header["chasm"], n)?;
+    // (Summed only where there is any, so a piece without sums as it did before.)
+    let cover = crate::cover::of(&header["cover"], nx, ny, halo, 0.625)?;
     let (mut ground, mut edge) = (Sha256::new(), Sha256::new());
     ground.update(format!("{nx}x{ny}"));
     ground.update(canonical(&header["palette"]));
@@ -133,6 +136,9 @@ pub fn print(header: &Value, heights: &[u8], materials: &[u8], blend: &[u8]) -> 
             h.update(&blend[k * 2..k * 2 + 2]);
         }
         h.update([u8::from(chasm[k])]);
+        if !cover.is_empty() {
+            h.update([cover[k]]);
+        }
     }
     // Objects past the piece's own rectangle stand on its halo (`cut::area`).
     let (w_m, h_m) = ((nx - 1) as f64 * 0.625, (ny - 1) as f64 * 0.625);

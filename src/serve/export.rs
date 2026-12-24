@@ -430,7 +430,7 @@ const IN_BODY: [&str; 4] = ["palette", "water", "entrances", "atmosphere"];
 /// The query string has the area's name and its simple settings: `tiles`, `tilesY`, `shadow`, `module`, `kind`, `roof` and
 /// `clearance`. The body is the heights (f32 a sample, rows from the south), then the paint (one byte a sample: an index into the
 /// palette), then JSON: `palette` (the paint's texture ids), `blend` (soft paint's second texture and weight, two bytes a sample
-/// in base64, see heightmap.rs; in the JSON so an older engine ignores it), `water`, `chasm`, `lights`, `entrances`, `atmosphere`, `objects`,
+/// in base64, see heightmap.rs; in the JSON so an older engine ignores it), `cover` (crate::cover), `water`, `chasm`, `lights`, `entrances`, `atmosphere`, `objects`,
 /// `things`, `settings`, `originals`, `groups` (the editor's saved groups, kept in the header) and `ambience`. A query string that
 /// still has one of [`IN_BODY`] (an editor older than this engine) is refused.
 pub(super) fn export_request(query: &str, body: &[u8], check: bool) -> Result<serde_json::Value> {
@@ -601,6 +601,10 @@ fn request_parts<'a>(query: &str, body: &'a [u8]) -> Result<Parts<'a>> {
         if let Some(v) = extra.get(key).filter(|v| !v.is_null()) {
             header[key] = if key == "chasm" { into_halo_chasm(v, nx, ny, halo)? } else { v.clone() };
         }
+    }
+    // (one byte a sample of the area's own grid, checked as the header is read: crate::cover)
+    if let Some(c) = extra.get("cover").filter(|c| !c.is_null()) {
+        header["cover"] = c.clone();
     }
     if let Some(a) = extra.get("atmosphere") {
         header["atmosphere"] = a.clone();
@@ -849,6 +853,7 @@ fn previous_heights(dir: &Path, name: &str) -> Option<crate::heightmap::Heightma
         data: bytes.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect(),
         materials: Vec::new(),
         blend: Vec::new(),
+        cover: Vec::new(),
         palette: Vec::new(),
         atmosphere: None,
         export: None,

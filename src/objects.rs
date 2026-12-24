@@ -163,7 +163,13 @@ pub fn scene() -> Option<Arc<Scene>> {
     let hm = crate::heightmap::current()?;
     // (an entrance's dressing after the area's own objects, so they keep their places: the generator matches them by index)
     let dressing: Vec<Object> = hm.entrances.iter().flat_map(crate::generator::entrance::dressing).collect();
-    if hm.objects.is_empty() && hm.bridges.is_empty() && hm.walls.is_empty() && hm.halo_bridges.is_empty() && dressing.is_empty() {
+    if hm.objects.is_empty()
+        && hm.bridges.is_empty()
+        && hm.walls.is_empty()
+        && hm.halo_bridges.is_empty()
+        && hm.cover.is_empty()
+        && dressing.is_empty()
+    {
         return None;
     }
     if let Some(s) = SCENE.read().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref().filter(|s| s.serial == hm.serial) {
@@ -179,6 +185,7 @@ pub fn scene() -> Option<Arc<Scene>> {
     if !hm.walls.is_empty() {
         add_walls(&mut built, &hm.walls, &ground, area_of(&hm), hm.reach());
     }
+    add_cover(&mut built, &hm);
     built.lowest = hm.data.iter().copied().fold(f32::MAX, f32::min);
     let built = Arc::new(built);
     *SCENE.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(built.clone());
@@ -701,6 +708,37 @@ fn add_walls(scene: &mut Scene, walls: &[crate::wall::Wall], ground: &crate::wal
         add_masonry(&mut scene.masonry_cells, &w.footprint(), [aw, ah]);
     }
     scene.occluders = crate::occluders::Occluders::build(&scene.objects);
+}
+
+/// What painted cover's [`Placed::what`] starts with.
+pub const COVER: &str = "cover:";
+
+/// Adds the painted ground cover (cover.rs) to `scene`, a tile's at a time, after everything it grows round: drawn into the tiles,
+/// blocking nothing, and left out of the occluders (added after they are built), so it casts no shadow.
+fn add_cover(scene: &mut Scene, hm: &crate::heightmap::Heightmap) {
+    /// How far (m) over the ground a walkable top (a floor, a step) keeps the ground under it bare.
+    const UNDER: f32 = 1.5;
+    let taken = |x: f32, y: f32| scene.blocks(x, y) || scene.top_at(x, y).is_some_and(|(z, _)| z < hm.at(x, y) + UNDER);
+    let grown = crate::cover::meshes(hm, &taken);
+    for (k, flat) in grown.into_iter().enumerate() {
+        let o = Object {
+            model: String::new(),
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            bearing: 0.0,
+            scale: 1.0,
+            solid: false,
+            baked: true,
+            appearance: None,
+            id: None,
+            top: None,
+        };
+        let mut p = place(&o, &flat, [0; 20]);
+        p.what = format!("{COVER}{k}");
+        p.halo = past(&p, area_of(hm), 0.0);
+        scene.objects.push(p);
+    }
 }
 
 /// Puts a wall's `footprint` in the cells it reaches.
