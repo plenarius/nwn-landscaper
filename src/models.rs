@@ -504,6 +504,19 @@ pub struct Flat {
     /// either.
     #[serde(skip)]
     pub tones: Vec<i16>,
+    /// What the model throws off ([`effects_of`]: a torch's flame, a fountain's spray). Empty: none. Not written either; `/api/model`
+    /// adds it.
+    #[serde(skip)]
+    pub effects: Vec<Effect>,
+}
+
+/// A particle emitter of a model: the game draws its particles, a flattened model (and so a baked copy) has none.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct Effect {
+    /// Its texture (`fxpa_flame01`), lower case: what it looks like.
+    pub texture: String,
+    /// Where it is on the model at rest (m).
+    pub at: [f32; 3],
 }
 
 /// An `obj_*.json` file as read: every field of `nwn_bake::Flat` and the four of [`Flat`] it keeps. (A field added to `nwn_bake::Flat` stops
@@ -544,6 +557,7 @@ impl From<FlatFile> for Flat {
             moss: Vec::new(),
             soil: Vec::new(),
             tones: Vec::new(),
+            effects: Vec::new(),
         }
     }
 }
@@ -560,8 +574,36 @@ impl From<nwn_bake::Flat> for Flat {
             moss: Vec::new(),
             soil: Vec::new(),
             tones: Vec::new(),
+            effects: Vec::new(),
         }
     }
+}
+
+/// The particle emitters of `model` that run in the game, each where it is at rest. Left out: one with no texture (it shows nothing), and
+/// one that waits for an event (most placeables have the dust they break into).
+pub fn effects_of(model: &mg_mdl::Model) -> Vec<Effect> {
+    let pose = nwn_bake::rest_pose(model);
+    let emits = |(i, node): (usize, &mg_mdl::Node)| {
+        let mg_mdl::NodeKind::Emitter(e) = &node.kind else { return None };
+        let texture = e.texture.as_deref().filter(|t| !t.is_empty() && !t.eq_ignore_ascii_case("null"))?;
+        let keyed = |anim: &str| {
+            let a = model.animations.iter().find(|a| a.name.eq_ignore_ascii_case(anim))?;
+            let n = a.nodes.iter().find(|n| n.name.eq_ignore_ascii_case(&node.name))?;
+            n.controllers.iter().find(|c| c.name == "birthrate").map(|c| &c.values[..])
+        };
+        // (under 1 particle a second the client makes none)
+        let runs = |rates: Option<&[f32]>| {
+            let single = e.update.eq_ignore_ascii_case("single");
+            !e.update.eq_ignore_ascii_case("explosion") && (single || rates.is_some_and(|r| r.iter().any(|r| *r >= 1.0)))
+        };
+        // (a torch bracket's flame is keyed only while `on`, and burns in the game whatever state it is placed in)
+        let untouched = keyed("default").or_else(|| node.value("birthrate"));
+        if !runs(untouched) && !runs(keyed("on")) {
+            return None;
+        }
+        Some(Effect { texture: texture.to_ascii_lowercase(), at: pose[i].w_axis.truncate().to_array() })
+    };
+    model.nodes.iter().enumerate().filter_map(emits).collect()
 }
 
 /// The self-illumination colour of each of `groups` (nwn-bake's: one a drawn, textured mesh, in node order) in `model`, the
@@ -675,6 +717,7 @@ pub fn flat(game: &GameData, resref: &str) -> Result<Arc<Flat>> {
     {
         f.glow = glow_of(&model, &f.groups);
         f.normals = normals_of(&model, &f.mesh);
+        f.effects = effects_of(&model);
     }
     let f = Arc::new(f);
     cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(kept, f.clone());
@@ -816,7 +859,7 @@ pub fn door_appearances(game: &GameData) -> Result<Vec<serde_json::Value>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Decal, EditorHaks, Flat, import_file, normals_of, surface_texture};
+    use super::{Decal, EditorHaks, Effect, Flat, effects_of, import_file, normals_of, surface_texture};
     use crate::config::Haks;
 
     /// A hak replaced on disk as a deployment does (written beside it, then renamed over it) is opened again at the first look
@@ -831,6 +874,33 @@ mod tests {
         {
             assert!(!surface_texture(n), "{n}");
         }
+    }
+
+    #[test]
+    fn a_torchs_flame_is_an_effect_where_it_burns() {
+        let node = |kind: &str, name: &str, parent: &str, z: f32, rest: &str| {
+            format!("node {kind} {name}\n  parent {parent}\n  position 0 0 {z}\n{rest}endnode\n")
+        };
+        let emitter = |name: &str, update: &str, rate: i32, texture: &str| {
+            node("emitter", name, "top", 0.5, &format!("  update {update}\n  birthrate {rate}\n  texture {texture}\n"))
+        };
+        let nodes = [
+            node("dummy", "top", "t", 2.0, ""),
+            emitter("flame", "Fountain", 5, "FXPA_Flame01"),
+            emitter("none", "Fountain", 5, "null"),
+            emitter("dust", "Fountain", 0, "fxpa_smoke01"),
+            emitter("burst", "Explosion", 9, "fxpa_smoke01"),
+            emitter("switched", "Fountain", -4, "fxpa_cndl01"),
+        ];
+        let on = "newanim on t\n  length 1\n  transtime 0\n  animroot t\nnode dummy t\n  parent null\nendnode\n\
+                  node emitter switched\n  parent t\n  birthratekey 1\n    0 6\n  endlist\nendnode\ndoneanim on t\n";
+        let text = format!(
+            "newmodel t\nsetsupermodel t null\nbeginmodelgeom t\nnode dummy t\n  parent null\nendnode\n{}endmodelgeom t\n{on}donemodel t\n",
+            nodes.concat()
+        );
+        let model = mg_mdl::Model::read(text.as_bytes()).unwrap();
+        let effect = |texture: &str| Effect { texture: texture.into(), at: [0.0, 0.0, 2.5] };
+        assert_eq!(effects_of(&model), [effect("fxpa_flame01"), effect("fxpa_cndl01")]);
     }
 
     #[test]
@@ -1059,6 +1129,7 @@ mod tests {
             moss: Vec::new(),
             soil: Vec::new(),
             tones: Vec::new(),
+            effects: Vec::new(),
         };
         let old = Before { positions, uvs, groups, transparency: vec![2], footprint, min, max, decal, fixed };
         (new, old)
@@ -1137,6 +1208,7 @@ mod tests {
             moss: Vec::new(),
             soil: Vec::new(),
             tones: Vec::new(),
+            effects: Vec::new(),
         };
         assert_eq!(
             serde_json::to_string(&flat).unwrap(),

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! What the engine tells the editor of how a thing looks: a creature's bake in another look than its blueprint's.
+//! What the engine tells the editor of how a thing looks: a creature's bake in another look than its blueprint's, a model's flames.
 //! Ignored by default, because it needs the game's files: `NWN_ROOT=<the game> cargo test --test thing_looks -- --ignored`.
 //! It works in a scratch folder.
 
@@ -73,4 +73,19 @@ fn a_creature_is_baked_in_the_look_it_is_asked_in() {
     assert_eq!((&cow["look"], &stag["look"]), (&serde_json::Value::Null, &37.into()));
     assert!(cow["key"].is_string() && stag["key"].is_string() && cow["key"] != stag["key"], "{cow} {stag}");
     assert_eq!(s.get("/api/preview/creature?resref=nw_cow&look=stag")["error"], "which look?");
+}
+
+#[test]
+#[ignore = "needs the game's files: NWN_ROOT=<the game> cargo test --test thing_looks -- --ignored"]
+fn a_model_says_what_burns_on_it_and_not_the_dust_it_breaks_into() {
+    let s = Server::start("effects");
+    let effects = |model: &str| {
+        let e = s.get(&format!("/api/model/{model}"))["effects"].clone();
+        let mut t: Vec<String> = e.as_array().into_iter().flatten().map(|e| e["texture"].as_str().unwrap().to_string()).collect();
+        t.sort();
+        t
+    };
+    assert_eq!(effects("plc_i06"), ["fxpa_flame00", "fxpa_smoke01"], "a campfire");
+    assert_eq!(effects("plc_j03"), ["fxpa_flame00"], "a torch bracket");
+    assert!(effects("plc_c05").is_empty(), "a boulder");
 }

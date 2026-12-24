@@ -261,7 +261,14 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
 /// a 2048 texture's texel), written from their f32. Through a `serde_json::Value` every number was an f64 of 17 digits: a bridge
 /// was 4 to 23 MB.
 fn model_response(f: &crate::models::Flat) -> Answer {
-    Response::from_data(serde_json::to_vec(&short(f)).unwrap_or_default()).with_header(response_header("Content-Type", "application/json"))
+    let mut text = serde_json::to_vec(&short(f)).unwrap_or_default();
+    if !f.effects.is_empty() {
+        text.pop();
+        text.extend(b",\"effects\":");
+        text.extend(serde_json::to_vec(&f.effects).unwrap_or_default());
+        text.push(b'}');
+    }
+    Response::from_data(text).with_header(response_header("Content-Type", "application/json"))
 }
 
 /// [`model_response`] with each corner's normal: a wall's stones are shaded round, which its triangles alone don't tell.
