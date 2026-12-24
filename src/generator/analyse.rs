@@ -412,14 +412,45 @@ impl CrossingCost {
     }
 }
 
-/// The export warning's words for a tile with `count` crossings over [`CROSSING_LIMIT`].
-fn crossing_why(count: usize) -> String {
+/// The export warning's words for a tile with `count` crossings over [`CROSSING_LIMIT`], `things` standing in it ([`standing_in`]):
+/// on open ground it is those the search winds round, a tree or two being enough.
+fn crossing_why(count: usize, things: &[String]) -> String {
     let which = if count == 1 { "one way across it costs".to_string() } else { format!("{count} ways across it each cost") };
+    let cost = format!("{which} the search over {} units of work, more than it allows", thousands(CROSSING_LIMIT));
+    if things.is_empty() {
+        return format!(
+            "the walkable ground inside this tile is too winding for NWN's in-tile search (a U-shaped or narrow passage): {cost}; \
+             straighten or widen it"
+        );
+    }
+    let mut kinds: Vec<&str> = things.iter().map(String::as_str).collect();
+    kinds.sort_unstable();
+    kinds.dedup();
+    let more = if kinds.len() > 4 { ", ..." } else { "" };
+    let (what, end) = if things.len() == 1 {
+        ("one thing stands".to_string(), "move it or take it away")
+    } else {
+        (format!("{} things stand", things.len()), "move or take away one")
+    };
     format!(
-        "the walkable ground inside this tile is too winding for NWN's in-tile search (a U-shaped or narrow passage): {which} the \
-         search over {} units of work, more than it allows; straighten or widen it",
-        thousands(CROSSING_LIMIT)
+        "NWN's in-tile search has too much to wind round inside this tile, where {what} in the way ({}{more}): {cost}; {end}, or widen \
+         the way past",
+        kinds[..kinds.len().min(4)].join(", ")
     )
+}
+
+/// The models of the objects that block the way in tile `t`, by its south-west corner (`tx`, `ty`), as they were placed.
+fn standing_in(hm: &heightmap::Heightmap, scene: Option<&objects::Scene>, tx: f32, ty: f32) -> Vec<String> {
+    let Some(scene) = scene else { return Vec::new() };
+    let within =
+        |t: &[[f32; 2]; 3]| [(0, tx), (1, ty)].into_iter().all(|(c, lo)| t.iter().any(|p| p[c] > lo) && t.iter().any(|p| p[c] < lo + TILE));
+    // (the scene has the area's own objects first, in order)
+    hm.objects
+        .iter()
+        .zip(&scene.objects)
+        .filter(|(o, p)| (o.solid || p.placeable) && !p.halo && p.footprint.iter().any(within))
+        .map(|(o, _)| o.model.clone())
+        .collect()
 }
 
 /// What the one-line summaries add for `n` routes too long for one click ("" for none).
@@ -922,10 +953,12 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
     }
     let worst: Vec<_> = per_tile.iter().map(|(_, &(from, to, _))| (from, to)).collect();
     let full = in_parallel(&worst, |(from, to)| sim::area::simulate(&area, &sim::Query::new(from, to), false));
+    let scene = objects::scene();
     for ((t, (from, to, count)), r) in per_tile.into_iter().zip(full) {
         let w = &walks[t];
         let walkable = w.faces.iter().filter(|(_, m)| *m != MAT_NONWALK).count();
         let (tx, ty) = ((t % tiles_x()) as f32 * TILE, (t / tiles_x()) as f32 * TILE);
+        let things = standing_in(&hm, scene.as_deref(), tx, ty);
         let room = |p: (f32, f32)| sim::spawn::standing_spot(&area, p, 0.0, (tx, ty, tx + TILE, ty + TILE)).is_some();
         let cost = CrossingCost {
             units: r.stats.intra_used,
@@ -941,7 +974,7 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
             "from": [from.0, from.1], "to": [to.0, to.1], "over": CROSSING_LIMIT, "crossings": count,
             "units": cost.units, "line_tests": cost.line_tests, "calls": cost.calls, "walkable_faces": cost.walkable,
             "faces": cost.faces, "outcome": cost.outcome, "room": [cost.room.0, cost.room.1],
-            "why": format!("{} {}", crossing_why(count), cost.why()),
+            "why": format!("{} {}", crossing_why(count, &things), cost.why()),
         }));
     }
     lap("crossings");
@@ -1289,8 +1322,23 @@ mod tests {
         assert_eq!(thousands(200_000), "200,000");
         assert_eq!(thousands(1_234_567), "1,234,567");
         assert_eq!(thousands(999), "999");
-        assert!(crossing_why(1).contains(": one way across it costs the search over 200,000 units of work, more than"));
-        assert!(crossing_why(3).contains(": 3 ways across it each cost the search over 200,000 units of work, more than"));
+        assert!(crossing_why(1, &[]).contains(": one way across it costs the search over 200,000 units of work, more than"));
+        assert!(crossing_why(3, &[]).contains(": 3 ways across it each cost the search over 200,000 units of work, more than"));
+    }
+
+    /// Two trees on open ground can cost the search as much as a winding passage: the warning names them, not the ground.
+    #[test]
+    fn the_crossing_warning_names_what_stands_in_the_way() {
+        let named = |names: &[&str]| crossing_why(1, &names.iter().map(ToString::to_string).collect::<Vec<_>>());
+        let two = named(&["tree_b", "tree_a"]);
+        assert!(
+            two.contains("where 2 things stand in the way (tree_a, tree_b): one way across it costs") && !two.contains("winding"),
+            "{two}"
+        );
+        assert!(named(&["tree_a"]).contains("where one thing stands in the way (tree_a)"));
+        assert!(named(&["tree_a", "tree_a"]).contains("2 things stand in the way (tree_a)"));
+        assert!(named(&["a", "b", "c", "d", "e"]).contains("5 things stand in the way (a, b, c, d, ...)"));
+        assert!(crossing_why(1, &[]).contains("the walkable ground inside this tile is too winding"));
     }
 
     #[test]

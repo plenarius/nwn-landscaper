@@ -11,8 +11,8 @@ module in the toolset or the game.
 3. Read the result in the report, and on the map with **Markers** (`M`) on: they start hidden.
    - **Red markers:** a route is blocked: it stops short, and shorter clicks don't get there either. Open up the ground between
      the two ends.
-   - **Orange markers:** a tile whose walkable ground is too winding for the game's search within a tile. Straighten or widen the
-     passage.
+   - **Orange markers:** a tile that costs the game's search within a tile too much. The report says why: what stands in the way
+     there (two trees on open ground can be enough: move or take away one), or a winding passage (straighten or widen it).
 
 ## Export settings
 

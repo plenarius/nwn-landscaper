@@ -47,11 +47,16 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
         }
         (Method::Get, "/api/preview/creature") => {
             let resref = query.lower("resref");
+            // (`look`: a creature placed in another look than its blueprint's; the review service knows blueprints only)
+            let look = query.get("look").map(|l| l.parse::<u16>());
             if !crate::newbp::resref_ok(&resref) {
                 refuse(400, "which creature?")
-            } else if crate::review::config().is_none() {
-                match super::creatures::bake(&resref) {
-                    Ok(key) => json_response(200, &serde_json::json!({ "key": key })),
+            } else if matches!(look, Some(Err(_))) {
+                refuse(400, "which look?")
+            } else if look.is_some() || crate::review::config().is_none() {
+                let look = look.and_then(Result::ok);
+                match super::creatures::bake(&resref, look) {
+                    Ok(key) => json_response(200, &serde_json::json!({ "key": key, "look": look })),
                     Err(e) => fail(404, &e),
                 }
             } else {
@@ -78,8 +83,11 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                     .flatten()
             });
             let fetch = |path: &str, want: &str| match path.strip_prefix("/api/v1/render/").and_then(|p| p.split_once('/')) {
-                Some((key, name)) if crate::review::config().is_none() => Ok(super::creatures::file(key, name)),
-                _ => crate::review::fetch_bytes(path, want),
+                Some((key, name)) => match super::creatures::file(key, name) {
+                    None if crate::review::config().is_some() => crate::review::fetch_bytes(path, want),
+                    here => Ok(here),
+                },
+                None => crate::review::fetch_bytes(path, want),
             };
             match file.map(|(path, want)| (fetch(&path, want), want)) {
                 Some((Ok(Some(body)), want)) => kept_for_good(body, want),

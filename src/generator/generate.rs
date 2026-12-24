@@ -386,6 +386,8 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
     let mut kept = 0;
     // The tiles' baked ground textures, which the minimaps from above read small.
     let mut baked_refs = Vec::new();
+    // And the tiles of blended ground.
+    let mut blended_tiles = Vec::new();
     for ((tx, ty), tile) in tiles.iter().copied().zip(made) {
         let TileFiles { name, faces, text, mtrs, shadow, shadow_dds, baked: baked_dds, maps, more_maps, paints, mini, compiled, wok } =
             match tile? {
@@ -399,7 +401,10 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
         if paints > 0 {
             *paints_hist.entry(paints).or_insert(0usize) += 1;
         }
-        blended += usize::from(!maps.is_empty());
+        if !maps.is_empty() {
+            blended += 1;
+            blended_tiles.push((tx, ty));
+        }
         for (map, tga) in maps.into_iter().chain(more_maps) {
             if dump {
                 paint::write_png(&out_dir.join(format!("{map}.png")), &mg_image::read(ResType::TGA, &tga)?.to_rgba())?;
@@ -893,7 +898,21 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
         let git = m.gff(&ResKey { resref: area, restype: ResType::GIT }).transpose()?;
         let baked: Vec<(ResRef, &[u8])> =
             owned.iter().filter(|(r, t, _)| *t == ResType::DDS && baked_refs.contains(r)).map(|(r, _, d)| (*r, d.as_slice())).collect();
-        let top = super::above::top_view(&list, &area.to_string(), m.gff(&are_key).context("no area")??, git, &baked);
+        let blended: Vec<super::above::Blended> = painter.as_ref().map_or_else(Vec::new, |p| {
+            let blended = in_parallel(&blended_tiles, |(tx, ty)| {
+                let paints = p.blend_paints(tx, ty)?;
+                Some(super::above::Blended {
+                    tile: [tx, ty],
+                    bitmaps: [p.blend_bitmap(tx, ty, &paints), paints[0]].map(|m| paint::resref(&p.hm.palette[m as usize])),
+                    picture: p.bake(tx, ty, super::above::BLENDED_SIDE),
+                })
+            });
+            blended.into_iter().flatten().collect()
+        });
+        if timing {
+            progress!("  minimap: blended ground baked in {:.1}s", start.elapsed().as_secs_f32());
+        }
+        let top = super::above::top_view(&list, &area.to_string(), m.gff(&are_key).context("no area")??, git, &baked, &blended);
         drop(baked);
         match top {
             Ok(top) => {

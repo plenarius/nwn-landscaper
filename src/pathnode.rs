@@ -622,7 +622,7 @@ pub fn choose(layouts: &[Layout], regions: &[Regions], width: usize, height: usi
     }
     lap("passes");
     if std::env::var_os("LS_NO_UNBREAK").is_none() {
-        pick = remove_bad_crossings(layouts, regions, &allowed, pick, &neighbour);
+        pick = remove_bad_crossings(layouts, regions, &allowed, pick, &neighbour, width);
     }
     if let Some(t) = std::env::var("LS_DEBUG_TILE").ok().and_then(|v| v.parse::<usize>().ok()) {
         progress!("tile {t}: after unbreak {:?}", pick[t].map(|i| (layouts[i].letter, layouts[i].orientation)));
@@ -726,6 +726,17 @@ fn region_graph(
     pick: &[Option<usize>],
     neighbour: &dyn Fn(usize, usize) -> Option<usize>,
 ) -> HashMap<(usize, usize), (usize, usize)> {
+    region_graph_of(layouts, regions, pick, neighbour, &(0..pick.len()).collect::<Vec<_>>())
+}
+
+/// [`region_graph`] of some tiles alone (`tiles`, in order), as if there were no others.
+fn region_graph_of(
+    layouts: &[Layout],
+    regions: &[Regions],
+    pick: &[Option<usize>],
+    neighbour: &dyn Fn(usize, usize) -> Option<usize>,
+    tiles: &[usize],
+) -> HashMap<(usize, usize), (usize, usize)> {
     let mut parent: HashMap<(usize, usize), (usize, usize)> = HashMap::new();
     fn find(p: &mut HashMap<(usize, usize), (usize, usize)>, k: (usize, usize)) -> (usize, usize) {
         let mut r = k;
@@ -738,14 +749,14 @@ fn region_graph(
         p.insert(k, r);
         r
     }
-    for (t, i) in pick.iter().enumerate() {
-        let Some(i) = i else { continue };
-        for node in &layouts[*i].nodes {
+    for &t in tiles {
+        let Some(i) = pick[t] else { continue };
+        for node in &layouts[i].nodes {
             let Some(r) = regions[t].region(node[0]) else { continue };
             parent.entry((t, r)).or_insert((t, r));
             for &p in node {
                 let Some(n) = neighbour(t, side(p).expect("a layout's nodes are on the tile's edges")) else { continue };
-                let Some(j) = pick[n] else { continue };
+                let Some(j) = pick[n].filter(|_| tiles.binary_search(&n).is_ok()) else { continue };
                 if !layouts[j].nodes.iter().flatten().any(|&q| key(q) == key(across(p))) {
                     continue;
                 }
@@ -780,31 +791,28 @@ fn bad_from(
     bad
 }
 
-/// Greedily swaps layouts to remove crossings that can be picked badly, accepting a swap only if every pair of regions connected
-/// through exits in the starting choice stays connected.
+/// Greedily swaps layouts to remove crossings that can be picked badly, accepting a swap only if the regions of the tile and the
+/// eight around it that were connected through each other's exits stay so. (Connected anywhere in the area isn't enough: a stream's
+/// ford was given up where a bridge far off still joined its banks, and creatures walked round.)
 fn remove_bad_crossings(
     layouts: &[Layout],
     regions: &[Regions],
     allowed: &[Vec<usize>],
     mut pick: Vec<Option<usize>>,
     neighbour: &dyn Fn(usize, usize) -> Option<usize>,
+    width: usize,
 ) -> Vec<Option<usize>> {
-    let reference = region_graph(layouts, regions, &pick, neighbour);
-    let keeps = |pick: &[Option<usize>]| -> bool {
-        let now = region_graph(layouts, regions, pick, neighbour);
-        // Every reference component must still be one component.
+    let near = |t: usize| -> Vec<usize> {
+        let (x, y, height) = (t % width, t / width, regions.len() / width);
+        (y.saturating_sub(1)..(y + 2).min(height))
+            .flat_map(|j| (x.saturating_sub(1)..(x + 2).min(width)).map(move |i| j * width + i))
+            .collect()
+    };
+    let joined = |pick: &[Option<usize>], tiles: &[usize]| region_graph_of(layouts, regions, pick, neighbour, tiles);
+    let keeps = |before: &HashMap<(usize, usize), (usize, usize)>, now: &HashMap<(usize, usize), (usize, usize)>| -> bool {
+        // Every component before must still be one component.
         let mut seen: HashMap<(usize, usize), (usize, usize)> = HashMap::new();
-        for (k, root) in &reference {
-            let Some(&r_now) = now.get(k) else { return false };
-            match seen.get(root) {
-                Some(&r) if r != r_now => return false,
-                None => {
-                    seen.insert(*root, r_now);
-                }
-                _ => {}
-            }
-        }
-        true
+        before.iter().all(|(k, root)| now.get(k).is_some_and(|r| seen.entry(*root).or_insert(*r) == r))
     };
     // Whether a crossing can break depends only on the two tiles' walkmeshes and the leaving layout, so it is worked out once; a swap
     // at `t` only changes the crossings out of `t` and its neighbours.
@@ -833,7 +841,16 @@ fn remove_bad_crossings(
                 pick[t] = Some(i);
                 let b = bad - before + local(&pick, t);
                 let more_exits = exits_of(Some(i)) > exits_of(old);
-                if (b < bad || (b == bad && more_exits)) && keeps(&pick) {
+                let better = b < bad || (b == bad && more_exits);
+                let kept = better && {
+                    let tiles = near(t);
+                    let now = joined(&pick, &tiles);
+                    pick[t] = old;
+                    let before = joined(&pick, &tiles);
+                    pick[t] = Some(i);
+                    keeps(&before, &now)
+                };
+                if kept {
                     bad = b;
                     improved = true;
                 } else {
@@ -850,7 +867,7 @@ fn remove_bad_crossings(
 
 #[cfg(test)]
 mod tests {
-    use super::{Regions, choose, edge_points, layouts, serve_kept, serve_lone_regions};
+    use super::{Regions, choose, edge_points, layouts, region_graph_of, serve_kept, serve_lone_regions};
 
     /// A tile of 1 m squares, two faces each, walkable where `walk(x, y)` holds at the square's middle.
     fn tile(walk: impl Fn(f32, f32) -> bool) -> (Vec<[f32; 3]>, Vec<([u32; 3], bool)>) {
@@ -933,5 +950,32 @@ mod tests {
         let mut regions = vec![Regions::strict(&verts, &faces, &edge_points(all))];
         assert_eq!(serve_lone_regions(all, &mut regions, 1, &[]), 0);
         assert!(!all.iter().any(|l| regions[0].allows(l)));
+    }
+
+    /// A stream runs aslant over five tiles by four, forded in the second column and bridged in the last: a swap of layouts by the
+    /// ford left its banks joined over the bridge alone.
+    #[test]
+    fn a_ford_stays_a_crossing_where_a_bridge_further_off_joins_its_banks_too() {
+        let (all, w, h) = (layouts(), 5, 4);
+        let dry = |x: f32, y: f32| (y - 12.0 - 0.5 * x).abs() > 1.0 || (15.0..19.0).contains(&x) || (42.0..48.0).contains(&x);
+        let regions: Vec<Regions> = (0..w * h)
+            .map(|t| {
+                let (verts, faces) = tile(|x, y| dry((t % w) as f32 * 10.0 + x, (t / w) as f32 * 10.0 + y));
+                Regions::strict(&verts, &faces, &edge_points(all))
+            })
+            .collect();
+        let neighbour = |t: usize, s: usize| match s {
+            0 if t >= w => Some(t - w),
+            1 if t % w + 1 < w => Some(t + 1),
+            2 if t + w < w * h => Some(t + w),
+            3 if !t.is_multiple_of(w) => Some(t - 1),
+            _ => None,
+        };
+        let pick = choose(all, &regions, w, h);
+        // (without the bridge's column)
+        let tiles: Vec<usize> = (0..w * h).filter(|t| t % w < 4).collect();
+        let joined = region_graph_of(all, &regions, &pick, &neighbour, &tiles);
+        let bank = |t: usize, y: f32| joined[&(t, regions[t].region_at((5.5, y)).expect("dry ground"))];
+        assert_eq!(bank(0, 1.5), bank(3 * w, 8.5), "over the ford");
     }
 }

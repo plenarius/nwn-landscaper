@@ -463,6 +463,13 @@ impl Painter {
             .then(|| self.most_first(tx as i64, ty as i64, used))
     }
 
+    /// The palette entry whose texture tile (tx, ty)'s blended ground mesh, mixing `paints`, names: what viewers without the blend
+    /// shader draw.
+    pub(super) fn blend_bitmap(&self, tx: usize, ty: usize, paints: &[u8]) -> u8 {
+        let m = self.nearest((tx as f32 + 0.5) * TILE, (ty as f32 + 0.5) * TILE);
+        if paints.contains(&m) { m } else { paints[0] }
+    }
+
     /// `used`, the texture covering most of square (i, j) first, then by cover (ties by palette index). The game reads a
     /// material's texture0 as it reads a tile of one texture, its other slots blurrier and lighter on ground seen at a slant (no
     /// anisotropic filtering, xora 2026-11-29), so the texture most of the tile shows goes in texture0 and meets its one-texture

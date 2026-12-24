@@ -22,9 +22,10 @@ pub(super) fn file(key: &str, file: &str) -> Option<Vec<u8>> {
     std::fs::read(dir().join(key).join(file)).ok()
 }
 
-/// The creature blueprint `resref` baked, unless it is kept already: its key (64 hexadecimal digits).
+/// The creature blueprint `resref` baked, in `look` (its row of `appearance.2da`) when it wears another than its own, unless it is
+/// kept already: its key (64 hexadecimal digits).
 #[cfg(not(target_family = "wasm"))]
-pub(super) fn bake(resref: &str) -> Result<String> {
+pub(super) fn bake(resref: &str, look: Option<u16>) -> Result<String> {
     use std::sync::{Mutex, OnceLock, PoisonError};
 
     // One at a time: a bake holds the creature's models and textures in memory.
@@ -35,6 +36,9 @@ pub(super) fn bake(resref: &str) -> Result<String> {
     let opened = crate::models::opened()?;
     let mut gff = mg_gff::Gff::new(*b"UTC ");
     gff.root = crate::things::dressed(&opened.data, resref)?;
+    if let Some(row) = look {
+        gff.root.set("Appearance_Type", mg_gff::Value::Word(row));
+    }
     let utc = gff.to_bytes()?;
     let key = crate::export_id::sha256_bytes(&[&utc, crate::models::files_mark(opened).as_bytes(), env!("CARGO_PKG_VERSION").as_bytes()]);
     let kept = dir().join(&key);
@@ -55,7 +59,7 @@ pub(super) fn bake(resref: &str) -> Result<String> {
 }
 
 #[cfg(target_family = "wasm")]
-pub(super) fn bake(_resref: &str) -> Result<String> {
+pub(super) fn bake(_resref: &str, _look: Option<u16>) -> Result<String> {
     anyhow::bail!("creatures aren't drawn in the browser's own engine")
 }
 
