@@ -231,8 +231,8 @@ impl Overhang {
             let mut drawn: Vec<(usize, f32, f32, usize)> = Vec::new();
             for (i, o) in scene.objects.iter().enumerate().filter(|(_, o)| o.baked) {
                 let triangles: usize = o.groups.iter().map(|g| g.2).sum();
-                let Some(placed) = hm.objects.get(i) else {
-                    // A wall's part or a bridge, which has no place of its own.
+                let Some(placed) = hm.objects.get(i).filter(|_| !aged(o)) else {
+                    // An object that has aged, a wall's part or a bridge, which has no place of its own.
                     if o.halo || (o.what.starts_with(objects::WALL) && crosses(o, hm.size())) {
                         drawn.push((i, (o.min[0] + o.max[0]) / 2.0, (o.min[1] + o.max[1]) / 2.0, triangles));
                         for (k, (texture, ..)) in o.groups.iter().enumerate() {
@@ -277,7 +277,7 @@ impl Overhang {
                 }
             }
             for d in &mut drawn {
-                let Some(model) = hm.objects.get(d.0).map(|o| o.model.to_ascii_lowercase()) else { continue };
+                let Some(model) = hm.objects.get(d.0).filter(|o| o.age.is_none()).map(|o| o.model.to_ascii_lowercase()) else { continue };
                 if atlases.contains_key(&model) && past(&hm, d.1, d.2) >= CARD_FROM {
                     d.3 = CARD_TRIANGLES;
                 }
@@ -433,6 +433,11 @@ impl Overhang {
         }
         for ((t, tone), m) in &self.mossy {
             let (bitmap, _) = game.map_or_else(|| (t.clone(), None), |g| tree_texture(g, t));
+            if *tone == crate::ageing::AGED {
+                let mtr = fade_mtr(&bitmap, crate::shared::FADED_AGED_FS);
+                mtrs.push((m.clone(), format!("{mtr}texture1 {}\ntexture8 {}\n", crate::wall::MOSS, crate::ageing::BRICKS)));
+                continue;
+            }
             let tone = f32::from(*tone) / 100.0;
             let mtr = fade_mtr(&bitmap, crate::shared::FADED_MOSS_FS);
             mtrs.push((m.clone(), format!("{mtr}texture1 {}\nparameter float lsTone {tone:.2}\n", crate::wall::MOSS)));
@@ -679,7 +684,7 @@ impl Overhang {
             let Some(o) = scene.objects.get(i) else { continue };
             let card =
                 |p: &heightmap::Object| self.atlases.get(&p.model.to_ascii_lowercase()).filter(|_| past(&self.hm, p.x, p.y) >= CARD_FROM);
-            let Some(p) = self.hm.objects.get(i) else {
+            let Some(p) = self.hm.objects.get(i).filter(|_| !aged(o)) else {
                 self.built_nodes(&mut models, i, o, origin);
                 continue;
             };
@@ -757,6 +762,11 @@ impl Overhang {
 /// Whether `o` is partly past the edge of the area of `size` (m).
 fn crosses(o: &objects::Placed, size: [f32; 2]) -> bool {
     (0..2).any(|k| o.min[k] < 0.0 || o.max[k] > size[k])
+}
+
+/// Whether `o` is drawn by the ageing shader.
+fn aged(o: &objects::Placed) -> bool {
+    o.tones.contains(&crate::ageing::AGED)
 }
 
 /// How much brighter (percent) group `k` of wall part `o` is than its texture, when that, moss or soil has it drawn by the walls'

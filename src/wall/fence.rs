@@ -63,14 +63,14 @@ pub(super) struct Post {
 }
 
 /// A length of wood from `a` to `b` (its middle at each end), its section `side` by `up` metres at each end: `side` along `l`.
-pub(super) struct Beam {
-    pub(super) ends: [P3; 2],
-    pub(super) l: P3,
-    pub(super) size: [[f64; 2]; 2],
+pub(crate) struct Beam {
+    pub(crate) ends: [P3; 2],
+    pub(crate) l: P3,
+    pub(crate) size: [[f64; 2]; 2],
     /// How many sides it has; four: sawn or split, its faces flat.
-    pub(super) sides: usize,
+    pub(crate) sides: usize,
     /// Whether its ends show.
-    pub(super) capped: [bool; 2],
+    pub(crate) capped: [bool; 2],
 }
 
 fn unit(v: P3) -> P3 {
@@ -87,7 +87,7 @@ fn cross(a: P3, b: P3) -> P3 {
 }
 
 /// Adds `beam`, its grain along it, each from its own piece of the texture (`id`).
-pub(super) fn beam(id: Key, b: &Beam, add: &mut dyn FnMut(Tri)) {
+pub(crate) fn beam(id: Key, b: &Beam, add: &mut dyn FnMut(Tri)) {
     let along = unit([0, 1, 2].map(|k| b.ends[1][k] - b.ends[0][k]));
     let side = unit([0, 1, 2].map(|k| b.l[k] - along[k] * dot(b.l, along)));
     let up = cross(along, side);

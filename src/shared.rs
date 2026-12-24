@@ -236,8 +236,8 @@ fn stamp() -> Result<String> {
     made_hash(&made()?).hash(&mut h);
     turns_in_use().hash(&mut h);
     // (2: the chasm fade joined the black; 3: the triplanar shader; 4: the edge scenery's fade; 5: the blended ground's; 6: baked
-    // objects' lsNoBounce; 7: falling water; 8: normal maps)
-    8u32.hash(&mut h);
+    // objects' lsNoBounce; 7: falling water; 8: normal maps; 9: aged buildings)
+    9u32.hash(&mut h);
     Ok(format!("{:016x}", h.finish()))
 }
 
@@ -261,6 +261,7 @@ fn stamp() -> Result<String> {
 ///   see [`patch_triplanar`].
 /// - [`MOSS_FS`]: `ls_lm_fs` with moss over its texture, for dry-stone walls: see [`patch_moss`]; [`FADED_MOSS_FS`] the
 ///   same past the area's edge.
+/// - [`AGED_FS`]: `ls_lm_fs` for a baked object that has aged: see [`patch_aged`]; [`FADED_AGED_FS`] the same past the edge.
 /// - `ls_fd_fs`: `ls_lm_fs` fading to the fog colour past the area's edge, for the edge scenery over a halo; `ls_fdt_fs` the same
 ///   for the top of a tree's cards, which also fades out when seen edge-on: see [`patch_fade`].
 /// - `ls_bl_fs`, `ls_bl8_fs`: `ls_lm_fs` drawing a tile of up to four or eight library textures blended (an area's ground
@@ -269,7 +270,7 @@ fn stamp() -> Result<String> {
 ///
 /// An install without them (the dedicated server's download has no shaders) or with a different shape of them is an error that
 /// says so: without them the area would draw wrong, not only without shadows.
-pub fn shaders() -> Result<[(&'static str, String); 12]> {
+pub fn shaders() -> Result<[(&'static str, String); 14]> {
     let game = crate::models::game()?;
     // The browser build with no game folder given: placeholders, so the rest of the export still downloads. It draws wrong in the
     // game until exported again with the folder (docs/DESIGN-web-demo.md, question 5).
@@ -287,6 +288,8 @@ pub fn shaders() -> Result<[(&'static str, String); 12]> {
             "ls_blf8_fs",
             MOSS_FS,
             FADED_MOSS_FS,
+            AGED_FS,
+            FADED_AGED_FS,
         ]
         .map(|n| (n, STUB_SHADER.to_string())));
     }
@@ -312,6 +315,8 @@ pub fn shaders() -> Result<[(&'static str, String); 12]> {
         ("ls_blf8_fs", patch_fade(&patch_blend(&fs, 8)?, false)?),
         (MOSS_FS, patch_moss(&fs)?),
         (FADED_MOSS_FS, patch_fade(&patch_moss(&fs)?, false)?),
+        (AGED_FS, patch_aged(&fs)?),
+        (FADED_AGED_FS, patch_fade(&patch_aged(&fs)?, false)?),
         ("ls_lm_fs", fs),
     ])
 }
@@ -368,6 +373,98 @@ fn patch_moss(ls_lm_fs: &str) -> Result<String> {
             "    // (a little rust stains what it has run down)",
             "    FragmentColor.rgb *= ApplyColorSpace(mix(vec3(1.0), vec3(0.74, 0.53, 0.37), clamp(-1.6 * vShadowUV.y, 0.0, 1.0)));",
             "    FragmentColor.rgb = mix(FragmentColor.rgb, ApplyColorSpace(lsGrown), smoothstep(-0.02, 0.14, lsOver));",
+            "}",
+        ],
+    )
+}
+
+/// The shader of a baked object that has aged ([`patch_aged`]).
+pub const AGED_FS: &str = "ls_ag_fs";
+/// The same in the edge scenery, with its fade.
+pub const FADED_AGED_FS: &str = "ls_agf_fs";
+
+/// `ls_lm_fs` with what years do to a building (ageing.rs) over its texture: plaster fallen off its bricks (texture8), stains, moss
+/// (texture1, as [`patch_moss`] draws it) and soot. Its walls are a few big triangles, so each is worked out here at every point, by
+/// its place in the area. The second coordinates' v is how much moss may grow; the third's u the rest packed (`ageing::pack`), their
+/// v the height over its foot. The editor draws the same (js/aged.js).
+fn patch_aged(ls_lm_fs: &str) -> Result<String> {
+    let s = replace_line(
+        ls_lm_fs,
+        "fslit",
+        "varying vec2 vShadowUV;",
+        &[
+            "varying vec2 vShadowUV;",
+            "varying vec2 vLsBlend;",
+            "uniform sampler2D texUnit1;",
+            "uniform sampler2D texUnit8;",
+            "// A number from 0 to 1 that changes smoothly over a metre.",
+            "highp float lsHash(highp vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }",
+            "float lsNoise(highp vec3 x)",
+            "{",
+            "    highp vec3 i = floor(x);",
+            "    highp vec3 f = x - i;",
+            "    f = f * f * (3.0 - 2.0 * f);",
+            "    return mix(mix(mix(lsHash(i), lsHash(i + vec3(1.0, 0.0, 0.0)), f.x), mix(lsHash(i + vec3(0.0, 1.0, 0.0)), lsHash(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),",
+            "        mix(mix(lsHash(i + vec3(0.0, 0.0, 1.0)), lsHash(i + vec3(1.0, 0.0, 1.0)), f.x), mix(lsHash(i + vec3(0.0, 1.0, 1.0)), lsHash(i + vec3(1.0)), f.x), f.y), f.z);",
+            "}",
+        ],
+    )?;
+    replace_line(
+        &s,
+        "fslit",
+        "SetupStandardShaderInputs();",
+        &[
+            "SetupStandardShaderInputs();",
+            "// The Landscaper's aged building (its shared.rs, patch_aged).",
+            "{",
+            "    const vec3 lsGrey = vec3(0.3, 0.59, 0.11);",
+            "    highp float lsCode = floor(vLsBlend.x * 0.5);",
+            "    float lsSoot = clamp(vLsBlend.x - 2.0 * lsCode - 0.5, 0.0, 1.0);",
+            "    float lsSeed = floor(lsCode / 22.0 + 0.01);",
+            "    float lsRest = lsCode - 22.0 * lsSeed;",
+            "    float lsPlaster = step(10.5, lsRest);",
+            "    float lsWear = (lsRest - 11.0 * lsPlaster) / 10.0;",
+            "    highp vec3 lsP = (m_view_inv * vec4(vPosView, 1.0)).xyz + lsSeed * vec3(17.3, 9.1, 0.0);",
+            "    vec3 lsN = normalize(mat3(m_view_inv) * vVertexNormal);",
+            "    vec3 lsW = pow(abs(lsN), vec3(4.0));",
+            "    lsW /= lsW.x + lsW.y + lsW.z;",
+            "    float lsHigh = vLsBlend.y;",
+            "    if (lsPlaster > 0.5 && lsWear > 0.15)",
+            "    {",
+            "        float k = lsNoise(lsP * 0.8) * 0.5 + lsNoise(lsP * 2.1 + 7.0) * 0.32 + lsNoise(lsP * 7.0) * 0.18;",
+            "        k += mix(-0.30, 0.03, lsWear) + 0.10 * (1.0 - smoothstep(0.0, 1.2, lsHigh));",
+            "        // (its timbers, darker than the plaster between them, stay)",
+            "        k -= 0.3 * (1.0 - smoothstep(0.30, 0.42, dot(FragmentColor.rgb, lsGrey) / max(dot(ApplyColorSpace(vec3(1.0)), lsGrey), 0.01)));",
+            "        float lsLost = smoothstep(0.50, 0.515, k);",
+            "        FragmentColor.rgb *= 1.0 + 0.3 * smoothstep(0.46, 0.50, k) * (1.0 - lsLost);",
+            "        vec3 lsBrick = texture2D(texUnit8, (abs(lsN.x) > abs(lsN.y) ? lsP.yz : lsP.xz) * 0.55).rgb;",
+            "        FragmentColor.rgb = mix(FragmentColor.rgb, ApplyColorSpace(lsBrick * (0.35 + 0.60 * smoothstep(0.505, 0.54, k))), lsLost);",
+            "    }",
+            "    if (lsWear > 0.0)",
+            "    {",
+            "        float lsBlot = lsNoise(lsP * 0.9) * 0.6 + lsNoise(lsP * 2.7) * 0.4;",
+            "        float lsRun = lsNoise(vec3(lsP.xy * 7.0, lsP.z * 0.45)) * 0.65 + lsNoise(vec3(lsP.xy * 17.0, lsP.z * 0.9)) * 0.35;",
+            "        float lsWall = 1.0 - smoothstep(0.3, 0.7, abs(lsN.z));",
+            "        FragmentColor.rgb = mix(FragmentColor.rgb, dot(FragmentColor.rgb, lsGrey) * vec3(0.98, 0.95, 0.86), 0.45 * lsWear * smoothstep(0.3, 0.7, lsBlot));",
+            "        vec3 lsDirt = vec3(1.0 - 0.34 * lsWear * smoothstep(0.42, 0.72, lsRun) * lsWall) * (1.0 - 0.26 * lsWear * smoothstep(0.45, 0.75, lsBlot));",
+            "        lsDirt *= mix(vec3(1.0), vec3(0.74, 0.70, 0.62), lsWear * (1.0 - smoothstep(0.1, 1.1 + 0.8 * lsBlot, lsHigh)));",
+            "        FragmentColor.rgb *= ApplyColorSpace(lsDirt);",
+            "    }",
+            "    if (vShadowUV.y > 0.0)",
+            "    {",
+            "        float lsLikes = 0.65 * lsNoise(lsP / 1.3) + 0.35 * lsNoise(lsP / 0.4) + 0.38 * lsN.z + 0.10 * lsN.y",
+            "            + 0.30 * (1.0 - smoothstep(0.0, 0.7, lsHigh));",
+            "        float lsGrows = clamp((lsLikes - 1.05 + 0.85 * vShadowUV.y) / 0.6, 0.0, 1.0);",
+            "        vec3 lsMoss = texture2D(texUnit1, lsP.yz * 2.2).rgb * lsW.x + texture2D(texUnit1, lsP.xz * 2.2).rgb * lsW.y",
+            "            + texture2D(texUnit1, lsP.xy * 2.2).rgb * lsW.z;",
+            "        float lsTuft = 0.5 + (dot(lsMoss, lsGrey) - 0.285) * 0.9 + (lsNoise(lsP * 2.3) * 0.55 + lsNoise(lsP * 6.0) * 0.45 - 0.5) * 0.7;",
+            "        float lsOver = lsGrows * 1.35 - 0.15 - lsTuft;",
+            "        FragmentColor.rgb *= ApplyColorSpace(vec3(1.0 - 0.35 * smoothstep(-0.25, 0.1, lsOver)));",
+            "        vec3 lsGrown = lsMoss * vec3(0.80, 0.82, 0.70) * (0.75 + 0.5 * lsNoise(lsP * 1.7));",
+            "        FragmentColor.rgb = mix(FragmentColor.rgb, ApplyColorSpace(lsGrown), smoothstep(-0.02, 0.14, lsOver) * step(0.001, lsGrows));",
+            "    }",
+            "    lsSoot *= 0.65 + 0.7 * lsNoise(lsP * 2.2);",
+            "    FragmentColor.rgb = mix(FragmentColor.rgb, ApplyColorSpace(vec3(0.075, 0.07, 0.066)), 0.96 * smoothstep(0.25, 0.85, lsSoot));",
             "}",
         ],
     )

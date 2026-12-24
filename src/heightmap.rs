@@ -661,6 +661,8 @@ pub struct Object {
     pub bearing: f32,
     /// Its tilt about its foot (radians): tipped about its own X, and leaned about its own Y.
     pub tilt: [f32; 2],
+    /// What years have done to it; only a baked one ages.
+    pub age: Option<crate::ageing::Age>,
     /// Its size, 1 as the model is.
     pub scale: f32,
     /// Whether its walkmesh blocks walking (decoration like flowers or pebbles doesn't; it still casts shadows).
@@ -1113,6 +1115,7 @@ pub(crate) fn read(json_path: &Path) -> Result<Arc<Heightmap>> {
                         z: f("z")?,
                         bearing: f("bearing").unwrap_or(0.0),
                         tilt: ["pitch", "roll"].map(|k| f(k).unwrap_or(0.0)),
+                        age: crate::ageing::Age::read(&o["age"]),
                         scale: f("scale").unwrap_or(1.0),
                         solid: o["solid"].as_bool().unwrap_or(true),
                         baked: o["baked"].as_bool().unwrap_or(true),

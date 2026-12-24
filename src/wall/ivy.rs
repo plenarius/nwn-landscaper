@@ -16,7 +16,7 @@ use super::{REPEAT, Style, Tri, Wall, across, join};
 type P3 = [f64; 3];
 
 /// A mass of its leaves, a strand of them, and its stems.
-pub(super) const IVY: [(&str, f64); 3] = [("tno01_ivy01", 0.0), ("tno01_ivy03", 0.0), ("trm02_bark01", 0.0)];
+pub(crate) const IVY: [(&str, f64); 3] = [("tno01_ivy01", 0.0), ("tno01_ivy03", 0.0), ("trm02_bark01", 0.0)];
 /// How far (m) one spray is from the next along a wall, and up it.
 const EVERY: f64 = 0.25;
 const ROW: f64 = 0.22;
@@ -166,17 +166,17 @@ fn stems(h: &Site<'_>, id: Key, leg: &Leg, face: &dyn Fn(f64) -> f64, add: &mut 
 
 /// A spray of leaves: its middle, the way it looks, the way along the wall, half how wide it is (m), whether it is one strand and
 /// whether its back shows.
-struct Spray {
-    at: P3,
-    out: P3,
-    wide: P3,
-    half: f64,
-    strand: bool,
-    back: bool,
+pub(crate) struct Spray {
+    pub(crate) at: P3,
+    pub(crate) out: P3,
+    pub(crate) wide: P3,
+    pub(crate) half: f64,
+    pub(crate) strand: bool,
+    pub(crate) back: bool,
 }
 
 /// Lays `spray`, a flat picture with its top up the wall, turned and slanted a little its own way.
-fn lay(id: Key, spray: &Spray, add: &mut dyn FnMut(usize, Tri)) {
+pub(crate) fn lay(id: Key, spray: &Spray, add: &mut dyn FnMut(usize, Tri)) {
     let r = |of: &str| id.and(of);
     let norm = |v: P3| {
         let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-9);
