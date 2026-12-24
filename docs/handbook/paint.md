@@ -187,7 +187,7 @@ yours and left alone. For a texture of your own, make its picture cover 4 m of g
 
 A texture can bring a normal map: a second picture that says which way each bit of its surface faces, so the stones of a
 cobbled street or the slabs of a floor catch the light on one side and fall into shade on the other. Texture packs may bring
-them (see [Texture packs](texture-packs.md)); for a picture of your own, put its normal map beside it as `<name>_n.png`.
+them (see [Texture packs](texture-packs.md)); for a picture of your own, see [Your own textures](#your-own-textures).
 
 The starter set has them for Pebbles, Cobblestones, Flagstones, Stone floor, Fieldstone and Fieldstone wall. The game has none, so
 they were made once from the game's own pictures and ship with the Landscaper. A library made before this gets them the next time
@@ -204,6 +204,33 @@ the Landscaper starts, unless you changed that texture; it is then yours and sta
 - A turned or mirrored texture's relief turns with it.
 - **Show > Ground relief (normal maps):** lights stones and cobbles with their textures' normal maps, as the game does. Untick
   on a slow machine; the view only.
+
+## Your own textures
+
+**Add your own…** puts textures of yours in the library, to paint with like any other.
+
+1. Say where they come from:
+    - **From your haks:** the textures of the haks set in **Area > Module haks…**. Search by part of a name, or pick one hak, and
+      click each texture you want.
+    - **From picture files:** drop them on the window or choose them. PNG, TGA, DDS, JPG and WebP work. A picture should repeat
+      without a seam; one larger than 512 px a side is made smaller.
+2. Under **To add**, change a name if you like.
+3. Give them a **Category** in the panel (**My textures** when you leave it empty), the **Footsteps** heard on them, and how many
+   metres of ground the picture covers before it repeats.
+4. Click **Add**. The first one is then ready to paint with.
+
+- A normal map called as its picture with `_n` after it (`rock.png` and `rock_n.png`, or both in a hak) goes in with it. Green
+  points up the picture, as OpenGL has it.
+- Pick pictures of a surface. The gaps of a cut-out one, such as tufts of grass, are filled in on the ground.
+- Adding a hak's texture again takes the place of the one you added before: do that after changing the hak, or to put its
+  category, footsteps or size right.
+- **Added to the library**, at the bottom, lists those the library has of its own. **Remove** takes one out, unless an area still
+  paints with it.
+- Exports put them in `ls_textures.hak`, so your module needs no other hak for them. Use art you may put in a hak.
+- On a team server the library is the whole team's, so only admins add or remove.
+
+`landscaper textures` does the same from the command line for many at once: see
+[On your machine or a server](../SELF-HOSTING.md#textures).
 
 ## More textures
 

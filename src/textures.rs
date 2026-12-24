@@ -5,7 +5,7 @@
 //! texture, its picture (`<id>.png`, at most 512 px), a small one (`<id>_128.png`) for the palette and, when it has relief, its
 //! normal map (`<id>_n.png`, the picture's size, green up).
 //!
-//! Where the pictures come from is not the engine's business, so there are three ways to fill the folder, all writing the same files:
+//! Where the pictures come from is not the engine's business, so there are several ways to fill the folder, all writing the same files:
 //!
 //! - **The starter set** (`starter_textures.json`): ground, rock, sand, snow, floors and walls read from the player's own copy of the
 //!   game. It is built the first time the Landscaper runs on a machine with no library, so a fresh install works. None of the game's
@@ -13,6 +13,7 @@
 //! - **`landscaper textures add <list.json>`**: the same, from a list of your own: textures of the game or of the module's haks, by
 //!   name (see [`add_listed`]).
 //! - **`landscaper textures build <folder>`**: a folder of your own PNG, TGA or DDS pictures (a subfolder is a category).
+//! - **Paint, Add your own…** in the editor: the haks' textures or picture files, one or many at a time (see [`own`]).
 //! - **`landscaper textures get <pack>`**: a texture pack, downloaded (see [`packs`]).
 //!
 //! A team's own art, whatever its licence, stays in its own library folder; it never goes through this repository.
@@ -28,6 +29,7 @@ use serde_json::{Value, json};
 use crate::paint;
 
 pub mod brought;
+pub mod own;
 pub mod packs;
 
 const STARTER: &str = include_str!("starter_textures.json");
