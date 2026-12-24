@@ -366,9 +366,14 @@ pub fn top(e: &Entrance, u: f32, v: f32, height: &dyn Fn(f32, f32) -> f32) -> f3
     if r == 0.0 {
         return roof;
     }
-    // (under the ground by the time it is a little past the rock, so the two never draw in the same place)
+    // (under the ground by the time it is a little past the rock, so the two never draw in the same place; and never over both the
+    // ground there and where it ends: a blend across a hill higher on one side stood over the low side's ground, while over a cut the
+    // hill where it ends is the higher, so it still covers the cut)
     let out = ((u - e.depth).max(v.abs() - vr) / r).clamp(0.0, 1.0);
-    roof - SINK * (4.0 * out).min(1.0)
+    let w = (4.0 * out).min(1.0);
+    let end = ground(if u > e.depth { u1 } else { u }, if v.abs() > vr { vo.copysign(v) } else { v });
+    let cap = roof.min(ground(u, v).max(end));
+    roof + (cap - roof) * w - SINK * w
 }
 
 /// The top of an entrance's hood at (x, y), the highest where hoods overlap, or None where none is: rock falling water runs over
@@ -1645,6 +1650,26 @@ mod tests {
         let sc = scenery(&e, &h);
         let far = |t: &[[[f32; 3]; 3]]| t.iter().flatten().map(|p| p[0]).fold(f32::MIN, f32::max);
         assert!((far(&sc.top) - (20.0 + out)).abs() < 1e-3 && far(&sc.rock) <= 20.0 + back + 1e-3);
+    }
+
+    #[test]
+    fn the_roofs_top_past_its_rock_stands_over_no_ground_it_does_not_cover() {
+        // A 4 m high cave, the carve's rock 5.6 m round it, the hill 6.7 m high behind it and on its left but ending 1.2 m short of
+        // its right back corner: the top's blend from the hill behind ran on over the low ground there, 0.9 m over it. (js/entrance.js's
+        // test the same.)
+        let e = Entrance { x: 20.0, y: 30.0, width: 5.0, depth: 3.5, height: 4.0, floor: 0.0, ..Entrance::options(&serde_json::json!({})) };
+        let h = |x: f32, y: f32| if (x >= 24.5 && y >= 26.5) || y > 33.0 { 6.7 } else { 5.3 };
+        for u in [3.0, 3.5, 4.0, 4.5] {
+            for v in [-3.1, -3.4, -3.7] {
+                let (x, y) = e.at(u, v);
+                assert!(top(&e, u, v, &h) <= h(x, y) - SINK + 1e-3, "beside the rock at u {u} v {v}: under the ground");
+            }
+        }
+        // (over a cut behind its back, the hill it ends on higher, it still covers the cut, as it would the hill)
+        let cut = |x: f32, y: f32| if (23.5..24.3).contains(&x) && (y - 30.0).abs() < 3.0 { 1.0 } else { h(x, y) };
+        assert!((top(&e, 4.0, 0.0, &cut) - top(&e, 4.0, 0.0, &h)).abs() < 1e-3 && top(&e, 4.0, 0.0, &cut) > 5.5);
+        let pins = [(3.0, -3.1), (4.0, -3.4), (4.5, 0.0), (2.0, 3.5), (1.0, 0.0)].map(|(u, v)| format!("{:.4}", top(&e, u, v, &h)));
+        assert_eq!(pins.join(" "), "5.2200 5.2200 6.6103 5.3133 6.5200");
     }
 
     #[test]
