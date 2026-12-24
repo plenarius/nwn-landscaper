@@ -1378,7 +1378,8 @@ mod tests {
                     .map(|k| f.moss[k])
                     .fold(0.0, f32::max)
             };
-            assert!(most(0.0, 1.4) < most(1.6, 1.95) * 0.6, "{style:?}: {} {}", most(0.0, 1.4), most(1.6, 1.95));
+            let (trodden, beside) = (most(0.0, 1.56), most(1.6, 2.01));
+            assert!(trodden > 0.0 && trodden < beside * 0.6, "{style:?}: {trodden} {beside}");
             let ivy: Vec<[f32; 3]> = f
                 .mesh
                 .groups
