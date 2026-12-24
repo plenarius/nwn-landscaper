@@ -102,6 +102,7 @@ part it changed, the objects added).
 | `edit_by_rule` | Paint, raise, lower, scatter or replace one texture with another wherever the ground meets conditions (slope, height, distance from water, cliffs, objects or a texture), broken into patches by noise (below) |
 | `rebuild_brief`, `clear_for_rebuild`, `move_originals`, `remove_originals`, `refill_band`, `check_paths` | Rebuild an imported area on a clean slate in its spirit, its transitions kept and joined (below) |
 | `place_objects`, `scatter`, `remove_objects` | Objects one by one, or scattered along a stroke from a seed |
+| `paint_lights` | The tiles' own lights, as the Light tool gives them: a look or two colours, on some tiles or all |
 | `add_things`, `edit_thing`, `remove_things` | Creatures, waypoints, triggers, doors and the rest |
 | `list_looks`, `set_look` | The area's look by name: light, sky, fog, water, moving grass, weather, music and ambient sound, all in one undo step |
 | `set_area` | Any other of the area's settings, by its path |
