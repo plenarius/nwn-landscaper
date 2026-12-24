@@ -180,10 +180,10 @@ pub(super) fn cloud(seed: u32, every: f64, p: [f64; 3]) -> f64 {
     mix(mix(row(0, 0), row(1, 0), t[1]), mix(row(0, 1), row(1, 1), t[1]), t[2])
 }
 
-/// How much moss grows on each corner of `f`, a part of wall `w`'s model (0 to 1, in steps the export's text keeps short).
-pub(super) fn moss(w: &Wall, f: &Flat, ground: &Ground<'_>) -> Vec<f32> {
+/// How much moss, of `amount` in all, grows on each corner of `f`, a part of wall `w`'s model (0 to 1, in steps the export's text keeps short).
+pub(super) fn moss(w: &Wall, amount: f32, f: &Flat, ground: &Ground<'_>) -> Vec<f32> {
     let [ox, oy] = w.points[0];
-    let amount = f64::from(w.moss);
+    let amount = f64::from(amount);
     let one = |p: [f32; 3], n: [f32; 3]| {
         let up = ground(p[0], p[1]).map_or(1.0, |g| f64::from(p[2] - g));
         let q = [p[0] - ox, p[1] - oy, p[2]].map(f64::from);

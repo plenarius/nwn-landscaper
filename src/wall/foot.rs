@@ -84,6 +84,8 @@ fn half(w: &Wall) -> f64 {
         // (Weeds and soil gather among the rails and legs, not beside them.)
         Style::Zigzag => 0.15,
         Style::Buck => 0.10,
+        Style::Iron if w.base => super::plinth::HALF,
+        Style::Iron => super::iron::HALF,
         _ => super::fence::HALF,
     }
 }

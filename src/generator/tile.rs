@@ -669,9 +669,7 @@ fn baked_nodes<'a>(
         for (k, (texture, first, count, hint)) in o.groups.iter().enumerate() {
             let tone = o.tones.get(k).copied().unwrap_or(0);
             let mossy = shading.is_some_and(|(m, _)| m.of(texture, true, tone).is_some())
-                && (tone != 0
-                    || o.moss.get(3 * first..3 * (first + count)).unwrap_or_default().iter().any(|v| *v > 0.0)
-                    || o.soil.get(3 * first..3 * (first + count)).unwrap_or_default().iter().any(|v| v[0] > 0.0));
+                && (tone != 0 || objects::grown(&o.moss, &o.soil, 3 * first..3 * (first + count)));
             let shade = shading.filter(|(m, _)| m.of(texture, mossy, tone).is_some()).map(|(_, at)| at);
             // The solid part, then the part that fades.
             let mut parts: [mdl::Batch; 2] = Default::default();

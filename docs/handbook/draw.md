@@ -506,21 +506,31 @@ cross them.
 - **Dead hedge** is cut branches, twigs and a few withered leaves piled between two rows of stakes. It is made of wood, so it takes a
   fence's looks.
 - **Clipped hedge** can be up to 2.5 m high, over anyone's head, for a maze or a garden nobody sees into.
+- **Wrought iron** is thin bars with spear heads between knobbed posts, for a graveyard, a manor or a town garden. It can be up to 2.5 m
+  high. All its gates hang on stone pillars.
+- **On a low wall** (iron only) stands the fence on two courses of dressed stone under a flat coping, 45 cm high. **Height** is the two
+  together, 1 m at least. The stone ages with the iron: **Wear %** darkens it, chips it, shifts its slabs, brings moss and lichen
+  and stains it with rust. The gates' pillars age too.
 - They stand on the ground as it runs: posts stand closer where it rises, dips or the line bends.
 - **Wear %** makes a fence lean, takes rails and pales off it and breaks others; a wattle fence loses its top rows, a zigzag its
-  top rails, and a dead hedge sinks. It lets a clipped hedge grow ragged. **Moss %** grows on timber too, but not on a clipped hedge.
-- One drawn into a stone wall ends at the wall's face, and a fence at a hedge's. Fences that meet are left whole.
-- For players, post and rail is about a tenth of the download of a coursed wall as long, as are zigzag and buck, picket a seventh
-  and a clipped hedge a fifth. Wattle, with its hundreds of rods, is about a third, and a dead hedge a little under half.
+  top rails, and a dead hedge sinks. It lets a clipped hedge grow ragged. Iron
+  rusts, first near the ground and where its bars meet the rails, and some of its bars bend or go missing. **Moss %** grows on
+  timber too, but not on a clipped hedge, and under an iron fence only on its low wall.
+- One drawn into a stone wall ends at the wall's face, and a fence at a hedge's. Fences that meet are left whole; the low
+  walls under two iron ones are joined.
+- For players, post and rail is about a tenth of the download of a coursed wall as long, as are zigzag and buck, picket and wrought iron a
+  seventh and a clipped hedge a fifth. Wattle, with its hundreds of rods, is about a third, and a dead hedge a little under half.
 
 ### Stone, wood and leaves
 
-Under **Stone**, **Wood** or **Leaves**, choose what the open wall, or the next one you draw, is made of. The style's own is the first
+Under **Stone**, **Wood**, **Iron** or **Leaves**, choose what the open wall, or the next one you draw, is made of. The style's own is the first
 picture.
 
 - The ready-made looks are the game's own textures: dark stone, slate, limestone, sandstone, red stone and lichened stone; dark,
-  silver, red-brown, birch and whitewashed timber, or timber with its bark on; and olive, grey-green, light green, ivy, brown and autumn
+  silver, red-brown, birch and whitewashed timber, or timber with its bark on; black or white
+  painted, brown, weathered or verdigris iron; and olive, grey-green, light green, ivy, brown and autumn
   leaves.
+- Rust shows through paint in patches as **Wear %** goes up. The low wall under iron keeps its own stone.
 - **Other…** finds any texture of the game's or your haks' by part of its name. For a hedge it shows only those with see-through gaps
   between their leaves.
 - **Bright %** makes the wall darker (down to 40) or lighter (up to 160) when the texture is right and only its shade is wrong. Moss and
@@ -547,7 +557,7 @@ picture.
   style and height; what is higher runs on over the lower one.
 - Move or bend a wall and the ends joined to it go with it, in the same step.
 
-### Wear, moss, soil and weeds
+### Wear, moss, soil, weeds and ivy
 
 - **Wear %** breaks a wall down as the years do: its top slumps here and there, coping stones go missing, and fallen stones lie in
   the slumps and at its foot. At 30 it is an old wall someone still looks after, at 100 half of its height is gone in places.
@@ -559,7 +569,9 @@ picture.
   Any style can have it. 100 m of stone wall is about 0.3 MB more for players to download with it, a fence a tenth of that.
 - **Weeds %** grows grass, nettles, ferns and a few blue flowers at its foot, on both sides, in patches: about 30 suits a field someone keeps,
   100 one nobody does. They don't block walking, and leave gateways clear. At 100, 100 m is about 0.2 MB more to download.
-- **Reshuffle** moves the slumps, the moss, the soil and the weeds as well as the stones.
+- **Ivy %** grows ivy up it from the foot, on both faces: a few clumps at 30, over the top in places at 60, nearly all of it covered at 100.
+  Any wall or fence can have it, but not a hedge. It is the game's own ivy, and it doesn't block anything the wall doesn't.
+- **Reshuffle** moves the slumps, the moss, the soil, the ivy and the weeds as well as the stones.
 
 ### Gates in a wall
 

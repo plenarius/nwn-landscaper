@@ -765,9 +765,7 @@ fn mossy_tone(o: &objects::Placed, k: usize) -> Option<i16> {
     let tone = o.tones.get(k).copied().unwrap_or(0);
     let (_, first, count, _) = o.groups[k];
     let corners = 3 * first..3 * (first + count);
-    let grown = o.moss.get(corners.clone()).unwrap_or_default().iter().any(|v| *v > 0.0);
-    let soiled = o.soil.get(corners).unwrap_or_default().iter().any(|v| v[0] > 0.0);
-    (tone != 0 || grown || soiled).then_some(tone)
+    (tone != 0 || objects::grown(&o.moss, &o.soil, corners)).then_some(tone)
 }
 
 /// What of a triangle is past the edge of the area of `size` (m).

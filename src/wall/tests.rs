@@ -446,7 +446,7 @@ fn a_corner_s_stones_look_outwards_and_do_not_overlap_the_legs_own() {
 
 #[test]
 fn a_garden_with_four_corners_and_a_gate_is_square_and_shut() {
-    for style in ["coursed", "rough", "rail", "picket", "wattle", "zigzag", "buck", "hedge", "deadhedge"] {
+    for style in ["coursed", "rough", "rail", "picket", "wattle", "zigzag", "buck", "iron", "hedge", "deadhedge"] {
         let w = wall(
             serde_json::json!({ "points": [[5, 5], [15, 5], [15, 13], [5, 13]], "closed": true, "corners": [0, 1, 2, 3], "style": style,
             "gates": [{ "id": 1, "kind": "gap", "at": 5.0 / 36.0 }] }),
@@ -597,15 +597,22 @@ fn moss_costs_no_triangles_and_likes_what_looks_up_and_the_ground() {
     }
 }
 
-const SOFT: [&str; 7] = ["rail", "picket", "wattle", "zigzag", "buck", "hedge", "deadhedge"];
+const SOFT: [&str; 8] = ["rail", "picket", "wattle", "zigzag", "buck", "iron", "hedge", "deadhedge"];
 
 #[test]
 fn a_fence_or_hedge_stands_its_height_on_any_slope_for_few_triangles() {
     // Ground that rises 1 in 4 to the east, with a hump in it.
     let ground = |x: f32, y: f32| Some(10.0 + x / 4.0 - y / 5.0 + 0.8 * (-(x - 12.0).powi(2) / 4.0).exp());
-    for (style, most) in
-        [("rail", 60.0), ("picket", 260.0), ("wattle", 420.0), ("zigzag", 100.0), ("buck", 170.0), ("hedge", 330.0), ("deadhedge", 480.0)]
-    {
+    for (style, most) in [
+        ("rail", 60.0),
+        ("picket", 260.0),
+        ("wattle", 420.0),
+        ("zigzag", 100.0),
+        ("buck", 170.0),
+        ("iron", 380.0),
+        ("hedge", 330.0),
+        ("deadhedge", 480.0),
+    ] {
         for j in [
             serde_json::json!({ "points": [[5, 5], [15, 9], [25, 5]], "height": 1.2 }),
             serde_json::json!({ "points": [[5, 5], [15, 5], [15, 15], [5, 15]], "closed": true, "height": 0.6 }),
@@ -649,7 +656,7 @@ fn a_fence_or_hedge_stands_its_height_on_any_slope_for_few_triangles() {
 
 #[test]
 fn timber_faces_the_way_its_light_says() {
-    for style in ["rail", "picket", "wattle", "zigzag", "buck"] {
+    for style in ["rail", "picket", "wattle", "zigzag", "buck", "iron"] {
         let w = wall(serde_json::json!({ "points": [[5, 5], [12, 8], [20, 5]], "style": style, "wear": 0.5 }));
         for f in alone(&w, &|x, _| Some(x * 0.1)).unwrap() {
             for (p, n) in f.mesh.positions.as_chunks::<3>().0.iter().zip(f.normals.as_chunks::<3>().0) {
@@ -684,7 +691,9 @@ fn a_fence_or_hedge_has_gates_as_a_wall_does() {
             .take(2)
             .collect();
         let timber = if style == "deadhedge" { dead::BRUSH[0].0 } else { fence::WOOD[0].0 };
-        assert_eq!(posts, [timber, STONES[0].0], "{style}");
+        // (An iron fence's hangs on stone as well.)
+        let first = if style == "iron" { STONES[0].0 } else { timber };
+        assert_eq!(posts, [first, STONES[0].0], "{style}");
     }
 }
 
@@ -712,7 +721,7 @@ fn the_softer_of_two_that_meet_gives_way() {
     assert_eq!(cut("rail", "wattle"), [[0, 0]; 2], "fences leave each other whole");
     // No pale stands in the stone it runs into.
     let long = wall(serde_json::json!({ "points": [[5, 5], [25, 5]] }));
-    for style in ["rail", "picket", "wattle", "zigzag", "buck"] {
+    for style in ["rail", "picket", "wattle", "zigzag", "buck", "iron"] {
         let w = wall(serde_json::json!({ "points": [[15, 12], [15, 5]], "style": style }));
         let m = model(&w, [(&long, false)].into_iter(), &ground).unwrap();
         let t: Vec<_> = m.iter().flat_map(|f| f.mesh.positions.as_chunks::<3>().0.to_vec()).collect();
@@ -727,7 +736,8 @@ fn a_worn_fence_blocks_as_a_new_one_does() {
         let of = |wear: f32| wall(serde_json::json!({ "points": [[5, 5], [35, 5]], "style": style, "wear": wear }));
         assert_eq!(of(0.0).footprint(), of(1.0).footprint(), "{style}");
         let count = |w: Wall| tris(&w, &|_, _| Some(0.0)).len();
-        assert!(count(of(1.0)) < count(of(0.0)), "{style}: nothing has come off it");
+        // (Iron bends more than it breaks, and is cut finer for it.)
+        assert!(style == "iron" || count(of(1.0)) < count(of(0.0)), "{style}: nothing has come off it");
     }
 }
 
@@ -917,4 +927,187 @@ fn a_walls_textures_and_brightness_are_checked() {
     assert!(err(serde_json::json!({ "textures": ["a", "b", "c", "d"] })).contains("not up to 3"));
     assert!(err(serde_json::json!({ "textures": ["../rock"] })).contains("not a texture's name"));
     assert!(err(serde_json::json!({ "brightness": 0.1 })).contains("0.4 to 1.6"));
+}
+
+/// The triangles of `parts` of these textures.
+fn of_these(parts: &[Flat], textures: &[(&str, f64)]) -> Vec<[[f32; 3]; 3]> {
+    let mine = |f: &&Flat| f.mesh.groups.iter().all(|g| textures.iter().any(|w| w.0 == g.0));
+    parts.iter().filter(mine).flat_map(|f| f.mesh.positions.as_chunks::<3>().0.to_vec()).collect()
+}
+
+/// The low wall's own, and what is behind its joints.
+const DRESSED: [(&str, f64); 4] = [plinth::DRESSED[0], plinth::DRESSED[1], plinth::DRESSED[2], (CORE, 0.0)];
+
+#[test]
+fn iron_rusts_as_it_wears_most_low_down_and_grows_no_moss() {
+    let ground = |x: f32, _: f32| Some(x / 6.0);
+    let of = |wear: f32, moss: f32| {
+        alone(&wall(serde_json::json!({ "points": [[5, 5], [45, 5]], "style": "iron", "wear": wear, "moss": moss })), &ground).unwrap()
+    };
+    assert!(of(0.0, 1.0).iter().all(|f| f.moss.is_empty()), "new iron has neither");
+    let mean = |m: &[Flat], keep: &dyn Fn(f32) -> bool| {
+        let all = m.iter().flat_map(|f| f.mesh.positions.iter().zip(&f.moss));
+        let (n, sum) = all.filter(|(p, _)| keep(p[2] - p[0] / 6.0)).fold((0, 0.0), |(n, s), (_, v)| (n + 1, s - v));
+        sum / n as f32
+    };
+    let (some, full) = (of(0.4, 1.0), of(1.0, 0.0));
+    for f in some.iter().chain(&full) {
+        assert!(f.moss.len() == f.mesh.positions.len() && f.moss.iter().all(|v| (-1.0..=0.0).contains(v)));
+    }
+    assert!(mean(&some, &|_| true) < mean(&full, &|_| true) - 0.2);
+    assert!(mean(&some, &|up| up < 0.2) > mean(&some, &|up| (0.4..0.8).contains(&up)) + 0.1, "low down");
+    // Bars that don't break stand where they did.
+    assert_eq!(wall(serde_json::json!({ "points": [[5, 5], [45, 5]], "style": "iron", "wear": 1.0 })).footprint().len(), 2);
+}
+
+#[test]
+fn an_iron_fence_may_be_tall_and_still_not_fade() {
+    let of = |h: f32, base: bool| Wall::of(&serde_json::json!({ "points": [[5, 5], [15, 5]], "style": "iron", "height": h, "base": base }));
+    assert!(of(2.6, false).is_err() && of(0.6, false).is_ok());
+    assert!(of(0.9, true).unwrap_err().to_string().contains("not 1 to 2.5 m"), "a low wall leaves no room for less");
+    for base in [false, true] {
+        for f in alone(&of(2.5, base).unwrap(), &|x, _| Some(x * 0.5)).unwrap() {
+            assert!(f.mesh.max[2] - f.mesh.min[2] < crate::objects::TREE_HEIGHT, "a part of it is a tree's height");
+        }
+    }
+}
+
+#[test]
+fn an_iron_fence_stands_on_its_low_wall_wherever_the_ground_goes() {
+    let ground = |x: f32, y: f32| Some(10.0 + x / 4.0 - y / 5.0 + 0.8 * (-(x - 12.0).powi(2) / 4.0).exp());
+    let above = |p: &[f32; 3]| p[2] - ground(p[0], p[1]).unwrap();
+    for j in [
+        serde_json::json!({ "points": [[5, 5], [15, 9], [25, 5]], "height": 1.7 }),
+        serde_json::json!({ "points": [[5, 5], [15, 5], [15, 15], [5, 15]], "closed": true, "height": 1.0 }),
+        serde_json::json!({ "points": [[5, 5], [15, 5], [15, 15]], "corners": [1], "height": 2.5, "wear": 1.0, "seed": 9 }),
+        serde_json::json!({ "points": [[5, 5], [10, 5], [8, 10]], "corners": [1], "height": 1.5 }),
+        serde_json::json!({ "points": [[5, 5], [25, 5]], "height": 1.5, "gates": [{ "id": 1, "kind": "iron", "at": 0.5 }] }),
+    ] {
+        let mut j = j;
+        j["style"] = "iron".into();
+        j["base"] = true.into();
+        let w = wall(j.clone());
+        let m = alone(&w, &ground).unwrap();
+        let (iron, stone) = (of_these(&m, &iron::IRON), of_these(&m, &DRESSED));
+        assert!(!iron.is_empty() && ((iron.len() + stone.len()) as f64) < 700.0 * w.line().len, "{j}");
+        let foot = iron.iter().flatten().map(above).fold(f32::MAX, f32::min);
+        assert!((0.25..0.45).contains(&foot), "its iron starts {foot} m up: {j}");
+        let top = iron.iter().flatten().map(above).fold(f32::MIN, f32::max);
+        assert!((w.height - 0.1..w.height + 0.45).contains(&top), "{top} m up: {j}");
+        let line = w.line();
+        let spots = Spots::of(&line);
+        for p in stone.iter().flatten().filter(|_| w.gates.is_empty()) {
+            let q = [f64::from(p[0]) - 5.0, f64::from(p[1]) - 5.0];
+            let (c, _) = line.at(spots.along(q));
+            let off = (q[0] - c[0]).hypot(q[1] - c[1]);
+            // (A sharp corner's outer edge is twice as far.)
+            assert!(off < 0.42 && above(p) < 0.70, "{p:?} is {off} m off, {} up: {j}", above(p));
+        }
+        for f in &m {
+            for (p, n) in f.mesh.positions.as_chunks::<3>().0.iter().zip(f.normals.as_chunks::<3>().0) {
+                let a = across(p.map(|c| c.map(f64::from)));
+                let lit = n.iter().map(|n| (0..3).map(|k| a[k] * f64::from(n[k])).sum::<f64>()).sum::<f64>();
+                assert!(lit > -1e-6, "lit from behind: {p:?} {n:?}");
+            }
+        }
+        assert_eq!(tris(&w, &ground), tris(&w, &ground));
+        // It blocks as the fence alone does, and no other style has one.
+        let mut plain = j.clone();
+        plain["base"] = false.into();
+        assert_eq!(w.footprint(), wall(plain).footprint());
+        if j["height"].as_f64() <= Some(1.8) {
+            j["style"] = "rail".into();
+            assert!(!wall(j).base);
+        }
+    }
+}
+
+#[test]
+fn a_low_wall_under_a_fence_faces_outwards_and_may_be_mossy() {
+    let of = |moss: f32, wear: f32| {
+        let j = serde_json::json!({ "points": [[5, 5], [15, 5]], "style": "iron", "height": 1.5, "base": true, "moss": moss,
+            "wear": wear, "brightness": 0.7, "gates": [{ "id": 1, "kind": "garden", "at": 0.5 }] });
+        alone(&wall(j), &|_, _| Some(0.0)).unwrap()
+    };
+    let m = of(0.8, 0.8);
+    let iron = |f: &Flat| f.mesh.groups[0].0 == iron::IRON[0].0;
+    for f in &m {
+        assert!(!iron(f) || f.moss.iter().all(|v| *v <= 0.0), "rust alone on the iron");
+        assert_eq!(f.moss.len(), f.mesh.positions.len());
+        // (Its brightness is the iron's; the stone is darker with its years.)
+        assert!(f.tones.iter().all(|t| *t == if iron(f) { -30 } else { -24 }) && f.tones.len() == f.mesh.groups.len());
+    }
+    // Old, it is mossy and stained whether or not it was asked to be; new, it is as clean as the iron.
+    let spread = |m: &[Flat]| {
+        let all: Vec<f32> = m.iter().filter(|f| !iron(f)).flat_map(|f| f.moss.clone()).collect();
+        (all.iter().any(|v| *v > 0.3), all.iter().any(|v| *v < -0.2))
+    };
+    assert_eq!(spread(&of(0.0, 1.0)), (true, true));
+    assert!(of(0.0, 0.0).iter().all(|f| f.moss.is_empty() && (iron(f) || f.tones.is_empty())));
+    assert!(m.iter().filter(|f| !iron(f)).any(|f| f.moss.iter().any(|v| *v > 0.3)));
+    assert!(of(0.8, 0.0).iter().all(|f| f.moss.is_empty() == iron(f)), "moss without rust");
+    let (mut south, mut north, mut up) = (0.0, 0.0, 0.0);
+    for t in of_these(&m, &DRESSED) {
+        let a = across(t.map(|p| p.map(f64::from)));
+        let mid = t.iter().map(|p| p[1]).sum::<f32>() / 3.0;
+        *(if mid < 5.0 { &mut south } else { &mut north }) += a[1];
+        up += a[2].max(0.0);
+    }
+    assert!(south < -5.0 && north > 5.0 && up > 2.0, "{south} {north} {up}");
+}
+
+#[test]
+fn low_walls_that_meet_are_cut_at_each_others_faces_and_their_fences_are_whole() {
+    let ground = |_: f32, _: f32| Some(0.0);
+    let of = |points: serde_json::Value, style: &str, base: bool| {
+        wall(serde_json::json!({ "points": points, "style": style, "base": base, "height": 1.5 }))
+    };
+    let long = of(serde_json::json!([[5, 5], [25, 5]]), "iron", true);
+    let side = of(serde_json::json!([[15, 12], [15, 5]]), "iron", true);
+    let near = |t: &[[[f32; 3]; 3]]| t.iter().flatten().map(|p| p[1]).fold(f32::MAX, f32::min);
+    let m = model(&side, [(&long, false)].into_iter(), &ground).unwrap();
+    let stops = near(&of_these(&m, &DRESSED));
+    assert!((5.05..5.25).contains(&stops), "its stone stops at {stops}, not at the other's");
+    assert!(near(&of_these(&m, &iron::IRON)) < 5.1, "its rails run on to the other's");
+    // End to end, both fences run to where they meet; an end nothing meets has its post on the slab.
+    let on = of(serde_json::json!([[5, 5], [5, 12]]), "iron", true);
+    let first = |m: &[Flat], k: usize| of_these(m, &iron::IRON).iter().flatten().map(|p| p[k]).fold(f32::MAX, f32::min);
+    assert!(first(&model(&long, [(&on, true)].into_iter(), &ground).unwrap(), 0) < 5.0);
+    assert!(first(&model(&on, [(&long, false)].into_iter(), &ground).unwrap(), 1) < 5.1);
+    assert!((5.0..5.1).contains(&first(&alone(&long, &ground).unwrap(), 0)));
+    assert!(join::cutters(&long, [(&side, true)].into_iter()).is_empty());
+    // A lighter fence ends at the stone, and iron at a real wall.
+    let rail = of(serde_json::json!([[15, 12], [15, 5]]), "rail", false);
+    assert_eq!(join::cutters(&rail, [(&long, false)].into_iter()).len(), 1);
+    let stone = of(serde_json::json!([[5, 5], [25, 5]]), "coursed", false);
+    assert_eq!(join::cutters(&side, [(&stone, false)].into_iter()).len(), 1);
+    assert!(join::cutters(&stone, [(&side, false)].into_iter()).is_empty());
+}
+
+#[test]
+fn ivy_climbs_walls_and_fences_but_no_hedge_and_blocks_nothing() {
+    let ground = |x: f32, y: f32| Some(10.0 + x / 5.0 - y / 6.0);
+    for style in ["coursed", "rough", "rail", "picket", "wattle", "zigzag", "buck", "iron", "hedge", "deadhedge"] {
+        let of = |ivy: f32| {
+            wall(serde_json::json!({ "points": [[5, 5], [25, 5], [25, 15]], "corners": [1], "style": style, "ivy": ivy,
+                "gates": [{ "id": 1, "kind": "gap", "at": 0.3 }] }))
+        };
+        // (Its leaves: a hedge and a dead hedge have none of these.)
+        let count = |w: &Wall| of_these(&alone(w, &ground).unwrap(), &ivy::IVY).len();
+        let (none, some, full) = (count(&of(0.0)), count(&of(0.5)), count(&of(1.0)));
+        if ["hedge", "deadhedge"].contains(&style) {
+            assert_eq!([none, some, full], [0; 3], "{style}");
+            continue;
+        }
+        assert!(none == 0 && some > 200 && full > 3 * some / 2, "{style}: {none} {some} {full}");
+        assert!((full as f32) < 900.0 * 30.0, "{style}: {full} triangles of ivy");
+        assert_eq!(of(0.0).footprint(), of(1.0).footprint());
+        for p in of_these(&alone(&of(1.0), &ground).unwrap(), &ivy::IVY).iter().flatten() {
+            let up = p[2] - ground(p[0], p[1]).unwrap();
+            assert!((-0.55..1.2 + 0.7).contains(&up), "{style}: a leaf {up} m up");
+            // (The gap's middle is 9 m along; a leaf may hang into it.)
+            assert!((p[0] - 14.0).abs() > 0.55 || (p[1] - 5.0).abs() > 1.0, "{style}: ivy in the gap at {p:?}");
+        }
+    }
+    assert!(Wall::of(&serde_json::json!({ "points": [[5, 5], [15, 5]], "ivy": 1.5 })).is_err());
 }

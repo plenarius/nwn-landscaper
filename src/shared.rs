@@ -324,7 +324,8 @@ pub const FADED_MOSS_FS: &str = "ls_msf_fs";
 /// `ls_lm_fs` with the game's moss (texture1) over its texture, as much as the second texture coordinates' v says (0 to 1;
 /// wall/wear.rs), laid on by the place in the area, so it runs on from stone to stone. The moss's own light and dark, read fine and
 /// blurred, breaks its edge up into tufts, and the stone beside it is damp. Under the moss, the soil splashed up its foot: the third
-/// coordinates' u says how much, their v the height over the ground (wall/foot.rs). Under both, the texture as bright as the wall is set (`lsTone`, 0: as it is). The editor draws both alike (js/mossy.js).
+/// coordinates' u says how much, their v the height over the ground (wall/foot.rs). An iron fence has rust in moss's place, where
+/// the second coordinates' v is less than 0 (wall/iron.rs). Under both, the texture as bright as the wall is set (`lsTone`, 0: as it is). The editor draws both alike (js/mossy.js).
 fn patch_moss(ls_lm_fs: &str) -> Result<String> {
     let s = replace_line(
         ls_lm_fs,
@@ -349,7 +350,7 @@ fn patch_moss(ls_lm_fs: &str) -> Result<String> {
             "// The Landscaper's soil and moss on a wall (its shared.rs, patch_moss).",
             "float lsSoil = vLsBlend.x * (1.0 - smoothstep(0.0, 0.14 + 0.34 * vLsBlend.x, vLsBlend.y));",
             "FragmentColor.rgb *= ApplyColorSpace(mix(vec3(1.0), vec3(0.52, 0.39, 0.27), clamp(lsSoil, 0.0, 1.0)));",
-            "if (texture1Bound != 0 && vShadowUV.y > 0.0)",
+            "if (texture1Bound != 0 && vShadowUV.y != 0.0)",
             "{",
             "    highp vec3 lsP = (m_view_inv * vec4(vPosView, 1.0)).xyz;",
             "    vec3 lsW = pow(abs(normalize(mat3(m_view_inv) * vVertexNormal)), vec3(4.0));",
@@ -360,9 +361,13 @@ fn patch_moss(ls_lm_fs: &str) -> Result<String> {
             "        + texture2D(texUnit1, lsP.xy * 0.55, 2.0).rgb * lsW.z;",
             "    const vec3 lsGrey = vec3(0.3, 0.59, 0.11);",
             "    float lsTuft = 0.5 + (dot(lsMoss, lsGrey) - 0.285) * 0.9 + (dot(lsClump, lsGrey) - 0.285) * 4.5;",
-            "    float lsOver = vShadowUV.y * 1.35 - 0.15 - lsTuft;",
+            "    float lsOver = abs(vShadowUV.y) * 1.35 - 0.15 - lsTuft;",
+            "    // (Less than 0: rust, on iron, where the moss would be.)",
+            "    vec3 lsGrown = vShadowUV.y > 0.0 ? lsMoss * vec3(0.92, 0.98, 0.85) : vec3(0.27, 0.178, 0.118) * (0.45 + 1.9 * dot(lsMoss, lsGrey));",
             "    FragmentColor.rgb *= ApplyColorSpace(vec3(1.0 - 0.35 * smoothstep(-0.25, 0.1, lsOver)));",
-            "    FragmentColor.rgb = mix(FragmentColor.rgb, ApplyColorSpace(lsMoss * vec3(0.92, 0.98, 0.85)), smoothstep(-0.02, 0.14, lsOver));",
+            "    // (a little rust stains what it has run down)",
+            "    FragmentColor.rgb *= ApplyColorSpace(mix(vec3(1.0), vec3(0.74, 0.53, 0.37), clamp(-1.6 * vShadowUV.y, 0.0, 1.0)));",
+            "    FragmentColor.rgb = mix(FragmentColor.rgb, ApplyColorSpace(lsGrown), smoothstep(-0.02, 0.14, lsOver));",
             "}",
         ],
     )
@@ -1185,7 +1190,9 @@ mod tests {
         let ms = patch_moss(&patch_fslit(FSLIT).unwrap()).unwrap();
         let lines = code(&ms);
         let at = |l: &str| lines.iter().position(|x| x == l).unwrap_or_else(|| panic!("no `{l}` in\n{ms}"));
-        let grown = at("if (texture1Bound != 0 && vShadowUV.y > 0.0)");
+        // (Less than 0 is an iron fence's rust.)
+        let grown = at("if (texture1Bound != 0 && vShadowUV.y != 0.0)");
+        assert!(ms.contains("vShadowUV.y > 0.0 ? lsMoss"), "{ms}");
         assert!(at("SetupStandardShaderInputs();") < grown && grown < at("ApplyStandardShader();"));
         // As bright as the wall is set, then the soil on the stone, then the moss.
         let tone = at("FragmentColor.rgb *= ApplyColorSpace(vec3(1.0 + lsTone));");

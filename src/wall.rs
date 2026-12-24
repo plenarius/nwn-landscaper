@@ -11,11 +11,11 @@
 //! in a smooth curve (area metres). `closed` joins the last to the first. `height` is how much stands out of the ground
 //! ([`HEIGHT`]); the rest of the same 1.83 m wall is under it, so a slope never shows its foot. `cap` is `broad` (the default) or
 //! `pointed`, `seed` picks other stones. `style` is `coursed` (the default, ajh's) or `rough` ([`rough`]: rubble with loose rocks
-//! on top, which has no `cap`), a fence ([`fence`]: `rail`, `picket`, `wattle`; [`split`]: `zigzag`, `buck`), a clipped `hedge` ([`hedge`]) or a
-//! `deadhedge` ([`dead`]), which stand on the same line and take the same gates and corners. `corners` numbers the points (from 0) at which it turns at once instead of in a curve
+//! on top, which has no `cap`), a fence ([`fence`]: `rail`, `picket`, `wattle`; [`split`]: `zigzag`, `buck`; [`iron`]: `iron`), a clipped `hedge` ([`hedge`]) or a
+//! `deadhedge` ([`dead`]), which stand on the same line and take the same gates and corners. `base` stands an iron fence on a low stone wall ([`plinth`]). `corners` numbers the points (from 0) at which it turns at once instead of in a curve
 //! ([`corner`]). `gates` are its ways through ([`gate`]). A wall that ends in another or crosses it is joined to it ([`join`]).
 //! `wear` and `moss` (0 to 1) are how broken down and how mossy it is ([`wear`]), `soil` and `weeds` how much has gathered at its
-//! foot ([`foot`]). `textures` are the stone, wood or leaves it is made of in place of its style's own ([`Wall::looks`]), and
+//! foot ([`foot`]), and `ivy` how much of it climbs it ([`ivy`]). `textures` are the stone, wood or leaves it is made of in place of its style's own ([`Wall::looks`]), and
 //! `brightness` ([`BRIGHTNESS`]) makes them darker or lighter.
 //!
 //! His own mesh is about 5,700 triangles a metre. Here it is about 2,000 at 1.2 m: stones have fewer sides and no backs, the core
@@ -28,7 +28,10 @@ mod fit;
 mod foot;
 mod gate;
 mod hedge;
+mod iron;
+mod ivy;
 mod join;
+mod plinth;
 mod rough;
 mod split;
 mod stone;
@@ -44,9 +47,9 @@ pub use foot::Soil;
 pub use gate::{Gate, GateKind, doors, doorsteps, gate_look, gated_ring, ring};
 use wear::Wear;
 
-/// How far (m) a wall may stand out of the ground: from 2 to 6 feet; and the most a hedge may, over anyone's head.
+/// How far (m) a wall may stand out of the ground: from 2 to 6 feet; and the most a hedge or an iron fence may, over anyone's head.
 pub const HEIGHT: std::ops::RangeInclusive<f32> = 0.6..=1.8;
-const HEDGE_MOST: f32 = 2.5;
+const TALL_MOST: f32 = 2.5;
 const HEIGHT_USUAL: f32 = 1.2;
 /// How bright a wall's textures may be made: 1 is as they are.
 const BRIGHTNESS: std::ops::RangeInclusive<f32> = 0.4..=1.6;
@@ -97,6 +100,8 @@ pub enum Style {
     Zigzag,
     /// Poles on crossed legs.
     Buck,
+    /// Wrought iron bars.
+    Iron,
     Hedge,
     /// Cut branches between stakes.
     DeadHedge,
@@ -112,6 +117,7 @@ impl Style {
             "wattle" => Style::Wattle,
             "zigzag" => Style::Zigzag,
             "buck" => Style::Buck,
+            "iron" => Style::Iron,
             "hedge" => Style::Hedge,
             "deadhedge" => Style::DeadHedge,
             _ => return None,
@@ -119,7 +125,7 @@ impl Style {
     }
 
     fn fence(self) -> bool {
-        matches!(self, Style::Rail | Style::Picket | Style::Wattle | Style::Zigzag | Style::Buck)
+        matches!(self, Style::Rail | Style::Picket | Style::Wattle | Style::Zigzag | Style::Buck | Style::Iron)
     }
 
     /// Half how wide (m) it blocks walking.
@@ -144,12 +150,16 @@ pub struct Wall {
     pub height: f32,
     pub pointed: bool,
     pub style: Style,
+    /// Whether it is an iron fence on a low stone wall, `height` the two together.
+    pub base: bool,
     /// How broken down it is, and how mossy: 0 to 1 each.
     pub wear: f32,
     pub moss: f32,
     /// How much soil and how many weeds have gathered at its foot: 0 to 1 each.
     pub soil: f32,
     pub weeds: f32,
+    /// How much ivy climbs it, 0 to 1 (none on a hedge).
+    pub ivy: f32,
     /// The textures it is made of, up to three; empty: its style's own.
     pub textures: Vec<String>,
     pub brightness: f32,
@@ -207,13 +217,17 @@ impl Wall {
         };
         let style = match &j["style"] {
             serde_json::Value::Null => Style::Coursed,
-            v => v
-                .as_str()
-                .and_then(Style::of)
-                .with_context(|| format!("style is {v}, not coursed, rough, rail, picket, wattle, zigzag, buck, hedge or deadhedge"))?,
+            v => v.as_str().and_then(Style::of).with_context(|| {
+                format!("style is {v}, not coursed, rough, rail, picket, wattle, zigzag, buck, iron, hedge or deadhedge")
+            })?,
         };
-        let most = if style == Style::Hedge { HEDGE_MOST } else { *HEIGHT.end() };
-        ensure!((*HEIGHT.start()..=most).contains(&height), "its height is {height}, not {} to {most} m", HEIGHT.start());
+        let most = if matches!(style, Style::Hedge | Style::Iron) { TALL_MOST } else { *HEIGHT.end() };
+        let base = match &j["base"] {
+            serde_json::Value::Null => false,
+            v => v.as_bool().with_context(|| format!("base is {v}, not true or false"))? && style == Style::Iron,
+        };
+        let least = if base { plinth::WITH_FENCE } else { *HEIGHT.start() };
+        ensure!((least..=most).contains(&height), "its height is {height}, not {least} to {most} m");
         let seed = match &j["seed"] {
             serde_json::Value::Null => 1,
             v => v.as_u64().and_then(|v| u32::try_from(v).ok()).with_context(|| format!("seed is {v}, not a whole number"))?,
@@ -230,7 +244,7 @@ impl Wall {
             ensure!((0.0..=1.0).contains(&v), "{name} is 0 to 1");
             Ok(v)
         };
-        let (wear, moss, soil, weeds) = (share("wear")?, share("moss")?, share("soil")?, share("weeds")?);
+        let (wear, moss, soil, weeds, ivy) = (share("wear")?, share("moss")?, share("soil")?, share("weeds")?, share("ivy")?);
         let textures: Vec<String> = match &j["textures"] {
             serde_json::Value::Null => Vec::new(),
             v => serde_json::from_value(v.clone()).with_context(|| format!("textures is {v}, not a list of textures' names"))?,
@@ -250,7 +264,25 @@ impl Wall {
         ensure!(BRIGHTNESS.contains(&brightness), "its brightness is {brightness}, not {} to {}", BRIGHTNESS.start(), BRIGHTNESS.end());
         let gates = gate::gates_of(&j["gates"])?;
         // (One that can't be built still opens: the export leaves it out and says why.)
-        Ok(Wall { id, points, closed, corners, height, pointed, style, wear, moss, soil, weeds, textures, brightness, seed, gates })
+        Ok(Wall {
+            id,
+            points,
+            closed,
+            corners,
+            height,
+            pointed,
+            style,
+            base,
+            wear,
+            moss,
+            soil,
+            weeds,
+            ivy,
+            textures,
+            brightness,
+            seed,
+            gates,
+        })
     }
 
     /// Those of its own textures this install doesn't have (an area from another one may name a hak's): it is then built of its
@@ -269,6 +301,7 @@ impl Wall {
             Style::Rough => ROUGH,
             Style::Hedge => hedge::LEAVES,
             Style::DeadHedge => dead::BRUSH,
+            Style::Iron => iron::IRON,
             _ => fence::WOOD,
         };
         let [first, rest @ ..] = &self.textures[..] else { return own };
@@ -282,6 +315,25 @@ impl Wall {
             [second] => [(first, 0.6), (second, 0.4), (first, 0.0)],
             [second, third, ..] => [(first, own[0].1), (second, own[1].1), (third, own[2].1)],
         }
+    }
+
+    /// Whether moss grows on it, or rust where it is iron.
+    fn grown(&self) -> bool {
+        match self.style {
+            Style::Hedge => false,
+            Style::Iron => self.wear > 0.0 || self.mossy_base(),
+            _ => self.moss > 0.0,
+        }
+    }
+
+    /// Whether moss grows on the low wall it stands on.
+    fn mossy_base(&self) -> bool {
+        self.base && self.moss > 0.0
+    }
+
+    /// How high (m) over the ground its fence starts.
+    fn lift(&self) -> f64 {
+        if self.base { plinth::HIGH } else { 0.0 }
     }
 
     /// How much brighter (percent) its textures are than their pictures; below 0, darker.
@@ -438,7 +490,7 @@ pub fn model<'a>(w: &Wall, others: impl Iterator<Item = (&'a Wall, bool)>, groun
     let laid = laid(w)?;
     let (runs, seats) = &*laid;
     let others: Vec<(&Wall, bool)> = others.collect();
-    let joints = if w.wear > 0.0 { join::joints(w, others.iter().map(|o| o.0)) } else { Vec::new() };
+    let joints = if w.wear > 0.0 || w.base { join::joints(w, others.iter().map(|o| o.0)) } else { Vec::new() };
     let looks = w.looks();
     let ctx = Build { w, looks, bodies: join::cutters(w, others.into_iter()), ground };
     let mut out: Vec<Flat> = Vec::new();
@@ -456,7 +508,7 @@ pub fn model<'a>(w: &Wall, others: impl Iterator<Item = (&'a Wall, bool)>, groun
                 out.extend(brush);
                 twigs.extend(bare);
             }
-            _ => out.extend(ctx.fence(run, seed, &worn, seats)),
+            _ => out.extend(ctx.fence(run, seed, &worn, seats, &joints)),
         }
         k += u32::from(w.style != Style::Coursed);
         for (leg, stones) in legs {
@@ -465,15 +517,41 @@ pub fn model<'a>(w: &Wall, others: impl Iterator<Item = (&'a Wall, bool)>, groun
         }
         out.extend(ctx.corners(legs));
     }
-    out.extend(seats.iter().filter_map(|s| s.posts(w, &looks, ground)));
+    let iron = w.style == Style::Iron;
+    if iron && w.wear > 0.0 {
+        for f in &mut out {
+            f.moss = iron::rust(w, f, ground);
+        }
+    }
+    // (An iron fence's gates hang on stone, which isn't painted with it but ages as it does, as the low wall under it.)
+    let mut pillars: Vec<Flat> = seats.iter().filter_map(|s| s.posts(w, &looks, ground)).collect();
+    if w.base {
+        for (k, (run, _)) in runs.iter().enumerate() {
+            pillars.extend(ctx.plinth(run, stretch_seed(w.seed, k as u32)));
+        }
+    }
+    if iron && w.grown() {
+        for f in &mut pillars {
+            f.moss = plinth::aged(w, f, ground);
+        }
+    }
+    if iron && w.wear > 0.0 {
+        for f in &mut pillars {
+            f.tones = vec![plinth::tone(w.wear); f.mesh.groups.len()];
+        }
+    }
+    if !iron {
+        out.append(&mut pillars);
+    }
     if w.tone() != 0 {
         for f in out.iter_mut().chain(&mut twigs) {
             f.tones = vec![w.tone(); f.mesh.groups.len()];
         }
     }
-    if w.moss > 0.0 && w.style != Style::Hedge {
+    out.append(&mut pillars);
+    if w.grown() && !iron {
         for f in &mut out {
-            f.moss = wear::moss(w, f, ground);
+            f.moss = wear::moss(w, w.moss, f, ground);
         }
     }
     if w.soil > 0.0 && w.style != Style::Hedge {
@@ -483,6 +561,12 @@ pub fn model<'a>(w: &Wall, others: impl Iterator<Item = (&'a Wall, bool)>, groun
     }
     // (Neither moss nor soil on a cut-out picture.)
     out.extend(twigs);
+    if w.ivy > 0.0 && !matches!(w.style, Style::Hedge | Style::DeadHedge) {
+        for (k, (run, _)) in runs.iter().enumerate() {
+            let seed = stretch_seed(w.seed, k as u32);
+            out.extend(ctx.ivy(run, seed, &Wear::of(w, run, seed, &joints)));
+        }
+    }
     if w.weeds > 0.0 {
         for (k, (run, _)) in runs.iter().enumerate() {
             out.extend(ctx.weeds(run, stretch_seed(w.seed, k as u32)));
@@ -562,24 +646,40 @@ impl Build<'_> {
         flats(parts.into_inner(), &self.looks)
     }
 
-    /// Stretch `line` of a fence, `seats` the wall's gates.
-    fn fence(&self, line: &Line, seed: u32, worn: &Wear, seats: &[gate::Seat]) -> Vec<Flat> {
-        let (mut parts, part) = Self::parts(line);
+    /// Stretch `line` of a fence, `seats` the wall's gates and `joints` where others meet it.
+    fn fence(&self, line: &Line, seed: u32, worn: &Wear, seats: &[gate::Seat], joints: &[P2]) -> Vec<Flat> {
+        // (A tall one's parts are shorter, to stay too low to fade.)
+        let (mut parts, part) = Self::parts_of(line, if self.w.height > *HEIGHT.end() { PART / 2.0 } else { PART });
         let [ox, oy] = self.w.points[0].map(f64::from);
         let last = line.points.len() - 1;
         let hung = [line.points[0], line.points[last]].map(|p| !line.closed && seats.iter().any(|s| s.has_post_by(p)));
+        let met = [line.points[0], line.points[last]].map(|p| joints.iter().any(|j| (j[0] - p[0]).hypot(j[1] - p[1]) < 0.5));
+        let lift = self.w.lift();
         let site = fence::Site {
             line,
-            height: f64::from(self.w.height),
+            height: f64::from(self.w.height) - lift,
+            lift,
             seed,
             wear: f64::from(self.w.wear),
             worn,
             hung,
-            ground: &|p| self.height(p[0], p[1]),
-            held: &|p| join::held(&self.bodies, [p[0] + ox, p[1] + oy], 0.0),
+            met,
+            ground: &|p| Some(self.height(p[0], p[1])? + lift),
+            held: &|p| join::held(&self.bodies, [p[0] + ox, p[1] + oy], lift),
         };
         fence::build(&site, self.w.style, &mut |s, look, t| self.add(&mut parts[part(s)], pick(&self.looks, look), t));
         flats(parts, &self.looks)
+    }
+
+    /// The low wall under stretch `line` of an iron fence.
+    fn plinth(&self, line: &Line, seed: u32) -> Vec<Flat> {
+        let (mut parts, part) = Self::parts(line);
+        for leg in line.legs() {
+            plinth::build(&leg, line.closed, seed, f64::from(self.w.wear), &|p| self.height(p[0], p[1]), &mut |s, look, t| {
+                self.add(&mut parts[part(s)], look.map_or(3, |l| plinth::of(l, f64::from(self.w.wear))), t);
+            });
+        }
+        flats(parts, &plinth::DRESSED)
     }
 
     /// Stretch `line` of a hedge.
@@ -625,6 +725,22 @@ impl Build<'_> {
         dead::build(&site, REPEAT, &mut brush, &mut twig);
         let [brush, twigs] = parts.map(std::cell::RefCell::into_inner);
         [flats(brush, &self.looks), flats(twigs, &dead::SPRAYS)]
+    }
+
+    /// The ivy on stretch `line`.
+    fn ivy(&self, line: &Line, seed: u32, worn: &Wear) -> Vec<Flat> {
+        let (mut parts, part) = Self::parts(line);
+        let [ox, oy] = self.w.points[0].map(f64::from);
+        let site = ivy::Site {
+            w: self.w,
+            legs: &line.legs(),
+            seed,
+            worn,
+            ground: &|p| self.height(p[0], p[1]),
+            held: &|p, up| join::held(&self.bodies, [p[0] + ox, p[1] + oy], up),
+        };
+        ivy::build(&site, &mut |s, texture, t| parts[part(s)].0[texture].extend(self.seen(t)));
+        flats(parts, &ivy::IVY)
     }
 
     /// The weeds along stretch `line`.
@@ -933,7 +1049,7 @@ pub fn preview(j: &serde_json::Value) -> Result<Flat> {
             groups[k].1.extend(&f.mesh.positions[3 * first..3 * (first + count)]);
             groups[k].2.extend(&f.mesh.uvs[3 * first..3 * (first + count)]);
             groups[k].3.extend(&f.normals[3 * first..3 * (first + count)]);
-            if w.moss > 0.0 && w.style != Style::Hedge {
+            if w.grown() {
                 // (A gate's leaf has none.)
                 let moss = f.moss.get(3 * first..3 * (first + count)).filter(|_| ours);
                 groups[k].4.extend(moss.map_or_else(|| vec![0.0; 3 * count], <[f32]>::to_vec));
