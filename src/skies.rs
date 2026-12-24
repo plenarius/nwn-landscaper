@@ -592,11 +592,16 @@ fn areas_using_in(roots: &[(String, PathBuf)], ids: &[String]) -> Vec<String> {
 // --- What the editor shows -------------------------------------------------------------------------------------------------
 
 pub mod fog;
+mod own;
 pub mod picture;
 
 /// What the Sky & fog panel offers: the installed skies (id, name, the preset each suits, its pack and row), their packs, and
 /// the module's own rows of `skyboxes.2da` (`game`: row and name), with why those couldn't be read (`game_error`).
 pub fn offered() -> Result<Value> {
+    // (without the game, or a library that can be written: what is installed is offered all the same)
+    if let Err(e) = own::ensure() {
+        progress!("the Landscaper's own skies: {e:#}");
+    }
     let (skies, packs) = installed()?;
     let ours: BTreeSet<usize> = skies.iter().filter_map(|s| s["row"].as_u64()).map(|r| r as usize).collect();
     let skies: Vec<Value> = skies
@@ -847,6 +852,8 @@ pub fn area_sky_row() -> Option<u8> {
 /// the checks in the module comment; the row `id` is.
 pub fn prepare(id: &str, hak_dir: &Path) -> Result<u8> {
     let game = module_game()?;
+    // (an area made on another machine may name one this library hasn't yet)
+    own::ensure()?;
     let haks = crate::models::editor_haks().list;
     if let Some(h) = hiding_hak(game, &haks) {
         bail!("{}", hidden_by(&h));
@@ -1275,6 +1282,36 @@ mod tests {
     fn an_area_shows_the_sky_of_its_time() {
         assert_eq!(columns_of("night"), ["NIGHT"]);
         assert_eq!(columns_of("cycle").len(), 4);
+    }
+
+    /// A library with no pack has an evening by day, on a row of its own that an export writes and a later pack leaves alone.
+    #[test]
+    fn the_landscapers_own_evening_needs_no_pack() {
+        let (src, dir, hak) = (scratch("own-src"), scratch("own-lib"), scratch("own-hak"));
+        let game =
+            |n: &str, t: ResType| t == ResType::MDL && ["dskyda_001", "dskyd_001", "dskyn_001", "skyn_001"].contains(&n) || stock(n, t);
+        let ensure = |with_32| own::ensure_in(&dir, &Module { table: table(with_32), has: &game }).unwrap();
+        let row = |id: &str| Library::open(&dir).unwrap().sky(id).and_then(|s| s["row"].as_u64());
+        own::ensure_in(&dir, &Module { table: table(false), has: &|_, _| false }).unwrap();
+        assert_eq!(row("ls-evening"), None, "not without the game's models");
+        ensure(false);
+        assert_eq!((row("ls-evening"), row("ls-early")), (Some(32), Some(33)));
+        let zip = make_with(&list(&src, "p", "1", "pp", &[("dusk", ["pp_a"; 4])]), &src, None, None).unwrap().zip;
+        let r = install_with(&dir, &zip, &Module { table: table(false), has: &game }).unwrap();
+        assert_eq!(r.rows, [("dusk".to_string(), 35)]);
+        ensure(false);
+        assert_eq!((row("ls-evening"), row("dusk")), (Some(32), Some(35)), "each keeps its row");
+
+        assert_eq!(prepare_in(&dir, "ls-evening", &table(false), mg_core::Codepage::default(), &hak).unwrap(), 32);
+        let bytes = std::fs::read(hak.join("ls_skies.hak")).unwrap();
+        let erf = mg_erf::Erf::read(&bytes).unwrap();
+        let e = erf.entries.iter().find(|e| e.filename() == "skyboxes.2da").unwrap();
+        let t = mg_2da::TwoDa::parse(&erf.data(e).unwrap(), mg_core::Codepage::default()).unwrap();
+        assert_eq!((t.get(32, "DAY"), t.get(32, "NIGHT")), (Some("dskyda_001"), Some("skyn_001")));
+
+        // A module that takes the row since: the evening moves.
+        ensure(true);
+        assert_eq!((row("ls-evening"), row("ls-early")), (Some(36), Some(33)));
     }
 
     #[test]

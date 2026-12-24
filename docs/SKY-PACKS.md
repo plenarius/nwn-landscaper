@@ -35,6 +35,10 @@ An area keeps its sky's id in its light and fog, `"atmosphere": { ..., "sky": "d
 - **A module that grows into a sky's row** is refused at export, naming the row and the sky: remove the pack (`--force`) and
   install it again for new rows, then export its areas again.
 
+**The Landscaper's own three skies** (`ls-evening`, `ls-early`, `ls-low-sun`) are in the library without a pack: rows of the game's
+own low-sun models, added when the editor asks for the skies or an area with one is exported, each on the first free row. They have
+no files and can't be removed; a pack that suits the same look is picked before them.
+
 Underground areas have no sky, whatever their atmosphere says.
 
 **Where the area goes, the hak goes.** Publish (and Try on dev) sends the hak's files with an area that has a Landscaper sky, the

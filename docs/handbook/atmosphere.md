@@ -10,9 +10,9 @@ the sky that suits them.
 | Look | For | Sky | Without Preset skies |
 | --- | --- | --- | --- |
 | Clear day | open ground in daylight, day and night cycling | the game's Grass Clear | |
-| Golden haze | a low sun, warm light | Golden haze | Desert Clear |
-| Dawn | early light through haze | Dawn haze | Winter Clear |
-| Dusk | evening light | Dusk | Grass Clear |
+| Golden haze | a low sun, warm light | Golden haze | Low sun |
+| Dawn | early light through haze | Dawn haze | Early morning |
+| Dusk | evening light | Dusk | Evening |
 | Overcast | grey, even light | Overcast | Grass Storm |
 | Swamp | green fog, close in | Swamp | Grass Storm |
 | Thick mist | thick white fog | Thick mist | Winter Clear |
@@ -34,12 +34,16 @@ The panel lies over the tools' panels. Picking a tool closes it, and `L` opens i
 
 ## Pick a sky
 
-Each look picks its sky: the [Preset skies](../PRESET-SKIES.md) one made for it when that pack is installed, else the game's
-nearest (the table's last column), and the panel names the pack that would give it its own. **Sky**, in the same panel, shows a strip
-of the sky by day or by night and lists the installed Landscaper skies and the game's skies (the module's own rows of
-`skyboxes.2da`), to pick another. With **Show in the view** ticked, the 3D view draws the sky behind the terrain, as the game
-draws it around its camera; tilt the view towards the horizon to see it. Under ground there is no sky and no Sky row. The sample
-landscapes in *New area* take their look's sky.
+Each look picks its sky: the [Preset skies](../PRESET-SKIES.md) one made for it when that pack is installed, else the one in
+the table's last column: the game's nearest, or for a low sun one of the Landscaper's own (below). The panel names the pack
+that would give it its own. **Sky**, in the same panel, shows a strip of the sky by day or by night and lists the installed
+Landscaper skies and the game's skies (the module's own rows of `skyboxes.2da`), to pick another. With **Show in the view**
+ticked, the 3D view draws the sky behind the terrain, as the game draws it around its camera; tilt the view towards the
+horizon to see it. Under ground there is no sky and no Sky row. The sample landscapes in *New area* take their look's sky.
+
+An area that is always day shows only its sky's day, and one that is always night only its night; the dawn and dusk pictures show
+in an area with day and night cycling. **Evening**, **Early morning** and **Low sun** show a low sun by day too, so an evening can
+last all day. They are the Landscaper's own, made from the game's skies, and need no pack.
 
 The sky is chosen here only: **Area settings** has no sky of its own.
 
