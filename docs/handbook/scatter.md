@@ -11,7 +11,8 @@ but Place, Scatter and Things still show it, and the area and its export keep it
 **Scatter** (`9`) paints models over the ground.
 
 1. Click models in the panel to add them to the mix; click one again to take it out.
-2. Set **Density**, and the **Smallest** and **Largest** size.
+2. Set **Density**, and the **Smallest** and **Largest** size. **Lean up to** leans each its own way, by up to so many degrees: old
+   gravestones, posts, wind-bent trees.
 3. With two models or more, the list under the sliders gives each a **share**: how often it is picked against the others. 5 for
    willows and 20 for birches makes one willow in five; the percentage beside each says what it comes to. A share of 0 leaves
    the model out without taking it from the mix, and × takes it out.
@@ -54,6 +55,14 @@ handles on the model: the arrows move it, the ring turns it, the corner box size
 **Height** field in the Selected box does the same in metres: 0 stands the model on the ground, below 0 sinks it (a tree set
 too deep comes up with a positive one). It keeps its height when it is moved or the ground under it changes. To move or delete
 several at once, use [Select](#select-several).
+
+**Tip** and **Lean** in the Selected box tilt it about its foot, in degrees: Tip forwards or, below 0, backwards, Lean to one side or
+the other. A leaning one sinks far enough to keep its base in the ground; at 90 it lies down, half in the ground: raise it with
+**Height**. Both work baked and as a placeable:
+
+- Baked, it blocks walking where it leans or lies.
+- A placeable keeps blocking where it stood upright, as the game tilts only its picture, and it can't be static.
+- A tilt given in the toolset comes back into the area (see [Back from the toolset](area-files.md#back-from-the-toolset)).
 
 ## Select several
 

@@ -620,6 +620,7 @@ fn changes_since_import(game: &mg_rules::GameData, name: &str) -> Option<AreaCha
                 .get(key)
                 .is_some_and(|w| (o.x - w[0]).abs() <= AS_PLACED && (o.y - w[1]).abs() <= AS_PLACED && (o.z - w[2]).abs() <= AS_PLACED)
                 && o.bearing.abs() < 1e-4
+                && o.tilt == [0.0; 2]
                 && (o.scale - 1.0).abs() < 1e-4
                 && o.solid
         });

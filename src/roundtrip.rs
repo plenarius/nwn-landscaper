@@ -121,10 +121,10 @@ pub fn toolset_only(git: &Struct) -> Struct {
     out
 }
 
-/// Whether two poses (`{x, y, bearing}`) are apart by more than a rewrite's rounding.
+/// Whether two poses (`{x, y, bearing}`, and a placeable's `pitch` and `roll`) are apart by more than a rewrite's rounding.
 fn apart(a: &Json, b: &Json) -> bool {
     let f = |v: &Json, k: &str| v[k].as_f64().unwrap_or(0.0) as f32;
-    ["x", "y", "bearing"].iter().any(|k| (f(a, k) - f(b, k)).abs() > MOVED)
+    ["x", "y", "bearing", "pitch", "roll"].iter().any(|k| (f(a, k) - f(b, k)).abs() > MOVED)
 }
 
 /// A hash of an area's tiles (model, turn, height of each): the export's own, which the toolset leaves as they are.
@@ -156,7 +156,11 @@ pub fn summary(are: &Struct, git: Option<&Struct>) -> Json {
             if list == "Placeable List"
                 && let Some(id) = object_id(o)
             {
-                objects.insert(id.to_string(), pose(list, o));
+                let mut p = pose(list, o);
+                for (k, v) in ["pitch", "roll"].iter().zip(crate::objects::tilt_of(o)).filter(|(_, v)| *v != 0.0) {
+                    p[k] = json!(v);
+                }
+                objects.insert(id.to_string(), p);
                 continue;
             }
             if list == "Door List"
@@ -332,6 +336,12 @@ pub fn merge(ours: &mut Json, base: &Json, exported: &Json, theirs: &Json) -> Me
                         }
                         for k in ["x", "y", "bearing"] {
                             o[k] = th[k].clone();
+                        }
+                        for k in ["pitch", "roll"] {
+                            match (&th[k], o.as_object_mut()) {
+                                (Json::Null, Some(o)) => _ = o.remove(k),
+                                (v, _) => o[k] = v.clone(),
+                            }
                         }
                     }
                     kept.push(o);
@@ -862,13 +872,16 @@ mod tests {
         };
         let exported = summary(pose(10.0, 0.0), json!({ "x": 23.85, "y": 30.0, "z": 2.0, "bearing": 1.5 }));
         // The toolset: placeable 5 moved east and turned, the door moved and turned; the editor had moved placeable 6 only.
-        let theirs = summary(pose(14.0, 0.5), json!({ "x": 22.0, "y": 31.0, "z": 2.5, "bearing": 0.0 }));
+        let mut moved = pose(14.0, 0.5);
+        moved["pitch"] = json!(0.3);
+        let theirs = summary(moved, json!({ "x": 22.0, "y": 31.0, "z": 2.5, "bearing": 0.0 }));
         let mut ours = base.clone();
         ours["objects"][1]["x"] = 25.0.into();
         let m = merge(&mut ours, &base, &exported, &theirs);
         assert!(m.clashes.is_empty(), "{:?}", m.clashes);
         assert_eq!(m.changes.len(), 2, "{:?}", m.changes);
         assert_eq!((ours["objects"][0]["x"].as_f64(), ours["objects"][0]["bearing"].as_f64()), (Some(14.0), Some(0.5)));
+        assert_eq!((ours["objects"][0]["pitch"].as_f64(), ours["objects"][0].get("roll")), (Some(0.3), None), "tilted there too");
         assert_eq!(ours["objects"][1]["x"].as_f64(), Some(25.0), "the editor's own move stays");
         // The next export places the door where the toolset put it (the object as any: where the working copy has it).
         let e = crate::heightmap::entrances_of(&ours["entrances"]).unwrap();
@@ -925,6 +938,7 @@ mod tests {
         for (l, v) in [("X", 14.0), ("Y", 10.0), ("Bearing", 0.5)] {
             p.set(l, mg_gff::Value::Float(v));
         }
+        p.set("VisTransformList", crate::objects::visual_transform(1.0, [0.0, 90.0, 0.0]));
         let mut d = Struct::new(8);
         for (l, v) in [("X", 22.0), ("Y", 31.0), ("Z", 2.5), ("Bearing", 0.0)] {
             d.set(l, mg_gff::Value::Float(v));
@@ -939,6 +953,7 @@ mod tests {
         git.set("Door List", mg_gff::Value::List(vec![d]));
         let s = summary(&Struct::new(0), Some(&git));
         assert_eq!((s["objects"]["5"]["x"].as_f64(), s["objects"]["5"]["bearing"].as_f64()), (Some(14.0), Some(0.5)));
+        assert!((s["objects"]["5"]["pitch"].as_f64().unwrap() - std::f64::consts::FRAC_PI_2).abs() < 1e-3);
         assert_eq!(s["doors"]["1"]["z"].as_f64(), Some(2.5));
         assert!(s["objects"]["7"].is_object());
         assert_eq!(s["others"], 0);

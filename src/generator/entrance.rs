@@ -1369,6 +1369,7 @@ fn at_floor(e: &Entrance) -> Vec<Object> {
                 y,
                 z: e.floor + q.z + if q.z == 0.0 { ground } else { 0.0 },
                 bearing: e.dir + std::f32::consts::PI + q.turn,
+                tilt: [0.0; 2],
                 scale: q.scale,
                 solid: q.solid,
                 baked: true,

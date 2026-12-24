@@ -85,7 +85,11 @@ pub fn area(root: &Path, layout: &Layout, name: &str) -> Result<Value> {
                     item["z"] = json!(z + f64::from(lift));
                 }
                 if let Some(b) = item["bearing"].as_f64() {
-                    item["bearing"] = json!(t.bearing(b));
+                    item["bearing"] = json!(t.bearing(b.to_degrees()).to_radians());
+                }
+                // (Mirrored, it tips the other way: its own X stays its X, its Y points the other way.)
+                if let Some(p) = item["pitch"].as_f64().filter(|_| t.mirror) {
+                    item["pitch"] = json!(-p);
                 }
                 if let Some(tag) = item["tag"].as_str().filter(|t| !t.is_empty()) {
                     item["tag"] = json!(format!("{tag}_{slot_no}"));

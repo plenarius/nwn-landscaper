@@ -55,7 +55,7 @@ and the workspace's working copy (or the companion's, when the workspace has non
 - A thing the toolset changed otherwise (its tag, scripts, inventory): it is handed to the toolset. It leaves the editor's things
   and the next export keeps it as a toolset object (its mark is taken off), so nothing the toolset did is made again over.
 - A thing the toolset deleted leaves the working copy.
-- An object-mode placeable the toolset moved or turned: the working copy's object takes its place and facing, so the next export
+- An object-mode placeable the toolset moved, turned or tilted: the working copy's object takes its place, facing and tilt, so the next export
   places it there. One the toolset deleted leaves the working copy.
 - An entrance door the toolset moved or turned: the entrance keeps the toolset's place and facing for its door (`door` on the
   entrance), which the export uses instead of the place it works out from the entrance. The editor can't move an entrance, only
@@ -67,7 +67,7 @@ and the workspace's working copy (or the companion's, when the workspace has non
   stand, from the kept copy or else the installed module (`GET /api/toolset-objects`), and only names them when clicked: they
   are edited in the toolset.
 
-**What the export owns.** Of an object-mode placeable the export writes only its place, facing, appearance and scale; of an
+**What the export owns.** Of an object-mode placeable the export writes only its place, facing, tilt, appearance and scale; of an
 entrance door only its place and facing, and its transition when the editor sets another. Everything else (tag, name, scripts,
 lock and key, trap, plot, inventory, variables, a transition to a waypoint) stays as the toolset left it, at every later export.
 Each carries its mark, so the export finds it again under a tag the toolset gave it rather than making a second one.
