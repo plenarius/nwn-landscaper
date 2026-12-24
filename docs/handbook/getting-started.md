@@ -43,6 +43,7 @@ Two other ways in:
   out of). **Starter landscapes** are a canyon, a snowy mountain pass, a dune desert, a valley with a lake and a descending
   cave; they come painted, lit and with their weather, and come out different each time.
 - **Start height** (flat ground and hills only): start high (a plateau) to dig valleys down into it.
+- **Roof height** (a cave or an interior only): how high the roof is over the floor ([Roof height](caves.md#roof-height)).
 
 ![The New area dialog](../assets/handbook/new-area.webp)
 

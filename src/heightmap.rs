@@ -722,6 +722,8 @@ pub struct Heightmap {
     pub roof: Option<f32>,
     /// Each sample's ceiling, when the roof follows the floor (`clearance`): empty, the flat `roof`.
     pub ceiling: Vec<f32>,
+    /// How high each sample's black rock top is drawn under a roof higher than [`CAP`] ([`caps`]); empty: at the roof.
+    pub cap: Vec<f32>,
     /// Each sample's rim height when the area has a chasm ([`fit_chasm`]): a chasm sample's is its nearest open sample's, an open
     /// one's its own. Empty: no chasm.
     pub rim: Vec<f32>,
@@ -777,6 +779,8 @@ pub struct Halo {
     pub rim: Vec<f32>,
     /// Each sample's ceiling; empty: the flat roof, if any.
     pub ceiling: Vec<f32>,
+    /// The black rock tops' heights ([`Heightmap::cap`]).
+    pub cap: Vec<f32>,
     /// Which sides (i below 0, i past the area, j below 0, j past it) are a canvas's cut, ground a player crosses onto: the
     /// header's `haloCuts`. The other sides are past the canvas's or the area's own edge.
     pub cuts: [bool; 4],
@@ -793,6 +797,7 @@ struct Grids<'a> {
     water: &'a [f32],
     rim: &'a [f32],
     ceiling: &'a [f32],
+    cap: &'a [f32],
 }
 
 /// How far in from its edge (samples) the band looks for a library paint to carry out instead of an import's picture.
@@ -987,6 +992,13 @@ pub(crate) fn read(json_path: &Path) -> Result<Arc<Heightmap>> {
         (true, Some(roof), Some(clearance)) if clearance > 0.0 => fit_ceiling(&mut data, fw, roof as f32, clearance as f32),
         _ => Vec::new(),
     };
+    let cap = match (enclosed, j["roof"].as_f64()) {
+        (true, Some(roof)) => {
+            let over = j["rock"].as_f64().filter(|r| r.is_finite()).map_or(CAP, |r| r as f32);
+            caps(fw * fh, roof as f32, over, &ceiling, j["clearance"].as_f64().map_or(0.0, |c| c as f32))
+        }
+        _ => Vec::new(),
+    };
     let (mut materials, mut palette) = (Vec::new(), Vec::new());
     if let Some(file) = j["materials"].as_str() {
         let path = json_path.parent().unwrap_or(Path::new(".")).join(file);
@@ -1043,15 +1055,17 @@ pub(crate) fn read(json_path: &Path) -> Result<Arc<Heightmap>> {
         water: water.clone(),
         rim: rim.clone(),
         ceiling: ceiling.clone(),
+        cap: cap.clone(),
         cuts: std::array::from_fn(|k| j["haloCuts"][k].as_bool().unwrap_or(false)),
     });
-    let (data, materials, blend, water, rim, ceiling) = (
+    let (data, materials, blend, water, rim, ceiling, cap) = (
         cut_out(&data, n, width, height),
         cut_out(&materials, n, width, height),
         cut_out(&blend, n, width, height),
         cut_out(&water, n, width, height),
         cut_out(&rim, n, width, height),
         cut_out(&ceiling, n, width, height),
+        cut_out(&cap, n, width, height),
     );
     // (a bad water look stops the check and the export here, naming it)
     crate::atmosphere::water_look(j.get("atmosphere").filter(|a| a.is_object()))?;
@@ -1084,6 +1098,7 @@ pub(crate) fn read(json_path: &Path) -> Result<Arc<Heightmap>> {
         interior: j["kind"].as_str() == Some("interior"),
         roof: j["roof"].as_f64().map(|v| v as f32),
         ceiling,
+        cap,
         rim,
         objects: j["objects"].as_array().map_or_default(|list| {
             list.iter()
@@ -1317,7 +1332,7 @@ pub const DROP_SLOPE: f32 = 0.3;
 pub const VOID_BELOW: f32 = 0.3;
 
 /// Makes the roof follow the floor: every sample's ceiling is the height of the nearest open (not rock) sample plus
-/// `clearance`, and the rock samples are cut down to it. Returns the ceilings.
+/// `clearance`, never over the `roof`, and the rock samples are cut down to it. Returns the ceilings.
 pub fn fit_ceiling(data: &mut [f32], width: usize, roof: f32, clearance: f32) -> Vec<f32> {
     let height = data.len() / width;
     let open: Vec<bool> = data.iter().map(|&h| h < roof - VOID_BELOW).collect();
@@ -1344,13 +1359,33 @@ pub fn fit_ceiling(data: &mut [f32], width: usize, roof: f32, clearance: f32) ->
         }
     }
     // No open ground at all: the flat roof stays.
-    let ceiling: Vec<f32> = (0..data.len()).map(|k| if from[k] == usize::MAX { roof } else { data[from[k]] + clearance }).collect();
+    let ceiling: Vec<f32> =
+        (0..data.len()).map(|k| if from[k] == usize::MAX { roof } else { (data[from[k]] + clearance).min(roof) }).collect();
     for k in 0..data.len() {
         if !open[k] {
             data[k] = ceiling[k].min(data[k]);
         }
     }
     ceiling
+}
+
+/// How high (m) over the floor a cave's black rock tops are drawn at most. The game's camera looks down over them: as high as a
+/// taller roof, they hid a passage 8 m wide whole (10 m up) and half a hall (14 m up). The walls and the ceiling still go up to the
+/// roof, their faces seen from inside only.
+pub const CAP: f32 = 6.0;
+
+/// The height each of `n` samples' black rock top is drawn at: [`CAP`] over the floor, which lies `over` under the flat `roof`, or
+/// `clearance` under a `ceiling` that follows it. Empty when that is no lower than the roof anywhere.
+fn caps(n: usize, roof: f32, over: f32, ceiling: &[f32], clearance: f32) -> Vec<f32> {
+    // (a ceiling the roof cut off is nearer its floor than `clearance`: no lower than over the floor caves are dug down to)
+    let cap: Vec<f32> = if ceiling.is_empty() {
+        vec![roof - over + CAP; n]
+    } else {
+        let at = |c: f32| if c < roof { c - clearance + CAP } else { roof - over.min(clearance) + CAP };
+        ceiling.iter().map(|&c| at(c).min(roof)).collect()
+    };
+    let top = |k: usize| ceiling.get(k).copied().unwrap_or(roof);
+    if (0..n).any(|k| cap[k] < top(k) - 0.01) { cap } else { Vec::new() }
 }
 
 /// How far a chasm drops under its rim (m). Deep enough that its walls fade to black well before the bottom and that the game's
@@ -1533,6 +1568,7 @@ impl Heightmap {
                 water: &h.water,
                 rim: &h.rim,
                 ceiling: &h.ceiling,
+                cap: &h.cap,
             },
             None => Grids {
                 n: 0,
@@ -1544,6 +1580,7 @@ impl Heightmap {
                 water: &self.water,
                 rim: &self.rim,
                 ceiling: &self.ceiling,
+                cap: &self.cap,
             },
         }
     }
@@ -1619,6 +1656,15 @@ impl Heightmap {
             return self.roof;
         }
         Some(self.bilinear(&g, x, y, |k| g.ceiling[k]))
+    }
+
+    /// `z`, a height at area coordinates, as the black over a cave's rock draws it: a rock top (up to its ceiling) down at its cap.
+    pub fn capped(&self, x: f32, y: f32, z: f32) -> f32 {
+        let g = self.grids();
+        if g.cap.is_empty() || self.roof_at(x, y).is_none_or(|r| z < r - VOID_BELOW) {
+            return z;
+        }
+        z.min(self.bilinear(&g, x, y, |k| g.cap[k]))
     }
 
     /// The water level over sample (i, j), if it is under [`WET_DEPTH`] or more of water (clamped; the halo's beyond the area).
@@ -2071,6 +2117,27 @@ pub(crate) mod tests {
         // Rock beside each floor is cut to that floor's ceiling; the floors are untouched.
         assert_eq!((d[0], d[1], d[4], d[5]), (9.0, 5.0, 0.0, 4.0));
         assert!(d[1] < c[1] - VOID_BELOW && d[0] >= c[0] - VOID_BELOW);
+        // Never over the roof: the rock there stays its top, void.
+        let mut d = vec![11.0, 5.0, 11.0];
+        assert_eq!(fit_ceiling(&mut d, 3, 11.0, 10.0), [11.0; 3]);
+        assert_eq!(d, [11.0, 5.0, 11.0]);
+    }
+
+    #[test]
+    fn a_tall_roof_s_black_rock_tops_are_drawn_6_m_over_the_floor() {
+        // The usual cave, and one that says its height is the usual: as ever.
+        assert!(caps(3, 11.0, 6.0, &[], 0.0).is_empty());
+        assert!(caps(2, 11.0, 6.0, &[9.0, 4.0], 4.0).is_empty());
+        assert_eq!(caps(2, 19.0, 14.0, &[], 0.0), [11.0; 2]);
+        // A ceiling that follows two floors, at 5 and at 0, 9 m over each.
+        assert_eq!(caps(2, 19.0, 14.0, &[14.0, 9.0], 9.0), [11.0, 6.0]);
+        // Through a file: the walls' own height stays, the tops' black comes down, the floor and the wall's foot don't.
+        let n = 3 * 16 + 1;
+        let heights = (0..n * n).map(|k| if k / n < 20 { 19.0 } else { 5.0 }).collect();
+        let header = serde_json::json!({ "kind": "underground", "roof": 19.0, "rock": 14.0 });
+        let hm = read(&area("tall-roof", header, Some(heights))).unwrap();
+        assert_eq!(hm.at(10.0, 5.0), 19.0);
+        assert_eq!((hm.capped(10.0, 5.0, 19.0), hm.capped(10.0, 12.0, 15.0), hm.capped(10.0, 20.0, 5.0)), (11.0, 15.0, 5.0));
     }
 
     #[test]
@@ -2229,6 +2296,7 @@ pub(crate) mod tests {
             interior: false,
             roof: None,
             ceiling: vec![],
+            cap: vec![],
             rim: vec![],
             serial: 0,
             halo: None,
@@ -2332,6 +2400,7 @@ pub(crate) mod tests {
             interior: false,
             roof: None,
             ceiling: vec![],
+            cap: vec![],
             rim: vec![],
             serial: 0,
             halo: None,

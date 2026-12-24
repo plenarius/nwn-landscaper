@@ -320,7 +320,14 @@ pub(super) fn tile_model(
         }
     }
     if !void.is_empty() {
-        trimesh(&mut s, &format!("{name}_void"), name, ENTRANCE_DARK, &g, &void, |v| [v[0], v[1]]);
+        // (under a tall roof, down where the camera sees over it: heightmap.rs `CAP`)
+        let mut low = Grid { verts: g.verts.clone(), tris: Vec::new() };
+        if let Some(h) = hm.as_deref().filter(|h| h.underground) {
+            for v in &mut low.verts {
+                v[2] = h.capped(v[0] + ox, v[1] + oy, v[2] + base) - base;
+            }
+        }
+        trimesh(&mut s, &format!("{name}_void"), name, ENTRANCE_DARK, &low, &void, |v| [v[0], v[1]]);
     }
     // A cave's ceiling over its open floor, in the walls' rock and rocks like it, blended (ceiling.rs).
     if let Some(h) = hm.as_deref().filter(|h| h.underground && h.roof.is_some() && h.export_settings().ceiling) {
@@ -398,7 +405,9 @@ pub(super) fn tile_model(
             // (in a cave the roof's top in the void is black like it, the face it shows over its mouth the walls' rock)
             if hm.underground {
                 let (void, face) = split_void(std::mem::take(&mut sc.top), &|x, y| hm.roof_at(x, y));
-                sc.top = void;
+                // (as low as the rock tops round it, but over the mouth)
+                let over = e.floor + e.height + 1.0;
+                sc.top = void.into_iter().map(|t| t.map(|[x, y, z]| [x, y, z.min(hm.capped(x, y, z).max(over))])).collect();
                 sc.rock.extend(face);
             }
             let grid = |tris: &[[[f32; 3]; 3]]| Grid {

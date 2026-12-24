@@ -149,6 +149,7 @@ pub fn make() -> (Set, Vec<(String, Block)>) {
         size: SIZE,
         kind: "underground".into(),
         roof: f64::from(ROOF),
+        rock: None,
         clearance: None,
         geomorphs,
     };
