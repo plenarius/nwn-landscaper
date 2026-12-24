@@ -569,14 +569,16 @@ fn valid_ambience(a: &[Value]) -> bool {
 }
 
 /// Object `x` with the fields a save leaves out at their defaults (`area.js` OBJECT_DEFAULTS), its numbers as a save keeps them
-/// (`area.js` OBJECT_STEPS: its point to the millimetre, its bearing and scale to a ten-thousandth).
+/// (`area.js` OBJECT_STEPS: its point to the millimetre, its angles and scale to a ten-thousandth).
 fn with_object_defaults(x: RawMap) -> RawMap {
     let mut o =
         RawMap([("bearing", "0"), ("scale", "1"), ("solid", "true"), ("baked", "true")].map(|(k, v)| (k.to_string(), raw(v))).into());
     for (k, v) in x.0 {
         o.insert(&k, v);
     }
-    for (k, per) in [("x", 1000.0), ("y", 1000.0), ("z", 1000.0), ("bearing", 10000.0), ("scale", 10000.0)] {
+    for (k, per) in
+        [("x", 1000.0), ("y", 1000.0), ("z", 1000.0), ("bearing", 10000.0), ("scale", 10000.0), ("pitch", 10000.0), ("roll", 10000.0)]
+    {
         if let Some(v) = exact(o.get(k)).filter(|v| v.is_finite()) {
             // (`|| 0`: no negative zero)
             let r = js_round(v * per) / per;
