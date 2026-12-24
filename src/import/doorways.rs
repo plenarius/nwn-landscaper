@@ -48,7 +48,7 @@ impl Sills {
         Self { import: name.map(str::to_string), doorways: OnceCell::new() }
     }
 
-    /// Door `s` (an instance of `list`) at the height of the doorway it stands in: a porch's or a wagon's is over the ground.
+    /// Door `s` (an instance of `list`) at the height of the doorway it stands in: the ground sampled there can be 20 cm off it.
     pub fn hang(&self, list: &str, s: &mut mg_gff::Struct) {
         if list != "Door List" {
             return;
