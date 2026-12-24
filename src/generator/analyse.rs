@@ -909,6 +909,8 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
     lap("gates");
     let fixed = fixed_routes(&hm, &area, digest, &wide, &conn, aw, ah);
     lap("fixed places");
+    let apart = apart_ground(&hm, &area, digest, &wide, &conn, aw, ah);
+    lap("ground apart");
     // One warning per tile with crossings over the limit: its worst, how many, and what that one costs the server in full.
     let all: Vec<usize> = (0..tiles_x() * tiles_y()).collect();
     let mut per_tile: std::collections::BTreeMap<usize, ((f32, f32), (f32, f32), usize)> = Default::default();
@@ -973,6 +975,7 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
         "entrances": entrances,
         "gates": gates,
         "fixed": fixed,
+        "apart": apart,
         "start": start_point(),
         "warnings": warnings,
         "ambience": ambience.report(),
@@ -1127,6 +1130,68 @@ fn fixed_places(hm: &heightmap::Heightmap, aw: f32, ah: f32) -> Vec<(String, (f3
 
 /// The name [`fixed_places`] gives the area's start point.
 pub(crate) const START: &str = "start";
+
+/// The least walkable ground (m²) worth naming when nothing leads to it: a ledge or the top of a rock is not.
+const APART_MIN: usize = 60;
+/// How many of them the report names, the largest first.
+const APART_MAX: usize = 12;
+
+/// The walkable ground no player gets to: each piece of the walkmesh, `APART_MIN` m² or more, that holds none of the
+/// [`fixed_places`] a player comes in by (a waypoint may be a bird's perch) and that no walk from the nearest of them reaches.
+/// The routes don't say it: they pair points on joined ground only. Each with its size, the box round it and a point on it near
+/// its middle.
+fn apart_ground(
+    hm: &heightmap::Heightmap,
+    area: &sim::Area,
+    digest: [u8; 20],
+    wide: &oracle::Reach,
+    conn: &seams::Connectivity,
+    aw: f32,
+    ah: f32,
+) -> Vec<serde_json::Value> {
+    type At = (f32, f32);
+    let waypoints: std::collections::BTreeSet<&str> =
+        hm.things.iter().filter(|t| t.kind == mg_rules::ObjectKind::Waypoint).filter_map(|t| t.tag.as_deref()).collect();
+    let (from, reached): (Vec<At>, std::collections::BTreeSet<usize>) = fixed_places(hm, aw, ah)
+        .iter()
+        .filter(|(tag, _)| !waypoints.contains(tag.as_str()))
+        .filter_map(|(_, p)| conn.component(p.0, p.1).map(|c| (*p, c)))
+        .unzip();
+    let mut pieces: std::collections::BTreeMap<usize, Vec<At>> = Default::default();
+    for j in 0..ah as usize {
+        for i in 0..aw as usize {
+            let (x, y) = (i as f32 + 0.5, j as f32 + 0.5);
+            if let Some(c) = conn.component(x, y).filter(|c| !reached.contains(c)) {
+                pieces.entry(c).or_default().push((x, y));
+            }
+        }
+    }
+    let far = |a: &At, b: &At| (a.0 - b.0).hypot(a.1 - b.1);
+    let mut pieces: Vec<Vec<At>> = pieces.into_values().filter(|p| p.len() >= APART_MIN).collect();
+    pieces.sort_by_key(|p| std::cmp::Reverse(p.len()));
+    pieces.truncate(APART_MAX);
+    in_parallel(&pieces.iter().collect::<Vec<_>>(), |p| {
+        let n = p.len() as f32;
+        let middle = (p.iter().map(|q| q.0).sum::<f32>() / n, p.iter().map(|q| q.1).sum::<f32>() / n);
+        // (where a creature has room to stand, if anywhere)
+        let roomy = |q: &&At| wide.at(q.0, q.1) >= 0;
+        let near = |a: &&At, b: &&At| far(a, &middle).total_cmp(&far(b, &middle));
+        let at = *p.iter().filter(roomy).min_by(near).or_else(|| p.iter().min_by(near))?;
+        // (the walkmesh's pieces can be apart where the game still walks between them)
+        if let Some(start) = from.iter().min_by(|a, b| far(a, &at).total_cmp(&far(b, &at)))
+            && (simulate_clicks(area, digest, &[(*start, at)]).iter().any(|r| far(&(r.end.0, r.end.1), &at) < 1.5)
+                || super::hops::hops(area, wide, conn, *start, at).is_some())
+        {
+            return None;
+        }
+        let x = p.iter().map(|q| q.0).fold((f32::MAX, f32::MIN), |(l, h), v| (l.min(v), h.max(v)));
+        let y = p.iter().map(|q| q.1).fold((f32::MAX, f32::MIN), |(l, h), v| (l.min(v), h.max(v)));
+        Some(serde_json::json!({ "m2": p.len(), "at": [at.0, at.1], "box": [x.0 - 0.5, y.0 - 0.5, x.1 + 0.5, y.1 + 0.5] }))
+    })
+    .into_iter()
+    .flatten()
+    .collect()
+}
 
 /// Which of the [`fixed_places`] a player can walk between (a canvas's per-piece check, docs/DESIGN-canvas-cut.md question 5):
 /// each place, whether it is on the walkmesh, and routes that join them, in one click or in shorter ones. Walking joins are

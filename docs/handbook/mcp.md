@@ -105,7 +105,7 @@ part it changed, the objects added).
 | `look_around` | Pictures from cameras it places, as the editor's 3D view draws the area: a person's eye on a path, or higher (below) |
 | `references` | The pictures the people gave the area (Area > Underlay): looks to match with what to take from each, and maps laid on the ground with where they lie |
 | `add_reference` | Keeps a picture file on the MCP's machine with the area, as a look to match (with a note) or a map laid over it, so everyone in the session has it |
-| `review_area` | The area reviewed as a player would find it before the work is called done: eye-level pictures at each transition, past each edge and along the roads, and checks for streaks past the edge, floating or sunk objects, bare steep faces, empty ground and the paths; and what the game will make of it that no picture shows: its sky as the module's `skyboxes.2da` gives it, where each door and transition leads (on a server with the review service), and models the engine can't load; the area's looks to match come after its pictures, to judge them against |
+| `review_area` | The area reviewed as a player would find it before the work is called done: eye-level pictures at each transition and entrance, past each edge (in a cave, of its halls), of its walls and along the roads, and checks for streaks past the edge, floating or sunk objects, bare steep faces, empty ground and the paths; and what the game will make of it that no picture shows: its sky as the module's `skyboxes.2da` gives it, where each door and transition leads (on a server with the review service), and models the engine can't load; the area's looks to match come after its pictures, to judge them against |
 | `look_in_game` | The area as the game draws it (below) |
 
 ## Rebuild an imported area
@@ -129,19 +129,21 @@ what it is like, and makes new landscape. You choose which when you start the AI
 - **`check_paths`** runs the export's path check on the AI's copy: a player's clicks across the area, and whether every
   transition and door can be walked to from the others (a door from ground within 4 m of it), the Landscaper's own
   waypoints, transitions and entrances among them. It names those cut off from most of the rest. Waypoints the transitions
-  don't reach are listed apart, as a bird's perch may be meant so.
+  don't reach are listed apart, as a bird's perch may be meant so. It also names each wall's gate that can't be used, the
+  passages the game's tiles shut, and the walkable ground nobody can get to, such as a yard with no gate.
 
 ## Look around
 
 `look_around` is how the AI sees what it changed the way someone there would: it stands a camera at a point, at a height above
 the ground (1.7 m is a person's eye), looks at another point, and gets the editor's 3D view of its own copy of the area from
-there, in the area's light, with its objects and an import's own doors and placeables. It draws in a hidden Chrome or Chromium
+there, in the area's light, with its objects, walls, creatures, doors and placeables. It draws in a hidden Chrome or Chromium
 on the machine the AI's server runs on, with its GPU when it can reach one: the first picture loads the area's models (a few
 seconds), each one after takes a fraction of a second. Without a GPU it draws in software, a few seconds a picture.
 
 - **It needs Chrome or Chromium:** an installed Google Chrome, or `LANDSCAPER_BROWSER` set to a Chrome or Chromium program.
   Without one it says so; the other tools work as before.
 - **It only reads:** the hidden page asks the engine for textures, models and the import's objects, and saves nothing.
+- **What it can't draw it names:** creatures need a team server, which has their looks.
 - **It is the editor's drawing,** not the game's: for that, `look_in_game`.
 
 ## Edit by rule
