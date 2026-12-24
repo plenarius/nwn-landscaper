@@ -37,6 +37,7 @@ impl Server {
         std::fs::write(root.join("web/index.html"), "editor").unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_landscaper"))
             .args(["serve", "--port", "0", "--web"])
+            .env("LANDSCAPER_DEFAULT_SKIES", "off")
             .arg(root.join("web"))
             .env("NWN_ROOT", game)
             .env("NWN_HOME", root.join("home"))

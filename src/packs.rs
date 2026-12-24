@@ -6,7 +6,8 @@
 //! in with a way back, and the areas that use what a pack installed.
 //!
 //! One index lists both kinds. Texture packs are its `packs`, as the first Landscapers with packs read it; sky packs are its
-//! `skies` (each `"kind": "sky"`), which those Landscapers don't read, so they never offer a sky pack as a texture pack.
+//! `skies` (each `"kind": "sky"`), which those Landscapers don't read, so they never offer a sky pack as a texture pack. Sky packs
+//! of format 2 (materials and shaders) are its `shader_skies`, for the same reason.
 
 use std::collections::{BTreeSet, HashMap};
 use std::io::{Read, Write};
@@ -43,11 +44,12 @@ impl Kind {
         }
     }
 
-    /// The index's list of packs of this kind.
-    fn list(self) -> &'static str {
+    /// The index's lists of packs of this kind, by pack format: a Landscaper reads the lists of the formats it knows, so one
+    /// before materials in sky packs is never offered a pack it would refuse.
+    fn lists(self) -> &'static [&'static str] {
         match self {
-            Kind::Texture => "packs",
-            Kind::Sky => "skies",
+            Kind::Texture => &["packs"],
+            Kind::Sky => &["skies", "shader_skies"],
         }
     }
 }
@@ -426,7 +428,8 @@ pub fn fetch_index(url: &str, kind: Kind) -> Result<Vec<Value>> {
     if let Some(dir) = beside {
         let raw: Value = serde_json::from_slice(&text)?;
         for p in &mut packs {
-            let given = raw[kind.list()].as_array().into_iter().flatten().find(|r| r["id"] == p["id"]).and_then(|r| r["url"].as_str());
+            let listed = |l: &&str| raw[*l].as_array().into_iter().flatten().find(|r| r["id"] == p["id"]);
+            let given = kind.lists().iter().find_map(listed).and_then(|r| r["url"].as_str());
             if let Some(at) = given.map(str::trim).filter(|a| !a.contains("://") && !Path::new(a).is_absolute()) {
                 p["url"] = dir.join(at).to_string_lossy().into_owned().into();
             }
@@ -447,9 +450,12 @@ fn parse_index(text: &[u8], url: &str, kind: Kind) -> Result<Vec<Value>> {
         None => "",
     };
     let mut out = Vec::new();
-    for p in v[kind.list()].as_array().into_iter().flatten() {
+    for p in kind.lists().iter().filter_map(|l| v[*l].as_array()).flatten() {
         let s = |k: &str| p[k].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
-        if s("kind").unwrap_or_else(|| kind.name().into()) != kind.name() {
+        // (one of a later format is for a later Landscaper)
+        if s("kind").unwrap_or_else(|| kind.name().into()) != kind.name()
+            || p["format"].as_u64().is_some_and(|f| f > kind.lists().len() as u64)
+        {
             continue;
         }
         let (Some(id), Some(name), Some(version), Some(at)) = (s("id"), s("name"), s("version"), s("url")) else { continue };
@@ -546,12 +552,18 @@ pub fn add_to_index(index: &Path, kind: Kind, mut entry: Value) -> Result<()> {
     if kind == Kind::Sky {
         entry["kind"] = kind.name().into();
     }
-    if v[kind.list()].is_null() {
-        v[kind.list()] = json!([]);
+    let format = entry["format"].as_u64().unwrap_or(FORMAT);
+    let to =
+        *kind.lists().get((format as usize).wrapping_sub(1)).with_context(|| format!("no {} pack has format {format}", kind.name()))?;
+    for list in kind.lists() {
+        if let Some(packs) = v[*list].as_array_mut() {
+            packs.retain(|p| p["id"] != entry["id"]);
+        }
     }
-    let packs = v[kind.list()].as_array_mut().with_context(|| format!("the index's \"{}\" is not a list", kind.list()))?;
-    packs.retain(|p| p["id"] != entry["id"]);
-    packs.push(entry);
+    if v[to].is_null() {
+        v[to] = json!([]);
+    }
+    v[to].as_array_mut().with_context(|| format!("the index's \"{to}\" is not a list"))?.push(entry);
     v["format"] = FORMAT.into();
     crate::atomic::write(index, &serde_json::to_vec_pretty(&v)?)
 }
@@ -620,6 +632,13 @@ mod tests {
         assert_eq!(skies.len(), 1);
         assert_eq!((skies[0]["kind"].as_str(), skies[0]["skies"].as_u64()), (Some("sky"), Some(2)));
         assert_eq!(skies[0]["names"], json!(["Dusk", "Dawn"]));
+        // A pack with shaders is offered beside the others; one of a format to come isn't.
+        let later = json!({ "format": 1, "skies": [], "shader_skies": [
+            { "id": "starry", "kind": "sky", "name": "S", "version": "1", "url": "s.zip", "sha256": sha, "format": 2 },
+            { "id": "future", "kind": "sky", "name": "F", "version": "1", "url": "f.zip", "sha256": sha, "format": 3 },
+        ] });
+        let later = parse_index(&serde_json::to_vec(&later).unwrap(), "https://example.org/index.json", Kind::Sky).unwrap();
+        assert_eq!(later.iter().map(|p| p["url"].as_str().unwrap()).collect::<Vec<_>>(), ["https://example.org/s.zip"]);
         // An index of sky packs alone is an index.
         let only = br#"{ "format": 1, "skies": [] }"#;
         assert!(parse_index(only, "x", Kind::Texture).unwrap().is_empty());
@@ -637,5 +656,10 @@ mod tests {
         let v: Value = serde_json::from_slice(&std::fs::read(&index).unwrap()).unwrap();
         assert_eq!(v["packs"], json!([{ "id": "a", "version": "1" }]));
         assert_eq!(v["skies"], json!([{ "id": "s", "version": "2", "kind": "sky" }]));
+        // One of format 2 goes where a Landscaper that reads only format 1 doesn't look, and out of the old list.
+        add_to_index(&index, Kind::Sky, json!({ "id": "s", "version": "3", "format": 2 })).unwrap();
+        let v: Value = serde_json::from_slice(&std::fs::read(&index).unwrap()).unwrap();
+        assert_eq!(v["skies"], json!([]));
+        assert_eq!(v["shader_skies"], json!([{ "id": "s", "version": "3", "format": 2, "kind": "sky" }]));
     }
 }

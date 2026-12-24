@@ -7,6 +7,9 @@
 //! strip of the horizon ([`Kind::Strip`]); the 3D view wraps the whole panorama around its camera ([`Kind::Panorama`]).
 //! Where no triangle is, the picture is clear: the game shows its fog colour there.
 //!
+//! A mesh drawn with a material (`.mtr`) shows the material's first texture. The night domes whose shader draws the stars from a
+//! catalogue ([`STAR_SHADERS`]) get them drawn in here ([`stars`]), and their panorama is twice as fine, since a star is a point.
+//!
 //! A picture is made once for a model and the bytes of its textures, and kept in the sky library's `pictures` folder: an
 //! 8,192 px DDS takes about a second to read and project, the kept PNG a few milliseconds.
 
@@ -32,15 +35,22 @@ pub const HEIGHT: usize = (TOP - BOTTOM) as usize * PER_DEGREE;
 const STRIP_TOP: f32 = 25.0;
 const STRIP_BOTTOM: f32 = -5.0;
 const STRIP_SCALE: usize = 3;
+/// How much finer the panorama of a sky with drawn stars is.
+const STARRY: usize = 2;
 /// Changes with the way pictures are made, so the kept ones are made again.
 const MADE_BY: &[u8] = b"sky picture 1";
+/// Changes with the way stars are drawn.
+const STARS_BY: &[u8] = b"stars 1";
+/// The fragment shaders that draw stars over the dome, and the texture unit of their catalogue: Layonara skies' (the pack,
+/// `packs/layonara-skies/lcs_f.shd`) and the Layonara module's own.
+const STAR_SHADERS: [(&str, usize); 2] = [("lcs_f", 1), ("lsky_f", 2)];
 
 /// Which picture of a sky.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     /// The horizon: 720 by 60 px.
     Strip,
-    /// All around: [`WIDTH`] by [`HEIGHT`] px.
+    /// All around: [`WIDTH`] by [`HEIGHT`] px, or [`STARRY`] times that a side.
     Panorama,
 }
 
@@ -64,7 +74,7 @@ impl Kind {
 
 /// Where a sky's model and textures are read from: the sky library's files first, then the game's (when there is one).
 pub struct Files<'a> {
-    /// The sky library: `<model>.mdl` and `<texture>.dds`.
+    /// The sky library: `<model>.mdl`, `<texture>.dds` or `.tga`, `<material>.mtr`.
     pub library: &'a Path,
     /// The game with the module's haks.
     pub game: Option<&'a mg_rules::GameData>,
@@ -80,12 +90,40 @@ impl Files<'_> {
     }
 
     fn texture(&self, name: &str) -> Result<(ResType, Vec<u8>)> {
-        if let Ok(d) = std::fs::read(self.library.join(format!("{name}.dds"))) {
-            return Ok((ResType::DDS, d));
+        for t in [ResType::DDS, ResType::TGA] {
+            if let Ok(d) = std::fs::read(self.library.join(format!("{name}.{t}"))) {
+                return Ok((t, d));
+            }
         }
         let game = self.game.with_context(|| format!("no texture {name} in the sky library, and the game isn't open"))?;
         let (t, d) = nwn_bake::texture::image(game, name).with_context(|| format!("no texture {name}"))?;
         Ok((t, d.into_owned()))
+    }
+}
+
+impl Files<'_> {
+    /// The material a mesh whose texture is `name` draws with: the game takes the `.mtr` of that name, when there is one.
+    fn material(&self, name: &str) -> Option<Vec<u8>> {
+        std::fs::read(self.library.join(format!("{name}.mtr")))
+            .ok()
+            .or_else(|| self.game?.resman.get_named(name, ResType::MTR).ok().map(std::borrow::Cow::into_owned))
+    }
+}
+
+/// What a mesh is drawn with: its texture, and the star catalogue its shader draws over it, if it does.
+#[derive(Clone, Debug, PartialEq)]
+struct Surface {
+    texture: String,
+    stars: Option<String>,
+}
+
+impl Surface {
+    /// The surface of a mesh whose texture is `name`, with the bytes of its material `mtr`, if it has one.
+    fn of(name: &str, mtr: Option<&[u8]>) -> Surface {
+        let mtr = mtr.map_or_default(mg_image::mtr::Mtr::parse);
+        let unit = mtr.shader_fs.as_deref().and_then(|f| STAR_SHADERS.iter().find(|(s, _)| *s == f)).map(|(_, unit)| *unit);
+        let ok = |t: &Option<String>| t.clone().filter(|t| resref_ok(t));
+        Surface { texture: ok(&mtr.textures[0]).unwrap_or_else(|| name.to_string()), stars: unit.and_then(|u| ok(&mtr.textures[u])) }
     }
 }
 
@@ -105,15 +143,31 @@ pub fn picture(files: &Files<'_>, model: &str, kind: Kind, kept: &Path) -> Resul
     key.update(MADE_BY);
     key.update(&bytes);
     let mut textures = BTreeMap::new();
+    let mut surfaces: BTreeMap<String, Surface> = BTreeMap::new();
     for node in &mdl.nodes {
         let Some(name) = node.mesh().and_then(|m| m.textures[0].as_deref()).map(|t| t.trim().to_ascii_lowercase()) else { continue };
-        if name.is_empty() || name == "null" || textures.contains_key(&name) || !resref_ok(&name) {
+        if name.is_empty() || name == "null" || surfaces.contains_key(&name) || !resref_ok(&name) {
             continue;
         }
-        let (t, data) = files.texture(&name)?;
-        key.update(name.as_bytes());
-        key.update(&data);
-        textures.insert(name, (t, data));
+        let mtr = files.material(&name);
+        let surface = Surface::of(&name, mtr.as_deref());
+        if let Some(mtr) = &mtr {
+            key.update(mtr);
+        }
+        for t in [Some(&surface.texture), surface.stars.as_ref()].into_iter().flatten() {
+            if !textures.contains_key(t) {
+                let (kind, data) = files.texture(t)?;
+                key.update(t.as_bytes());
+                key.update(&data);
+                textures.insert(t.clone(), (kind, data));
+            }
+        }
+        surfaces.insert(name, surface);
+    }
+    // The dome's stars (a sky has one catalogue).
+    let catalogue = surfaces.values().find_map(|s| s.stars.clone());
+    if catalogue.is_some() {
+        key.update(STARS_BY);
     }
     let hex: String = key.finalize().iter().take(12).map(|b| format!("{b:02x}")).collect();
     let file = |k: Kind| kept.join(format!("{hex}-{}.png", k.name()));
@@ -123,10 +177,20 @@ pub fn picture(files: &Files<'_>, model: &str, kind: Kind, kept: &Path) -> Resul
     let mut decoded = BTreeMap::new();
     for (name, (t, data)) in textures {
         let img = mg_image::read(t, &data).map_err(|e| anyhow::anyhow!("{name}: {e}"))?.to_rgba();
-        decoded.insert(name, fit(img));
+        // (The catalogue is read texel by texel.)
+        let img = if catalogue.as_deref() == Some(name.as_str()) { img } else { fit(img) };
+        decoded.insert(name, img);
     }
-    let pano = panorama(&mdl, &decoded);
-    let made = [(Kind::Panorama, png(&pano, WIDTH, HEIGHT)?), (Kind::Strip, png(&strip(&pano), WIDTH / STRIP_SCALE, strip_rows())?)];
+    let mut pano = panorama(&mdl, &surfaces, &decoded);
+    let mut band = strip(&pano);
+    let (mut width, mut height) = (WIDTH, HEIGHT);
+    if let Some(cat) = catalogue.and_then(|c| decoded.remove(&c)) {
+        pano = finer(&pano, WIDTH, HEIGHT, STARRY);
+        (width, height) = (WIDTH * STARRY, HEIGHT * STARRY);
+        stars(&mut pano, width, TOP, &cat);
+        stars(&mut band, WIDTH / STRIP_SCALE, STRIP_TOP, &cat);
+    }
+    let made = [(Kind::Panorama, png(&pano, width, height)?), (Kind::Strip, png(&band, WIDTH / STRIP_SCALE, strip_rows())?)];
     // (Kept for next time; a library that can't be written to still gets its picture.)
     if std::fs::create_dir_all(kept).is_ok() {
         for (k, p) in &made {
@@ -151,12 +215,13 @@ fn strip_rows() -> usize {
 }
 
 /// The model's triangles around its origin: RGBA, rows from the top ([`WIDTH`] by [`HEIGHT`]), clear where none is.
-fn panorama(model: &mg_mdl::Model, textures: &BTreeMap<String, Rgba>) -> Vec<u8> {
+fn panorama(model: &mg_mdl::Model, surfaces: &BTreeMap<String, Surface>, textures: &BTreeMap<String, Rgba>) -> Vec<u8> {
     let pose = nwn_bake::rest_pose(model);
     let mut out = vec![0u8; WIDTH * HEIGHT * 4];
     for (i, node) in model.nodes.iter().enumerate() {
         let Some(mesh) = node.mesh() else { continue };
-        let Some(tex) = mesh.textures[0].as_deref().and_then(|t| textures.get(&t.trim().to_ascii_lowercase())) else { continue };
+        let surface = mesh.textures[0].as_deref().and_then(|t| surfaces.get(&t.trim().to_ascii_lowercase()));
+        let Some(tex) = surface.and_then(|s| textures.get(&s.texture)) else { continue };
         if !mesh.render || mesh.vertices.is_empty() {
             continue;
         }
@@ -303,6 +368,97 @@ fn strip(pano: &[u8]) -> Vec<u8> {
     out
 }
 
+/// `rgba` (`w` by `h`, once around) drawn `n` times as large a side, blended between its pixels.
+fn finer(rgba: &[u8], w: usize, h: usize, n: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(rgba.len() * n * n);
+    // Where an output pixel's centre falls among `len` input pixels: the one before it and the share of the next.
+    let at = |k: usize| {
+        let x = (k as f32 + 0.5) / n as f32 - 0.5;
+        (x.floor() as i64, x - x.floor())
+    };
+    for y in 0..h * n {
+        let (y0, ty) = at(y);
+        let row = |r: i64| r.clamp(0, h as i64 - 1) as usize * w;
+        let (a, b) = (row(y0), row(y0 + 1));
+        for x in 0..w * n {
+            let (x0, tx) = at(x);
+            let col = |c: i64| c.rem_euclid(w as i64) as usize;
+            let (l, r) = (col(x0), col(x0 + 1));
+            for k in 0..4 {
+                let p = |row: usize, col: usize| f32::from(rgba[(row + col) * 4 + k]);
+                let top = p(a, l) * (1.0 - tx) + p(a, r) * tx;
+                let bottom = p(b, l) * (1.0 - tx) + p(b, r) * tx;
+                out.push((top * (1.0 - ty) + bottom * ty).round() as u8);
+            }
+        }
+    }
+    out
+}
+
+/// Draws the stars of `cat` over `rgba`, a picture `w` px around whose top row is `top` degrees up, as the shader draws them on a
+/// screen of its resolution, none flickering (`Stars` in `packs/layonara-skies/lcs_f.shd`: a change there belongs here too).
+///
+/// Each texel of the catalogue is a cell of the dome with at most one star: its place in the cell (red, green), the square root
+/// of its brightness (blue) and its colour from warm to cool (alpha). Columns run clockwise from north, rows from below the
+/// horizon to the zenith.
+fn stars(rgba: &mut [u8], w: usize, top: f32, cat: &Rgba) {
+    let (cols, rows) = (cat.width as f32, cat.height as f32);
+    let per = w as f32 / 360.0; // px a degree
+    let h = rgba.len() / 4 / w;
+    // The strip's few pixels a degree hold only the brighter stars: all of them together would be a snowstorm.
+    let (faint, sig) = if per < PER_DEGREE as f32 { (0.15, 0.58f32) } else { (0.0, 0.68) };
+    let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let smooth = |a: f32, b: f32, x: f32| {
+        let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let mut light = vec![0f32; w * h * 3];
+    for cy in 0..cat.height {
+        for cx in 0..cat.width {
+            let s = cat.pixel(cx, cy).map(|v| f32::from(v) / 255.0);
+            let b = (s[2] * s[2] - faint) / (1.0 - faint);
+            let up = ((cy as f32 + s[1]) / rows - 0.041) * 92.4;
+            let y = (top - up) * per;
+            if b <= 0.0 || up < 0.0 || up > TOP || y > h as f32 + 4.0 {
+                continue;
+            }
+            let bearing = 90.0 - (cx as f32 + s[0]) / cols * 360.0;
+            let x = bearing * per;
+            let across = up.to_radians().cos().max(0.02); // px of sky a column is wide here
+            let air = smooth(-0.5, 11.0, up);
+            let tint: [f32; 3] = std::array::from_fn(|k| {
+                let (warm, white, cool) = ([1.0, 0.74, 0.50][k], [1.0, 0.97, 0.94][k], [0.68, 0.80, 1.0][k]);
+                let c = if s[3] < 0.5 { mix(warm, white, s[3] * 2.0) } else { mix(white, cool, s[3] * 2.0 - 1.0) };
+                c * b * mix([0.30, 0.24, 0.18][k], 1.0, air)
+            });
+            let wide = sig * (1.0 + 0.55 * b * b);
+            let reach = 4.0f32;
+            for py in ((y - reach).floor().max(0.0) as usize)..((y + reach).ceil().clamp(0.0, h as f32) as usize) {
+                for px in ((x - reach / across).floor() as i64)..((x + reach / across).ceil() as i64) {
+                    let (dx, dy) = ((px as f32 + 0.5 - x) * across, py as f32 + 0.5 - y);
+                    let r = dx.hypot(dy);
+                    if r > reach {
+                        continue;
+                    }
+                    let shape = (-0.5 * r * r / (wide * wide)).exp() + 0.13 * b * (-r / (2.6 * sig)).exp();
+                    let i = (py * w + px.rem_euclid(w as i64) as usize) * 3;
+                    for k in 0..3 {
+                        light[i + k] += tint[k] * shape * 255.0;
+                    }
+                }
+            }
+        }
+    }
+    for (p, l) in rgba.as_chunks_mut::<4>().0.iter_mut().zip(light.as_chunks::<3>().0) {
+        // (Clear where the dome isn't.)
+        if p[3] > 0 {
+            for k in 0..3 {
+                p[k] = (f32::from(p[k]) + l[k]).round().min(255.0) as u8;
+            }
+        }
+    }
+}
+
 /// RGBA rows from the top as PNG.
 fn png(rgba: &[u8], width: usize, height: usize) -> Result<Vec<u8>> {
     let mut out = Vec::new();
@@ -366,6 +522,11 @@ mod tests {
         t
     }
 
+    /// A mesh's texture drawn as it is.
+    fn plain(name: &str) -> BTreeMap<String, Surface> {
+        BTreeMap::from([(name.to_string(), Surface::of(name, None))])
+    }
+
     fn px(pano: &[u8], bearing: f32, height: f32) -> [u8; 4] {
         let (x, y) = ((bearing * PER_DEGREE as f32) as usize, ((TOP - height) * PER_DEGREE as f32) as usize);
         let i = (y * WIDTH + x) * 4;
@@ -375,7 +536,7 @@ mod tests {
     #[test]
     fn a_band_is_drawn_by_bearing_and_height_and_clear_elsewhere() {
         let model = mg_mdl::Model::read(band("tst_band", "tst_tex").as_bytes()).unwrap();
-        let pano = panorama(&model, &BTreeMap::from([("tst_tex".to_string(), texture())]));
+        let pano = panorama(&model, &plain("tst_tex"), &BTreeMap::from([("tst_tex".to_string(), texture())]));
         // East and north (u 0 and 0.25): blue; west (u 0.5): red.
         assert_eq!(px(&pano, 10.0, 10.0), [0, 0, 255, 255]);
         assert_eq!(px(&pano, 180.0, 10.0), [255, 0, 0, 255]);
@@ -405,13 +566,56 @@ mod tests {
         }
         m += "  tverts 1\n    0.5 0.5 0\nendnode\nendmodelgeom tst_cap\ndonemodel tst_cap\n";
         let model = mg_mdl::Model::read(m.as_bytes()).unwrap();
-        let pano = panorama(&model, &BTreeMap::from([("tst_tex".to_string(), texture())]));
+        let pano = panorama(&model, &plain("tst_tex"), &BTreeMap::from([("tst_tex".to_string(), texture())]));
         for bearing in [0.5, 45.0, 170.0, 300.0, 359.5] {
             for height in [89.9, 70.0, 45.0] {
                 assert_eq!(px(&pano, bearing, height), [255, 0, 0, 255], "{bearing} {height}");
             }
             assert_eq!(px(&pano, bearing, 25.0)[3], 0, "{bearing}");
         }
+    }
+
+    /// A star stands where its cell says, over the material's picture, in a finer panorama.
+    #[test]
+    fn a_material_shows_its_first_texture_and_its_shaders_stars() {
+        let mtr = b"customShaderFS lcs_f\ntexture0 tst_dark\ntexture1 tst_cat\n";
+        assert_eq!(Surface::of("tst_dome", Some(mtr)), Surface { texture: "tst_dark".into(), stars: Some("tst_cat".into()) });
+        let other = b"customShaderFS vfx\ntexture0 tst_dark\ntexture1 tst_cat\n";
+        assert_eq!(Surface::of("tst_dome", Some(other)), Surface { texture: "tst_dark".into(), stars: None });
+        assert_eq!(Surface::of("tst_dome", None).texture, "tst_dome");
+
+        let dir = std::env::temp_dir().join(format!("ls-sky-stars-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // 36 cells around (10 degrees each), 12 up (7.7 each): one bright white star, a quarter around from north (east), in the
+        // middle of the cell 2.5 cells up: (2.5 / 12 - 0.041) * 92.4 = 15.5 degrees.
+        let mut cat = Rgba::new(36, 12);
+        let i = (2 * 36 + 9) * 4;
+        cat.data[i..i + 4].copy_from_slice(&[128, 128, 255, 128]);
+        let mut dark = Rgba::new(16, 4);
+        dark.data.as_chunks_mut::<4>().0.iter_mut().for_each(|p| *p = [10, 20, 40, 255]);
+        std::fs::write(dir.join("tst_band.mdl"), band("tst_band", "tst_dome")).unwrap();
+        std::fs::write(dir.join("tst_dome.mtr"), mtr).unwrap();
+        std::fs::write(dir.join("tst_dark.tga"), mg_image::write_tga(&dark)).unwrap();
+        std::fs::write(dir.join("tst_cat.tga"), mg_image::write_tga(&cat)).unwrap();
+        let png = picture(&Files { library: &dir, game: None }, "tst_band", Kind::Panorama, &dir.join("pictures")).unwrap();
+        let mut r = png::Decoder::new(std::io::Cursor::new(&png[..])).read_info().unwrap();
+        let mut buf = vec![0; r.output_buffer_size()];
+        let info = r.next_frame(&mut buf).unwrap();
+        assert_eq!((info.width as usize, info.height as usize), (WIDTH * STARRY, HEIGHT * STARRY));
+        let lit: Vec<(usize, usize)> = (0..WIDTH * HEIGHT * STARRY * STARRY)
+            .filter(|i| buf[i * 4] > 100)
+            .map(|i| (i % (WIDTH * STARRY), i / (WIDTH * STARRY)))
+            .collect();
+        let per = (PER_DEGREE * STARRY) as f32;
+        assert!(!lit.is_empty() && lit.len() < 30, "{} px", lit.len());
+        for (x, y) in lit {
+            let (bearing, up) = (x as f32 / per, TOP - y as f32 / per);
+            // East is column 0; half a cell on from it is 5 degrees clockwise.
+            assert!((bearing - 355.0).abs() < 0.5 && (up - 15.5).abs() < 0.5, "{bearing} {up}");
+        }
+        assert_eq!(buf[((HEIGHT * STARRY - 10) * WIDTH * STARRY) * 4 + 3], 0, "clear below the dome still");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

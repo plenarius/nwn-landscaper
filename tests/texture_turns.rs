@@ -79,6 +79,7 @@ impl Server {
         std::fs::write(run.root.join("web/index.html"), "<!doctype html><title>t</title>").unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_landscaper"))
             .args(["serve", "--port", "0", "--web"])
+            .env("LANDSCAPER_DEFAULT_SKIES", "off")
             .arg(run.root.join("web"))
             .env("NWN_ROOT", std::env::var_os("NWN_ROOT").expect("NWN_ROOT: this test needs the game's files"))
             .env("NWN_HOME", run.root.join("home"))

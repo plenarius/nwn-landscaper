@@ -10,6 +10,7 @@
 //!   the sky's id (its atmosphere's `"sky"`), and the export turns it into the row.
 //! - **The hak.** Every installed sky's files go into [`HAK`], with a `skyboxes.2da` that is the module's table with the skies'
 //!   rows added. It must come before every other hak of the module that has a `skyboxes.2da`: the export refuses otherwise.
+//! - **What it holds** is in [`files`]; one pack comes by itself, [`standard`].
 //! - **A pack adds, it never replaces.** Its file names start with its prefix, and a file the game or the module's haks already
 //!   have is refused, as is a sky id another pack has.
 
@@ -47,7 +48,7 @@ pub fn sky_dir() -> PathBuf {
     crate::paint::data_dir().join("skies")
 }
 
-/// One file of a sky pack: `<resref>.mdl` or `<resref>.dds`, and the sha256 of its bytes.
+/// One file of a sky pack, `<resref>.<type>` ([`files`] has the types), and the sha256 of its bytes.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 pub struct PackFile {
     /// Its name in the zip and the hak.
@@ -92,7 +93,7 @@ pub struct PackSky {
 /// A sky pack's `pack.json`.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 pub struct Manifest {
-    /// [`crate::packs::FORMAT`].
+    /// [`crate::packs::FORMAT`], or [`files::SHADER_FORMAT`] with materials, shaders or TGA textures.
     pub format: u64,
     /// `sky`.
     pub kind: String,
@@ -118,7 +119,7 @@ pub struct Manifest {
     pub homepage: Option<String>,
     /// What every file name starts with.
     pub prefix: String,
-    /// The models and textures.
+    /// The models, textures, materials and shaders.
     pub files: Vec<PackFile>,
     /// The skies.
     pub skies: Vec<PackSky>,
@@ -137,22 +138,17 @@ fn valid_resref(r: &str) -> bool {
     !r.is_empty() && r.len() <= 16 && r.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
-/// A pack file's resref and type, from its name.
-fn file_key(path: &str) -> Option<(&str, ResType)> {
-    let (stem, ext) = path.rsplit_once('.')?;
-    let t = match ext {
-        "mdl" => ResType::MDL,
-        "dds" => ResType::DDS,
-        _ => return None,
-    };
-    valid_resref(stem).then_some((stem, t))
-}
-
 /// Checks a manifest on its own: its fields, ids and file names (not the game or the library it goes into).
 pub fn validate(m: &Manifest) -> Result<()> {
     ensure!(m.kind == Kind::Sky.name(), "pack.json says kind '{}': a sky pack's is 'sky'", m.kind);
+    ensure!(
+        (crate::packs::FORMAT..=files::SHADER_FORMAT).contains(&m.format),
+        "sky pack format {} (this Landscaper reads up to {}): update the Landscaper",
+        m.format,
+        files::SHADER_FORMAT
+    );
     crate::packs::check_about(&crate::packs::About {
-        format: m.format,
+        format: crate::packs::FORMAT,
         id: &m.id,
         version: &m.version,
         name: &m.name,
@@ -166,11 +162,20 @@ pub fn validate(m: &Manifest) -> Result<()> {
     ensure!(!m.skies.is_empty(), "the pack has no skies");
     ensure!(m.skies.len() <= MAX_SKIES, "the pack has {} skies; at most {MAX_SKIES}", m.skies.len());
     ensure!(m.files.len() <= MAX_FILES, "the pack has {} files; at most {MAX_FILES}", m.files.len());
-    let mut names = BTreeSet::new();
+    let (mut names, mut textures) = (BTreeSet::new(), BTreeSet::new());
     for f in &m.files {
-        let Some((stem, _)) = file_key(&f.path) else {
-            bail!("{}: a sky pack's files are <name>.mdl or <name>.dds, the name 1 to 16 lower-case letters, digits and _", f.path)
+        let Some((stem, t)) = file_key(&f.path) else {
+            bail!(
+                "{}: a sky pack's files are <name>.mdl, .dds, .tga, .txi, .mtr or .shd, the name 1 to 16 lower-case letters, digits \
+                 and _",
+                f.path
+            )
         };
+        ensure!(files::format_of(t) <= m.format, "{}: a sky pack of format {} holds none (format 2 does)", f.path, m.format);
+        ensure!(
+            !matches!(t, ResType::DDS | ResType::TGA) || textures.insert(stem),
+            "the texture {stem} is in the pack as a DDS and as a TGA: the game would read only one"
+        );
         ensure!(
             stem.starts_with(&m.prefix) && stem.len() > m.prefix.len(),
             "{}: a pack's file names start with its prefix '{}'",
@@ -201,68 +206,6 @@ pub struct Module<'a> {
     pub has: &'a dyn Fn(&str, ResType) -> bool,
 }
 
-/// Whether the game has texture `name` in any format the client draws.
-fn has_texture(has: &dyn Fn(&str, ResType) -> bool, name: &str) -> bool {
-    [ResType::DDS, ResType::TGA, ResType::PLT].into_iter().any(|t| has(name, t))
-}
-
-/// Checks the files of a pack read into `dir`: each DDS reads and is at most [`MAX_SIDE`] a side, each model reads and is named
-/// as its file, every texture a model draws with is in the pack or the game, and every sky's four models are. `has` is the game
-/// ([`Module::has`]); without it, only what the pack holds is checked.
-fn check_files(m: &Manifest, dir: &Path, has: Option<&dyn Fn(&str, ResType) -> bool>) -> Result<()> {
-    let mut models = BTreeSet::new();
-    let mut textures = BTreeSet::new();
-    for f in &m.files {
-        let Some((stem, t)) = file_key(&f.path) else { continue };
-        let data = std::fs::read(dir.join(&f.path)).with_context(|| format!("reading {}", f.path))?;
-        if t == ResType::DDS {
-            let tex = mg_image::read(ResType::DDS, &data).with_context(|| format!("{}: not a DDS the game reads", f.path))?;
-            ensure!(
-                tex.width <= MAX_SIDE && tex.height <= MAX_SIDE,
-                "{}: {} x {} px; at most {MAX_SIDE} a side (older graphics cards draw nothing larger)",
-                f.path,
-                tex.width,
-                tex.height
-            );
-            textures.insert(stem.to_string());
-        } else {
-            models.insert(stem.to_string());
-        }
-    }
-    for f in &m.files {
-        let Some((stem, ResType::MDL)) = file_key(&f.path) else { continue };
-        let data = std::fs::read(dir.join(&f.path))?;
-        let model = mg_mdl::Model::read(&data).map_err(|e| anyhow::anyhow!("{}: not a model ({e})", f.path))?;
-        ensure!(
-            model.name.eq_ignore_ascii_case(stem),
-            "{}: the model inside is named {}; the game finds it by its file's name",
-            f.path,
-            model.name
-        );
-        for n in &model.nodes {
-            let Some(bitmap) = n.mesh().and_then(|mesh| mesh.textures[0].as_deref()) else { continue };
-            let b = bitmap.trim().to_ascii_lowercase();
-            if b.is_empty() || b == "null" || textures.contains(&b) {
-                continue;
-            }
-            if let Some(has) = has {
-                ensure!(has_texture(has, &b), "{}: it draws with the texture {b}, which neither the pack nor the game has", f.path);
-            }
-        }
-    }
-    for s in &m.skies {
-        for model in s.models.all() {
-            if models.contains(model) {
-                continue;
-            }
-            if let Some(has) = has {
-                ensure!(has(model, ResType::MDL), "{}: its model {model} is neither in the pack nor in the game", s.id);
-            }
-        }
-    }
-    Ok(())
-}
-
 /// Whether row `row` of `table` is free: past its end, or every cell empty.
 fn free(table: &mg_2da::TwoDa, row: usize) -> bool {
     table.rows.get(row).is_none_or(|r| r.iter().all(Option::is_none))
@@ -284,6 +227,8 @@ struct Library {
     dir: PathBuf,
     skies: Vec<Value>,
     packs: Vec<Value>,
+    /// The ids of the packs removed by hand that would else come back by themselves ([`standard`]).
+    declined: Vec<Value>,
 }
 
 /// One change to the sky library at a time.
@@ -296,17 +241,18 @@ impl Library {
     /// The library in `dir`: empty when it has no catalog yet, an error when its catalog can't be read
     /// ([`crate::packs::read_catalog`]).
     fn open(dir: &Path) -> Result<Library> {
-        let [skies, packs] = crate::packs::read_catalog(dir, "sky", ["skies", "packs"])?;
-        Ok(Library { dir: dir.to_path_buf(), skies, packs })
+        let [skies, packs, declined] = crate::packs::read_catalog(dir, "sky", ["skies", "packs", "declined"])?;
+        Ok(Library { dir: dir.to_path_buf(), skies, packs, declined })
     }
 
     fn save(&self) -> Result<()> {
         std::fs::create_dir_all(&self.dir)?;
+        let mut v = json!({ "skies": self.skies, "packs": self.packs });
+        if !self.declined.is_empty() {
+            v["declined"] = self.declined.clone().into();
+        }
         // In one step: it is the commit point of an install, and every export reads it.
-        crate::atomic::write(
-            &self.dir.join("catalog.json"),
-            &serde_json::to_vec_pretty(&json!({ "skies": self.skies, "packs": self.packs }))?,
-        )
+        crate::atomic::write(&self.dir.join("catalog.json"), &serde_json::to_vec_pretty(&v)?)
     }
 
     fn pack(&self, id: &str) -> Option<&Value> {
@@ -392,7 +338,9 @@ fn install_into(
         let want: HashMap<String, String> = m.files.iter().map(|f| (f.path.clone(), f.sha256.clone())).collect();
         Ok((m, want))
     })?;
-    check_files(&m, &files, Some(module.has))?;
+    // (The browser's engine has only some of the game's files, so it can't tell which of the pack's references resolve: making the
+    // pack checked them.)
+    check_files(&m, &files, (!cfg!(feature = "web")).then_some(module.has))?;
     for f in &m.files {
         if let Some((stem, t)) = file_key(&f.path) {
             ensure!(
@@ -458,6 +406,7 @@ fn install_into(
         }
         library.packs.retain(|p| p["id"] != m.id.as_str());
         library.packs.push(record(&m, &source.label()));
+        library.declined.retain(|d| *d != m.id.as_str());
         library.save()
     })();
     if let Err(e) = result {
@@ -534,6 +483,9 @@ fn remove_from(dir: &Path, id: &str, force: bool, used: &dyn Fn(&[String]) -> Ve
     let files = library.pack_files(id);
     library.skies.retain(|s| s["pack"] != id);
     library.packs.retain(|p| p["id"] != id);
+    if id == standard::PACK {
+        library.declined.push(id.into());
+    }
     library.save()?;
     // (After the catalog: it never names a file that is gone.)
     for f in &files {
@@ -591,17 +543,24 @@ fn areas_using_in(roots: &[(String, PathBuf)], ids: &[String]) -> Vec<String> {
 
 // --- What the editor shows -------------------------------------------------------------------------------------------------
 
+mod files;
 pub mod fog;
 mod own;
 pub mod picture;
+pub mod standard;
+
+use files::{check_files, file_key};
 
 /// What the Sky & fog panel offers: the installed skies (id, name, the preset each suits, its pack and row), their packs, and
-/// the module's own rows of `skyboxes.2da` (`game`: row and name), with why those couldn't be read (`game_error`).
+/// the module's own rows of `skyboxes.2da` (`game`: row and name), with why those couldn't be read (`game_error`), and
+/// the default pack's download while it runs (`fetching`).
 pub fn offered() -> Result<Value> {
     // (without the game, or a library that can be written: what is installed is offered all the same)
     if let Err(e) = own::ensure() {
         progress!("the Landscaper's own skies: {e:#}");
     }
+    // (the default pack, when the start of the server couldn't get it)
+    standard::fetch();
     let (skies, packs) = installed()?;
     let ours: BTreeSet<usize> = skies.iter().filter_map(|s| s["row"].as_u64()).map(|r| r as usize).collect();
     let skies: Vec<Value> = skies
@@ -617,7 +576,7 @@ pub fn offered() -> Result<Value> {
         Ok(rows) => (rows, Value::Null),
         Err(e) => (Vec::new(), crate::workspace::scrub(&format!("{e:#}")).into()),
     };
-    Ok(json!({ "skies": skies, "packs": packs, "game": game, "game_error": game_error }))
+    Ok(json!({ "skies": skies, "packs": packs, "game": game, "game_error": game_error, "fetching": standard::fetching() }))
 }
 
 /// The module's rows of `table` an area can pick as they are: `{row, name}` for each row with a label, but the installed
@@ -998,7 +957,8 @@ pub fn game_check(area: &str, atmosphere: &Value, out: &mut Vec<crate::validate:
 // --- Making a pack -----------------------------------------------------------------------------------------------------------
 
 /// The list `landscaper skies pack` reads: the pack's fields as in pack.json, with `files` the paths of its models and pictures
-/// (relative to the list): a `.mdl` or `.dds` goes in as it is, a `.tga` or `.png` picture as a DDS of the same name.
+/// (relative to the list): a `.mdl`, `.dds`, `.mtr`, `.shd` or `.txi` goes in as it is, a `.tga` or `.png` picture as a DDS of the
+/// same name.
 #[derive(Deserialize)]
 struct PackList {
     id: String,
@@ -1014,6 +974,9 @@ struct PackList {
     #[serde(default)]
     homepage: Option<String>,
     prefix: String,
+    /// Its `.tga` files go in as they are: a texture a shader reads as data, or a dark gradient a DDS would band.
+    #[serde(default)]
+    keep_tga: bool,
     files: Vec<PathBuf>,
     skies: Vec<PackSky>,
 }
@@ -1070,16 +1033,22 @@ fn make_with(list: &Path, out: &Path, index: Option<&Path>, has: Option<&dyn Fn(
                 // The pack's models ignore fog, as the game's skies do (skies/fog.rs).
                 (format!("{stem}.mdl"), fog::ignore_fog_bytes(&data).unwrap_or(data))
             }
-            "dds" => (format!("{stem}.dds"), std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?),
-            "tga" | "png" => (format!("{stem}.dds"), picture_dds(&path)?),
-            _ => bail!("{}: a sky pack takes .mdl and .dds files, and .tga or .png pictures to make a DDS of", f.display()),
+            "tga" | "png" if ext == "png" || !l.keep_tga => (format!("{stem}.dds"), picture_dds(&path)?),
+            "dds" | "tga" | "mtr" | "shd" | "txi" => {
+                (format!("{stem}.{ext}"), std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?)
+            }
+            _ => bail!(
+                "{}: a sky pack takes .mdl, .dds, .mtr, .shd and .txi files, and .tga or .png pictures (made a DDS, or a .tga kept \
+                 with \"keep_tga\")",
+                f.display()
+            ),
         };
         ensure!(data.len() as u64 <= MAX_FILE, "{name} is over {} MB, the most NWSync takes", MAX_FILE >> 20);
         files.push((name, data));
     }
     files.sort_by(|a, b| a.0.cmp(&b.0));
     let m = Manifest {
-        format: crate::packs::FORMAT,
+        format: files.iter().filter_map(|(n, _)| file_key(n)).map(|(_, t)| files::format_of(t)).max().unwrap_or(crate::packs::FORMAT),
         kind: Kind::Sky.name().into(),
         id: l.id,
         version: l.version,
@@ -1110,6 +1079,7 @@ fn make_with(list: &Path, out: &Path, index: Option<&Path>, has: Option<&dyn Fn(
             "id": m.id, "version": m.version, "name": m.name, "description": m.description, "licence": m.licence,
             "credits": m.credits, "url": zip_path.file_name().map_or_default(|n| n.to_string_lossy().into_owned()),
             "size": made.size, "sha256": sha256, "skies": m.skies.len(), "names": m.skies.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
+            "format": m.format,
         });
         crate::packs::add_to_index(index, Kind::Sky, entry)?;
     }
