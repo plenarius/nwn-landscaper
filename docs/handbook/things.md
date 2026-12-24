@@ -26,6 +26,10 @@ imported object standing on a dock, a bridge or an upper floor is drawn there.
 The flames, smoke and glows of doors and placeables are drawn too, moving while they are within 60 m of the camera. The light a
 torch throws on the ground, and the star around its lamp, show in the game only.
 
+A torch that shows no flame here has none in the game either. Some flames burn only while their model is animated, and the game
+doesn't animate a placeable that is **Static**: clear Static in its properties, and a wall torch burns. Others burn only in a
+placeable whose blueprint starts it activated, the base game's Free Torch and elven lanterns among them.
+
 Click a marker to select it from any tool; right-click it for its menu. A selected thing takes `Q` and `E` (turn), `Delete` and
 `Esc`. The **Show** menu says which markers show outside the Things tool. In an imported building, **Show > Cut away roofs and
 upper floors** hides what is above a height, so you can see inside.

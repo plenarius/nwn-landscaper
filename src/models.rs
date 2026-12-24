@@ -557,6 +557,8 @@ pub struct Effect {
     pub at: [f32; 3],
     /// How it throws its particles, for the editor to draw them.
     pub emitter: Emitter,
+    /// The [`STATES`] of a placeable it runs in.
+    pub states: Vec<&'static str>,
 }
 
 /// An emitter's settings as they run ([`effects_of`]), in the units the client uses them in (its `PartEmitter`, `Particle` and
@@ -695,8 +697,15 @@ fn average<const N: usize>(c: &mg_mdl::Controller, length: f32) -> Option<[f32; 
     Some(if time > 0.0 { sum.map(|s| s / time) } else { row(0) })
 }
 
+/// The state of a static placeable: the game plays none of its animations, so its emitters run as they are made.
+pub const STILL: &str = "still";
+
+/// The states of a placeable an effect may run in: the animation the game plays for it, or none ([`STILL`]).
+const STATES: [&str; 6] = ["default", "on", "open", "close", "off", STILL];
+
 /// The particle emitters of `model` that run in the game, each where it is at rest. Left out: one with no texture (it shows nothing), and
-/// one that waits for an event (most placeables have the dust they break into).
+/// one that waits for an event (most placeables have the dust they break into). A torch's flame may be keyed only while `on`: placed in
+/// another state, it doesn't burn.
 pub fn effects_of(model: &mg_mdl::Model) -> Vec<Effect> {
     let pose = nwn_bake::rest_pose(model);
     let emits = |(i, node): (usize, &mg_mdl::Node)| {
@@ -716,20 +725,16 @@ pub fn effects_of(model: &mg_mdl::Model) -> Vec<Effect> {
             let single = e.update.eq_ignore_ascii_case("single");
             !e.update.eq_ignore_ascii_case("explosion") && (single || rates.is_some_and(|r| r.iter().any(|r| *r >= 1.0)))
         };
-        // (a torch bracket's flame is keyed only while `on`, and burns in the game whatever state it is placed in)
-        let (default, on) = (keyed("default"), keyed("on"));
-        let playing = if runs(rates(default).or_else(|| node.value("birthrate").map(<[f32]>::to_vec))) {
-            default
-        } else if runs(rates(on)) {
-            on
-        } else {
-            return None;
-        };
+        let made = node.value("birthrate").map(<[f32]>::to_vec);
+        let runs_in = |state: &str| runs(rates(keyed(state)).or_else(|| made.clone()));
+        let states: Vec<&'static str> = STATES.into_iter().filter(|s| runs_in(s)).collect();
+        let playing = keyed(states.first()?);
         let at = pose[i];
         Some(Effect {
             texture: texture.to_ascii_lowercase(),
             at: at.w_axis.truncate().to_array(),
             emitter: emitter_of(node, e, playing, &at),
+            states,
         })
     };
     model.nodes.iter().enumerate().filter_map(emits).collect()
@@ -1034,7 +1039,7 @@ pub fn door_appearances(game: &GameData) -> Result<Vec<serde_json::Value>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Decal, EditorHaks, Flat, effects_of, import_file, normals_of, surface_texture};
+    use super::{Decal, EditorHaks, Flat, STILL, effects_of, import_file, normals_of, surface_texture};
     use crate::config::Haks;
 
     /// A hak replaced on disk as a deployment does (written beside it, then renamed over it) is opened again at the first look
@@ -1091,6 +1096,8 @@ mod tests {
             effects.iter().map(|e| (&*e.texture, e.at)).collect::<Vec<_>>(),
             [("fxpa_flame01", [0.0, 0.0, 2.5]), ("fxpa_cndl01", [0.0, 0.0, 2.5])]
         );
+        assert_eq!(effects[0].states, ["default", "on", "open", "close", "off", STILL], "whatever its state");
+        assert_eq!(effects[1].states, ["on"], "only while it is switched on");
         let (flame, switched) = (&effects[0].emitter, &effects[1].emitter);
         assert_eq!((&*flame.update, &*flame.blend, flame.rate, flame.life), ("Fountain", "Lighten", 5.0, 2.0));
         assert!((glam::Vec3::from(flame.z) - glam::Vec3::NEG_Y).length() < 1e-5, "it throws where it is turned: {:?}", flame.z);

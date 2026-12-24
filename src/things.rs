@@ -864,10 +864,21 @@ pub fn mark_of(s: &Struct) -> Option<i64> {
 }
 
 /// The model a placeable's or door's blueprint shows (lower case): by its appearance row, as the game reads it.
-/// None when the row names none or a model nobody has (the preview then has nothing to draw).
-pub fn model_of(game: &GameData, kind: ObjectKind, resref: &str) -> Result<Option<String>> {
+/// None when the row names none or a model nobody has (the preview then has nothing to draw). And its [`state_of`], and whether it is static.
+pub fn model_of(game: &GameData, kind: ObjectKind, resref: &str) -> Result<(Option<String>, &'static str, bool)> {
     let bp = blueprint(game, kind.restype(), resref)?.with_context(|| format!("no {} blueprint {resref}", kind_name(kind)))?;
-    Ok(struct_model(game, kind, &bp))
+    Ok((struct_model(game, kind, &bp), state_of(&bp), bp.integer("Static").unwrap_or(0) != 0))
+}
+
+/// The animation the game plays for a placeable (a blueprint, or an object in an area's GIT) that isn't static, by its `AnimationState`.
+pub fn state_of(s: &Struct) -> &'static str {
+    match s.integer("AnimationState") {
+        Some(1) => "open",
+        Some(2) => "close",
+        Some(4) => "on",
+        Some(5) => "off",
+        _ => "default",
+    }
 }
 
 /// The model object `s` (a blueprint, or an object in an area's GIT) is drawn with, from its appearance; None when it names none.

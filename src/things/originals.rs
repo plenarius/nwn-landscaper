@@ -428,8 +428,9 @@ pub fn apply_move(list: &str, s: &mut Struct, m: &Json, ground: &dyn Fn(f32, f32
 }
 
 /// What the editor shows of an imported area's original objects: `[{ key, list, kind, tag, resref, name, x, y, z,
-/// bearing, outline?, model? }]`, for the editor to draw them, take them out or move them. A door's or placeable's `model` is
-/// its own appearance's (null when it names none): the toolset often gives a door another look than its blueprint's.
+/// bearing, outline?, model?, state? }]`, for the editor to draw them, take them out or move them. A door's or placeable's `model` is
+/// its own appearance's (null when it names none): the toolset often gives a door another look than its blueprint's. Its `state`
+/// says which of its model's effects run (`state_of`).
 pub fn describe_originals(game: &GameData, git: &Struct) -> Vec<Json> {
     let mut out = Vec::new();
     for list in LISTS {
@@ -447,6 +448,7 @@ pub fn describe_originals(game: &GameData, git: &Struct) -> Vec<Json> {
             });
             if matches!(kind, ObjectKind::Door | ObjectKind::Placeable) {
                 o["model"] = super::struct_model(game, kind, s).into();
+                o["state"] = super::state_of(s).into();
             }
             out.push(o);
         }
