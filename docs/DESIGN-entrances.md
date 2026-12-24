@@ -153,9 +153,10 @@ The hood's top (`entrance::top`, `top` in `entrance.js`) reads the hill 1.2 m be
 faces. It used to end at the rock with those heights, so on a slope it stood 1.2 m times the slope over the hill at its back and
 sides, the cut open between them: at a wall's foot (a 2:1 slope), 2.4 m proud, and 3.6 m on a 3:1 cliff (issue #440). It now
 runs on over the cut to where it reads the hill and ends 0.08 m under it (`SINK`), so the ground covers it wherever the ground
-is not cut. Its rock (the underside, the lip) is as it was. Past its rock it never stands over both the ground there and the ground where it ends
-(issue #482): blended from a hill higher behind the cave, it stood 0.9 m over a lower side; over a cut the hill where it ends is
-the higher, so it still covers the cut. A sinkhole's and a stair's roof, the ground's level, stays as it was.
+is not cut. Its rock (the underside, the lip) is as it was. Past its rock it never stands over both the ground there and the
+ground where it ends (issue #482): blended from a hill higher behind the cave, it stood 0.9 m over a lower side; over a cut the
+hill where it ends is the higher, so it still covers the cut. A sinkhole's and a stair's roof, the ground's level, stays as it
+was.
 
 ### The other side
 
