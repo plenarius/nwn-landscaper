@@ -354,16 +354,16 @@ pub fn game_folders() -> (Option<std::path::PathBuf>, Option<std::path::PathBuf>
 /// model and where the model comes from.
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct Placeable {
-    /// Its row in placeables.2da.
-    pub row: usize,
+    /// Its row in placeables.2da; None: no placeable of the game's, so it can only be baked (buildings.rs).
+    pub row: Option<usize>,
     /// The row's `Label` column.
     pub label: String,
     /// The name shown for it.
     pub name: String,
     /// Its model's resref, lower case.
     pub model: String,
-    /// The hak its model is in, `game` for the game's own files (its data, `override/`, `development/`), None when there is no such
-    /// model (it can't be drawn or baked).
+    /// The hak its model is in, `game` for the game's own files (its data, `override/`, `development/`), `buildings` for one cut
+    /// out of the game's tiles, None when there is no such model (it can't be drawn or baked).
     pub source: Option<String>,
     /// The light the game hangs on it, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -404,8 +404,16 @@ pub fn placeables(game: &GameData) -> Result<Arc<Vec<Placeable>>> {
         .into_iter()
         .map(|p| {
             let source = sources.entry(p.model.clone()).or_insert_with(|| source_of(game, &p.model)).clone();
-            Placeable { row: p.row, label: p.label, name: p.name, model: p.model, source, lamp: lamp_of(game, p.row) }
+            Placeable { row: Some(p.row), label: p.label, name: p.name, model: p.model, source, lamp: lamp_of(game, p.row) }
         })
+        .chain(crate::buildings::list(game).map(|(model, name)| Placeable {
+            row: None,
+            label: "Building".into(),
+            name: name.into(),
+            model,
+            source: Some(crate::buildings::SOURCE.into()),
+            lamp: None,
+        }))
         .collect();
     let list = Arc::new(list);
     KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((key, list.clone()));
@@ -914,6 +922,11 @@ pub fn flat(game: &GameData, resref: &str) -> Result<Arc<Flat>> {
     if let Some(f) = cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&kept) {
         return Ok(f.clone());
     }
+    if let Some(id) = kept.1.strip_prefix(crate::buildings::PREFIX) {
+        let f = Arc::new(crate::buildings::flat(game, id)?);
+        cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(kept, f.clone());
+        return Ok(f);
+    }
     let mut f = Flat::from(nwn_bake::flatten(game, &kept.1)?);
     // (nwn-bake leaves self-illumination and normals out: read again here, cached with the rest)
     if let Ok(data) = game.resman.get_named(&kept.1, ResType::MDL)
@@ -1268,7 +1281,7 @@ mod tests {
         ]);
         let list = super::placeables(&game).unwrap();
         let got: Vec<(usize, &str, &str, Option<&str>)> =
-            list.iter().map(|p| (p.row, p.name.as_str(), p.model.as_str(), p.source.as_deref())).collect();
+            list.iter().map(|p| (p.row.unwrap(), p.name.as_str(), p.model.as_str(), p.source.as_deref())).collect();
         assert_eq!(
             got,
             [(0, "Rock", "plc_rock", Some("game")), (1, "Saguaro_cactus", "my_cactus01", Some("my_cacti")), (2, "Lost", "my_gone", None)]

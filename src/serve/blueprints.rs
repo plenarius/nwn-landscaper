@@ -230,11 +230,12 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
         (Method::Get, "/api/bridge-kits") => json_response(200, &crate::bridge::kits_json()),
         (Method::Get, p) if p.starts_with("/api/model/") || p.starts_with("/api/texture/") => {
             let name = percent_decode(p.rsplit('/').next().unwrap_or("")).to_ascii_lowercase();
-            // A resref, or an import's standing things (@import:<name>:<xxyy>).
+            // A resref, a building cut from the game's tiles (@building:<id>), or an import's standing things (@import:<name>:<xxyy>).
+            let building = name.strip_prefix(crate::buildings::PREFIX).is_some_and(super::query::resource_name_ok);
             let imported = name
                 .strip_prefix(crate::paint::IMPORT)
                 .is_some_and(|r| r.len() <= 24 && r.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == ':'));
-            if !imported && !super::query::resource_name_ok(&name) {
+            if !imported && !building && !super::query::resource_name_ok(&name) {
                 refuse(400, "bad resref")
             } else if p.starts_with("/api/model/") {
                 match crate::models::game().and_then(|g| crate::models::flat(g, &name)) {
