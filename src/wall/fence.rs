@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 
 use super::fit::{Key, Line, P2, between, key, left};
 use super::wear::Wear;
-use super::{Style, Tri, across, split};
+use super::{Style, Tri, across, iron, split};
 
 type P3 = [f64; 3];
 
@@ -38,12 +38,16 @@ pub(super) const HALF: f64 = 0.06;
 pub(super) struct Site<'a> {
     pub(super) line: &'a Line,
     pub(super) height: f64,
+    /// How high (m) over the area's ground its own is: the top of the low wall it stands on.
+    pub(super) lift: f64,
     pub(super) seed: u32,
     /// How broken down it is, 0 to 1, and where its top has sunk.
     pub(super) wear: f64,
     pub(super) worn: &'a Wear,
     /// Whether a gate's post stands at its start and its end, in place of its own.
     pub(super) hung: [bool; 2],
+    /// Whether another wall meets it there (told only to a fence on a low wall).
+    pub(super) met: [bool; 2],
     pub(super) ground: &'a dyn Fn(P2) -> Option<f64>,
     /// Whether a wall or hedge it runs into stands there.
     pub(super) held: &'a dyn Fn(P2) -> bool,
@@ -220,6 +224,7 @@ pub(super) fn build(f: &Site<'_>, style: Style, add: &mut dyn FnMut(f64, f64, Tr
         Style::Wattle => wattle(f, add),
         Style::Zigzag => split::zigzag(f, add),
         Style::Buck => split::buck(f, add),
+        Style::Iron => iron::build(f, add),
         _ => rails(f, add),
     }
 }

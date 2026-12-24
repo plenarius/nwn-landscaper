@@ -21,7 +21,7 @@ pub struct Placed {
     pub uvs: Vec<[f32; 2]>,
     /// Each position's normal, turned as it stands; empty when its model gives none ([`Flat::normals`]).
     pub normals: Vec<[f32; 3]>,
-    /// How much moss grows at each position (0 to 1); empty: none ([`Flat::moss`]).
+    /// How much moss grows at each position (0 to 1; less than 0: rust); empty: none ([`Flat::moss`]).
     pub moss: Vec<f32>,
     /// The soil on a wall at each position; empty: none ([`Flat::soil`]).
     pub soil: Vec<[f32; 2]>,
@@ -72,6 +72,12 @@ pub fn model_digest(f: &Flat) -> [u8; 20] {
         }
     }
     h.finalize().into()
+}
+
+/// Whether any of `corners` has moss, rust or soil on it (a wall's [`Placed::moss`] and [`Placed::soil`]), which its own shader draws.
+pub fn grown(moss: &[f32], soil: &[[f32; 2]], corners: std::ops::Range<usize>) -> bool {
+    moss.get(corners.clone()).is_some_and(|m| m.iter().any(|v| *v != 0.0))
+        || soil.get(corners).is_some_and(|s| s.iter().any(|v| v[0] > 0.0))
 }
 
 fn place(o: &Object, f: &Flat, model: [u8; 20]) -> Placed {
@@ -1020,6 +1026,14 @@ pub fn split_at_height((tri, uv, nrm): Piece, z: f32) -> (Vec<Piece>, Vec<Piece>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rust_and_soil_need_the_walls_shader_as_moss_does() {
+        assert!(!grown(&[], &[], 0..3) && !grown(&[0.0; 6], &[[0.0, 1.0]; 6], 3..6));
+        let iron = [0.0, 0.0, 0.0, 0.0, -0.4, 0.0];
+        assert!(!grown(&iron, &[], 0..3) && grown(&iron, &[], 3..6), "rust alone");
+        assert!(grown(&[0.0, 0.2, 0.0], &[], 0..3) && grown(&[], &[[0.3, 0.1]; 3], 0..3));
+    }
 
     #[test]
     fn a_model_s_digest_changes_with_what_casts_its_shadow() {

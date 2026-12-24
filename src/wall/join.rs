@@ -5,7 +5,7 @@
 //! wall and no stone of one sticks out of the other. Nothing in the area file says so: it is where their lines are that does.
 
 use super::fit::{self, Line, P2, sub};
-use super::{Ground, Style, Tri, Wall, dead, fence, gate, hedge};
+use super::{Ground, Style, Tri, Wall, dead, fence, gate, hedge, iron, plinth};
 
 /// How far (m) from the other's middle a wall's end is in it.
 const IN: f64 = 0.36;
@@ -16,11 +16,33 @@ const BEHIND: f64 = 0.03;
 /// How far (m) over the other's height its stones may still reach: what stands higher rests on it, whole.
 const OVER: f64 = 0.06;
 
-/// A wall another is cut off by: its stretches between gates (area metres), its height and its style.
+/// How far (m) the faces of wall `w` are from its middle `up` metres over the ground.
+pub(super) fn face_at(w: &Wall, up: f64) -> f64 {
+    face(w.style, w.base && up < plinth::HIGH, f64::from(w.height), up)
+}
+
+fn face(style: Style, base: bool, height: f64, up: f64) -> f64 {
+    match style {
+        Style::Iron if base => plinth::face_at(up),
+        Style::Rough => super::rough::face_at(up),
+        Style::Coursed => {
+            let z = (up + fit::CROWN - height).max(0.0);
+            if z > fit::BED { fit::BED_THICK / 2.0 } else { fit::FOOT_THICK / 2.0 - fit::LEAN * z }
+        }
+        Style::Hedge => hedge::face_at(up),
+        Style::DeadHedge => dead::HALF,
+        Style::Iron => iron::HALF,
+        _ => fence::HALF,
+    }
+}
+
+/// A wall another is cut off by: its stretches between gates (area metres), its height and its style. Of an iron fence
+/// on a low wall it is that wall: the fence is left whole, as any other's is.
 pub(super) struct Body {
     runs: Vec<Line>,
     height: f64,
     style: Style,
+    base: bool,
 }
 
 impl Body {
@@ -33,7 +55,7 @@ impl Body {
         let (mut runs, _) = gate::cut(&line, &w.gates).ok()?;
         let o = w.points[0].map(f64::from);
         runs.iter_mut().flat_map(|r| &mut r.points).for_each(|p| *p = fit::add(*p, o));
-        Some(Body { runs, height: f64::from(w.height), style: w.style })
+        Some(Body { runs, height: if w.base { plinth::HIGH } else { f64::from(w.height) }, style: w.style, base: w.base })
     }
 
     /// How far `p` is from its middle; None past its stretches' ends, or within `least` metres of one.
@@ -68,17 +90,13 @@ impl Body {
 
     /// How far inside its faces `p`, `up` metres over the ground, is; less than 0 outside.
     fn inside(&self, p: P2, up: f64) -> f64 {
-        let half = match self.style {
-            Style::Rough => super::rough::face_at(up),
-            Style::Coursed => {
-                let z = (up + fit::CROWN - self.height).max(0.0);
-                if z > fit::BED { fit::BED_THICK / 2.0 } else { fit::FOOT_THICK / 2.0 - fit::LEAN * z }
-            }
-            // (Leaves hide more of what goes into them.)
-            Style::Hedge => hedge::face_at(up) - 0.10,
-            Style::DeadHedge => dead::HALF - 0.06,
-            _ => fence::HALF,
-        };
+        // (Leaves hide more of what goes into them.)
+        let half = face(self.style, self.base, self.height, up)
+            - match self.style {
+                Style::Hedge => 0.10,
+                Style::DeadHedge => 0.06,
+                _ => 0.0,
+            };
         self.off(p, 0.0).map_or(-1.0, |far| half - BEHIND - far)
     }
 
@@ -98,7 +116,8 @@ fn ends_in(w: &Wall, b: &Body) -> bool {
 
 /// The walls that `w` is cut off by, of `others` (each with whether it comes after `w` in the area's list): those it ends in, and
 /// the earlier ones it crosses. Two that end in each other are cut once, the later by the earlier. Where they are of different
-/// stuff the softer gives way: a fence to a hedge, both to stone. Fences leave each other whole: their rails meet.
+/// stuff the softer gives way: a fence to a hedge, both to stone. Fences leave each other whole: their rails
+/// meet. An iron one's low wall is harder than a fence.
 pub(super) fn cutters<'a>(w: &Wall, others: impl Iterator<Item = (&'a Wall, bool)>) -> Vec<Body> {
     let reach = |w: &Wall| {
         let line = w.line();
@@ -115,11 +134,13 @@ pub(super) fn cutters<'a>(w: &Wall, others: impl Iterator<Item = (&'a Wall, bool
             let theirs = Body::of(o)?;
             let mine = own.get_or_insert_with(|| Body::of(w)).as_ref()?;
             let (a, b) = (ends_in(w, &theirs), ends_in(o, mine));
-            let hard = |w: &Wall| if w.style.fence() { 0 } else { 1 + u8::from(!matches!(w.style, Style::Hedge | Style::DeadHedge)) };
+            let hard = |w: &Wall| {
+                if w.style.fence() { u8::from(w.base) } else { 2 + u8::from(!matches!(w.style, Style::Hedge | Style::DeadHedge)) }
+            };
             let crossed = || mine.runs.iter().any(|r| theirs.crossed(&r.points));
             let cut = if hard(o) != hard(w) {
                 hard(o) > hard(w) && (a || b || crossed())
-            } else if w.style.fence() {
+            } else if w.style.fence() && !w.base {
                 false
             } else if a || b {
                 a && !(b && later)

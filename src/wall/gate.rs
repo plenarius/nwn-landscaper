@@ -210,14 +210,14 @@ impl Seat {
         Some(Lie { z: f64::midpoint(m, f64::midpoint(a, b)), tilt })
     }
 
-    /// Its two posts, single stones dressed square with a weathered top, or timber in a fence or hedge (iron gates hang on stone); None for a gap, or where there is no ground.
+    /// Its two posts, single stones dressed square with a weathered top, or timber in a fence or hedge (iron gates hang on stone, and so do all of an iron fence's); None for a gap, or where there is no ground.
     pub(super) fn posts(&self, w: &Wall, own: &Looks<'_>, ground: &Ground<'_>) -> Option<Flat> {
         let look = self.gate.kind.look()?;
         let lie = self.lie(w, ground)?;
         let g = lie.z;
         let looks = match w.style {
             Style::Coursed | Style::Rough => own,
-            _ if self.gate.kind == GateKind::Iron => &STONES,
+            _ if self.gate.kind == GateKind::Iron || w.style == Style::Iron => &STONES,
             Style::Hedge => &fence::WOOD,
             _ => own,
         };
