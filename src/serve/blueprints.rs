@@ -204,6 +204,8 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
         // A bridge's model (bridge.rs) as the editor draws it, in the shape of /api/model's: `b`, its entry and the ground under it.
         (Method::Get, "/api/bridge") => {
             match serde_json::from_str(&query.text("b")).map_err(anyhow::Error::from).and_then(|j| crate::bridge::preview(&j)) {
+                // (an old one says how it is drawn, as a wall does)
+                Ok(f) if !f.tones.is_empty() => wall_response(&f),
                 Ok(f) => model_response(&f),
                 Err(e) => fail(400, &e),
             }

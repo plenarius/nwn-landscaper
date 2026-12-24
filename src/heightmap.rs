@@ -314,6 +314,8 @@ pub struct Bridge {
     pub turn: bool,
     /// Its deck's walkmesh surface (a surfacemat.2da row: its footsteps); None: its style's ([`crate::bridge::style_surface`]).
     pub surface: Option<u32>,
+    /// What years have done to it, as a baked object's: worn, mossy and grown over with ivy (never one of its states).
+    pub age: Option<crate::ageing::Age>,
 }
 
 /// A bridge's own textures (`"textures": { "deck": "tin01_plank", "wood": ..., "stone": ..., "rope": ... }` in the area file),
@@ -571,7 +573,10 @@ pub(crate) fn bridges_of(j: &serde_json::Value, at: impl Fn(f32, f32) -> f32) ->
                         as u32,
                 ),
             };
-            let mut bridge = Bridge { from, to, via, line, width, z, deck, style, rails, arches, textures, turn, surface };
+            let age =
+                crate::ageing::Age { state: crate::ageing::State::Standing, ..crate::ageing::Age::read(&b["age"]).unwrap_or_default() };
+            let age = (age.wear > 0.0 || age.moss > 0.0 || age.ivy > 0.0).then_some(age);
+            let mut bridge = Bridge { from, to, via, line, width, z, deck, style, rails, arches, textures, turn, surface, age };
             bridge.fit_rope(&|x, y| Some(at(x, y)));
             Ok(bridge)
         })

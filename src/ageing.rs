@@ -106,6 +106,34 @@ fn pack(wear: f32, plaster: bool, seed: u32, soot: f64) -> f32 {
     (f64::from(2 * steps) + 0.5 + (soot.clamp(0.0, 1.0) * 100.0).round() / 100.0) as f32
 }
 
+/// What a bridge ages by, in area metres, where an object has its own: it stands on no level ground, and is walked on.
+pub struct Span<'a> {
+    /// How long it is (m).
+    pub long: f32,
+    /// How high over the ground a place of it is (m).
+    pub up: &'a dyn Fn([f32; 3]) -> f32,
+    /// How much of its moss grows at a place that faces so, 0 to 1.
+    pub moss: &'a dyn Fn([f32; 3], [f32; 3]) -> f32,
+    /// Whether ivy grows at a place that faces so, and whether it may root there.
+    pub grows: &'a dyn Fn([f32; 3], [f32; 3]) -> bool,
+    pub roots: &'a dyn Fn([f32; 3]) -> bool,
+}
+
+/// Bridge model `f` (bridge.rs, with what its wear has broken) stained, mossy and grown over.
+pub fn bridge(f: &Flat, age: Age, span: &Span<'_>) -> Flat {
+    if f.positions.is_empty() {
+        return f.clone();
+    }
+    let mut w = Work::new(f, age);
+    w.high = f64::from(span.long) / 2.0 + 1.0;
+    w.size = 0.75;
+    w.span = Some(span);
+    if age.ivy > 0.0 {
+        w.ivy();
+    }
+    w.finish(f)
+}
+
 fn has(name: &str, any: &[&str]) -> bool {
     any.iter().any(|a| name.contains(a))
 }
@@ -247,7 +275,9 @@ fn hit(faces: &[[DVec3; 3]], o: DVec3, d: DVec3) -> Option<f64> {
     far.min_by(f64::total_cmp)
 }
 
-struct Work {
+struct Work<'a> {
+    /// A bridge's, None an object's.
+    span: Option<&'a Span<'a>>,
     age: Age,
     seed: u32,
     id: Key,
@@ -266,8 +296,8 @@ struct Work {
 const LEANS: f64 = 6.0;
 const STURDY: f64 = 1.6;
 
-impl Work {
-    fn new(f: &Flat, age: Age) -> Work {
+impl<'a> Work<'a> {
+    fn new(f: &Flat, age: Age) -> Work<'a> {
         let seed = Key::of("aged|").and(&age.seed.to_string());
         // (Meshes that draw alike are one: a building's tiles gave it dozens.)
         let mut meshes: Vec<Mesh> = Vec::new();
@@ -297,7 +327,7 @@ impl Work {
         let id = seed;
         let coarse = (faces.len() as f64 / 2500.0).sqrt().clamp(1.0, 2.0);
         let size = (high.max(half) / 4.0).clamp(0.4, 1.0);
-        Work { age, seed: (seed.random() * 1e6) as u32, id, meshes, faces, high, half, size, coarse }
+        Work { span: None, age, seed: (seed.random() * 1e6) as u32, id, meshes, faces, high, half, size, coarse }
     }
 
     fn run(mut self, f: &Flat) -> Flat {
@@ -326,6 +356,11 @@ impl Work {
         self.finish(f)
     }
 
+    /// How high `p` is over the ground it stands on.
+    fn up(&self, p: DVec3) -> f64 {
+        self.span.map_or(p.z, |s| f64::from((s.up)(p.as_vec3().to_array())))
+    }
+
     fn mesh(&mut self, texture: &str, kind: Kind) -> usize {
         let hint = u32::from(kind == Kind::Plain);
         self.meshes.iter().position(|m| m.texture == texture && m.kind == kind && m.hint == hint).unwrap_or_else(|| {
@@ -346,7 +381,7 @@ impl Work {
 
     /// Halves every edge `split` says to, and those it leaves, until none is left. An edge is judged by its ends alone, so two faces
     /// that share one split it alike and no gap opens.
-    fn refine(&mut self, split: impl Fn(&Work, usize, DVec3, DVec3) -> bool) {
+    fn refine(&mut self, split: impl Fn(&Work<'_>, usize, DVec3, DVec3) -> bool) {
         let mut todo = std::mem::take(&mut self.faces);
         let mut done = Vec::with_capacity(todo.len());
         for _ in 0..7 {
@@ -464,9 +499,9 @@ impl Work {
     /// thickness (m) and an inside of `inner`. What was taken away.
     fn cut(
         &mut self,
-        take: impl Fn(&Work, &Face) -> bool,
+        take: impl Fn(&Work<'_>, &Face) -> bool,
         field: impl Fn(DVec3) -> f64,
-        thick: impl Fn(&Work, &Face) -> (f64, usize),
+        thick: impl Fn(&Work<'_>, &Face) -> (f64, usize),
     ) -> Vec<Face> {
         // Which way each place looks, over all the faces that meet there.
         let mut looks: HashMap<[i64; 3], DVec3> = HashMap::new();
@@ -671,7 +706,7 @@ impl Work {
         let named = self.meshes.iter().any(|m| m.kind == Kind::Roof);
         let high = self.high;
         // (No roof by its name: what slopes, high up.)
-        let roof = move |w: &Work, f: &Face| {
+        let roof = move |w: &Work<'_>, f: &Face| {
             let n = f.cross().normalize_or_zero();
             let kind = w.meshes[f.mesh].kind;
             n.z > 0.2 && f.outer && if named { kind == Kind::Roof } else { kind == Kind::Wall && n.z < 0.97 && f.middle().z > 0.45 * high }
@@ -999,7 +1034,10 @@ impl Work {
                 let (r, t) = (id.and("r").random().sqrt(), id.and("t").random());
                 let p = f.c[0].p * (1.0 - r) + f.c[1].p * (r * (1.0 - t)) + f.c[2].p * (r * t);
                 let c = cell(p, every);
-                if p.z < -0.1 || around(c).filter_map(|c| grid.get(&c)).flatten().any(|o| at[*o].0.distance_squared(p) < every * every) {
+                if self.up(p) < -0.1
+                    || self.span.is_some_and(|s| !(s.grows)(p.as_vec3().to_array(), n.as_vec3().to_array()))
+                    || around(c).filter_map(|c| grid.get(&c)).flatten().any(|o| at[*o].0.distance_squared(p) < every * every)
+                {
                     continue;
                 }
                 grid.entry(c).or_default().push(at.len());
@@ -1036,7 +1074,8 @@ impl Work {
         // (By a whole number: f64 has no order of its own.)
         let step = |d: f64| std::cmp::Reverse((d * 1e4) as u64);
         for (k, (p, _)) in at.iter().enumerate() {
-            if open[k] && p.z < 0.45 * size && cloud(seed ^ 93, 1.9 * size, [p.x, p.y, 0.0]) > 0.74 - 0.42 * amount {
+            let root = self.span.map_or(p.z < 0.45 * size, |s| (s.roots)(p.as_vec3().to_array()));
+            if open[k] && root && cloud(seed ^ 93, 1.9 * size, [p.x, p.y, 0.0]) > 0.74 - 0.42 * amount {
                 far[k] = 0.0;
                 next.push((step(0.0), k));
             }
@@ -1125,8 +1164,9 @@ impl Work {
                 out.mesh.positions.push(p);
                 out.mesh.uvs.push([mm(c.uv.x), mm(c.uv.y)]);
                 out.normals.push(c.n.to_array().map(mm));
-                out.moss.push(if drawn { moss } else { 0.0 });
-                out.soil.push(if drawn { [pack(self.age.wear, plaster, self.seed, c.soot), p[2]] } else { [0.0; 2] });
+                let less = self.span.map_or(1.0, |s| (s.moss)(p, c.n.as_vec3().to_array()));
+                out.moss.push(if drawn { moss * less } else { 0.0 });
+                out.soil.push(if drawn { [pack(self.age.wear, plaster, self.seed, c.soot), mm(self.up(c.p))] } else { [0.0; 2] });
             }
         }
         out
