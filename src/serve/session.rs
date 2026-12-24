@@ -9,6 +9,7 @@
 //!
 //! - `POST /api/session/join?area=` (`{ name }`): joins, answers `{ pid, session, head, saved, version, participants }`.
 //! - `POST /api/session/leave?area=&pid=`.
+//! - `POST /api/session/here?area=&pid=`: the editor is still there; one that has said so once and then not for [`AWAY`] is out.
 //! - `POST /api/session/command?area=&pid=` (`{ op, cmd, if_last? }`): appends `cmd`, answers `{ seq }` (`duplicate` for an
 //!   `op` already taken: a retry).
 //! - `GET /api/session/events?area=&pid=&session=&after=` (`&fresh=1` after a reload): the session's events as Server-Sent
@@ -70,6 +71,10 @@ const GRACE: Duration = Duration::from_secs(5);
 /// How long one who joined has to open their first stream: they load the area and draw it first, which a busy machine takes
 /// many seconds over.
 const JOIN_GRACE: Duration = Duration::from_secs(60);
+/// How long an editor that says it is there (`/api/session/here`, every 20 s) may go without a word: a computer asleep or off
+/// the network keeps its stream open for many minutes. Long enough for a page in the background, whose timers a browser runs
+/// once a minute, to miss one.
+const AWAY: Duration = Duration::from_secs(150);
 /// How long the engine waits for a snapshot it asked for before asking someone else.
 const UPLOAD_WAIT: Duration = Duration::from_secs(20);
 /// The shortest time between two saves of a session.
@@ -159,6 +164,8 @@ struct Participant {
     /// Whether they have opened a stream yet (the grace before their first is [`JOIN_GRACE`]).
     streamed: bool,
     since: Instant,
+    /// When they last said they are there; `None` for an editor or MCP server from before it did.
+    here: Option<Instant>,
     /// When they sent their last chat messages, for [`CHAT_BURST`].
     said: VecDeque<Instant>,
 }
@@ -288,17 +295,21 @@ impl State {
             streams: 0,
             streamed: false,
             since: Instant::now(),
+            here: None,
             said: VecDeque::new(),
         });
         self.note(Note::Presence);
         Ok(())
     }
 
-    /// Takes out the participants whose streams have been closed for longer than [`GRACE`], and those who joined and opened none
-    /// within [`JOIN_GRACE`].
+    /// Takes out the participants whose streams have been closed for longer than [`GRACE`], those who joined and opened none
+    /// within [`JOIN_GRACE`], and those not heard from for [`AWAY`].
     fn sweep(&mut self) {
         let before = self.participants.len();
-        self.participants.retain(|p| p.streams > 0 || p.since.elapsed() < if p.streamed { GRACE } else { JOIN_GRACE });
+        self.participants.retain(|p| {
+            let away = p.here.is_some_and(|t| t.elapsed() >= AWAY);
+            !away && (p.streams > 0 || p.since.elapsed() < if p.streamed { GRACE } else { JOIN_GRACE })
+        });
         if self.participants.len() != before {
             self.note(Note::Presence);
         }
@@ -794,6 +805,7 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
             answer(joined)
         }
         (Method::Post, "/api/session/leave") => answer(leave(&name, &pid, &user)),
+        (Method::Post, "/api/session/here") => answer(here(&name, &pid, &user)),
         (Method::Post, "/api/session/command") => match read_body(cx.req, COMMAND_MAX) {
             Ok(body) => answer(command(&name, &pid, &user, &body)),
             Err(refused) => refused,
@@ -866,6 +878,18 @@ fn leave(name: &str, pid: &str, user: &str) -> Result<serde_json::Value, Refused
         close_if_idle(&s);
     }
     Ok(serde_json::json!({ "left": true }))
+}
+
+/// Notes that participant `pid` is still there ([`AWAY`]).
+fn here(name: &str, pid: &str, user: &str) -> Result<serde_json::Value, Refused> {
+    let gone = || Refused(409, serde_json::json!({ "error": "no live session on this area: join it first", "rejoin": true }));
+    let s = find(name, false)?.ok_or_else(gone)?;
+    let mut st = s.lock();
+    st.member(pid, user)?;
+    if let Some(p) = st.participants.iter_mut().find(|p| p.pid == pid) {
+        p.here = Some(Instant::now());
+    }
+    Ok(serde_json::json!({ "here": true }))
 }
 
 fn command(name: &str, pid: &str, user: &str, body: &[u8]) -> Result<serde_json::Value, Refused> {
@@ -1329,7 +1353,7 @@ impl EventStream {
                     // (Waking at least every GRACE: a participant who left without a word is swept and the others told.)
                     st = s.wake.wait_timeout(st, left.min(GRACE)).unwrap_or_else(PoisonError::into_inner).0;
                     if !st.participants.iter().any(|p| p.pid == self.pid) && !st.removed.iter().any(|(p, _)| *p == self.pid) {
-                        // (Swept while its stream was open can't happen; a leave can: the stream ends.)
+                        // (They left, or were swept as away: the stream ends, and an editor awake again opens another.)
                         end = true;
                         break;
                     }
@@ -1542,6 +1566,24 @@ mod tests {
         st.sweep();
         assert_eq!(st.participants.iter().map(|p| p.pid.as_str()).collect::<Vec<_>>(), ["pa"]);
         assert!(matches!(st.notes.back(), Some((_, Note::Presence))));
+    }
+
+    #[test]
+    fn an_editor_that_says_it_is_there_is_out_once_it_has_been_quiet_too_long() {
+        // (Ann's computer went to sleep, her stream still open as far as the engine can tell; Bob's editor never says.)
+        let mut st = session();
+        st.participants.iter_mut().for_each(|p| p.streams = 1);
+        st.participants[0].here = Some(Instant::now() - AWAY / 2);
+        st.sweep();
+        assert_eq!(st.participants.len(), 2, "a beat or two missed");
+        st.participants[0].here = Some(Instant::now() - AWAY);
+        st.sweep();
+        assert_eq!(st.participants.iter().map(|p| p.pid.as_str()).collect::<Vec<_>>(), ["pb"]);
+        assert!(matches!(st.notes.back(), Some((_, Note::Presence))), "the others are told");
+        // Awake again, their next stream takes them back under the same id.
+        st.enter("pa", "Ann", "local", Kind::Human, 0).unwrap();
+        st.sweep();
+        assert_eq!(st.participants.len(), 2);
     }
 
     #[test]

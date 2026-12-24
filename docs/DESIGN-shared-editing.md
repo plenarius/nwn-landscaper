@@ -54,6 +54,7 @@ the session sees them (see "Invites" below).
 |---|---|---|
 | `POST /api/session/join?area=` | `{ name, kind? }` (the name on your own machine; a team server uses the sign-in name) | `{ pid, session, head, saved, version, presence, chat }` |
 | `POST /api/session/leave?area=&pid=` | | `{ left }` |
+| `POST /api/session/here?area=&pid=` | | `{ here }` |
 | `POST /api/session/command?area=&pid=` | `{ op, cmd, if_last? }` | `{ seq, duplicate }` |
 | `GET /api/session/events?area=&pid=&session=&after=&name=` (`&kind=`, `&fresh=1`) | | Server-Sent Events |
 | `POST /api/session/report?area=&pid=` | `{ seq, fingerprint }` | `{ upload, resync, saved }` |
@@ -164,6 +165,11 @@ in one editor doesn't hold up everyone's edits.
 A participant whose connection drops is found by the second ping that fails to write (10 s at most) and leaves after 5 s more,
 unless it reconnects. One who joined has 60 s to open their first stream: they load the area and draw it first, which a busy
 machine takes many seconds over (the editor asks for the stream before it draws).
+
+A computer that goes to sleep or drops off the network doesn't close its connection, and the pings to it go on being taken for
+many minutes. So a live editor also says it is there every 20 s (`/api/session/here`), and one that has said so and then nothing
+for 150 s is out; awake again, its next stream takes it back under the same id. That is long enough for a page in the background,
+whose timers a browser may run only once a minute. An editor from before the route never says so and is not held to it.
 
 ## Ordering in the editor
 
