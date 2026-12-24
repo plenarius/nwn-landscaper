@@ -362,7 +362,7 @@ fn aged(b: &Bridge, flat: &Flat, age: crate::ageing::Age, ground: &dyn Fn(f32, f
                 let (_, t, over) = on(p);
                 if n[2] > 0.6 && over.abs() < 0.1 && t.abs() < tread + 0.02 { 0.45 } else { 1.0 }
             },
-            // (over the deck, and just under it, only on what faces away from it: anything else would hang into the way across, or
+            // (over the deck, and close under it, only on what faces away from it: anything else would hang into the way across, or
             // come up through its boards)
             grows: &|p, n| {
                 let (s, t, over) = on(p);
