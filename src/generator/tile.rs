@@ -394,7 +394,13 @@ pub(super) fn tile_model(
     // inside), the dark back.
     if let Some(hm) = heightmap::current() {
         for (k, e) in hm.entrances.iter().enumerate().filter(|(_, e)| e.tile() == (tx, ty)) {
-            let sc = entrance::scenery(e, &height);
+            let mut sc = entrance::scenery(e, &height);
+            // (in a cave the roof's top in the void is black like it, the face it shows over its mouth the walls' rock)
+            if hm.underground {
+                let (void, face) = split_void(std::mem::take(&mut sc.top), &|x, y| hm.roof_at(x, y));
+                sc.top = void;
+                sc.rock.extend(face);
+            }
             let grid = |tris: &[[[f32; 3]; 3]]| Grid {
                 verts: tris.iter().flatten().map(|v| [v[0] - ox, v[1] - oy, v[2] - base]).collect(),
                 tris: (0..tris.len() as u32).map(|t| [3 * t, 3 * t + 1, 3 * t + 2]).collect(),
@@ -420,9 +426,10 @@ pub(super) fn tile_model(
                 [(x + 0.6 * z) / rock_m, (y - 0.4 * z) / rock_m]
             };
             let top = grid(&sc.top);
-            // In a cave the roof's top is in the void: black like it.
             let hill = if hm.underground { ENTRANCE_DARK.to_string() } else { hill };
-            if shadow && e.kind == entrance::Kind::Sinkhole && !hm.underground {
+            if top.tris.is_empty() {
+                // (nothing of it in the void)
+            } else if shadow && e.kind == entrance::Kind::Sinkhole && !hm.underground {
                 // A sinkhole's roof is the ground over its mouth: shaded as the open ground a metre behind it (the shadow map under
                 // the roof is the mouth's dark), so it is the ground round it, not a lighter slab
                 let behind = |v: [f32; 3]| {
@@ -1149,9 +1156,26 @@ fn turned_keys<'a>(o: u8, [tl, tr, bl, br]: [&'a str; 4], [top, right, bottom, l
     ([c[slot(3)], c[slot(0)], c[slot(2)], c[slot(1)]], [e[slot(0)], e[slot(1)], e[slot(2)], e[slot(3)]])
 }
 
+/// A triangle's corners.
+type Tri = [[f32; 3]; 3];
+
+/// `tris` (area metres) in a cave's void, every corner within [`VOID_BELOW`] of the `roof` there, and the others.
+fn split_void(tris: Vec<Tri>, roof: &dyn Fn(f32, f32) -> Option<f32>) -> (Vec<Tri>, Vec<Tri>) {
+    tris.into_iter().partition(|t| t.iter().all(|&[x, y, z]| roof(x, y).is_some_and(|r| z >= r - VOID_BELOW)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_roof_over_a_mouth_in_a_cave_is_black_only_in_the_void() {
+        // A face rising from 3 m to the cave's roof at 6 m, and the level top behind it.
+        let face = [[0.0, 0.0, 3.0], [0.0, 2.0, 3.0], [0.5, 0.0, 6.0]];
+        let level = [[0.5, 0.0, 6.0], [3.0, 0.0, 5.8], [3.0, 2.0, 6.0]];
+        let (void, rest) = split_void(vec![face, level], &|_, _| Some(6.0));
+        assert_eq!((void, rest), (vec![level], vec![face]));
+    }
 
     #[test]
     fn moss_runs_evenly_over_a_triangle_cut_at_a_tile_s_edge() {
