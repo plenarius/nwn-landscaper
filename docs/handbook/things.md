@@ -26,9 +26,9 @@ imported object standing on a dock, a bridge or an upper floor is drawn there.
 The flames, smoke and glows of doors and placeables are drawn too, moving while they are within 60 m of the camera, and the star
 the game draws at a lamp, which fades out at 30 m. The light a lamp throws on the ground shows in the game only.
 
-A torch that shows no flame here has none in the game either. Some flames burn only while their model is animated, and the game
-doesn't animate a placeable that is **Static**: clear Static in its properties, and a wall torch burns. Others burn only in a
-placeable whose blueprint starts it activated, the base game's Free Torch and elven lanterns among them.
+A torch that shows no flame here has none in the game either. To light one, set **Starts** to **On** in its properties. That also
+turns **Static** off, because the game doesn't animate a static placeable. **Off** puts out most flames that can be lit; a few
+models burn whatever their state, and a lamp's star and light (the Free Torch's, for one) stay on in every state.
 
 Click a marker to select it from any tool; right-click it for its menu. A selected thing takes `Q` and `E` (turn), `Delete` and
 `Esc`. The **Show** menu says which markers show outside the Things tool. In an imported building, **Show > Cut away roofs and
@@ -50,6 +50,7 @@ To move, turn or delete several things at once, use [Select](scatter.md#select-s
 
 - tag, name, scripts and local variables, on every kind;
 - what a creature carries and wears, a container's contents, a store's stock, the creatures an encounter spawns;
+- the state a placeable starts in: a torch on or off, a chest open or closed;
 - locks, keys and traps, hit points and sound timing;
 - a trigger's or encounter's outline: drag, add and remove corners after drawing it;
 - where a door or transition **Leads to**, including a waypoint of another area.
