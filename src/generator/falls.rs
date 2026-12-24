@@ -152,7 +152,7 @@ pub struct Column {
 /// How a column may end.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Ends {
-    /// Found from the water: only on water at least MIN_DROP under `top`.
+    /// Found from the water: only on water at least MIN_DROP under `top`, or before a cave behind it ([`Terrain::lands`]).
     Water,
     /// Drawn: on lower water, on ground that levels out, or after falling `height` m (0: no limit).
     Drawn { height: f32 },
@@ -172,6 +172,10 @@ pub trait Terrain {
     }
     /// Whether (x, y) is on a cave's hood, part of [`Terrain::ground`] but no ground a fall lands on: it runs on off its lip.
     fn hood(&self, _x: f32, _y: f32) -> bool {
+        false
+    }
+    /// Whether a found fall may land on the dry ground at (x, y), `z` high: before a cave behind it.
+    fn lands(&self, _x: f32, _y: f32, _z: f32) -> bool {
         false
     }
 }
@@ -221,6 +225,9 @@ impl Terrain for heightmap::Heightmap {
     fn hood(&self, x: f32, y: f32) -> bool {
         !self.entrances.is_empty() && super::entrance::hood_top(&self.entrances, x, y, &|x, y| self.at(x, y)).is_some()
     }
+    fn lands(&self, x: f32, y: f32, z: f32) -> bool {
+        super::entrance::fall_lands(&self.entrances, x, y, z)
+    }
     fn water(&self, x: f32, y: f32) -> Option<f32> {
         self.surface_at(x, y)
     }
@@ -243,7 +250,12 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
         let [x, y] = at(d);
         let cap = z.min(top) + OFF_ROCK + BANK;
         let rock = |k: f32| t.drawn(x + side[0] * k * BESIDE, y + side[1] * k * BESIDE) + OFF_ROCK;
-        [-1.0, -0.5, 0.5, 1.0].iter().map(|&k| rock(k)).filter(|&f| f <= cap).fold(rock(0.0).min(cap), f32::max)
+        let own = rock(0.0).min(cap);
+        // (before a cave it falls clear of the rock cut away beside it)
+        if ends == Ends::Water && t.lands(x, y, own) {
+            return own;
+        }
+        [-1.0, -0.5, 0.5, 1.0].iter().map(|&k| rock(k)).filter(|&f| f <= cap).fold(own, f32::max)
     };
     let mut line: Vec<[f32; 3]> = Vec::new();
     let mut dist: Vec<f32> = Vec::new();
@@ -349,10 +361,11 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
                     } else {
                         level_run = 0.0;
                     }
-                    if ends == Ends::Water && ledge > LEDGE_MAX {
+                    let lands = ends != Ends::Water || t.lands(x, y, g);
+                    if !lands && ledge > LEDGE_MAX {
                         return None;
                     }
-                    if matches!(ends, Ends::Drawn { .. }) && top - z >= MIN_DROP && level_run >= LAND_RUN {
+                    if lands && top - z >= MIN_DROP && level_run >= LAND_RUN {
                         // (where the level ground begins; on to where the water is down on it, past the rock the game
                         // draws over a cliff's foot)
                         let back = d - LAND_RUN;
@@ -1370,6 +1383,38 @@ mod tests {
         let into = c.points.iter().filter(|p| pools(p[0], 0.0).is_none()).map(|p| cliff(p[0], 0.0) - p[2]).fold(f32::MIN, f32::max);
         assert!(into <= 1e-3, "into the rock by {into}");
         assert!(c.brink > 0.0 && c.land > c.brink);
+    }
+
+    #[test]
+    fn a_found_fall_lands_on_the_dry_floor_before_a_cave_behind_it() {
+        // A 12 m drop onto a shelf 8 m wide standing over the pool past it (js/falls.js's test).
+        struct Shelf(bool);
+        impl Terrain for Shelf {
+            fn ground(&self, x: f32, _: f32) -> f32 {
+                if x < 0.5 {
+                    11.0
+                } else if x < 8.5 {
+                    0.2
+                } else {
+                    -2.0
+                }
+            }
+            fn water(&self, x: f32, _: f32) -> Option<f32> {
+                if x < 0.5 {
+                    Some(12.0)
+                } else if x < 8.5 {
+                    None
+                } else {
+                    Some(0.0)
+                }
+            }
+            fn lands(&self, _: f32, _: f32, _: f32) -> bool {
+                self.0
+            }
+        }
+        assert!(march(&Shelf(false), [0.0, 0.0], [1.0, 0.0], 12.0, Ends::Water).is_none(), "a ledge that long is dry ground");
+        let c = march(&Shelf(true), [0.0, 0.0], [1.0, 0.0], 12.0, Ends::Water).expect("a fall");
+        assert!(c.foot[0] > 1.0 && c.foot[0] < 4.0 && (c.foot[2] - 0.2).abs() < 1e-4 && !c.wet && c.grounded, "{:?}", c.foot);
     }
 
     #[test]

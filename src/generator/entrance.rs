@@ -388,6 +388,15 @@ pub fn hood_top(entrances: &[Entrance], x: f32, y: f32, height: &dyn Fn(f32, f32
         .reduce(f32::max)
 }
 
+/// Whether (x, y), its ground at `z`, is the ground before or beside a cave behind falling water, not the rock over it: cut dry, in
+/// the way of the fall it is behind, which lands on it as on the pool it was (js/entrance.js `fallLands`).
+pub fn fall_lands(entrances: &[Entrance], x: f32, y: f32, z: f32) -> bool {
+    entrances.iter().filter(|e| e.closure == Closure::Water && z <= e.floor + 1.0).any(|e| {
+        let (u, v) = e.local(x, y);
+        u >= -4.0 && u <= e.depth + 1.2 && v.abs() <= e.width / 2.0 + 4.0
+    })
+}
+
 /// An entrance's scenery, in area metres (x, y, z): the roof's top (the hill's paint), its rock (underside and lip), the dark back,
 /// and its kind's built parts, each in its own texture ([`PARTS`]).
 pub struct Scenery {
