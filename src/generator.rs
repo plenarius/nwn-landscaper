@@ -36,6 +36,7 @@ mod terrain;
 mod tile;
 pub(crate) mod water;
 
+pub(crate) use self::above::leave_out_mist;
 use self::analyse::start_point;
 pub(crate) use self::analyse::{START, check, describe, export, long_note, routes_work, set_work_dir, sim_area};
 pub(crate) use self::entrance::{DOOR_MARK, GATE_MARK, door_mark, engine_door, engine_door_tag};

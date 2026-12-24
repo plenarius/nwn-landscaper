@@ -298,8 +298,9 @@ fn draw(text: &str, name: &str, view: View, scratch: &Path, step: impl Fn(&'stat
         haks: nwn_bake::game::Haks::List(haks),
         tlk: nwn_bake::game::Tlk::None,
     })?;
-    let scene =
+    let mut scene =
         nwn_bake::area::scene(&game, &files, &nwn_bake::area::SceneOptions { objects: true, threads: crate::config::export_threads() })?;
+    crate::generator::leave_out_mist(&mut scene);
     let [sx, sy] = scene.size();
     let o = IsoOptions {
         views: vec![view],
