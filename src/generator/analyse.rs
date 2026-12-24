@@ -356,24 +356,54 @@ pub(crate) fn describe(r: &sim::SimResult) -> String {
     }
 }
 
-/// Where the module starts players: the built-in test terrain's spot, or for painted terrain
-/// the walkable point nearest the area's centre.
+/// Where the module starts players: the built-in test terrain's spot, or for painted terrain the open ground nearest the area's
+/// centre, on the largest piece of it that walks as one.
 pub(super) fn start_point() -> [f32; 3] {
     if heightmap::current().is_none() {
         return [6.0, 20.0, 0.0];
     }
-    let area = sim_area();
-    let (cx, cy) = (tiles_x() as f32 * TILE / 2.0, tiles_y() as f32 * TILE / 2.0);
-    for r in 0..(cx.max(cy) as i32 * 2) {
-        for k in 0..(8 * r.max(1)) {
-            let a = k as f32 / (8 * r.max(1)) as f32 * std::f32::consts::TAU;
-            let (x, y) = (cx + r as f32 * 0.5 * a.cos(), cy + r as f32 * 0.5 * a.sin());
-            if area.on_walkmesh(x, y) {
-                return [x, y, super::walk_ground(x, y)];
+    let checked = checked_area();
+    let kept: Vec<bool> = super::plan::original_walks().iter().map(Option::is_some).collect();
+    let meshes: Vec<seams::TileMesh> = checked.walks.iter().enumerate().map(|(i, w)| tile_mesh(i, w)).collect();
+    let conn = seams::Connectivity::with_loose(&meshes, TILE, &kept);
+    let (w, h) = (tiles_x() as f32 * TILE, tiles_y() as f32 * TILE);
+    let (x, y) = open_ground(&checked.area, &conn, w, h).unwrap_or((w / 2.0, h / 2.0));
+    [x, y, super::walk_ground(x, y)]
+}
+
+/// The point nearest the middle of a `w` by `h` m area on its largest walkable piece, with a metre of walkable ground round it: a
+/// sliver of shore or of a cave's rock has no room to stand. Failing that where a creature has room, then any walkable ground.
+fn open_ground(area: &sim::Area, conn: &seams::Connectivity, w: f32, h: f32) -> Option<(f32, f32)> {
+    let mut size = std::collections::HashMap::<usize, usize>::new();
+    let mut on = Vec::new();
+    for j in 0..(h * 2.0) as usize {
+        for i in 0..(w * 2.0) as usize {
+            let (x, y) = (i as f32 * 0.5 + 0.25, j as f32 * 0.5 + 0.25);
+            if let Some(c) = conn.component(x, y) {
+                *size.entry(c).or_default() += 1;
+                on.push((x, y, c));
             }
         }
     }
-    [cx, cy, super::walk_ground(cx, cy)]
+    let largest = size.into_iter().max_by_key(|&(c, n)| (n, std::cmp::Reverse(c)))?.0;
+    let far = |q: &(f32, f32, usize)| (q.0 - w / 2.0).hypot(q.1 - h / 2.0);
+    on.sort_by(|a, b| (a.2 != largest).cmp(&(b.2 != largest)).then(far(a).total_cmp(&far(b))));
+    let clear = |q: &&(f32, f32, usize)| {
+        (0..8).all(|k| {
+            let a = k as f32 * std::f32::consts::FRAC_PI_4;
+            conn.component(q.0 + a.cos(), q.1 + a.sin()) == Some(q.2)
+        })
+    };
+    let room = |q: &&(f32, f32, usize)| sim::spawn::standing_spot(area, (q.0, q.1), 0.0, (0.0, 0.0, w, h)).is_some();
+    let of_largest = on.iter().take_while(|q| q.2 == largest);
+    of_largest
+        .clone()
+        .filter(clear)
+        .find(room)
+        .or_else(|| of_largest.clone().find(room))
+        .or_else(|| on.iter().find(room))
+        .or_else(|| on.first())
+        .map(|q| (q.0, q.1))
 }
 
 /// What a tile's worst crossing costs the server in full, for the warning: what makes it costly.
