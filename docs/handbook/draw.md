@@ -24,8 +24,10 @@ from one bank to the other, and **Wall** builds a [stone wall, a fence or a hedg
 
 ## The panel
 
-Draw's box sits at the top of Paint's panel: the nine kinds, one line on what to do (its **?** opens this page), the kind's
-fields, then **Apply**, **Cancel** and, for a curve you opened, **Delete**. Every kind lists its fields in the same order,
+The ten kinds stay at the top of the panel, as tiles, and **Apply**, **Cancel** and, for a curve you opened, the bin that deletes
+it stay at its foot. Between them scroll a line on what to do (its **?** opens this page), the kind's fields and, for a kind that
+paints, Paint's textures. A slider beside a number sets it too, once you let it go. Click
+the lit tile to go back up to its fields. Every kind lists its fields in the same order,
 each with its unit: **Width** first, then the kind's own, then **Side**, then **Soft edge**; its ticks come after them.
 
 | Kind | Fields | Ticks |
@@ -42,10 +44,9 @@ each with its unit: **Width** first, then the kind's own, then **Side**, then **
 
 A field that waits on a tick is greyed out until you tick it (a stream's **Water depth**, and a lake's or coast's **Water
 level**, on **Water**, its **Soft edge** on **Paint its bed**, a road's **Ford** on **Level the ground under it**), and a
-closed outline greys out **Width** and **Side**. The box keeps one height whichever kind you pick, so its buttons and the
-textures below it stay where they are. Paint's textures show below it only when the kind paints: a road, a stream, lake or
-coast with **Paint its bed**, a cliff with **Paint its face**. Click a point inside an open road or stream and **Section from
-this point** shows under the fields (see [Sections](#sections)).
+closed outline greys out **Width** and **Side**. Paint's textures show below the fields only when the kind paints: a road, a
+stream, lake or coast with **Paint its bed**, a cliff with **Paint its face**. Click a point inside an open road or stream and
+**Section from this point** shows under the fields (see [Sections](#sections)).
 
 ## Soft edge and level ground
 
