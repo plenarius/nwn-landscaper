@@ -34,6 +34,9 @@ Click a marker to select it from any tool; right-click it for its menu. A select
 `Esc`. The **Show** menu says which markers show outside the Things tool. In an imported building, **Show > Cut away roofs and
 upper floors** hides what is above a height, so you can see inside.
 
+A placeable's properties have **Tip forwards** and **Lean sideways**: they tilt it about its foot, in degrees, as in
+[Place](scatter.md#place).
+
 An imported area's own objects show greyed. Click one to move it, turn it, take it out or change its properties.
 
 A creature's list also finds **looks**: the game's and the haks' creature looks, a world's birds and beasts among them, even

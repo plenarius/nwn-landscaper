@@ -659,6 +659,8 @@ pub struct Object {
     pub z: f32,
     /// Its facing: radians anticlockwise from east, as the game's.
     pub bearing: f32,
+    /// Its tilt about its foot (radians): tipped about its own X, and leaned about its own Y.
+    pub tilt: [f32; 2],
     /// Its size, 1 as the model is.
     pub scale: f32,
     /// Whether its walkmesh blocks walking (decoration like flowers or pebbles doesn't; it still casts shadows).
@@ -1110,6 +1112,7 @@ pub(crate) fn read(json_path: &Path) -> Result<Arc<Heightmap>> {
                         y: f("y")?,
                         z: f("z")?,
                         bearing: f("bearing").unwrap_or(0.0),
+                        tilt: ["pitch", "roll"].map(|k| f(k).unwrap_or(0.0)),
                         scale: f("scale").unwrap_or(1.0),
                         solid: o["solid"].as_bool().unwrap_or(true),
                         baked: o["baked"].as_bool().unwrap_or(true),
@@ -1177,11 +1180,13 @@ fn in_range(hm: &Heightmap) -> Result<()> {
         let what = || format!("object {} at {}", o.model, at(o.x, o.y));
         anyhow::ensure!(on_ground(o.x, o.y), "{}: outside the {w} by {h} m area and its halo", what());
         anyhow::ensure!(o.z.is_finite() && o.bearing.is_finite(), "{}: its height and bearing must be numbers", what());
+        anyhow::ensure!(o.tilt.iter().all(|v| v.is_finite()), "{}: its tilt must be numbers", what());
         anyhow::ensure!(SCALE.contains(&o.scale), "{}: its size is {}, not {} to {}", what(), o.scale, SCALE.start(), SCALE.end());
     }
     for t in &hm.things {
         anyhow::ensure!(inside(t.x, t.y), "thing {} at {}: outside the {w} by {h} m area", t.id, at(t.x, t.y));
         anyhow::ensure!(t.bearing.is_finite(), "thing {}: its bearing must be a number", t.id);
+        anyhow::ensure!(t.tilt.iter().all(|v| v.is_finite()), "thing {}: its tilt must be numbers", t.id);
         if let Some(p) = t.outline.iter().find(|p| !inside(p[0], p[1])) {
             bail!("thing {}: its outline point {} is outside the {w} by {h} m area", t.id, at(p[0], p[1]));
         }

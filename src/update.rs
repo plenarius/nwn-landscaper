@@ -407,7 +407,7 @@ pub fn update_installed(
                 });
                 match at.map(|i| &mut placeables[i]) {
                     Some(p) => {
-                        // (Only what the editor owns: place, facing, appearance, scale; the rest is the toolset's.)
+                        // (Only what the editor owns: place, facing, tilt, appearance, scale; the rest is the toolset's.)
                         for label in ["X", "Y", "Z", "Bearing", "Appearance"] {
                             if let Some(v) = g.get(label) {
                                 p.set(label, v.clone());

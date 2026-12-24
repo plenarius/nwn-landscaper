@@ -80,6 +80,46 @@ pub fn grown(moss: &[f32], soil: &[[f32; 2]], corners: std::ops::Range<usize>) -
         || soil.get(corners).is_some_and(|s| s.iter().any(|v| v[0] > 0.0))
 }
 
+/// The most a model leans (radians, about 14 degrees) and still blocks where its walkmesh lies: past it, what blocks is the outline
+/// of what stands within a person's height.
+const LEANS: f32 = 0.25;
+/// How far up (m) a model tilted past [`LEANS`] is in the way.
+const IN_THE_WAY: f32 = 2.0;
+
+/// Model `f` as object `o` tilts it about its foot, as the game does (Moonglow's `mg_preview::visual_turn`); None: upright, or an import's
+/// fixed part, which has no foot of its own.
+fn tilted(o: &Object, f: &Flat) -> Option<Flat> {
+    if o.tilt == [0.0; 2] || f.fixed {
+        return None;
+    }
+    let turn = glam::Mat3::from_rotation_x(o.tilt[0]) * glam::Mat3::from_rotation_y(o.tilt[1]);
+    let at = |p: [f32; 3]| (turn * glam::Vec3::from_array(p)).to_array();
+    let mut f = f.clone();
+    f.mesh.positions.iter_mut().for_each(|p| *p = at(*p));
+    f.normals.iter_mut().for_each(|n| *n = at(*n));
+    (f.mesh.min, f.mesh.max) = ([f32::MAX; 3], [f32::MIN; 3]);
+    for p in &f.mesh.positions {
+        for k in 0..3 {
+            f.mesh.min[k] = f.mesh.min[k].min(p[k]);
+            f.mesh.max[k] = f.mesh.max[k].max(p[k]);
+        }
+    }
+    let lean = turn.z_axis.z.clamp(-1.0, 1.0).acos();
+    if lean <= LEANS {
+        f.mesh.footprint.iter_mut().flatten().for_each(|p| {
+            let q = at([p[0], p[1], 0.0]);
+            *p = [q[0], q[1]];
+        });
+    } else if !f.mesh.footprint.is_empty() {
+        let high = IN_THE_WAY / o.scale.max(1e-3);
+        let mut hull: Vec<[f32; 2]> = f.mesh.positions.iter().filter(|p| (0.0..=high).contains(&p[2])).map(|p| [p[0], p[1]]).collect();
+        hull.extend([0.0, high].into_iter().flat_map(|z| section(&f.mesh.positions, z)));
+        let hull = convex_hull(hull);
+        f.mesh.footprint = (2..hull.len()).map(|k| [hull[0], hull[k - 1], hull[k]]).collect();
+    }
+    Some(f)
+}
+
 fn place(o: &Object, f: &Flat, model: [u8; 20]) -> Placed {
     let (s, c) = o.bearing.sin_cos();
     let at = |p: [f32; 3]| {
@@ -112,7 +152,10 @@ fn place(o: &Object, f: &Flat, model: [u8; 20]) -> Placed {
         })
         .collect();
     let groups = f.groups.iter().zip(&f.transparency).map(|((t, a, n), h)| (t.clone(), *a, *n, *h)).collect();
-    let what = format!("{}:{}:{}:{}:{}:{}", o.model, o.x, o.y, o.z, o.bearing, o.scale);
+    let mut what = format!("{}:{}:{}:{}:{}:{}", o.model, o.x, o.y, o.z, o.bearing, o.scale);
+    if o.tilt != [0.0; 2] {
+        what += &format!(":{:?}", o.tilt);
+    }
     Placed {
         positions,
         uvs: f.uvs.clone(),
@@ -557,15 +600,18 @@ fn build_with(
             }
         };
         let model = digests.entry(Arc::as_ptr(&flat)).or_insert_with(|| (model_digest(&flat), flat.clone())).0;
-        let mut p = place(o, &flat, model);
+        let upright = flat;
+        let tilted = tilted(o, &upright);
+        let flat = tilted.as_ref().unwrap_or(&upright);
+        let mut p = place(o, flat, model);
         if p.positions.is_empty() {
             (p.min, p.max) = ([o.x, o.y, o.z], [o.x, o.y, o.z]);
         }
         p.halo = halo && !((0.0..=aw).contains(&o.x) && (0.0..=ah).contains(&o.y));
         if flat.fixed {
-            p.footprint = sunk_fixed_footprint(o, &p, &flat, ground);
+            p.footprint = sunk_fixed_footprint(o, &p, flat, ground);
         } else if let Some(sink) = ground(o.x, o.y).map(|g| g - o.z).filter(|&d| d > SUNK && !p.footprint.is_empty())
-            && let Some(cut) = sunk_footprint(o, &p, &flat, sink)
+            && let Some(cut) = sunk_footprint(o, &p, flat, sink)
         {
             p.footprint = cut;
         }
@@ -574,12 +620,12 @@ fn build_with(
         // (A placeable can't stand past the edge, and needs a placeables.2da row and a tag.)
         p.placeable |= trees && o.baked && !p.halo && o.top.is_none() && o.appearance.is_some() && o.id.is_some() && is_tree(&p);
         if p.placeable && !p.halo {
-            // (The game places the appearance's walkmesh as it is: a visual transform's scale changes only the model drawn,
+            // (The game places the appearance's walkmesh as it is: a visual transform's scale and tilt change only the model drawn,
             // `CNWSPlaceable::AddToArea`.)
             let (s, c) = o.bearing.sin_cos();
             placeable_xs.push(o.x);
             placeable_walls
-                .push(flat.footprint.iter().map(|t| t.map(|q| [o.x + c * q[0] - s * q[1], o.y + s * q[0] + c * q[1], o.z])).collect());
+                .push(upright.footprint.iter().map(|t| t.map(|q| [o.x + c * q[0] - s * q[1], o.y + s * q[0] + c * q[1], o.z])).collect());
         }
         // A walkable top: only baked objects (a placeable's own walkmesh blocks), never the halo's.
         let top = o.top.filter(|_| o.baked && !p.halo);
@@ -640,6 +686,7 @@ fn add_bridges<'a>(
             y: 0.0,
             z: 0.0,
             bearing: 0.0,
+            tilt: [0.0; 2],
             scale: 1.0,
             solid: true,
             baked: true,
@@ -694,6 +741,7 @@ fn add_walls(scene: &mut Scene, walls: &[crate::wall::Wall], ground: &crate::wal
                 y: 0.0,
                 z: 0.0,
                 bearing: 0.0,
+                tilt: [0.0; 2],
                 scale: 1.0,
                 solid: true,
                 baked: true,
@@ -733,6 +781,7 @@ fn add_cover(scene: &mut Scene, hm: &crate::heightmap::Heightmap) {
             y: 0.0,
             z: 0.0,
             bearing: 0.0,
+            tilt: [0.0; 2],
             scale: 1.0,
             solid: false,
             baked: true,
@@ -900,8 +949,14 @@ pub fn visual_transform(scale: f32, rotate: [f32; 3]) -> mg_gff::Value {
     Value::List(vec![entry])
 }
 
+/// How placeable `s` is tilted by its visual transform (radians, [`Object::tilt`]).
+pub fn tilt_of(s: &mg_gff::Struct) -> [f32; 2] {
+    let entry = s.list("VisTransformList").and_then(|l| l.iter().find(|e| e.integer("Scope").unwrap_or(0) == 0));
+    ["RotateY", "RotateZ"].map(|l| entry.and_then(|e| e.child(l)?.float("ValueTo")).unwrap_or(0.0).to_radians())
+}
+
 /// The object-mode placeables, as the toolset places a blueprint: the blueprint with their appearance, not static, at their place and
-/// bearing, tagged by `tag`, scaled by a visual transform as Aurora writes one. Then the trees Trees as placeables takes out of the
+/// bearing, tagged by `tag`, scaled and tilted by a visual transform as Aurora writes one. Then the trees Trees as placeables takes out of the
 /// tiles ([`Placed::placeable`]), the same way but static, unless `shades` shades them or they are sized.
 pub fn instances(game: &mg_rules::GameData, shades: Option<&TreeShades>) -> Result<Vec<mg_gff::Struct>> {
     use anyhow::Context;
@@ -925,9 +980,9 @@ pub fn instances(game: &mg_rules::GameData, shades: Option<&TreeShades>) -> Resu
         // A tree static: the game draws it as far as the tiles and hides it between the camera and the player as it does a baked
         // crown; not static, the server sends it only within 45 m, so it pops in. A shaded tree is not static (the game reads a
         // placeable's material parameters only for one the server sends), seen across the area instead. So is a sized one: the
-        // server sends a static placeable without its visual transform (`CNWSArea::PackAreaIntoMessage`), drawn at size 1.
+        // server sends a static placeable without its visual transform (`CNWSArea::PackAreaIntoMessage`), drawn upright at size 1.
         let shade = shades.and_then(|m| m.get(&i));
-        let sized = (o.scale - 1.0).abs() > 1e-3;
+        let sized = (o.scale - 1.0).abs() > 1e-3 || o.tilt.iter().any(|v| v.abs() > 1e-4);
         s.set("Static", Value::Byte(u8::from(tree(i) && shade.is_none() && !sized)));
         if tree(i) && (shade.is_some() || sized) {
             let mut misc = mg_gff::Struct::new(0);
@@ -938,7 +993,7 @@ pub fn instances(game: &mg_rules::GameData, shades: Option<&TreeShades>) -> Resu
             s.set("Material", Value::Struct(material.clone()));
         }
         if sized {
-            s.set("VisTransformList", visual_transform(o.scale, [0.0; 3]));
+            s.set("VisTransformList", visual_transform(o.scale, [0.0, o.tilt[0].to_degrees(), o.tilt[1].to_degrees()]));
         }
         out.push(s);
     }
@@ -1068,6 +1123,7 @@ mod tests {
             y: 5.0,
             z: 0.0,
             bearing: 0.0,
+            tilt: [0.0; 2],
             scale: 1.0,
             solid: true,
             baked: true,
@@ -1114,6 +1170,7 @@ mod tests {
             y: 5.0,
             z: 0.5,
             bearing: 0.0,
+            tilt: [0.0; 2],
             scale: 1.0,
             solid: true,
             baked,
@@ -1137,6 +1194,51 @@ mod tests {
     }
 
     #[test]
+    fn a_tilted_object_turns_as_the_game_turns_it_and_blocks_where_it_lies() {
+        // A post 4 m tall and 0.4 m across, its walkmesh its foot.
+        let r = 0.2;
+        let mut f = Flat::default();
+        let ring = [[-r, -r], [r, -r], [r, r], [-r, r]];
+        for k in 0..4 {
+            let (a, b) = (ring[k], ring[(k + 1) % 4]);
+            let at = |p: [f32; 2], z: f32| [p[0], p[1], z];
+            f.mesh.positions.extend([at(a, 0.0), at(b, 0.0), at(b, 4.0), at(a, 0.0), at(b, 4.0), at(a, 4.0)]);
+        }
+        (f.mesh.min, f.mesh.max) = ([-r, -r, 0.0], [r, r, 4.0]);
+        f.mesh.footprint = vec![[ring[0], ring[1], ring[2]], [ring[0], ring[2], ring[3]]];
+        let f = Arc::new(f);
+        let o = |x: f32, bearing: f32, tilt: [f32; 2]| Object {
+            model: "post".into(),
+            x,
+            y: 5.0,
+            z: 0.0,
+            bearing,
+            tilt,
+            scale: 1.0,
+            solid: true,
+            baked: true,
+            appearance: None,
+            id: None,
+            top: None,
+        };
+        let list = [o(5.0, 0.4, [0.0; 2]), o(12.0, 0.4, [0.1, -0.2]), o(20.0, 0.0, [0.0, std::f32::consts::FRAC_PI_2])];
+        let scene = build_with(&list, 0, [30.0, 10.0], false, false, &|_, _| None, &|_| Ok(f.clone()));
+        // Every corner where the client's own transform puts it.
+        for (o, p) in list.iter().zip(&scene.objects) {
+            let game = glam::Mat4::from_translation(glam::vec3(o.x, o.y, o.z))
+                * glam::Mat4::from_rotation_z(o.bearing)
+                * glam::Mat4::from_rotation_x(o.tilt[0])
+                * glam::Mat4::from_rotation_y(o.tilt[1]);
+            for (a, b) in f.positions.iter().zip(&p.positions) {
+                assert!(game.transform_point3(glam::Vec3::from_array(*a)).distance(glam::Vec3::from_array(*b)) < 1e-4);
+            }
+        }
+        // A little lean blocks at its foot alone; lying down (towards its own X), all along it.
+        assert!(scene.blocks(12.0, 5.0) && !scene.blocks(12.0, 6.0));
+        assert!(scene.blocks(23.0, 5.0) && !scene.blocks(19.0, 5.0) && !scene.blocks(23.0, 5.6));
+    }
+
+    #[test]
     fn trees_as_placeables_takes_only_tall_objects_inside_the_area_out_of_the_tiles() {
         // A 6 m tree and a 2 m bush, as boxes of one triangle each.
         let model = |h: f32| {
@@ -1152,6 +1254,7 @@ mod tests {
             y: 5.0,
             z: 0.0,
             bearing: 0.0,
+            tilt: [0.0; 2],
             scale: 1.0,
             solid: true,
             baked: true,
@@ -1234,6 +1337,7 @@ mod tests {
             y: 5.0,
             z,
             bearing: 0.3,
+            tilt: [0.0; 2],
             scale: 1.0,
             solid: true,
             baked: true,
@@ -1270,6 +1374,7 @@ mod tests {
             y: 5.0,
             z: 0.0,
             bearing: 0.0,
+            tilt: [0.0; 2],
             scale: 1.0,
             solid: true,
             baked: true,
@@ -1318,6 +1423,7 @@ mod tests {
             y: 5.0,
             z: 0.0,
             bearing: 0.0,
+            tilt: [0.0; 2],
             scale: 1.0,
             solid: true,
             baked: true,
@@ -1370,6 +1476,7 @@ mod tests {
             y: 5.0,
             z: 0.0,
             bearing: 0.0,
+            tilt: [0.0; 2],
             scale: 1.0,
             solid: true,
             baked: true,

@@ -51,6 +51,8 @@ pub struct Thing {
     pub y: f32,
     /// Its facing: radians anticlockwise from east, as the game's.
     pub bearing: f32,
+    /// A placeable's tilt (radians): tipped about its own X, and leaned about its own Y.
+    pub tilt: [f32; 2],
     /// Triggers' and encounters' outline, area metres.
     pub outline: Vec<[f32; 2]>,
     /// Its tag, over the blueprint's.
@@ -127,6 +129,7 @@ impl Thing {
             x: f("x").ok_or_else(|| bad("no east position"))?,
             y: f("y").ok_or_else(|| bad("no north position"))?,
             bearing: f("bearing").unwrap_or(0.0),
+            tilt: ["pitch", "roll"].map(|k| f(k).unwrap_or(0.0)),
             outline,
             tag: j["tag"].as_str().map(str::to_string).filter(|t| !t.is_empty()),
             name: j["name"].as_str().map(str::to_string).filter(|t| !t.is_empty()),
@@ -781,8 +784,13 @@ pub fn place(game: &GameData, t: &Thing, ground: &dyn Fn(f32, f32) -> f32) -> Re
         _ => t.bearing - std::f32::consts::FRAC_PI_2,
     };
     let at = mg_module::instances::Placement { position: [px, py, ground(px, py)], rotation };
-    let s = mg_module::instances::instance(&placing, t.kind.restype(), &bp, at, &outline)
+    let mut s = mg_module::instances::instance(&placing, t.kind.restype(), &bp, at, &outline)
         .with_context(|| format!("placing {} {}", kind_name(t.kind), t.blueprint))?;
+    if t.kind == ObjectKind::Placeable && t.tilt != [0.0; 2] {
+        s.set("VisTransformList", crate::objects::visual_transform(1.0, [0.0, t.tilt[0].to_degrees(), t.tilt[1].to_degrees()]));
+        // (The game draws a static placeable upright.)
+        s.set("Static", Value::Byte(0));
+    }
     Ok((t.kind.list(), s))
 }
 
