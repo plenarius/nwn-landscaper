@@ -1,13 +1,13 @@
 [
     {
         "title": "A lake valley at dusk",
-        "text": "Over the south ridge and down to a lakeside camp at dusk, then along the shore to where a stream steps down in small falls into the lake.",
-        "still": "lake-valley-camp-dusk.webp",
-        "clip": "clips/lake-valley-dusk-to-night.mp4",
+        "text": "Over the south ridge and down to a lakeside camp at dusk, then along the shore and over a plank bridge, below where a stream steps down in small falls to the lake.",
+        "still": "lake-valley-bridge.webp",
+        "clip": "clips/lake-valley-over-the-bridge.mp4",
         "area": "areas/lsvale.json",
         "tiles": [16, 16],
         "baked": 309,
-        "hak_bytes": 25729209
+        "hak_bytes": 25396531
     },
     {
         "title": "A canyon in golden light",
@@ -71,12 +71,12 @@
     },
     {
         "title": "Rolling grassland",
-        "text": "Over the crest of a stony track through the game's own grass and down to a pond fringed with reeds.",
-        "still": "plains-crest.webp",
-        "clip": "clips/plains-over-the-crest.mp4",
+        "text": "Up a stony track beside a dry stone wall and its farm gate, through the game's own grass, and down past a pond fringed with reeds to a hedge and a rail fence.",
+        "still": "plains-wall.webp",
+        "clip": "clips/plains-along-the-wall.mp4",
         "area": "areas/lsplains.json",
         "tiles": [16, 16],
-        "baked": 446,
-        "hak_bytes": 20905648
+        "baked": 386,
+        "hak_bytes": 32691882
     }
 ]

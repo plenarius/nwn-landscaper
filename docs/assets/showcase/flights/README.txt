@@ -7,8 +7,8 @@ module (landscaper export), with its hak and tlk folders beside it. The clips ar
 1920x1080 and 30 frames a second (a GTX 1050), with an nwn-director whose flight pacing keeps a slow
 carrier on time (its pull requests 50 and 51). looks.json is the Landscaper's looks, with snow-dusk added.
 
-lake-valley-dusk-to-night.json (clips/lake-valley-dusk-to-night.mp4):
-  nwn-director film MOD --local --time dusk --flight lake-valley-dusk-to-night.json --hak-dir hak --tlk-dir tlk
+lake-valley-over-the-bridge.json (clips/lake-valley-over-the-bridge.mp4):
+  nwn-director film MOD --local --time dusk --flight lake-valley-over-the-bridge.json --hak-dir hak --tlk-dir tlk
 
 canyon-floor-to-rim-golden.json (clips/canyon-floor-to-rim-golden.mp4):
   nwn-director film MOD --local --looks looks.json --look golden-hour --flight canyon-floor-to-rim-golden.json --hak-dir hak --tlk-dir tlk
@@ -29,8 +29,8 @@ keeps the forest near 30 frames a second on a GTX 1050:
 swamp-channel.json (clips/swamp-channel.mp4):
   nwn-director film MOD --local --time dusk --flight swamp-channel.json --hak-dir hak --tlk-dir tlk
 
-plains-over-the-crest.json (clips/plains-over-the-crest.mp4):
-  nwn-director film MOD --local --flight plains-over-the-crest.json --hak-dir hak --tlk-dir tlk
+plains-along-the-wall.json (clips/plains-along-the-wall.mp4):
+  nwn-director film MOD --local --flight plains-along-the-wall.json --hak-dir hak --tlk-dir tlk
 
 Each clip is then trimmed of its first second or two and of the camera's last settle, and encoded with x264
 (crf 22, at most 6 Mbit/s) for the page. A still is a frame of its clip.
