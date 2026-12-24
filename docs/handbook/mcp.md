@@ -103,7 +103,8 @@ part it changed, the objects added).
 | `rebuild_brief`, `clear_for_rebuild`, `move_originals`, `remove_originals`, `refill_band`, `check_paths` | Rebuild an imported area on a clean slate in its spirit, its transitions kept and joined (below) |
 | `place_objects`, `scatter`, `remove_objects` | Objects one by one, or scattered along a stroke from a seed |
 | `add_things`, `edit_thing`, `remove_things` | Creatures, waypoints, triggers, doors and the rest |
-| `set_area` | The area's settings: light, fog, weather and the rest |
+| `list_looks`, `set_look` | The area's look by name: light, sky, fog, water, moving grass, weather, music and ambient sound, all in one undo step |
+| `set_area` | Any other of the area's settings, by its path |
 | `undo`, `redo` | Its own last change, as yours |
 | `chat_send`, `wait_for_chat` | Talk; wait until a person says something |
 | `look_around` | Pictures from cameras it places, as the editor's 3D view draws the area: a person's eye on a path, or higher (below) |
