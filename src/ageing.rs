@@ -576,20 +576,22 @@ impl Work {
         let all: f64 = area.iter().sum();
         // (A headstone has no inside: its broken top closes over.)
         let solid = self.solid();
-        self.cut(
+        let gone = self.cut(
             |_, _| true,
             under,
             move |w, f| match w.meshes[f.mesh].kind {
                 _ if solid => (0.0, stone),
-                // (A floor that juts out is seen from below only.)
-                _ if f.cross().normalize_or_zero().z < -0.5 => (0.0, stone),
+                // (A floor or a ledge that juts out: thin, or it would stand out inside, but not left out, as one looks in from above.)
+                _ if f.cross().normalize_or_zero().z < -0.5 => (0.03, stone),
                 Kind::Roof => (0.12, wood),
                 Kind::Wall if area[f.mesh] > 0.015 * all => (0.35, stone),
+                // (A band or a sill: nothing else may stand behind it.)
+                Kind::Wall => (0.03, stone),
                 _ => (0.0, stone),
             },
         );
         if solid {
-            self.close(under);
+            self.close(&gone);
         }
         self.drop_loose();
         self.rubble(if solid { 9 } else { 70 }, true);
@@ -637,29 +639,38 @@ impl Work {
         self.faces.retain(|_| keep.next().unwrap_or(true));
     }
 
-    /// Closes the top of what was cut along `under`: a fan over each open edge there, in the piece of texture of the face it was cut
-    /// from (elsewhere in the picture may be another thing).
-    fn close(&mut self, under: impl Fn(DVec3) -> f64) {
-        let mut edges: HashMap<([i64; 3], [i64; 3]), (Corner, Corner, DVec2, usize)> = HashMap::new();
+    /// Closes the top of what lost `gone`: a fan over each edge that opened, its texture going on from the face at the edge as if
+    /// folded over (elsewhere in the picture may be another thing).
+    fn close(&mut self, gone: &[Face]) {
+        let cut: std::collections::HashSet<[i64; 3]> = gone.iter().flat_map(|f| f.c.map(|c| spot(c.p))).collect();
+        let mut edges: HashMap<([i64; 3], [i64; 3]), (Face, usize)> = HashMap::new();
         for f in self.faces.iter().filter(|f| f.outer) {
             for k in 0..3 {
-                let (a, b) = (f.c[k], f.c[(k + 1) % 3]);
-                if edges.remove(&(spot(b.p), spot(a.p))).is_none() {
-                    edges.insert((spot(a.p), spot(b.p)), (a, b, (f.c[0].uv + f.c[1].uv + f.c[2].uv) / 3.0, f.mesh));
+                let (a, b) = (spot(f.c[k].p), spot(f.c[(k + 1) % 3].p));
+                if edges.remove(&(b, a)).is_none() {
+                    edges.insert((a, b), (*f, k));
                 }
             }
         }
-        let mut open: Vec<_> = edges.into_iter().filter(|(_, (a, b, ..))| under(a.p).abs() < 0.02 && under(b.p).abs() < 0.02).collect();
+        let mut open: Vec<_> = edges.into_iter().filter(|((a, b), _)| a != b && cut.contains(a) && cut.contains(b)).collect();
         open.sort_by_key(|e| e.0);
-        let Some(middle) =
-            (!open.is_empty()).then(|| open.iter().map(|(_, (a, b, ..))| (a.p + b.p) / 2.0).sum::<DVec3>() / open.len() as f64)
-        else {
+        if open.is_empty() {
             return;
-        };
-        for (_, (a, b, uv, mesh)) in open {
+        }
+        let middle = open.iter().map(|(_, (f, k))| (f.c[*k].p + f.c[(k + 1) % 3].p) / 2.0).sum::<DVec3>() / open.len() as f64;
+        for (_, (f, k)) in open {
+            let [a, b, c] = [f.c[k], f.c[(k + 1) % 3], f.c[(k + 2) % 3]];
+            // The middle in the face's plane, as far from the edge: along it, then into the face.
+            let (ab, ac) = (b.p - a.p, c.p - a.p);
+            let along = ab.normalize_or_zero();
+            let deep = (ac - along * ac.dot(along)).length().max(1e-4);
+            let to = middle - a.p;
+            let v = (to - along * to.dot(along)).length() / deep;
+            let u = (to.dot(along) - v * ac.dot(along)) / ab.length().max(1e-4);
+            let uv = a.uv + (b.uv - a.uv) * u + (c.uv - a.uv) * v;
             let n = (a.p - b.p).cross(middle - b.p).normalize_or(DVec3::Z);
             let at = |p: DVec3, uv: DVec2| Corner { p, uv, n: (n + DVec3::Z).normalize_or(DVec3::Z), soot: 0.0 };
-            self.faces.push(Face { c: [at(b.p, b.uv), at(a.p, a.uv), at(middle, uv)], mesh, outer: false });
+            self.faces.push(Face { c: [at(b.p, b.uv), at(a.p, a.uv), at(middle, uv)], mesh: f.mesh, outer: false });
         }
     }
 
@@ -1226,6 +1237,27 @@ mod tests {
         assert!(soot(&burnt, [0.0, -4.0, 3.0]) > 0.4 && soot(&burnt, [3.0, 4.0, 0.0]) < 0.05);
     }
 
+    /// A ruin is looked into from above: a ledge seen from below only would leave a hole there.
+    #[test]
+    fn a_ledge_has_an_inside_in_a_ruin() {
+        let mut f = (*house()).clone();
+        let (a, b, c, d) = ([3.0, -4.0, 1.0], [3.0, 4.0, 1.0], [3.6, 4.0, 1.0], [3.6, -4.0, 1.0]);
+        f.mesh.groups.push(("tcn01_brick03".into(), f.mesh.positions.len() / 3, 2));
+        f.mesh.transparency.push(0);
+        for t in [[a, b, c], [a, c, d]] {
+            f.mesh.positions.extend(t);
+            f.mesh.uvs.extend(t.map(|p| [p[0], p[1]]));
+        }
+        let made = Work::new(&f, of(&serde_json::json!({ "state": "ruined", "seed": 5 }))).run(&f);
+        let up = |t: &[[f32; 3]; 3]| {
+            let [a, b, c] = t.map(|p| DVec3::from(p.map(f64::from)));
+            let flat = t.iter().all(|p| p[0] > 2.9 && (p[2] - 1.0).abs() < 0.1);
+            if flat { (b - a).cross(c - a).z.max(0.0) / 2.0 } else { 0.0 }
+        };
+        let area: f64 = made.positions.as_chunks::<3>().0.iter().map(up).sum();
+        assert!(area > 4.0, "{area} m² of the ledge's 4.8 faces up");
+    }
+
     #[test]
     fn no_edge_opens_where_a_wall_is_split_and_sags() {
         let house = house();
@@ -1268,6 +1300,19 @@ mod tests {
             // Broken, its top is closed.
             let r = Work::new(&f, of(&serde_json::json!({ "state": "ruined", "seed": seed }))).run(&f);
             assert!(r.max[2] < h && r.max[2] > 0.1, "seed {seed}: {}", r.max[2]);
+            let mut open = std::collections::HashSet::new();
+            for t in r.positions.as_chunks::<3>().0 {
+                let t = t.map(|p| spot(DVec3::from(p.map(f64::from))));
+                for k in 0..3 {
+                    let (a, b) = (t[k], t[(k + 1) % 3]);
+                    if a != b && !open.remove(&(b, a)) {
+                        open.insert((a, b));
+                    }
+                }
+            }
+            // (a millimetre is rounding)
+            open.retain(|(a, b)| a[2].min(b[2]) > 150 && (0..3).any(|k| (a[k] - b[k]).abs() > 1));
+            assert!(open.is_empty(), "seed {seed}: nothing beside {open:?}");
         }
         assert!(leaned > 6, "{leaned} of 12 lean");
     }
