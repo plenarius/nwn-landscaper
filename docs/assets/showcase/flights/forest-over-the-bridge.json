@@ -1,0 +1,9 @@
+{"area": "lsforest", "name": "forest-over-the-bridge", "pivot": 2.3, "ease": 3,
+ "keys": [
+  {"t": 0, "at": [86.8, 81.6], "height": 5.29, "pitch": 68, "lookAt": [80.5, 66], "pivot": 4.48},
+  {"t": 14, "at": [85.8, 67.4], "height": 5.0, "pitch": 70, "lookAt": [82, 55], "pivot": 4.2},
+  {"t": 25, "at": [87.8, 57.5], "height": 3.6, "pitch": 76, "lookAt": [80.5, 49.5], "pivot": 2.4},
+  {"t": 35, "at": [87.6, 51.2], "height": 2.9, "pitch": 79, "lookAt": [79, 50.4], "pivot": 1.9},
+  {"t": 45, "at": [81.5, 50.5], "height": 2.7, "pitch": 80, "lookAt": [72, 48], "pivot": 1.8},
+  {"t": 55, "at": [74.5, 49.4], "height": 2.9, "pitch": 79, "lookAt": [64, 46.5], "pivot": 1.9}
+ ]}

@@ -11,13 +11,13 @@
     },
     {
         "title": "A canyon in golden light",
-        "text": "Across the canyon floor in golden haze to a spring falling from the rim into its pool, then up beside the fall to the rim.",
-        "still": "canyon-glide.webp",
-        "clip": "clips/canyon-floor-to-rim-golden.mp4",
+        "text": "In golden haze to a pool under a spring falling from the canyon rim, with a cave in the cliff behind the water, then up beside the fall to the rim.",
+        "still": "canyon-cave.webp",
+        "clip": "clips/canyon-behind-the-fall.mp4",
         "area": "areas/lscanyon.json",
         "tiles": [16, 12],
         "baked": 103,
-        "hak_bytes": 27684462
+        "hak_bytes": 27698892
     },
     {
         "title": "A dune desert at sunset",
@@ -51,13 +51,13 @@
     },
     {
         "title": "A forest stream",
-        "text": "Along the high bank of a stream through old misty woods to where it pours over a step in a small waterfall, then over it and on up the stream.",
-        "still": "forest-stream.webp",
-        "clip": "clips/forest-up-the-stream.mp4",
+        "text": "Along a trail through old misty woods, beside a mossy stone wall and past a small waterfall, then over the stream on a worn plank bridge.",
+        "still": "forest-bridge.webp",
+        "clip": "clips/forest-over-the-bridge.mp4",
         "area": "areas/lsforest.json",
         "tiles": [16, 16],
-        "baked": 4776,
-        "hak_bytes": 188494597
+        "baked": 4774,
+        "hak_bytes": 191976243
     },
     {
         "title": "A gloomy swamp",
