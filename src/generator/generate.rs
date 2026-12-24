@@ -320,6 +320,19 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
             (Some(k), Some(l)) => super::stack::placed(&w, &deck_layer(&l.deck[k].0, tx, ty, painter.as_ref()), tx, ty),
             _ => w,
         };
+        // Under a tall roof the rock tops as low as they are drawn: a click over them reaches the floor seen past them.
+        let w = match heightmap::current().filter(|h| !h.cap.is_empty()) {
+            Some(h) => {
+                let [ox, oy] = [tx, ty].map(|t| (t as f32 + 0.5) * super::TILE);
+                let base = tile_level(tx, ty) as f32 * super::transition();
+                let mut w = w;
+                for v in &mut w.verts {
+                    v[2] = h.capped(v[0] + ox, v[1] + oy, v[2] + base) - base;
+                }
+                w
+            }
+            None => w,
+        };
         let faces = w.faces.len();
         phase(0);
         let mut mtrs = Vec::new();

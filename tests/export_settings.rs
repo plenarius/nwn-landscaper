@@ -97,6 +97,7 @@ fn each_export_setting_changes_what_the_export_builds_and_the_report_says_so() {
         serde_json::json!({
             "ground": "blended", "download": "standard", "edge": "built", "border": "original", "tiles": "keep", "picture": 512,
             "trees": "placeables", "deep_water": "blocked", "deep_water_surface": 17, "fall_sounds": true, "ceiling": true,
+            "ceiling_relief": 2.0,
             "switches": []
         })
     );

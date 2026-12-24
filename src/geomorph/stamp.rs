@@ -38,7 +38,8 @@ pub fn area(root: &Path, layout: &Layout, name: &str) -> Result<Value> {
     let (tx, ty) = (w * set.size, h * set.size);
     ensure!(tx <= AREA_TILES && ty <= AREA_TILES, "{tx} by {ty} tiles: an area has at most {AREA_TILES} a side");
     let n = set.samples();
-    let roof = set.roof as f32;
+    // Level 0's floor lies at 0 here, so the roof is as high as the set's is over its floor.
+    let (from, roof) = (set.roof as f32, set.rock.unwrap_or(super::ROCK) as f32);
     let mut palette: Vec<String> = Vec::new();
     let mut placed: Vec<Placed> = Vec::new();
     let mut lights = vec![json!([0, 0]); tx * ty];
@@ -68,7 +69,7 @@ pub fn area(root: &Path, layout: &Layout, name: &str) -> Result<Value> {
             bl.iter_mut().filter(|p| p[1] > 0).for_each(|p| p[0] = to(p[0]));
         }
         let lift = (f64::from(s.level) * LEVEL_M - g.base) as f32;
-        let rock: Vec<bool> = b.heights.iter().map(|&v| v >= roof - VOID_BELOW).collect();
+        let rock: Vec<bool> = b.heights.iter().map(|&v| v >= from - VOID_BELOW).collect();
         for (v, r) in b.heights.iter_mut().zip(&rock) {
             *v = if *r { roof } else { *v + lift };
         }
@@ -141,7 +142,7 @@ pub fn area(root: &Path, layout: &Layout, name: &str) -> Result<Value> {
             "sun": { "ambient": "#120c08", "diffuse": "#2a1e14", "fog": "#000000", "fogAmount": 8, "shadows": false },
             "moon": { "ambient": "#120c08", "diffuse": "#2a1e14", "fog": "#000000", "fogAmount": 8, "shadows": false } },
         "water": [], "shadow": 0.7, "lights": lights, "entrances": [], "nextObjectId": objects.len() + 1, "objects": objects,
-        "ambience": ambience, "kind": set.kind, "roof": set.roof, "clearance": set.clearance.unwrap_or(0.0),
+        "ambience": ambience, "kind": set.kind, "roof": roof, "rock": roof, "clearance": set.clearance.unwrap_or(0.0),
         "nextThingId": things.len() + 1, "things": things,
         "entranceNextId": 1, "originals": { "removed": [], "moved": {}, "edited": {} }, "underlay": null, "band": null,
         "curves": [], "nextCurveId": 1, "layers": [],

@@ -427,8 +427,8 @@ const IN_BODY: [&str; 4] = ["palette", "water", "entrances", "atmosphere"];
 /// Export (or with `check`, only analyse: the editor's Check paths, in a scratch folder so the last export's files, which
 /// re-exports read, stay).
 ///
-/// The query string has the area's name and its simple settings: `tiles`, `tilesY`, `shadow`, `module`, `kind`, `roof` and
-/// `clearance`. The body is the heights (f32 a sample, rows from the south), then the paint (one byte a sample: an index into the
+/// The query string has the area's name and its simple settings: `tiles`, `tilesY`, `shadow`, `module`, `kind`, `roof`,
+/// `rock` (the roof over the floor, when not 6 m) and `clearance`. The body is the heights (f32 a sample, rows from the south), then the paint (one byte a sample: an index into the
 /// palette), then JSON: `palette` (the paint's texture ids), `blend` (soft paint's second texture and weight, two bytes a sample
 /// in base64, see heightmap.rs; in the JSON so an older engine ignores it), `cover` (crate::cover), `water`, `chasm`, `lights`, `entrances`, `atmosphere`, `objects`,
 /// `things`, `settings`, `originals`, `groups` (the editor's saved groups, kept in the header) and `ambience`. A query string that
@@ -559,6 +559,9 @@ fn request_parts<'a>(query: &str, body: &'a [u8]) -> Result<Parts<'a>> {
         header["kind"] = kind.into();
         if let Some(r) = query.number::<f64>("roof") {
             header["roof"] = r.into();
+        }
+        if let Some(r) = query.number::<f64>("rock").filter(|r| *r > 0.0) {
+            header["rock"] = r.into();
         }
         if let Some(c) = query.number::<f64>("clearance").filter(|c| *c > 0.0) {
             header["clearance"] = c.into();
@@ -871,6 +874,7 @@ fn previous_heights(dir: &Path, name: &str) -> Option<crate::heightmap::Heightma
         interior: false,
         roof: None,
         ceiling: Vec::new(),
+        cap: Vec::new(),
         rim: Vec::new(),
         serial: 0,
         halo: None,
