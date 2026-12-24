@@ -102,14 +102,18 @@ fi
 # site.json's skyPacks lists them.
 skies=$work/skies
 if [[ -f "$out/try/stock/res/skyboxes.2da" ]] && gh release download texture-packs --repo "$repo" --pattern index.json --dir "$skies"; then
-    for name in $(python3 -c 'import json, sys; print(*[p["url"] for p in json.load(open(sys.argv[1])).get("skies", [])])' "$skies/index.json"); do
+    # (Those with shaders only to an engine that installs them: an older release's refuses a pack of format 2.)
+    lists=skies
+    if grep -aq shader_skies "$wasm"; then lists=skies,shader_skies; fi
+    for name in $(python3 -c 'import json, sys; i = json.load(open(sys.argv[1])); print(*[p["url"] for l in sys.argv[2].split(",") for p in i.get(l, [])])' "$skies/index.json" "$lists"); do
         gh release download texture-packs --repo "$repo" --pattern "$name" --dir "$skies"
     done
-    python3 - "$skies" "$out/try" << 'EOF'
+    python3 - "$skies" "$out/try" "$lists" << 'EOF'
 import hashlib, json, pathlib, shutil, sys
 src, site_dir = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 packs = []
-for p in json.loads((src / "index.json").read_text()).get("skies", []):
+index = json.loads((src / "index.json").read_text())
+for p in [p for l in sys.argv[3].split(",") for p in index.get(l, [])]:
     data = (src / p["url"]).read_bytes()
     if len(data) != p["size"] or hashlib.sha256(data).hexdigest() != p["sha256"]:
         sys.exit(f"{p['url']}: not the size and SHA-256 the index gives")
@@ -136,7 +140,7 @@ cp "$work/landscaper-wasm/LICENSE" "$out/try/LICENSE-engine.txt"
 cp "$work/landscaper-wasm/README.md" "$out/try/NOTICE-engine.md"
 
 # GitHub Pages takes a site of up to 1 GB; this page is about 22 MB (8 MB of it the showcase), 300 MB with the stock
-# placeables and skies, and 360 MB with the sky packs. Much more means something that shouldn't be there.
+# placeables and skies, and 375 MB with the sky packs. Much more means something that shouldn't be there.
 size=$(du -sm "$out" | cut -f1)
 limit=$([[ -d "$out/try/stock" ]] && echo 450 || echo 40)
 if ((size > limit)); then

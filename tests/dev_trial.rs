@@ -80,6 +80,7 @@ fn start(root: &Path, review: u16) -> Server {
     let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let child = Command::new(env!("CARGO_BIN_EXE_landscaper"))
         .args(["serve", "--port", &port.to_string(), "--web"])
+        .env("LANDSCAPER_DEFAULT_SKIES", "off")
         .arg(root.join("web"))
         .env("NWN_ROOT", game)
         .env("NWN_HOME", root.join("home"))

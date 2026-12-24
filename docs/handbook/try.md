@@ -13,8 +13,9 @@ game's stock placeables and the shaders an export needs.
   [packs/demo/CREDITS.md](../../packs/demo/CREDITS.md).
 - **Place and Scatter** with the game's stock placeables: trees, rocks, plants and the rest of `placeables.2da`. The page
   fetches a model the first time an area or a panel needs it.
-- **Skies:** the [Preset skies](../PRESET-SKIES.md) pack comes installed, so each look in Sky & fog shows its sky, and the
-  game's own skies are there too. An area with a sky of the pack exports with `ls_skies.hak`.
+- **Skies:** the [Layonara skies](../LAYONARA-SKIES.md) and [Preset skies](../PRESET-SKIES.md) packs come installed, so each
+  look in Sky & fog shows its sky, and the game's own skies are there too. An area with a sky of the pack exports with
+  `ls_skies.hak`.
 - **Check paths**, after each edit or on demand, as on the desktop.
 - **Export** downloads a zip of the module and its haks: put the files of `hak/` in your Neverwinter Nights user folder's
   `hak` folder and the module in its `modules` folder (the zip's README says where those are). It asks for nothing: the
@@ -85,9 +86,9 @@ with the game (the workflow has none): each model, its walkmesh and its textures
 box, and asks for the game folder at Export for the shaders. The TGA textures go up as `<name>.tga.bin`, which GitHub Pages
 sends compressed (it doesn't compress a `.tga`): a sky's 3.1 MB picture downloads as about 1.4 MB.
 
-The sky packs are those the `texture-packs` release's `index.json` lists, each zip checked against it and put in `try/skies/`;
-the page installs them into its engine on the first visit, as `landscaper skies get` does. They need the stock files'
-`skyboxes.2da`, so a page without the stock files has none.
+The sky packs are those the `texture-packs` release's `index.json` lists (those with shaders once the engine is a release that
+takes them), each zip checked against it and put in `try/skies/`; the page installs them into its engine on the first visit, as
+`landscaper skies get` does. They need the stock files' `skyboxes.2da`, so a page without the stock files has none.
 
 The browser keeps the engine and the stock files it fetched in its Cache Storage, in caches named by their SHA-256 in
 `try/site.json` (`engineSha256`, and `stockSha256` of `demo-stock.zip`): a later visit fetches neither, and a new engine or

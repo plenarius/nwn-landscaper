@@ -551,6 +551,8 @@ fn serve_command(s: cli::Serve) -> Result<()> {
         }
     }
     say_folders();
+    // The default skies, fetched while the rest starts.
+    skies::standard::fetch();
     // The first run on a machine: no texture library yet, so build the starter set from the game's files.
     textures::ensure_starter();
     serve::serve(&s.bind, s.port, &web, s.reload_on_rebuild)

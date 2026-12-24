@@ -62,6 +62,7 @@ impl Server {
         cmd.args(["serve", "--port", "0", "--web"])
             .arg(root.join("web"))
             .env_clear()
+            .env("LANDSCAPER_DEFAULT_SKIES", "off")
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .envs(windows_basics())
             .env("HOME", root.join("home"))
