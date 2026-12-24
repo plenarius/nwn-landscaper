@@ -23,6 +23,7 @@ mod as_imported;
 pub mod glb;
 #[cfg(not(target_family = "wasm"))]
 pub mod glb_features;
+mod mouths;
 mod original;
 mod picture;
 mod source;
@@ -244,14 +245,19 @@ struct TileMade {
 
 /// Imports the area whose ARE root is `are`.
 pub fn import(game: &GameData, are: &mg_gff::Struct) -> Result<Imported> {
+    import_as(game, are, true)
+}
+
+/// [`import`], its cave mouths open or not: as the import it is measured against was made ([`crate::keep::Record::mouths`]).
+fn import_as(game: &GameData, are: &mg_gff::Struct, open_mouths: bool) -> Result<Imported> {
     #[cfg(target_family = "wasm")]
     anyhow::bail!("importing an area isn't in the browser build yet (mg-area draws with wgpu, which doesn't build for WASI)");
     #[cfg(not(target_family = "wasm"))]
-    import_native(game, are)
+    import_native(game, are, open_mouths)
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn import_native(game: &GameData, are: &mg_gff::Struct) -> Result<Imported> {
+fn import_native(game: &GameData, are: &mg_gff::Struct, open_mouths: bool) -> Result<Imported> {
     let tileset_ref = are.resref("Tileset").context("the area has no tileset")?;
     let read = span("  tileset", || nwn_bake::area::tileset(game, tileset_ref)).with_context(|| {
         format!(
@@ -324,7 +330,14 @@ fn import_native(game: &GameData, are: &mg_gff::Struct) -> Result<Imported> {
     let t_ground = times::begin("  ground heights");
     // (Each tile on its own, on the import's threads.)
     let tiles: Vec<usize> = (0..placed.len()).collect();
-    let (grounds, ground_mats): (Vec<Vec<f32>>, Vec<Vec<u8>>) = crate::generator::in_parallel_on(threads(), &tiles, |t| {
+    // (Where each tile's tileset puts its doors, turned and lifted as placed.)
+    let doors = |t: usize| -> Vec<Vec3> {
+        let at = &model.tiles[t];
+        let turn = Mat4::from_rotation_z(f32::from(at.orientation) * std::f32::consts::FRAC_PI_2);
+        let of = usize::try_from(at.id).ok().and_then(|id| tileset.tiles.get(id)).map_or(&[][..], |t| &t.doors);
+        of.iter().map(|d| turn.transform_point3(Vec3::from(d.position)) + Vec3::new(0.0, 0.0, at.position.z)).collect()
+    };
+    let made: Vec<(Vec<f32>, Vec<u8>, Option<mouths::Mouths>)> = crate::generator::in_parallel_on(threads(), &tiles, |t| {
         let p = &placed[t];
         let mut z = vec![f32::NAN; s * s];
         let mut mats = vec![0u8; s * s];
@@ -342,10 +355,19 @@ fn import_native(game: &GameData, are: &mg_gff::Struct) -> Result<Imported> {
             });
         }
         span("    fill gaps", || fill_gaps(&mut z, s));
-        (z, mats)
-    })
-    .into_iter()
-    .unzip();
+        let faces: Vec<&Face> = p.faces.iter().chain(&spill[t]).collect();
+        let walk: Vec<&WalkFace> = p.walk.iter().filter(|f| walkable(f.material)).collect();
+        let mouths = if open_mouths { mouths::open(&mut z, &faces, &walk, &doors(t)) } else { None };
+        (z, mats, mouths)
+    });
+    let (mut grounds, mut ground_mats, mut mouths) = (Vec::new(), Vec::new(), Vec::new());
+    for (z, mats, m) in made {
+        grounds.push(z);
+        ground_mats.push(mats);
+        mouths.push(m);
+    }
+    // The ground the model's faces are told apart by: with a mouth opened, the hill it was before.
+    let top = |t: usize| mouths[t].as_ref().map_or(&grounds[t], |m| &m.top);
     times::add("  ground heights", t_ground);
     // Heights at the editor's samples, from the tile under each.
     let k = (TILE / SPACING).round() as usize;
@@ -423,7 +445,7 @@ fn import_native(game: &GameData, are: &mg_gff::Struct) -> Result<Imported> {
     // than the height grid can be).
     let split: Vec<(Vec<&Face>, Vec<&Face>)> = span("  on ground", || {
         crate::generator::in_parallel_on(threads(), &tiles, |t| {
-            let (p, ground) = (&placed[t], &grounds[t]);
+            let (p, ground) = (&placed[t], top(t));
             let ground_faces: Vec<&Face> = p.faces.iter().chain(&spill[t]).filter(|f| on_ground(ground, f)).collect();
             let standing: Vec<&Face> = p.faces.iter().filter(|f| !on_ground(ground, f) || steep(f)).collect();
             (ground_faces, standing)
@@ -442,7 +464,7 @@ fn import_native(game: &GameData, are: &mg_gff::Struct) -> Result<Imported> {
             }
             let to = y as usize * w as usize + x as usize;
             let by = Vec3::new(dx as f32 * TILE, dy as f32 * TILE, 0.0);
-            if on_ground(&grounds[to], &Face { p: f.p.map(|v| v - by), ..f.clone() }) {
+            if on_ground(top(to), &Face { p: f.p.map(|v| v - by), ..f.clone() }) {
                 *joins.entry((t.min(to), t.max(to))).or_default() += 1;
             }
         }
@@ -534,7 +556,7 @@ fn import_native(game: &GameData, are: &mg_gff::Struct) -> Result<Imported> {
         let blocked: Vec<&WalkFace> = p.walk.iter().filter(|f| f.material != DEEP_WATER && !walkable(f.material)).collect();
         let footprint: Vec<&WalkFace> = blocked.iter().copied().filter(|f| flat_walk(f)).collect();
         let cliff_footprint: Vec<&WalkFace> = blocked.iter().copied().filter(|f| !flat_walk(f)).collect();
-        let (cliff_faces, things): (Vec<&Face>, Vec<&Face>) = standing.iter().copied().partition(|f| steep(f) && on_ground(ground, f));
+        let (cliff_faces, things): (Vec<&Face>, Vec<&Face>) = standing.iter().copied().partition(|f| steep(f) && on_ground(top(t), f));
         let ground_at = |x: f32, y: f32| {
             let (i, j) = ((px(x) as usize).min(s - 1), (px(y) as usize).min(s - 1));
             Some(ground[j * s + i]).filter(|z| !z.is_nan()).unwrap_or(model.tiles[t].position.z)
@@ -570,10 +592,14 @@ fn import_native(game: &GameData, are: &mg_gff::Struct) -> Result<Imported> {
                 movable.push((faces, own));
             }
         }
+        if let Some(m) = &mouths[t] {
+            fixed_faces.extend(&m.roof);
+        }
         // The fixed object: at the tile's middle, heights its own.
         if !fixed_faces.is_empty() || !fixed_footprint.is_empty() {
             let mut flat = flat_of(&fixed_faces, [0.0, 0.0, 0.0], &mut used);
             flat.footprint = fixed_footprint.iter().map(|f| f.p.map(|v| [v.x, v.y])).collect();
+            flat.footprint.extend(mouths[t].iter().flat_map(|m| &m.floor));
             let (cx, cy) = (tx as f32 * TILE + TILE / 2.0, ty as f32 * TILE + TILE / 2.0);
             flat.footprint_ground = footprint_ground(&heights, nw, [cx, cy], &flat.footprint);
             flat.fixed = true;
@@ -695,7 +721,10 @@ fn import_native(game: &GameData, are: &mg_gff::Struct) -> Result<Imported> {
         },
         notes,
         pick,
-        keep: keep_record(&model, tileset, &tileset_ref.to_string(), joins, edge_rows(game, &tileset_ref.to_string())),
+        keep: crate::keep::Record {
+            mouths: open_mouths,
+            ..keep_record(&model, tileset, &tileset_ref.to_string(), joins, edge_rows(game, &tileset_ref.to_string()))
+        },
     })
 }
 
@@ -763,6 +792,7 @@ fn keep_record(
         tiles,
         joins,
         edge_rows,
+        mouths: false,
     }
 }
 

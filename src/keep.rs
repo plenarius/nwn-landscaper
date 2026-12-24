@@ -96,6 +96,10 @@ pub struct Record {
     /// The original tileset's edge table, from the module's haks or the game (version 3; None: it has none).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edge_rows: Option<Vec<EdgeRow>>,
+    /// Whether its ground goes in under the hills at cave mouths, as imports since 0.30 have it: its original read again is
+    /// read the same way.
+    #[serde(default)]
+    pub mouths: bool,
 }
 
 /// The tiles an export keeps.
