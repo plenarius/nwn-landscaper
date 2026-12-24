@@ -76,7 +76,10 @@ fn prune(dir: &Path, keep: &str, max: u64) {
     let mut all: Vec<_> = entries
         .flatten()
         .filter(|e| e.file_name() != keep)
-        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, size(&e.path()), e.path())))
+        .filter_map(|e| {
+            let made = std::fs::metadata(e.path().join("scene.json")).or_else(|_| e.metadata()).ok()?;
+            Some((made.modified().ok()?, size(&e.path()), e.path()))
+        })
         .collect();
     all.sort();
     let mut total = size(&dir.join(keep)) + all.iter().map(|b| b.1).sum::<u64>();
@@ -102,7 +105,7 @@ mod tests {
             std::fs::create_dir_all(&tex).unwrap();
             std::fs::write(tex.join("t.webp"), vec![0; 100]).unwrap();
             let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1000 * (i as u64 + 1));
-            std::fs::File::open(dir.join(name)).unwrap().set_modified(at).unwrap();
+            std::fs::File::create(dir.join(name).join("scene.json")).unwrap().set_modified(at).unwrap();
         }
         prune(&dir, "a", 250);
         let left: Vec<bool> = ["a", "b", "c"].iter().map(|n| dir.join(n).exists()).collect();
