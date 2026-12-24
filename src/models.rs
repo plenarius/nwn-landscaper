@@ -142,6 +142,13 @@ fn files_of(g: &nwn_bake::game::Game) -> Vec<Stamp> {
     haks.chain([stamp(g.tlk_path())]).collect()
 }
 
+/// The files `g` reads (its haks and talk table, and the install's index) as they are on disk, in one text: what is kept on disk of
+/// what was read from the game goes by it.
+pub fn files_mark(g: &nwn_bake::game::Game) -> String {
+    let base = stamp(Some(&g.install().root.join("data").join("nwn_base.key")));
+    format!("{base:?} {:?}", files_of(g))
+}
+
 /// When the open game's files were last looked at, and what they were when it was opened.
 struct Watch {
     every: Duration,

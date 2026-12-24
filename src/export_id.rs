@@ -61,6 +61,16 @@ pub fn sha256_of(path: &Path, file: &mut std::fs::File) -> Result<(String, u64)>
     Ok((sha, key.len))
 }
 
+/// The hex SHA-256 of `parts`, each with its length before it.
+pub fn sha256_bytes(parts: &[&[u8]]) -> String {
+    let mut h = sha2::Sha256::new();
+    for p in parts {
+        h.update((p.len() as u64).to_le_bytes());
+        h.update(p);
+    }
+    hex(&h.finalize())
+}
+
 /// [`sha256_of`] the file at `path`.
 pub fn sha256_file(path: &Path) -> Result<(String, u64)> {
     let mut f = crate::atomic::open(path).with_context(|| format!("no {}", path.display()))?;
