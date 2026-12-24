@@ -589,7 +589,7 @@ impl Work {
             },
         );
         if solid {
-            self.close(stone, under);
+            self.close(under);
         }
         self.drop_loose();
         self.rubble(if solid { 9 } else { 70 }, true);
@@ -637,27 +637,29 @@ impl Work {
         self.faces.retain(|_| keep.next().unwrap_or(true));
     }
 
-    /// Closes the top of what was cut along `under`: a fan over each open edge there.
-    fn close(&mut self, mesh: usize, under: impl Fn(DVec3) -> f64) {
-        let mut edges: HashMap<([i64; 3], [i64; 3]), (Corner, Corner)> = HashMap::new();
+    /// Closes the top of what was cut along `under`: a fan over each open edge there, in the piece of texture of the face it was cut
+    /// from (elsewhere in the picture may be another thing).
+    fn close(&mut self, under: impl Fn(DVec3) -> f64) {
+        let mut edges: HashMap<([i64; 3], [i64; 3]), (Corner, Corner, DVec2, usize)> = HashMap::new();
         for f in self.faces.iter().filter(|f| f.outer) {
             for k in 0..3 {
                 let (a, b) = (f.c[k], f.c[(k + 1) % 3]);
                 if edges.remove(&(spot(b.p), spot(a.p))).is_none() {
-                    edges.insert((spot(a.p), spot(b.p)), (a, b));
+                    edges.insert((spot(a.p), spot(b.p)), (a, b, (f.c[0].uv + f.c[1].uv + f.c[2].uv) / 3.0, f.mesh));
                 }
             }
         }
-        let mut open: Vec<_> = edges.into_iter().filter(|(_, (a, b))| under(a.p).abs() < 0.02 && under(b.p).abs() < 0.02).collect();
+        let mut open: Vec<_> = edges.into_iter().filter(|(_, (a, b, ..))| under(a.p).abs() < 0.02 && under(b.p).abs() < 0.02).collect();
         open.sort_by_key(|e| e.0);
-        let Some(middle) = (!open.is_empty()).then(|| open.iter().map(|(_, (a, b))| (a.p + b.p) / 2.0).sum::<DVec3>() / open.len() as f64)
+        let Some(middle) =
+            (!open.is_empty()).then(|| open.iter().map(|(_, (a, b, ..))| (a.p + b.p) / 2.0).sum::<DVec3>() / open.len() as f64)
         else {
             return;
         };
-        for (_, (a, b)) in open {
+        for (_, (a, b, uv, mesh)) in open {
             let n = (a.p - b.p).cross(middle - b.p).normalize_or(DVec3::Z);
-            let at = |p: DVec3| Corner { p, uv: dvec2(p.x, p.y) / REPEAT, n: (n + DVec3::Z).normalize_or(DVec3::Z), soot: 0.0 };
-            self.faces.push(Face { c: [at(b.p), at(a.p), at(middle)], mesh, outer: false });
+            let at = |p: DVec3, uv: DVec2| Corner { p, uv, n: (n + DVec3::Z).normalize_or(DVec3::Z), soot: 0.0 };
+            self.faces.push(Face { c: [at(b.p, b.uv), at(a.p, a.uv), at(middle, uv)], mesh, outer: false });
         }
     }
 
