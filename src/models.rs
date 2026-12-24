@@ -1060,6 +1060,10 @@ mod tests {
 
     #[test]
     fn a_torchs_flame_is_an_effect_where_it_burns() {
+        const FLAME: &str = "  update Fountain\n  render Normal\n  blend Lighten\n  birthrate 5\n  texture FXPA_Flame01\n  \
+                             orientation 1 0 0 1.5707964\n  lifeexp 2\n  velocity 0.5\n  randvel 0.1\n  xsize 20\n  ysize 10\n  \
+                             sizestart 1\n  sizeend 2\n  alphastart 1\n  alphaend 0.25\n  colorstart 1 0.5 0\n  xgrid 4\n  ygrid 2\n  \
+                             frameend 7\n  fps 24\n  random 1\n";
         let node = |kind: &str, name: &str, parent: &str, z: f32, rest: &str| {
             format!("node {kind} {name}\n  parent {parent}\n  position 0 0 {z}\n{rest}endnode\n")
         };
@@ -1068,21 +1072,33 @@ mod tests {
         };
         let nodes = [
             node("dummy", "top", "t", 2.0, ""),
-            emitter("flame", "Fountain", 5, "FXPA_Flame01"),
+            node("emitter", "flame", "top", 0.5, FLAME),
             emitter("none", "Fountain", 5, "null"),
             emitter("dust", "Fountain", 0, "fxpa_smoke01"),
             emitter("burst", "Explosion", 9, "fxpa_smoke01"),
             emitter("switched", "Fountain", -4, "fxpa_cndl01"),
         ];
         let on = "newanim on t\n  length 1\n  transtime 0\n  animroot t\nnode dummy t\n  parent null\nendnode\n\
-                  node emitter switched\n  parent t\n  birthratekey 1\n    0 6\n  endlist\nendnode\ndoneanim on t\n";
+                  node emitter switched\n  parent t\n  birthratekey 1\n    0 6\n  endlist\n  \
+                  sizestartkey 2\n    0 1\n    0.5 3\n  endlist\nendnode\ndoneanim on t\n";
         let text = format!(
             "newmodel t\nsetsupermodel t null\nbeginmodelgeom t\nnode dummy t\n  parent null\nendnode\n{}endmodelgeom t\n{on}donemodel t\n",
             nodes.concat()
         );
         let model = mg_mdl::Model::read(text.as_bytes()).unwrap();
-        let effect = |texture: &str| Effect { texture: texture.into(), at: [0.0, 0.0, 2.5] };
-        assert_eq!(effects_of(&model), [effect("fxpa_flame01"), effect("fxpa_cndl01")]);
+        let effects = effects_of(&model);
+        assert_eq!(
+            effects.iter().map(|e| (&*e.texture, e.at)).collect::<Vec<_>>(),
+            [("fxpa_flame01", [0.0, 0.0, 2.5]), ("fxpa_cndl01", [0.0, 0.0, 2.5])]
+        );
+        let (flame, switched) = (&effects[0].emitter, &effects[1].emitter);
+        assert_eq!((&*flame.update, &*flame.blend, flame.rate, flame.life), ("Fountain", "Lighten", 5.0, 2.0));
+        assert!((glam::Vec3::from(flame.z) - glam::Vec3::NEG_Y).length() < 1e-5, "it throws where it is turned: {:?}", flame.z);
+        assert_eq!((flame.velocity, flame.area), ([0.5, 0.1], [0.2, 0.1]), "its area in metres");
+        assert_eq!(flame.size, [1.0, 2.0, 1.0, 2.0], "square, with no height given");
+        assert_eq!((flame.color[0], flame.alpha), ([1.0, 0.5, 0.0], [1.0, 0.25]));
+        assert_eq!((flame.grid, flame.frames, flame.fps, flame.random), ([4, 2], [0.0, 7.0], 24.0, true));
+        assert_eq!((switched.rate, switched.size[0]), (6.0, 2.5), "as `on` keys them: the size on average over its second");
     }
 
     #[test]
