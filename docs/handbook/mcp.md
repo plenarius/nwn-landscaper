@@ -153,6 +153,8 @@ seconds), each one after takes a fraction of a second. Without a GPU it draws in
   Without one it says so; the other tools work as before.
 - **It only reads:** the hidden page asks the engine for textures, models and the import's objects, and saves nothing.
 - **What it can't draw it names:** creatures need a team server, which has their looks.
+- **Torches burn in it:** the flames and smoke of doors, placeables and objects not baked into the ground are drawn, held at one
+  moment, so the same area gives the same picture. The light they throw on the ground isn't drawn, nor is the weather.
 - **It is the editor's drawing,** not the game's: for that, `look_in_game`.
 
 ## Edit by rule
@@ -188,6 +190,7 @@ draws it straight down, or from a corner at 30°, with the game's models and tex
 ![An area drawn by look_in_game from the south-west: a hill with its top painted, and three trees](../assets/handbook/mcp-look.webp)
 
 - **It needs the game's files** where the engine runs; without them it says so.
+- **It draws no flames or smoke,** so a lit torch looks unlit: `look_around` shows them.
 - **It is slow:** the export comes first. A 4 by 4 tile area took 9 to 48 seconds on a 6-core machine, the longer when the
   engine built its texture hak for it; another view of the same area took 2 to 4 seconds, and the same view again came at once
   from the engine's cache. A large area takes minutes. The AI is told roughly how long, and asks again for the picture.

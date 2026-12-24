@@ -864,10 +864,33 @@ pub fn mark_of(s: &Struct) -> Option<i64> {
 }
 
 /// The model a placeable's or door's blueprint shows (lower case): by its appearance row, as the game reads it.
-/// None when the row names none or a model nobody has (the preview then has nothing to draw).
-pub fn model_of(game: &GameData, kind: ObjectKind, resref: &str) -> Result<Option<String>> {
+/// `model` is null when the row names none or a model nobody has (the preview then has nothing to draw). And its [`state_of`], whether
+/// it is static, and its [`lamp_of`].
+pub fn model_of(game: &GameData, kind: ObjectKind, resref: &str) -> Result<Json> {
     let bp = blueprint(game, kind.restype(), resref)?.with_context(|| format!("no {} blueprint {resref}", kind_name(kind)))?;
-    Ok(struct_model(game, kind, &bp))
+    Ok(serde_json::json!({
+        "model": struct_model(game, kind, &bp),
+        "state": state_of(&bp),
+        "static": bp.integer("Static").unwrap_or(0) != 0,
+        "lamp": lamp_of(game, kind, &bp),
+    }))
+}
+
+/// The light the game hangs on placeable `s` (a blueprint, or an object in an area's GIT) by its appearance.
+pub fn lamp_of(game: &GameData, kind: ObjectKind, s: &Struct) -> Option<crate::models::Lamp> {
+    let at = mg_rules::appearance::AppearanceRow::of(kind, s).filter(|_| kind == ObjectKind::Placeable)?;
+    crate::models::lamp_of(game, usize::try_from(at.row).ok()?)
+}
+
+/// The animation the game plays for a placeable (a blueprint, or an object in an area's GIT) that isn't static, by its `AnimationState`.
+pub fn state_of(s: &Struct) -> &'static str {
+    match s.integer("AnimationState") {
+        Some(1) => "open",
+        Some(2) => "close",
+        Some(4) => "on",
+        Some(5) => "off",
+        _ => "default",
+    }
 }
 
 /// The model object `s` (a blueprint, or an object in an area's GIT) is drawn with, from its appearance; None when it names none.
