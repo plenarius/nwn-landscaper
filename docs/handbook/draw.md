@@ -565,8 +565,9 @@ picture.
 1. Click a wall to open it, then a kind under **Gates**: **Field** (a pair of barred farm gates, 3.7 m wide), **Garden** (a
    boarded gate with an arched top, 2 m), **Iron** (a pair of iron gates taller than the wall, 2 m) or **Gap** (a way through 2 m
    wide with nothing in it).
-2. Click the wall where it goes. The wall ends on either side of it, with a post at each side of a gate: stone in a wall,
-   timber in a fence or a hedge, where only **Iron** hangs on stone.
+2. Click the wall where it goes: its opening lights in yellow under the pointer, or red where it doesn't fit.
+   The wall ends on either side of it, with a post at each side of a gate: stone in a wall, timber in a fence or a hedge, where
+   only **Iron** hangs on stone.
 
 - Click a gate of the open wall to choose it. Drag it along the wall, pick another kind to change it, **Other way** opens it to
   the other side, and **Delete gate** (or Delete) closes the wall again.

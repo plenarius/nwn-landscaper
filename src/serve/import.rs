@@ -219,6 +219,22 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                 }
             }
         }
+        // The doorways of an imported area's tiles, where the editor hangs a door. Read only.
+        (Method::Get, "/api/import-doors") => {
+            let name = query.text("name");
+            if !area_name_ok(&name) {
+                return Some(refuse(400, "bad area name"));
+            }
+            let doors = guard_assignment(&name, &[]).and_then(|()| {
+                let dir = crate::paint::import_dir(&name);
+                let game = crate::import::game_for(&dir)?;
+                crate::import::doorways(&game, &dir)
+            });
+            match doors {
+                Ok(v) => json_response(200, &serde_json::json!({ "doors": v })).with_header(response_header("Cache-Control", "no-store")),
+                Err(e) => denied_or(e, 400),
+            }
+        }
         // The tiles that fit in place of an imported tile (its tileset's of the same corners and edges). Read only.
         (Method::Get, "/api/import-tiles") => {
             let name = query.text("name");

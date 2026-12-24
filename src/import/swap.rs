@@ -78,7 +78,7 @@ pub(super) fn read_are(dir: &Path) -> Result<mg_gff::Gff> {
     Ok(are)
 }
 
-fn choice_at(root: &mg_gff::Struct, i: usize) -> Option<Choice> {
+pub(super) fn choice_at(root: &mg_gff::Struct, i: usize) -> Option<Choice> {
     let t = root.list("Tile_List")?.get(i)?;
     Some(Choice {
         id: u32::try_from(t.integer("Tile_ID")?).ok()?,
@@ -95,7 +95,7 @@ fn set_choice(root: &mut mg_gff::Struct, i: usize, c: Choice) {
     }
 }
 
-fn size_of(root: &mg_gff::Struct) -> (usize, usize) {
+pub(super) fn size_of(root: &mg_gff::Struct) -> (usize, usize) {
     (root.integer("Width").unwrap_or(0).max(0) as usize, root.integer("Height").unwrap_or(0).max(0) as usize)
 }
 
@@ -155,7 +155,7 @@ fn model_of(ts: &mg_set::Tileset, id: u32) -> String {
     ts.tiles.get(id as usize).map_or_default(|t| t.model.to_ascii_lowercase())
 }
 
-fn tileset_of(game: &GameData, are: &mg_gff::Struct) -> Result<mg_set::Tileset> {
+pub(super) fn tileset_of(game: &GameData, are: &mg_gff::Struct) -> Result<mg_set::Tileset> {
     let r = are.resref("Tileset").context("the area has no tileset")?;
     Ok(nwn_bake::area::tileset(game, r).with_context(|| format!("the tileset {r} isn't in the game or the import's haks"))?.tileset)
 }

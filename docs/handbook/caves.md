@@ -19,9 +19,9 @@ A cave or an interior starts as solid rock. You cut rooms and passages out of it
 **Room** (`r`) cuts a rectangle at the floor height where you start dragging. Rooms snap to 1.25 m and are 5 m a side at least;
 rooms that overlap join.
 
-In an interior the walls stand upright on the room's edge, in the game and in the editor. To fit a door in a wall, put it on the
-room's edge and turn it into the wall's line: it sits flush from the floor to its top. A door pushed a little into a wall goes
-onto the wall's line; any other thing pushed into a wall stands on the floor at its foot.
+In an interior the walls stand upright on the room's edge, in the game and in the editor. To fit a door in a wall, pick
+the door in **Things** and point at the wall: the place lights in yellow, and a click hangs the door there, flush in the wall's
+line from the floor to its top. Any other thing pushed into a wall stands on the floor at its foot.
 
 A wall takes the paint of the rock above it from the floor to the top, and the floor keeps its own paint up to the wall. A drop
 between two floors takes the upper floor's paint the same way.
