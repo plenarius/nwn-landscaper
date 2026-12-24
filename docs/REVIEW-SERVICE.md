@@ -129,6 +129,7 @@ builder's script against these, so includes are fetched this way too.
 ## Previews (*60 s*, optional)
 
 Pictures of the module's own creatures and items, for a service that can draw them. Without them the editor shows no picture.
+An engine without a review service draws creatures from its own game files.
 
 - **`GET /api/v1/blueprints/utc/<resref>/preview`:** `{ "resref": "guard01", "key": "<64 hexadecimal digits>" }`, the name of a
   baked 3D scene, or an error.

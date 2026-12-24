@@ -19,8 +19,8 @@ A door goes where a door fits. With one picked, the free doorways of an imported
 the pointer lights: click, and the door hangs in it at its height, facing the right way. A room's wall lights the same way in an
 interior. Drag a door beside a doorway or a wall and it goes in; anywhere else it stands where you click.
 
-Doors and placeables stand as their models, and creatures as theirs, dressed as the game shows them, on a team server that bakes
-them (the rest, and a creature it can't bake, are markers). A selected creature's picture is at the top of its properties. An
+Doors and placeables stand as their models, and creatures as theirs, dressed as the game shows them (the rest, and a creature
+whose model can't be loaded, are markers). A selected creature's picture is at the top of its properties. An
 imported object standing on a dock, a bridge or an upper floor is drawn there.
 
 Click a marker to select it from any tool; right-click it for its menu. A selected thing takes `Q` and `E` (turn), `Delete` and

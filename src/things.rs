@@ -630,6 +630,22 @@ fn set_creatures(game: &GameData, bp: &mut Struct, cs: &[String]) -> Result<()> 
     Ok(())
 }
 
+/// Creature blueprint `resref` ([`blueprint`]) with the worn items the game's own files lack or differ in (the builder's own, the
+/// module's) written into it whole, as a placed creature holds them.
+pub fn dressed(game: &GameData, resref: &str) -> Result<Struct> {
+    let mut utc = blueprint(game, ResType::UTC, resref)?.with_context(|| format!("no creature blueprint {resref}"))?;
+    for slot in utc.list_mut("Equip_ItemList").into_iter().flatten() {
+        let Some(item) = slot.resref("EquippedRes").map(|r| r.to_string().to_ascii_lowercase()).filter(|r| !r.is_empty()) else { continue };
+        if crate::newbp::read("uti", &item).is_none() && module_json("uti", &item)?.is_none() {
+            continue;
+        }
+        if let Some(whole) = blueprint(game, ResType::UTI, &item)? {
+            *slot = Struct { id: slot.id, ..whole };
+        }
+    }
+    Ok(utc)
+}
+
 /// What a blueprint holds now, for the editor to start from: items (container, creature, store: resref, name,
 /// infinite) or creatures (an encounter), with whether a placeable is a container at all.
 pub fn contents_of(game: &GameData, kind: ObjectKind, resref: &str) -> Result<Json> {

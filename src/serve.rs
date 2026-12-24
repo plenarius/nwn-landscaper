@@ -12,6 +12,7 @@ mod areafile;
 mod areas;
 mod blueprints;
 mod canvases;
+mod creatures;
 mod dialogs;
 mod export;
 mod files;
@@ -297,7 +298,8 @@ pub fn serve(bind: &str, port: u16, web: &Path, reload_on_rebuild: bool) -> Resu
         })?;
         Ok(tx)
     };
-    let (live, heavy, saves) = (lane("live-sessions")?, lane("heavy-jobs")?, lane("app-saves")?);
+    // A creature baked here takes a second or so: on another.
+    let (live, heavy, saves, bakes) = (lane("live-sessions")?, lane("heavy-jobs")?, lane("app-saves")?, lane("creature-bakes")?);
     while let Ok(req) = server.recv() {
         if req.url().starts_with("/api/session") {
             let _ = live.send(req);
@@ -305,6 +307,10 @@ pub fn serve(bind: &str, port: u16, web: &Path, reload_on_rebuild: bool) -> Resu
         }
         if req.url().starts_with("/api/app/save") {
             let _ = saves.send(req);
+            continue;
+        }
+        if req.url().starts_with("/api/preview/creature") {
+            let _ = bakes.send(req);
             continue;
         }
         if takes_turn(req.method(), req.url().split('?').next().unwrap_or("")) {

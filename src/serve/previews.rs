@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Previews the review service bakes and the editor shows: an item's icon, a creature's scene and its textures, passed through
-//! from the service (review.rs). Their files are named by what they are made of, so the browser keeps them for good.
+//! from the service (review.rs). Without one, creatures are baked here (creatures.rs). Their files are
+//! named by what they are made of, so the browser keeps them for good.
 
 use tiny_http::{Header, Method, Response};
 
@@ -48,6 +49,11 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
             let resref = query.lower("resref");
             if !crate::newbp::resref_ok(&resref) {
                 refuse(400, "which creature?")
+            } else if crate::review::config().is_none() {
+                match super::creatures::bake(&resref) {
+                    Ok(key) => json_response(200, &serde_json::json!({ "key": key })),
+                    Err(e) => fail(404, &e),
+                }
             } else {
                 match crate::review::call("GET", &format!("/api/v1/blueprints/utc/{resref}/preview"), None) {
                     Ok(v) => json_response(200, &v),
@@ -71,7 +77,11 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                     })
                     .flatten()
             });
-            match file.map(|(path, want)| (crate::review::fetch_bytes(&path, want), want)) {
+            let fetch = |path: &str, want: &str| match path.strip_prefix("/api/v1/render/").and_then(|p| p.split_once('/')) {
+                Some((key, name)) if crate::review::config().is_none() => Ok(super::creatures::file(key, name)),
+                _ => crate::review::fetch_bytes(path, want),
+            };
+            match file.map(|(path, want)| (fetch(&path, want), want)) {
                 Some((Ok(Some(body)), want)) => kept_for_good(body, want),
                 Some((Ok(None), _)) => refuse(404, "not there"),
                 Some((Err(e), _)) => fail(502, &e),

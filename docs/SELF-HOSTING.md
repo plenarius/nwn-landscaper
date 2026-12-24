@@ -163,8 +163,9 @@ conversations. A team can limit who may import which of the module's areas (assi
 - Exports are CPU-heavy: giving the container a few cores helps, and a large area can take a minute or more.
 - Areas are 3 to 32 tiles a side. An import of a bigger area, or of one whose tile list doesn't match its size, is refused before
   the game is opened.
-- It needs the game's files but not the game running, and no GPU. (Pictures of the module's creatures and items come from a
-  review service, if it draws them; [REVIEW-SERVICE.md](REVIEW-SERVICE.md), "Previews".)
+- It needs the game's files but not the game running, and no GPU. Only creatures' models need a
+  graphics driver (a software one will do); without one they stay markers. With a review service, pictures of creatures and items
+  come from it, if it draws them ([REVIEW-SERVICE.md](REVIEW-SERVICE.md), "Previews").
 - A team server limits uploads (150 MB a file; 20 files and 500 MB a workspace; one at a time per builder, four at once), what
   a workspace holds (100 areas and 5 GB besides its uploads), how slowly a request may arrive, and searches;
   [TEAM-SERVER.md](TEAM-SERVER.md) has the limits and how it answers requests from other sites (the security headers it sends,

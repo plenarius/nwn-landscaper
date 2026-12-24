@@ -127,8 +127,8 @@ click (the grass, dirt or stone the original tiles were drawn with) and adds it 
 then paints like any other texture, and goes into your `ls_textures.hak` when you export. An area imported before this was added has no
 record of its textures: import it again (a re-import keeps the original) to pick from it.
 
-Previews show what creatures, placeables, doors and items look like in the lists (creatures and items only with a review service
-that draws them).
+Previews show what creatures, placeables, doors and items look like in the lists (items only with a review service that
+draws them).
 
 ## Your own content
 

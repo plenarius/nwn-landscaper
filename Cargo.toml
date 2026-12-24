@@ -115,6 +115,9 @@ sha2 = "0.10"
 # an area needs it; ureq's TLS (rustls, ring) can't reach anything from a browser's WASI, which has no sockets.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 ureq = { version = "2", features = ["json"] }
+# Its creatures (their looks in the editor), which load models through wgpu.
+nwn-bake = { git = "https://github.com/plenarius/nwn-bake", tag = "v0.9.2", features = ["creature"] }
+mg-render = { git = "https://github.com/jadzziaa/moonglow-toolset", rev = "ac17ade3292c9e9a81ac72efbd75411899cf4583" }
 mg-area = { git = "https://github.com/jadzziaa/moonglow-toolset", rev = "ac17ade3292c9e9a81ac72efbd75411899cf4583" }
 # Reading a diorama GLB (`landscaper import glb`, docs/DESIGN-glb-import.md; not in the browser build, which
 # has no threads and takes no uploads): the file's JSON and binary chunk only, no loader of
