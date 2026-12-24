@@ -555,6 +555,60 @@ pub struct Effect {
     pub texture: String,
     /// Where it is on the model at rest (m).
     pub at: [f32; 3],
+    /// How it throws its particles, for the editor to draw them.
+    pub emitter: Emitter,
+}
+
+/// An emitter's settings as they run ([`effects_of`]), in the units the client uses them in (its `PartEmitter`, `Particle` and
+/// `FountainEmitter`; the names are the model format's). A setting an animation keys is its average over that animation.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct Emitter {
+    /// `Fountain`, `Single` or `Lightning`.
+    pub update: String,
+    /// How a particle's square faces: `Normal`, `Linked`, `Motion_Blur`, `Aligned_to_World_Z`, `Billboard_to_World_Z`...
+    pub render: String,
+    /// `Normal`, `Punch-Through`; anything else adds its light (`Lighten`).
+    pub blend: String,
+    /// The emitter's own x axis on the model at rest.
+    pub x: [f32; 3],
+    /// Its own z axis: the way the particles go.
+    pub z: [f32; 3],
+    /// Particles a second.
+    pub rate: f32,
+    /// How long a particle lives (s); below 0 for ever.
+    pub life: f32,
+    /// A particle's speed (m/s), and the most it is faster or slower.
+    pub velocity: [f32; 2],
+    /// The full angle of the cone they leave in (radians).
+    pub spread: f32,
+    /// How they fall: so many times the earth's 9.81 m/s², below 0 up.
+    pub mass: f32,
+    /// How fast a particle's square turns (radians a second).
+    pub spin: f32,
+    /// The rectangle they start in, along the emitter's x and y (m).
+    pub area: [f32; 2],
+    /// A square's width at birth and at death, then its height (m).
+    pub size: [f32; 4],
+    /// Its colour at birth and at death (0 to 1).
+    pub color: [[f32; 3]; 2],
+    /// Its opacity at birth and at death.
+    pub alpha: [f32; 2],
+    /// The pictures in the texture, across and down.
+    pub grid: [u32; 2],
+    /// The first and the last picture shown, counted along the rows from the top.
+    pub frames: [f32; 2],
+    /// Pictures a second.
+    pub fps: f32,
+    /// Whether a particle starts at any of the pictures, not the first.
+    pub random: bool,
+    /// How far behind a `Motion_Blur` square's tail is (s).
+    pub blur: f32,
+    /// Whether the area's light colours the particles.
+    pub tinted: bool,
+    /// Whether they fly to a target instead (`p2p`).
+    pub p2p: bool,
+    /// Whether they are models (`chunkName`), not squares.
+    pub chunk: bool,
 }
 
 /// An `obj_*.json` file as read: every field of `nwn_bake::Flat` and the four of [`Flat`] it keeps. (A field added to `nwn_bake::Flat` stops
@@ -617,6 +671,30 @@ impl From<nwn_bake::Flat> for Flat {
     }
 }
 
+/// The average of a controller's first `N` columns over an animation of `length` seconds, its keys joined by straight lines; the first
+/// and the last key hold to the ends.
+fn average<const N: usize>(c: &mg_mdl::Controller, length: f32) -> Option<[f32; N]> {
+    if c.columns < N || c.times.is_empty() || c.values.len() < c.times.len() * c.columns {
+        return None;
+    }
+    let row = |i: usize| -> [f32; N] { std::array::from_fn(|k| c.row(i)[k]) };
+    let last = c.times.len() - 1;
+    let (mut sum, mut time) = ([0.0; N], 0.0);
+    let mut add = |a: [f32; N], b: [f32; N], dt: f32| {
+        let dt = dt.max(0.0);
+        time += dt;
+        for k in 0..N {
+            sum[k] += (a[k] + b[k]) / 2.0 * dt;
+        }
+    };
+    add(row(0), row(0), c.times[0]);
+    for i in 0..last {
+        add(row(i), row(i + 1), c.times[i + 1] - c.times[i]);
+    }
+    add(row(last), row(last), length - c.times[last]);
+    Some(if time > 0.0 { sum.map(|s| s / time) } else { row(0) })
+}
+
 /// The particle emitters of `model` that run in the game, each where it is at rest. Left out: one with no texture (it shows nothing), and
 /// one that waits for an event (most placeables have the dust they break into).
 pub fn effects_of(model: &mg_mdl::Model) -> Vec<Effect> {
@@ -624,24 +702,83 @@ pub fn effects_of(model: &mg_mdl::Model) -> Vec<Effect> {
     let emits = |(i, node): (usize, &mg_mdl::Node)| {
         let mg_mdl::NodeKind::Emitter(e) = &node.kind else { return None };
         let texture = e.texture.as_deref().filter(|t| !t.is_empty() && !t.eq_ignore_ascii_case("null"))?;
+        // (its settings in animation `anim`: the controllers it keys there, and how long it is)
         let keyed = |anim: &str| {
             let a = model.animations.iter().find(|a| a.name.eq_ignore_ascii_case(anim))?;
             let n = a.nodes.iter().find(|n| n.name.eq_ignore_ascii_case(&node.name))?;
-            n.controllers.iter().find(|c| c.name == "birthrate").map(|c| &c.values[..])
+            Some((&n.controllers[..], a.length))
+        };
+        let rates = |of: Option<(&[mg_mdl::Controller], f32)>| {
+            of.and_then(|(c, _)| c.iter().find(|c| c.name == "birthrate")).map(|c| c.values.clone())
         };
         // (under 1 particle a second the client makes none)
-        let runs = |rates: Option<&[f32]>| {
+        let runs = |rates: Option<Vec<f32>>| {
             let single = e.update.eq_ignore_ascii_case("single");
             !e.update.eq_ignore_ascii_case("explosion") && (single || rates.is_some_and(|r| r.iter().any(|r| *r >= 1.0)))
         };
         // (a torch bracket's flame is keyed only while `on`, and burns in the game whatever state it is placed in)
-        let untouched = keyed("default").or_else(|| node.value("birthrate"));
-        if !runs(untouched) && !runs(keyed("on")) {
+        let (default, on) = (keyed("default"), keyed("on"));
+        let playing = if runs(rates(default).or_else(|| node.value("birthrate").map(<[f32]>::to_vec))) {
+            default
+        } else if runs(rates(on)) {
+            on
+        } else {
             return None;
-        }
-        Some(Effect { texture: texture.to_ascii_lowercase(), at: pose[i].w_axis.truncate().to_array() })
+        };
+        let at = pose[i];
+        Some(Effect {
+            texture: texture.to_ascii_lowercase(),
+            at: at.w_axis.truncate().to_array(),
+            emitter: emitter_of(node, e, playing, &at),
+        })
     };
     model.nodes.iter().enumerate().filter_map(emits).collect()
+}
+
+/// The settings of emitter `e` of `node`, standing at `at`, while the animation `playing` (what it keys of the node, and its length) runs.
+fn emitter_of(node: &mg_mdl::Node, e: &mg_mdl::Emitter, playing: Option<(&[mg_mdl::Controller], f32)>, at: &glam::Mat4) -> Emitter {
+    fn setting<const N: usize>(node: &mg_mdl::Node, playing: Option<(&[mg_mdl::Controller], f32)>, name: &str) -> [f32; N] {
+        let keyed = playing.and_then(|(c, length)| average(c.iter().find(|c| c.name == name)?, length));
+        let v = keyed.or_else(|| node.controllers.iter().find(|c| c.name == name).and_then(|c| average(c, 0.0))).unwrap_or([0.0; N]);
+        // (a model's NaN would not be JSON)
+        v.map(|v| if v.is_finite() { v } else { 0.0 })
+    }
+    let one = |name: &str| setting::<1>(node, playing, name)[0];
+    let two = |a: &str, b: &str| [one(a), one(b)];
+    let color = |name: &str| setting::<3>(node, playing, name).map(|v| v.clamp(0.0, 1.0));
+    let axis = |v: glam::Vec4| v.truncate().normalize_or_zero().to_array();
+    let [width, wide] = two("sizestart", "sizeend");
+    // (no height given: square)
+    let [height, high] = match two("sizestart_y", "sizeend_y") {
+        [0.0, 0.0] => [width, wide],
+        h => h,
+    };
+    Emitter {
+        update: e.update.clone(),
+        render: e.render.clone(),
+        blend: e.blend.clone(),
+        x: axis(at.x_axis),
+        z: axis(at.z_axis),
+        rate: one("birthrate"),
+        life: one("lifeexp"),
+        velocity: two("velocity", "randvel"),
+        spread: one("spread"),
+        mass: one("mass"),
+        spin: one("particlerot"),
+        // (xsize and ysize are in centimetres)
+        area: two("xsize", "ysize").map(|v| v / 100.0),
+        size: [width, wide, height, high],
+        color: [color("colorstart"), color("colorend")],
+        alpha: two("alphastart", "alphaend").map(|v| v.clamp(0.0, 1.0)),
+        grid: [e.xgrid.max(1), e.ygrid.max(1)],
+        frames: two("framestart", "frameend"),
+        fps: one("fps"),
+        random: e.flags & 0x20 != 0,
+        blur: one("blurlength"),
+        tinted: e.flags & 0x8 != 0,
+        p2p: e.flags & 0x1 != 0,
+        chunk: e.chunk.as_deref().is_some_and(|c| !c.is_empty() && !c.eq_ignore_ascii_case("null")),
+    }
 }
 
 /// The self-illumination colour of each of `groups` (nwn-bake's: one a drawn, textured mesh, in node order) in `model`, the
