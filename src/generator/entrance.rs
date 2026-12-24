@@ -1026,23 +1026,47 @@ pub fn curtain(e: &Entrance, height: &dyn Fn(f32, f32) -> f32, origin: [f32; 3])
     c
 }
 
-/// How far the water over a mouth closed by it keeps off the rock (m), as a fall does (falls.rs `OFF_ROCK`).
-const WATER_OFF: f32 = 0.12;
+/// How far the water over a mouth closed by it keeps off the rock (m): rock slants up between two of its points.
+const WATER_OFF: f32 = 0.3;
+/// How much further out (m) the water over a mouth may stand from one metre across to the next.
+const SWELL: f32 = 0.5;
+/// How near (m) to its side a line stands clear of rock as if it stood there: rock between two lines came through the sheet.
+const NEAR: f32 = 0.4;
 
 /// Moves a line of the water over a mouth (area points, top to bottom) out from the hill where the ground stands over it: the
 /// rock raised beside the mouth stands out past the sheet, which ran down through it; now it runs down the rock's face. Never
 /// further in lower down, so it doesn't turn back into the rock; its foot, under the apron, moves with the point over it.
 fn off_rock(e: &Entrance, height: &dyn Fn(f32, f32) -> f32, pts: &mut [[f32; 3]]) {
-    let (a, _) = e.axes();
-    let mut shift = 0.0f32;
-    for p in pts.iter_mut() {
-        let z = (p[2] - e.floor).max(0.3);
-        let inside = |d: f32| height(p[0] - a[0] * d, p[1] - a[1] * d) - e.floor + WATER_OFF > z;
-        while shift < 4.0 && inside(shift) {
-            shift += 0.05;
+    let (a, b) = e.axes();
+    let (hw, n) = curtain_span(e);
+    let step = 2.0 * hw / n as f32;
+    let side = e.local(pts[0][0], pts[0][1]).1;
+    let inside = |x: f32, y: f32, z: f32, d: f32| height(x - a[0] * d, y - a[1] * d) - e.floor + WATER_OFF > (z - e.floor).max(0.3);
+    let (mut own, mut shifts) = (vec![0.0f32; pts.len()], vec![0.0f32; pts.len()]);
+    // (each line by its neighbours' shifts too, less SWELL a metre between: a line alone stepped out metres past the next, tearing
+    // the sheet's foot into rags)
+    let most = 4 * (4.0 / (SWELL * step)).ceil() as i32;
+    for k in -most..=most {
+        let by = k as f32 * step / 4.0;
+        if k != 0 && (side + by).abs() > hw + 1.0 {
+            continue;
         }
-        p[0] -= a[0] * shift;
-        p[1] -= a[1] * shift;
+        let mut shift = 0.0f32;
+        for ((p, s), own) in pts.iter().zip(&mut shifts).zip(&mut own) {
+            while shift < 4.0 && inside(p[0] + b[0] * by, p[1] + b[1] * by, p[2], shift) {
+                shift += 0.05;
+            }
+            if k == 0 {
+                *own = shift;
+            }
+            *s = s.max(shift - SWELL * (by.abs() - NEAR).max(0.0));
+        }
+    }
+    // (its own where rock stands further out before it)
+    for (p, (s, own)) in pts.iter_mut().zip(shifts.into_iter().zip(own)) {
+        let d = if inside(p[0], p[1], p[2], s) { own } else { s };
+        p[0] -= a[0] * d;
+        p[1] -= a[1] * d;
     }
 }
 
@@ -1815,5 +1839,30 @@ mod tests {
         let mut foam = [[20.0 + LIP - 0.9, 33.0, 0.0]];
         off_rock(&e, &h, &mut foam);
         assert!(h(foam[0][0], foam[0][1]) < 0.2, "foam on the rock at x {}", foam[0][0]);
+    }
+
+    #[test]
+    fn a_waterfalls_water_has_no_rags_where_a_rock_stands_out_beside_it() {
+        // A pillar 2.5 m proud of the lip, a metre wide, on one side of the mouth: the water swells round it, line by line.
+        let e = read(serde_json::json!({ "id": 1, "x": 20, "y": 30, "dir": 0, "width": 4, "depth": 4, "floor": 0, "kind": "waterfall" }));
+        let h = |x: f32, y: f32| {
+            let (u, v) = e.local(x, y);
+            if (1.6..=2.6).contains(&v) && u > -3.7 { 2.0 } else { (4.0 * u).clamp(0.0, 12.0) }
+        };
+        let c = curtain(&e, &h, [0.0; 3]);
+        let foot: Vec<f32> = (0..=10)
+            .filter_map(|j| {
+                let y = 30.0 - 3.0 + 0.5 * j as f32 + 0.5;
+                c.main
+                    .corners
+                    .iter()
+                    .filter(|p| (p[1] - y).abs() < 0.01)
+                    .map(|p| (p[2], p[0]))
+                    .min_by(|p, q| p.0.total_cmp(&q.0))
+                    .map(|p| p.1)
+            })
+            .collect();
+        assert!(foot.len() > 8 && foot.iter().any(|&x| x < 17.0), "the water stands before the pillar: {foot:?}");
+        assert!(foot.windows(2).all(|w| (w[1] - w[0]).abs() < 0.3), "its foot steps: {foot:?}");
     }
 }
