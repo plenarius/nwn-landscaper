@@ -8,8 +8,8 @@
 //! - `GET /api/geomorph-set?set=`: the set's `set.json`, each geomorph with a `preview` (a PNG data URI, top down).
 //! - `GET /api/geomorph?set=&id=`: `{ geomorph, ground: { width, size, heights, paint, materials, chasm?, blend?, lights } }`,
 //!   the ground's grids in base64 as `/api/canvas-save` sends a block's (paint under both its names) and the tile lights.
-//! - `POST /api/geomorph-save?set=&id=` with `{ name, ground, kind, roof, base?, clearance?, size?, weight?, no_mirror?,
-//!   override?, palette?, lists?, ... }`: the geomorph saved (the set made by its first save), answered with the sockets read from its
+//! - `POST /api/geomorph-save?set=&id=` with `{ name, ground, kind, roof, rock?, base?, clearance?, size?, weight?,
+//!   no_mirror?, override?, palette?, lists?, ... }`: the geomorph saved (the set made by its first save), answered with the sockets read from its
 //!   ground: `{ geomorph }`.
 //! - `DELETE /api/geomorph?set=&id=`: `{ deleted }`; a set goes with its last geomorph.
 //! - `POST /api/geomorph-generate?set=` with the settings (`crate::geomorph::plan::Settings`): `{ layout }`, or 422 with
@@ -188,6 +188,8 @@ struct SaveBody {
     kind: String,
     roof: f64,
     #[serde(default)]
+    rock: Option<f64>,
+    #[serde(default)]
     clearance: Option<f64>,
     #[serde(default)]
     size: Option<usize>,
@@ -230,6 +232,7 @@ fn save(root: &std::path::Path, set: &str, id: &str, body: &[u8]) -> Result<Valu
         lists["lights"] = l;
     }
     anyhow::ensure!(sent.base.is_none_or(f64::is_finite), "base: a height in metres");
+    anyhow::ensure!(sent.rock.is_none_or(|r| r.is_finite() && r > 0.0), "rock: metres over the floor");
     let palette: Vec<String> =
         sent.rest.get("palette").and_then(Value::as_array).into_iter().flatten().filter_map(|p| p.as_str().map(str::to_string)).collect();
     let objects = sent.rest.get("lists").cloned().unwrap_or(Value::Null);
@@ -245,6 +248,7 @@ fn save(root: &std::path::Path, set: &str, id: &str, body: &[u8]) -> Result<Valu
             size: sent.size,
             kind: sent.kind,
             roof: sent.roof,
+            rock: sent.rock,
             clearance: sent.clearance,
             ground,
             base: sent.base,
@@ -304,7 +308,7 @@ mod tests {
         assert!(error_json(&refused).1["connection"]["a"].is_array());
         // The area file's names, and a base sent: levels count from it.
         let g = &one["ground"];
-        let body = json!({ "ground": { "size": 4, "heights": g["heights"], "materials": g["materials"], "blend": g["blend"],
+        let mut body = json!({ "ground": { "size": 4, "heights": g["heights"], "materials": g["materials"], "blend": g["blend"],
             "chasm": null, "lights": [[28, 0]] }, "kind": "underground", "roof": 6, "base": -5 });
         let saved = save(&root, "mine", "tee3", &serde_json::to_vec(&body).unwrap()).unwrap();
         assert_eq!(saved["base"], -5.0);
@@ -312,6 +316,13 @@ mod tests {
         assert_eq!(saved["lists"]["lights"], json!([[28, 0]]));
         assert_eq!(get_one(&root, "mine", "tee3").unwrap()["ground"]["lights"], json!([[28, 0]]));
         delete(&root, "mine", "tee3").unwrap();
+        // A set from a cave with a raised roof keeps how high it is over the floor; one at the usual height says nothing.
+        body["rock"] = json!(12);
+        body["roof"] = json!(12);
+        save(&root, "tall", "tee", &serde_json::to_vec(&body).unwrap()).unwrap();
+        assert_eq!(get_set(&root, "tall").unwrap()["rock"], 12.0);
+        assert!(get_set(&root, "mine").unwrap().get("rock").is_none());
+        delete(&root, "tall", "tee").unwrap();
         delete(&root, "mine", "tee2").unwrap();
         assert_eq!(error_json(&get_set(&root, "mine").unwrap_err()).0, 404);
         let _ = std::fs::remove_dir_all(&root);

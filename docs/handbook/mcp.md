@@ -82,7 +82,7 @@ part it changed, the objects added).
 | Tools | What they do |
 |---|---|
 | `join_area`, `session_info` | Join an area's live session; the area's size, kind and textures, who is in, the last chat; an import's own objects by kind and its transitions, with where they lead; an import's baked pieces by kind |
-| `new_area` | Makes a new area from any of New area's starts, with its size, start height and module, and joins it; an area with that name is replaced only when asked, and never while someone is in it |
+| `new_area` | Makes a new area from any of New area's starts, with its size, start height, roof height (a cave or an interior) and module, and joins it; an area with that name is replaced only when asked, and never while someone is in it |
 | `view_map` | The map from above, drawn in a fraction of a second: textures, slopes, water, walls, fences, hedges, bridges, objects and things (an import's own too, transitions in yellow), a grid in metres |
 | `inspect_region` | A rectangle, or one point, in numbers: heights, textures by share, water, objects, things and an import's own objects in it; each baked piece with its kind (tile, tree, plant, rock, structure), size and textures |
 | `list_textures`, `list_placeables`, `list_blueprints`, `list_starters` | What there is to paint (each texture with its colour, to keep one surface in textures of nearly one colour), place (with its size in metres) and add, and what `new_area` can start as |
@@ -106,6 +106,7 @@ part it changed, the objects added).
 | `paint_lights` | The tiles' own lights, as the Light tool gives them: a look or two colours, on some tiles or all |
 | `add_things`, `edit_thing`, `remove_things` | Creatures, waypoints, triggers, doors and the rest |
 | `list_looks`, `set_look` | The area's look by name: light, sky, fog, water, moving grass, weather, music and ambient sound, all in one undo step |
+| `set_roof` | A cave's or an interior's roof height, and the ceiling height it keeps over every floor |
 | `set_area` | Any other of the area's settings, by its path |
 | `undo`, `redo` | Its own last change, as yours |
 | `chat_send`, `wait_for_chat` | Talk; wait until a person says something |

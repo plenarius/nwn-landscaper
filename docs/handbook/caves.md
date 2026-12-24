@@ -41,10 +41,23 @@ ramp at alternating ends. Each floor takes two tiles across the box; the halls r
 Set **Floors**, **Drop per floor** (5 m gives a 14 degree ramp over 20 m), the **Ceiling** and the side to start from. One Undo
 takes it all back.
 
+## Roof height
+
+A cave or an interior starts with its roof 6 m over the floor you dig down to. **Roof height** in **New area** makes it higher or
+lower from the start, and **Area > Roof height** changes it at any time, from 3 to 20 m. The rock goes up or down with the roof;
+the floors you dug, their paint and what stands on them stay, and what you dig next still goes down to the same floor. A roof
+can't be lowered onto a floor: it leaves 2 m over the highest.
+
+A tall roof hides nothing from above. The walls and the ceiling go all the way up, but the black over the rock stays 6 m over the
+floor, so the game's usual camera sees as much of a hall 14 m high as of one 6 m high.
+
+For more depth instead, dig further down: **Lower** a floor, lay a **Ramp** with a negative **Rise**, or cut a **Descent**.
+
 ## Ceiling height
 
-**Area > Ceiling height** keeps the same headroom over the floor everywhere. Without it the area has one flat roof, so a passage
-that descends gets taller walls the lower it goes.
+**Area > Ceiling height** keeps the same headroom over the floor everywhere, up to the roof. Without it the area has one flat
+roof, so a passage that descends gets taller walls the lower it goes. It never lifts the ceiling over the roof: for more room over
+the first floor, raise **Roof height**.
 
 ## The ceiling
 

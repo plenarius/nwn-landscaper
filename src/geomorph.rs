@@ -366,6 +366,9 @@ impl Geomorph {
     }
 }
 
+/// Metres of rock over the floor of a cave whose file says nothing else (the editor's CAVE_ROCK).
+pub const ROCK: f64 = 6.0;
+
 /// A set, as `set.json` holds it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Set {
@@ -376,6 +379,9 @@ pub struct Set {
     /// `underground` or `interior`, as an area's kind.
     pub kind: String,
     pub roof: f64,
+    /// Metres of rock from the floor up to `roof`, when not the usual 6.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rock: Option<f64>,
     #[serde(default)]
     pub clearance: Option<f64>,
     pub geomorphs: Vec<Geomorph>,
@@ -481,6 +487,7 @@ pub struct Save {
     pub size: Option<usize>,
     pub kind: String,
     pub roof: f64,
+    pub rock: Option<f64>,
     pub clearance: Option<f64>,
     pub ground: Block,
     /// The height levels count from; None: read from the ground.
@@ -510,6 +517,7 @@ pub fn save(root: &Path, set: &str, s: Save) -> Result<Geomorph> {
                 size: s.size.unwrap_or((n - 1) / TILE_SAMPLES),
                 kind: s.kind.clone(),
                 roof: s.roof,
+                rock: s.rock.filter(|r| *r != ROCK),
                 clearance: s.clearance,
                 geomorphs: Vec::new(),
             }
@@ -771,6 +779,7 @@ mod tests {
             size: None,
             kind: "underground".into(),
             roof: 6.0,
+            rock: None,
             clearance: None,
             ground: b,
             base: None,

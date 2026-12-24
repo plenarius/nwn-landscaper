@@ -436,6 +436,9 @@ pub(crate) fn request(text: &str) -> Result<Request> {
         if let Some(roof) = number("roof") {
             query.push(("roof", roof));
         }
+        if let Some(rock) = number("rock") {
+            query.push(("rock", rock));
+        }
         if let Some(c) = number("clearance").filter(|_| o["clearance"].as_f64().is_some_and(|c| c > 0.0)) {
             query.push(("clearance", c));
         }
@@ -1172,6 +1175,8 @@ mod tests {
         let w = 49 + 160;
         let (h, _, j) = split(&r, w * w);
         assert_eq!(j["chasm"], json!([[50, 2]]));
+        let tall = saved(json!({ "kind": "underground", "roof": 14, "rock": 14, "clearance": 9 }));
+        assert!(request(&tall.to_string()).unwrap().query.ends_with("&kind=underground&roof=14&rock=14&clearance=9&module=mod1"));
         // A band saved as its fill, of an edge since dug open, is filled again from the edge as it is now; one shaped is kept.
         let flat = |filled: bool| {
             let b64 = |b: Vec<u8>| base64::engine::general_purpose::STANDARD.encode(b);
