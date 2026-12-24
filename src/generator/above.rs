@@ -26,15 +26,29 @@ const SHADOW_LENGTH: f32 = 0.5;
 /// it samples is still there. (A 20 by 20 area's 1024-texel baked tiles took 2.1 GB decoded with their mips; at this size, 130 MB.)
 const BAKED_SIDE: usize = (MINIMAP * OVERSAMPLE * 4) as usize;
 
+/// Pixels a side of a blended tile's picture: as many as the top view draws the tile in (each the mean of its ground, so finer
+/// ones look the same and take the export seconds longer).
+pub(super) const BLENDED_SIDE: u32 = MINIMAP * OVERSAMPLE;
+
+/// A tile of blended ground as the top view draws it: nwn-bake has no blend shader and draws the texture the mesh names, one paint
+/// over the whole tile, so `picture`, the tile's ground baked at [`BLENDED_SIDE`], is laid over its square instead.
+pub(super) struct Blended {
+    pub tile: [usize; 2],
+    /// The textures its blended meshes name.
+    pub bitmaps: [String; 2],
+    pub picture: mg_image::Rgba,
+}
+
 /// The area `area` (`are`, `git`) drawn from above, north up, at [`OVERSAMPLE`] pixels a minimap pixel, with the game opened over
 /// `haks` (the module's hak list: the area's own hak, then the shared one). `baked`: the tiles' baked ground textures (DDS) as the
-/// area's hak has them, read at [`BAKED_SIDE`].
+/// area's hak has them, read at [`BAKED_SIDE`]. `blended`: its tiles of blended ground.
 pub(super) fn top_view(
     haks: &[String],
     area: &str,
     are: mg_gff::Gff,
     git: Option<mg_gff::Gff>,
     baked: &[(ResRef, &[u8])],
+    blended: &[Blended],
 ) -> Result<Picture> {
     let t0 = std::time::Instant::now();
     let mut game = crate::models::open_game(nwn_bake::game::Haks::List(haks.to_vec()), nwn_bake::game::Tlk::None)?;
@@ -53,6 +67,7 @@ pub(super) fn top_view(
     // nwn-bake draws both sides.
     scene.triangles.retain(|t| !looks_down(t.p));
     leave_out_mist(&mut scene);
+    lay_blended(&mut scene.textures, &mut scene.triangles, blended, super::tiles_x(), super::height);
     let size = scene.size();
     if std::env::var_os("LS_TIMING").is_some() {
         progress!("  minimap: game opened {t_open:.1}s, scene {:.1}s", t0.elapsed().as_secs_f32() - t_open);
@@ -69,6 +84,35 @@ pub(super) fn top_view(
     };
     let rendered = nwn_bake::iso::render(&scene, &o)?;
     rendered.pictures.into_iter().next().context("no top view")
+}
+
+/// Lays each blended tile's picture over its square, on the ground's faces: those of its model in its blended meshes' textures, with
+/// no corner a metre above the ground (a wall's or a rock's may be in the same texture). `width`: tiles a row.
+fn lay_blended(
+    textures: &mut Vec<nwn_bake::area::SceneTexture>,
+    faces: &mut [nwn_bake::area::Triangle],
+    blended: &[Blended],
+    width: usize,
+    ground: impl Fn(f32, f32) -> f32,
+) {
+    let own = textures.len();
+    let tiles: std::collections::HashMap<u32, usize> =
+        blended.iter().enumerate().map(|(k, b)| ((b.tile[1] * width + b.tile[0]) as u32, k)).collect();
+    textures.extend(blended.iter().map(|b| {
+        let name = format!("blended ground {} {}", b.tile[0], b.tile[1]);
+        let image = nwn_bake::texture::Mipped::new(name.clone(), &b.picture);
+        nwn_bake::area::SceneTexture { name, image: Some(std::sync::Arc::new(image)) }
+    }));
+    for f in faces {
+        let nwn_bake::area::Part::Tile(i) = f.part else { continue };
+        let Some(&k) = tiles.get(&i) else { continue };
+        let b = &blended[k];
+        let named = textures.get(f.texture as usize).is_some_and(|t| b.bitmaps.iter().any(|m| m.eq_ignore_ascii_case(&t.name)));
+        if named && f.p.iter().all(|p| p[2] < ground(p[0], p[1]) + 1.0) {
+            f.texture = (own + k) as u32;
+            f.uv = f.p.map(|p| super::painter::picture_uv([p[0] / TILE - b.tile[0] as f32, p[1] / TILE - b.tile[1] as f32]));
+        }
+    }
 }
 
 /// Takes the mist ([`crate::mist`]) out of `scene`: only its shader makes it faint, and nwn-bake, without it, draws solid white.
@@ -192,6 +236,28 @@ mod tests {
         textures.truncate(1);
         drop_mist(&textures, &mut faces);
         assert_eq!(faces.len(), 2);
+    }
+
+    /// A blended tile's ground is drawn by its own picture, laid once over the tile's square; a wall in the same texture, another
+    /// texture and another tile keep their own.
+    #[test]
+    fn a_blended_tile_s_ground_is_drawn_by_its_own_picture() {
+        let blended = [Blended { tile: [2, 1], bitmaps: ["LS_Grass".into(), "ls_grass".into()], picture: grey() }];
+        let mut textures: Vec<_> = ["ls_grass", "ls_rock"].map(|n| nwn_bake::area::SceneTexture { name: n.into(), image: None }).into();
+        let face = |texture, tile, z| nwn_bake::area::Triangle {
+            p: [[20.0, 10.0, 5.0], [30.0, 10.0, 5.0], [25.0, 20.0, z]],
+            uv: [[7.0; 2]; 3],
+            texture,
+            part: nwn_bake::area::Part::Tile(tile),
+            chasm: false,
+        };
+        // (Three tiles a row: tile (2, 1) is number 5.)
+        let mut faces = [face(0, 5, 5.0), face(0, 5, 8.0), face(1, 5, 5.0), face(0, 4, 5.0)];
+        lay_blended(&mut textures, &mut faces, &blended, 3, |_, _| 5.0);
+        assert_eq!(faces.each_ref().map(|f| f.texture), [2, 0, 1, 0]);
+        assert!(textures[2].image.is_some());
+        assert_eq!(faces[0].uv, [[0.0, 0.0], [1.0, 0.0], [0.5, 1.0]].map(super::super::painter::picture_uv));
+        assert_eq!(faces[1].uv, [[7.0; 2]; 3]);
     }
 
     /// A top view of a `tiles` area at [`OVERSAMPLE`], each pixel coloured by where it is: red the column, green the row (from

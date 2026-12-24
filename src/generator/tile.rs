@@ -247,13 +247,8 @@ pub(super) fn tile_model(
         Some(p) => {
             match p.tile_materials(tx, ty).as_slice() {
                 // Blended ground: box mapped in its most painted texture (what viewers without the shader draw), blended by the shader.
-                _ if blend.is_some() => {
-                    let m = p.nearest(ox, oy);
-                    let m = if blend.as_ref().is_some_and(|(paints, _)| paints.contains(&m)) {
-                        m
-                    } else {
-                        blend.as_ref().map_or(m, |b| b.0[0])
-                    };
+                _ if let Some((paints, _)) = &blend => {
+                    let m = p.blend_bitmap(tx, ty, paints);
                     let bitmap = paint::resref(&p.hm.palette[m as usize]);
                     lit(&mut s, format!("{name}_gnd"), &bitmap, &ground, Mapping::Boxed(p.repeat(m)), true, true);
                 }
