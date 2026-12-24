@@ -330,6 +330,44 @@ fn facade_top(e: &Entrance) -> f32 {
     e.height + 1.8
 }
 
+/// Metres between the samples an entrance's `was` counts in (the editor's grid).
+const SAMPLE: f32 = 0.625;
+
+/// The heights `j`'s `was` holds (base64 of 32-bit floats, five a sample: its column and row from the mouth's, its height, paint
+/// and softness), by sample; empty without one, or for one that can't be read. The mouth is at (`x`, `y`).
+pub fn was_heights(j: &serde_json::Value, x: f32, y: f32) -> std::collections::HashMap<(i64, i64), f32> {
+    use base64::Engine;
+    let bytes = j["was"].as_str().and_then(|s| base64::engine::general_purpose::STANDARD.decode(s).ok()).unwrap_or_default();
+    // (rounded as the editor's Math.round)
+    let (mi, mj) = ((x / SAMPLE + 0.5).floor() as i64, (y / SAMPLE + 0.5).floor() as i64);
+    let list: Vec<f32> = bytes.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
+    list.as_chunks::<5>().0.iter().filter(|s| s[2].is_finite()).map(|s| ((mi + s[0] as i64, mj + s[1] as i64), s[2])).collect()
+}
+
+/// The hill `e` was cut into, as it was before, over its floor at (u, v).
+fn hill(e: &Entrance, u: f32, v: f32, height: &dyn Fn(f32, f32) -> f32) -> f32 {
+    let (x, y) = e.at(u, v);
+    let (i, j) = ((x / SAMPLE).floor(), (y / SAMPLE).floor());
+    let (fx, fy) = (x / SAMPLE - i, y / SAMPLE - j);
+    let sample = |a: f32, b: f32| {
+        let (i, j) = (i + a, j + b);
+        e.was.get(&(i as i64, j as i64)).copied().unwrap_or_else(|| height(i * SAMPLE, j * SAMPLE))
+    };
+    let near = sample(0.0, 0.0) * (1.0 - fx) + sample(1.0, 0.0) * fx;
+    let far = sample(0.0, 1.0) * (1.0 - fx) + sample(1.0, 1.0) * fx;
+    near * (1.0 - fy) + far * fy - e.floor
+}
+
+/// How far (0 to 1) the hill `e` was cut into is a cliff standing over the whole mouth: 0 for a mound raised round it, a built
+/// one, or one saved without its ground (js/entrance.js `hill`).
+fn cliff(e: &Entrance, height: &dyn Fn(f32, f32) -> f32) -> f32 {
+    if e.was.is_empty() || reach(e) == 0.0 || matches!(e.kind, Kind::Gate | Kind::Barrow) {
+        return 0.0;
+    }
+    let over = [e.depth / 2.0, e.depth].into_iter().flat_map(|u| [-1.0, 0.0, 1.0].map(|k| (u, k * e.width / 2.0)));
+    smoothstep(0.0, 1.5, over.map(|(u, v)| hill(e, u, v, height) - under(e, u, v) - THICK).fold(f32::MAX, f32::min))
+}
+
 /// The roof's top over the floor at (u, v), from the ground `height` (area metres to height) round the opening.
 /// Past the rock's sides and back (out to [`reach`]) it runs on to the ground, a little under it.
 pub fn top(e: &Entrance, u: f32, v: f32, height: &dyn Fn(f32, f32) -> f32) -> f32 {
@@ -362,9 +400,10 @@ pub fn top(e: &Entrance, u: f32, v: f32, height: &dyn Fn(f32, f32) -> f32) -> f3
     let (p10, p11) = ((back(0.0) + left(1.0)) / 2.0, (back(1.0) + right(1.0)) / 2.0);
     let coons = (1.0 - s) * front(t) + s * back(t) + (1.0 - t) * left(s) + t * right(s)
         - ((1.0 - s) * (1.0 - t) * p00 + (1.0 - s) * t * p01 + s * (1.0 - t) * p10 + s * t * p11);
-    let roof = coons.max(under(e, u.min(e.depth), v) + THICK);
+    let rock = under(e, u.min(e.depth), v) + THICK;
+    let blended = coons.max(rock);
     if r == 0.0 {
-        return roof;
+        return blended;
     }
     // (under the ground by the time it is a little past the rock, so the two never draw in the same place; and never over both the
     // ground there and where it ends: a blend across a hill higher on one side stood over the low side's ground, while over a cut the
@@ -372,8 +411,16 @@ pub fn top(e: &Entrance, u: f32, v: f32, height: &dyn Fn(f32, f32) -> f32) -> f3
     let out = ((u - e.depth).max(v.abs() - vr) / r).clamp(0.0, 1.0);
     let w = (4.0 * out).min(1.0);
     let end = ground(if u > e.depth { u1 } else { u }, if v.abs() > vr { vo.copysign(v) } else { v });
-    let cap = roof.min(ground(u, v).max(end));
-    roof + (cap - roof) * w - SINK * w
+    let cap = blended.min(ground(u, v).max(end));
+    let roof = blended + (cap - blended) * w;
+    // (a cliff's own face and top: the blend bulged over the bed of a stream on it, and stood out of the face half way down)
+    let k = cliff(e, height);
+    if k == 0.0 {
+        return roof - SINK * w;
+    }
+    let face = hill(e, u, v, height);
+    let own = face.max(rock) * (1.0 - w) + face * w;
+    roof + (own - roof) * k - SINK * w
 }
 
 /// The top of an entrance's hood at (x, y), the highest where hoods overlap, or None where none is: rock falling water runs over
@@ -383,9 +430,40 @@ pub fn hood_top(entrances: &[Entrance], x: f32, y: f32, height: &dyn Fn(f32, f32
         .iter()
         .filter_map(|e| {
             let (u, v) = e.local(x, y);
-            (u <= e.depth && v.abs() <= e.width / 2.0 + side(e) && u >= lip(e, v)).then(|| e.floor + top(e, u, v, height))
+            let (r, vr) = (reach(e), e.width / 2.0 + side(e));
+            if u > e.depth + r || v.abs() > vr + r || u < lip(e, v) {
+                return None;
+            }
+            let z = e.floor + top(e, u, v, height);
+            // (past its rock it is the roof only over the cut's slanting edge, which it covers)
+            ((u <= e.depth && v.abs() <= vr) || z > height(x, y)).then_some(z)
         })
         .reduce(f32::max)
+}
+
+/// The floor of the entrance whose rock, over its mouth or raised beside it, (x, y) is on, or None: what a fall thrown off the edge
+/// above clears (js/entrance.js `mouthFloor`).
+pub fn mouth_floor(entrances: &[Entrance], x: f32, y: f32) -> Option<f32> {
+    let on = |e: &&Entrance| {
+        let (u, v) = e.local(x, y);
+        u >= -2.0 && u <= e.depth && v.abs() <= e.width / 2.0 + 2.0
+    };
+    entrances.iter().filter(on).map(|e| e.floor).reduce(f32::max)
+}
+
+/// Whether falling water covers `e`'s mouth, one of its `lines` (each its points from top to foot) after another past all of it: it
+/// has then no water of its own (js/entrance.js `coverMouths`).
+pub fn covered<'a>(e: &Entrance, lines: impl Iterator<Item = &'a [[f32; 3]]>) -> bool {
+    let hw = e.width / 2.0;
+    let mut past: Vec<f32> = lines
+        // (where it is down before the mouth's middle height, out from its face)
+        .filter_map(|pts| pts.iter().find(|p| p[2] < e.floor + e.height / 2.0))
+        .map(|p| e.local(p[0], p[1]))
+        .filter(|&(u, v)| u < FACE && u > -5.0 && v.abs() < hw + 1.0)
+        .map(|(_, v)| v)
+        .collect();
+    past.sort_by(f32::total_cmp);
+    past.len() > 1 && past[0] <= 0.3 - hw && past[past.len() - 1] >= hw - 0.3 && past.windows(2).all(|w| w[1] - w[0] < 1.1)
 }
 
 /// Whether (x, y), its ground at `z`, is the ground before or beside a cave behind falling water, not the rock over it: cut dry, in
@@ -724,7 +802,7 @@ pub fn scenery(e: &Entrance, height: &dyn Fn(f32, f32) -> f32) -> Scenery {
         quad(&mut sc.back, q, out);
     }
     frame(e, &mut sc, height);
-    if e.closure == Closure::Water {
+    if e.closure == Closure::Water && !falls::covers(e) {
         water_lip(e, &mut sc.rock, height);
     }
     sc
@@ -948,7 +1026,7 @@ fn frame(e: &Entrance, sc: &mut Scenery, height: &dyn Fn(f32, f32) -> f32) {
 /// landing, for the foam). Tile-centred by `origin`. (The stock fall's flipbook, in overlapping streams, read as stripes.)
 pub fn curtain(e: &Entrance, height: &dyn Fn(f32, f32) -> f32, origin: [f32; 3]) -> falls::Curtain {
     let mut c = falls::Curtain::default();
-    if e.closure != Closure::Water {
+    if e.closure != Closure::Water || falls::covers(e) {
         return c;
     }
     let (hw, n) = curtain_span(e);
@@ -1126,7 +1204,7 @@ fn curtain_span(e: &Entrance) -> (f32, usize) {
 pub fn spray() -> Vec<([f32; 3], f32)> {
     let Some(hm) = heightmap::current() else { return Vec::new() };
     let mut out = Vec::new();
-    for e in hm.entrances.iter().filter(|e| e.closure == Closure::Water) {
+    for e in hm.entrances.iter().filter(|e| e.closure == Closure::Water && !falls::covers(e)) {
         let (hw, _) = curtain_span(e);
         let u = (if e.kind.square() { FACE } else { LIP }) - 0.9;
         let n = (2.0 * hw / 1.5).ceil() as usize;
@@ -1238,6 +1316,7 @@ impl Entrance {
                 })
                 .collect(),
             surface: j["surface"].as_u64().filter(|s| *s <= heightmap::MAX_SURFACE).map(|s| s as u32),
+            was: Default::default(),
         }
     }
 }

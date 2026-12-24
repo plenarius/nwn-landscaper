@@ -110,6 +110,8 @@ pub struct Entrance {
     pub textures: Vec<(String, String)>,
     /// Its floor's walkmesh surface (a surfacemat.2da row); None: its kind's.
     pub surface: Option<u32>,
+    /// The heights of the ground samples (column, row) its carving changed, as they were (`was`): the hill it was cut into.
+    pub was: Arc<std::collections::HashMap<(i64, i64), f32>>,
 }
 
 /// How a bridge is built (bridge.rs): what it is made of and what holds it up.
@@ -617,6 +619,7 @@ pub fn entrances_of(list: &serde_json::Value) -> Result<Vec<Entrance>> {
                 Some(([g("x")?, g("y")?, g("z")?], g("bearing")?))
             })(),
             no_door: e["door"] == false,
+            was: Arc::new(crate::generator::entrance::was_heights(e, x, y)),
             ..Entrance::options(e)
         });
     }

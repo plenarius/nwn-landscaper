@@ -44,6 +44,11 @@ const GROUND_RUN: f32 = 0.6;
 /// How far (m) either side of a column's line the rock it runs down is looked at: a sample's half width and the fringe, so
 /// the curtain's sides stand off a side wall too.
 const BESIDE: f32 = 0.85;
+/// The fastest the water is thrown off the edge over a cave's mouth, to fall clear (m) of the rock over it, and how far beside the
+/// mouth the fall still leaves faster, less and less, so it stays one sheet.
+const THROW_MAX: f32 = 3.0;
+const THROW_CLEAR: f32 = 0.3;
+const THROW_BESIDE: f32 = 2.5;
 /// How far (m) the curtain starts back over the upper water and runs on into the lower, hiding both joins; how deep (m) under
 /// the upper water its back edge starts.
 const OVERLAP: f32 = 0.3;
@@ -170,6 +175,10 @@ pub trait Terrain {
     fn drawn(&self, x: f32, y: f32) -> f32 {
         self.ground(x, y)
     }
+    /// The floor of the cave whose rock, over its mouth or raised beside it, (x, y) is on; None elsewhere.
+    fn mouth(&self, _x: f32, _y: f32) -> Option<f32> {
+        None
+    }
     /// Whether (x, y) is on a cave's hood, part of [`Terrain::ground`] but no ground a fall lands on: it runs on off its lip.
     fn hood(&self, _x: f32, _y: f32) -> bool {
         false
@@ -222,6 +231,9 @@ impl Terrain for heightmap::Heightmap {
         }
         super::entrance::hood_top(&self.entrances, x, y, &|x, y| self.at(x, y)).map_or(g, |h| h.max(g))
     }
+    fn mouth(&self, x: f32, y: f32) -> Option<f32> {
+        super::entrance::mouth_floor(&self.entrances, x, y)
+    }
     fn hood(&self, x: f32, y: f32) -> bool {
         !self.entrances.is_empty() && super::entrance::hood_top(&self.entrances, x, y, &|x, y| self.at(x, y)).is_some()
     }
@@ -239,6 +251,25 @@ impl Terrain for heightmap::Heightmap {
     }
 }
 
+/// How fast water leaves the edge at `start`, `z` high, falling the way `dir`: as off any edge, but over a cave's mouth fast
+/// enough to fall in one sheet clear of the rock over the mouth and beside it (js/falls.js `throwSpeed`).
+fn throw_speed(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], z: f32) -> f32 {
+    let mut speed = LIP_SPEED;
+    for b in (-4..=4).map(|k| k as f32 * 0.5) {
+        for d in (1..=60).map(|q| q as f32 * 0.1) {
+            let (x, y) = (start[0] + dir[0] * d - dir[1] * b, start[1] + dir[1] * d + dir[0] * b);
+            let Some(floor) = t.mouth(x, y) else { continue };
+            let g = t.drawn(x, y);
+            if g < floor + 1.0 || z - g < MIN_DROP {
+                continue;
+            }
+            let over = d / ((z - g - OFF_ROCK - THROW_CLEAR) / 4.9).sqrt();
+            speed = speed.max(LIP_SPEED + (over - LIP_SPEED) * (1.0 - b.abs() / THROW_BESIDE));
+        }
+    }
+    speed.min(THROW_MAX)
+}
+
 /// The column from area point `start` (on the water, or on a drawn lip) the way `dir` (unit), its water at `top`.
 pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: Ends) -> Option<Column> {
     let at = |d: f32| [start[0] + dir[0] * d, start[1] + dir[1] * d];
@@ -246,13 +277,13 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
     // never more than a stand-off over where it is or over its own water. Rock beside it standing higher is a wall it passes:
     // taken as its floor, a bank beside a stream's step lifted the sheet metres up the bank.
     let side = [-dir[1], dir[0]];
-    let floor = |d: f32, z: f32| {
+    let floor = |d: f32, z: f32, thrown: bool| {
         let [x, y] = at(d);
         let cap = z.min(top) + OFF_ROCK + BANK;
         let rock = |k: f32| t.drawn(x + side[0] * k * BESIDE, y + side[1] * k * BESIDE) + OFF_ROCK;
         let own = rock(0.0).min(cap);
-        // (before a cave it falls clear of the rock cut away beside it)
-        if ends == Ends::Water && t.lands(x, y, own) {
+        // (before a cave it falls clear of the rock cut away beside it, and so where it is thrown over one)
+        if thrown || ends == Ends::Water && t.lands(x, y, own) {
             return own;
         }
         [-1.0, -0.5, 0.5, 1.0].iter().map(|&k| rock(k)).filter(|&f| f <= cap).fold(own, f32::max)
@@ -273,7 +304,7 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
     let mut grounded = false;
     // The water: on its shelf until the first edge, then thrown, landing on rock or a ledge and thrown again from its edge.
     let mut z = top + 0.02;
-    let mut flight: Option<(f32, f32)> = None;
+    let mut flight: Option<(f32, f32, f32)> = None;
     let (mut ledge, mut level_run) = (0.0f32, 0.0f32);
     let (mut launches, mut ledges) = (Vec::new(), Vec::new());
     let mut d = 0.0;
@@ -298,7 +329,7 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
             if g < top - BRINK && water.is_none_or(|l| l < top - MIN_DROP) && t.ground(ax, ay) <= g {
                 brink = Some(d);
                 launches.push(d);
-                flight = Some((d, z));
+                flight = Some((d, z, throw_speed(t, [x, y], dir, z)));
             }
         } else {
             let lower = water.filter(|&l| l < top - MIN_DROP);
@@ -310,9 +341,9 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
                 return None;
             }
             match flight {
-                Some((d0, z0)) => {
-                    let s = (d - d0) / LIP_SPEED;
-                    let f = floor(d, z);
+                Some((d0, z0, speed)) => {
+                    let s = (d - d0) / speed;
+                    let f = floor(d, z, speed > LIP_SPEED);
                     z = z0 - 4.9 * s * s;
                     if z < f {
                         z = f;
@@ -333,7 +364,7 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
                         }
                         z = g + OFF_ROCK;
                     }
-                    let f = floor(d, z);
+                    let f = floor(d, z, false);
                     let steep = z - f > STEP;
                     z = f;
                     let [ax, ay] = at(d + STEP);
@@ -342,8 +373,11 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
                         // (thrown on as fast as it ran down the rock behind, so the line bends smoothly, with no kink)
                         let [bx, by] = at(d - STEP);
                         let behind = (t.ground(bx, by) - g) / STEP;
-                        let lead = behind.max(0.0) * LIP_SPEED * LIP_SPEED / 9.8;
-                        flight = Some((d - lead, z + 4.9 * (lead / LIP_SPEED).powi(2)));
+                        // (off a ledge's edge as off the brink, or down again within a metre of the brink)
+                        let speed = if behind < 1.0 || top - z < 1.0 { throw_speed(t, [x, y], dir, z) } else { LIP_SPEED };
+                        let run = if behind >= 1.0 && speed > LIP_SPEED { 0.0 } else { behind.max(0.0) };
+                        let lead = run * speed * speed / 9.8;
+                        flight = Some((d - lead, z + 4.9 * (lead / speed).powi(2), speed));
                         // (the edge of a ledge: not the steep rock it runs down, where it leaves the rock at every step)
                         if behind < 1.0 {
                             launches.push(d);
@@ -365,10 +399,12 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
                     if !lands && ledge > LEDGE_MAX {
                         return None;
                     }
-                    if lands && top - z >= MIN_DROP && level_run >= LAND_RUN {
+                    // (before a cave the level ground is its apron, half a metre of it left past the sheet)
+                    let run = if ends == Ends::Water { LAND_RUN / 2.0 } else { LAND_RUN };
+                    if lands && top - z >= MIN_DROP && level_run >= run {
                         // (where the level ground begins; on to where the water is down on it, past the rock the game
                         // draws over a cliff's foot)
-                        let back = d - LAND_RUN;
+                        let back = d - run;
                         let [bx, by] = at(back);
                         let low = t.ground(bx, by) + OFF_ROCK + 0.05;
                         let back = dist.iter().zip(&line).find(|(e, p)| **e >= back - 1e-4 && p[2] <= low).map_or(back, |(e, _)| *e);
@@ -1095,6 +1131,20 @@ fn all_columns(hm: &Arc<heightmap::Heightmap>, sheet: bool) -> Vec<(Column, bool
     out
 }
 
+/// Whether a fall of the loaded area covers the mouth of its entrance `e` (entrance.rs `covered`); found once an area.
+pub fn covers(e: &heightmap::Entrance) -> bool {
+    static CACHE: Mutex<Option<(u64, usize, Vec<u32>)>> = Mutex::new(None);
+    let Some(hm) = heightmap::current() else { return false };
+    let key = (hm.serial, Arc::as_ptr(&hm) as usize);
+    let mut cache = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !cache.as_ref().is_some_and(|c| (c.0, c.1) == key) {
+        let cols = all_columns(&hm, true);
+        let under = hm.entrances.iter().filter(|e| super::entrance::covered(e, cols.iter().map(|(c, _)| c.points.as_slice())));
+        *cache = Some((key.0, key.1, under.map(|e| e.id).collect()));
+    }
+    cache.as_ref().is_some_and(|c| c.2.contains(&e.id))
+}
+
 /// The columns and falls [`spray_points`] last found, with the area it found them in.
 static FOUND: Mutex<Option<(u64, usize, usize, usize)>> = Mutex::new(None);
 
@@ -1760,6 +1810,78 @@ mod tests {
                 !(u > 0.0 && u < e.depth && v.abs() < 1.25 && p[2] < e.floor + crate::generator::entrance::under(&e, u, v))
             }));
         }
+    }
+
+    /// A 12 m cliff facing west at x 22.5, 2 m thick, a cave behind falling water cut into its foot, with the ground its carving
+    /// changed as the editor saves it (`was`), or without.
+    fn cliff_cave(was: bool) -> (heightmap::Entrance, impl Fn(f32, f32) -> f32) {
+        use base64::Engine;
+        let cliff = |x: f32| (6.0 * (x - 22.5)).clamp(0.0, 12.0);
+        let mut list = Vec::new();
+        for (i, j) in (-3..=8).flat_map(|i| (-3..=3).map(move |j| (i, j))) {
+            let x = (36 + i) as f32 * 0.625;
+            for v in [i as f32, j as f32, cliff(x), 0.0, 0.0] {
+                list.extend(v.to_le_bytes());
+            }
+        }
+        let mut j =
+            serde_json::json!([{ "id": 1, "x": 22.5, "y": 25, "dir": 0, "width": 2.5, "depth": 4, "floor": 0, "kind": "waterfall" }]);
+        if was {
+            j[0]["was"] = base64::engine::general_purpose::STANDARD.encode(list).into();
+        }
+        let e = heightmap::entrances_of(&j).unwrap().remove(0);
+        let cut = e.clone();
+        let ground = move |x: f32, y: f32| {
+            let (u, v) = cut.local(x, y);
+            if v.abs() <= 1.25 && (-1.5..=4.0).contains(&u) { 0.0 } else { cliff(x) }
+        };
+        (e, ground)
+    }
+
+    #[test]
+    fn a_roof_over_a_cave_in_a_cliff_is_the_cliff_as_it_was() {
+        let (e, h) = cliff_cave(true);
+        assert_eq!(e.was.len(), 12 * 7);
+        for (u, v) in (26..40).flat_map(|u| [-1.0, 0.0, 1.0].map(|v| (u as f32 / 10.0, v))) {
+            let top = crate::generator::entrance::top(&e, u, v, &h);
+            assert!((top - 12.0).abs() < 0.05, "at u {u} v {v}: {top}");
+        }
+    }
+
+    #[test]
+    fn a_fall_over_a_cave_is_thrown_clear_of_the_rock_over_its_mouth() {
+        let (e, h) = cliff_cave(true);
+        struct Cave<'a, F>(&'a [heightmap::Entrance], F);
+        impl<F: Fn(f32, f32) -> f32> Terrain for Cave<'_, F> {
+            fn ground(&self, x: f32, y: f32) -> f32 {
+                let g = (self.1)(x, y);
+                crate::generator::entrance::hood_top(self.0, x, y, &self.1).map_or(g, |t| t.max(g))
+            }
+            fn water(&self, x: f32, _: f32) -> Option<f32> {
+                (x > 25.0).then_some(12.4)
+            }
+            fn mouth(&self, x: f32, y: f32) -> Option<f32> {
+                crate::generator::entrance::mouth_floor(self.0, x, y)
+            }
+            fn lands(&self, x: f32, y: f32, z: f32) -> bool {
+                crate::generator::entrance::fall_lands(self.0, x, y, z)
+            }
+        }
+        let caves = [e.clone()];
+        let t = Cave(&caves, h);
+        let lines: Vec<Column> =
+            (0..=6).map(|k| march(&t, [25.3, 23.5 + 0.5 * k as f32], [-1.0, 0.0], 12.4, Ends::Water).expect("a fall")).collect();
+        for c in &lines {
+            let (u, _) = e.local(c.foot[0], c.foot[1]);
+            assert!(u < 0.0 && c.foot[2].abs() < 0.3, "lands at {:?}", c.foot);
+            // Never level over a ledge on its way, and clear of the rock.
+            let air: Vec<_> = c.points.iter().filter(|p| p[2] < 11.0 && p[2] > 1.0).collect();
+            assert!(air.len() > 3 && air.windows(2).all(|w| w[0][2] - w[1][2] > (w[0][0] - w[1][0]).abs()), "{air:?}");
+            assert!(air.iter().all(|p| p[2] > t.ground(p[0], p[1]) + OFF_ROCK), "{air:?}");
+        }
+        // So the mouth has no water of its own; it has where the fall is only beside it.
+        let covered = |from: usize| crate::generator::entrance::covered(&e, lines[from..].iter().map(|c| c.points.as_slice()));
+        assert!(covered(0) && !covered(4));
     }
 
     #[test]

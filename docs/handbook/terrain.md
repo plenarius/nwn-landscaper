@@ -175,7 +175,8 @@ The kinds:
   Click where the pit's middle goes.
 - **Sea cave**: a cave mouth with its floor 0.2 m over the water below it, so the water runs in.
 - **Behind a waterfall**: a cave mouth with water pouring over the hill above it and hiding it, wider than the mouth (the
-  game's own animated waterfall, foam and its sound at the foot); walk through the water to go in.
+  game's own animated waterfall, foam and its sound at the foot); walk through the water to go in. Cut behind a stream's fall,
+  the mouth has no water of its own: the stream falls in front of it, whole, and can still be changed.
 
 The fields under the kind set the next entrance, or change the open one:
 
