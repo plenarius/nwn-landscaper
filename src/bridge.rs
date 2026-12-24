@@ -345,7 +345,7 @@ fn aged(b: &Bridge, flat: &Flat, age: crate::ageing::Age, ground: &dyn Fn(f32, f
             ground(p[0], p[1]).map(|g| (g * 100.0).round() / 100.0)
         })
         .collect();
-    let (half, tread) = (b.width / 2.0, tread(b));
+    let tread = tread(b);
     // (How far over the deck a place is, and across it.)
     let on = |p: [f32; 3]| {
         let (s, t) = b.frame(p[0], p[1]);
@@ -362,9 +362,12 @@ fn aged(b: &Bridge, flat: &Flat, age: crate::ageing::Age, ground: &dyn Fn(f32, f
                 let (_, t, over) = on(p);
                 if n[2] > 0.6 && over.abs() < 0.1 && t.abs() < tread + 0.02 { 0.45 } else { 1.0 }
             },
+            // (over the deck, and just under it, only on what faces away from it: anything else would hang into the way across, or
+            // come up through its boards)
             grows: &|p, n| {
-                let (_, t, over) = on(p);
-                !(n[2] > 0.6 && over.abs() < 0.2 && t.abs() < half - 0.15)
+                let (s, t, over) = on(p);
+                let d = b.line.tangent(s.clamp(0.0, len));
+                over < -0.8 || (n[1] * d[0] - n[0] * d[1]) * t.signum() > 0.5
             },
             roots: &|p| {
                 let (s, _, _) = on(p);
