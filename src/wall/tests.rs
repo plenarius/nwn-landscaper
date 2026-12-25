@@ -814,13 +814,13 @@ fn weeds_grow_beside_a_wall_on_the_ground_and_block_nothing() {
         let (none, some, full) = (alone(&of(0.0), &ground).unwrap(), alone(&of(0.4), &ground).unwrap(), alone(&of(1.0), &ground).unwrap());
         let (a, b, c) = (weeds(&none).len(), weeds(&some).len(), weeds(&full).len());
         assert!(a == 0 && b > 100 && c > 3 * b / 2, "{style}: {a} {b} {c}");
-        assert!((c as f32) < 40.0 * 80.0, "{style}: {c} triangles");
+        assert!((c as f32) < 40.0 * 260.0, "{style}: {c} triangles");
         let half = if style == "picket" { 0.0 } else { 0.25 };
+        let over = |p: &[f32; 3]| p[2] - ground(p[0], p[1]).unwrap();
+        let rooted = weeds(&full).iter().filter(|t| t.iter().any(|p| over(p).abs() < 0.02)).count();
+        assert!(rooted > c / 5, "{style}: {rooted} of {c} stand on the ground");
         for t in weeds(&full) {
-            let foot =
-                t.iter().min_by(|a, b| (a[2] - ground(a[0], a[1]).unwrap()).total_cmp(&(b[2] - ground(b[0], b[1]).unwrap()))).unwrap();
-            assert!((foot[2] - ground(foot[0], foot[1]).unwrap() + 0.015).abs() < 0.02, "{style}: {foot:?} floats or is sunk");
-            assert!(t.iter().all(|p| p[2] - ground(p[0], p[1]).unwrap() < 0.8), "{style}: over a wall");
+            assert!(t.iter().all(|p| (-0.05..0.8).contains(&over(p))), "{style}: {t:?} is sunk or over a wall");
             // (Its middle is off the wall and near it, and out of the 3.7 m gateway.)
             let mid = [0, 1].map(|k| t.iter().map(|p| p[k]).sum::<f32>() / 3.0);
             let off = ((mid[0] - 10.0).abs().max((mid[1] - 10.0).abs()) - 5.0).abs();

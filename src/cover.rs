@@ -191,6 +191,9 @@ pub fn sheet() -> Rgba {
     img
 }
 
+/// A triangle's corners, UVs and normals.
+type Triangle = ([[f64; 3]; 3], [[f64; 2]; 3], [[f64; 3]; 3]);
+
 /// A mesh being made.
 #[derive(Default)]
 struct Mesh {
@@ -337,6 +340,17 @@ fn grow(s: &Spot, [i, j]: [i32; 2], up: [f64; 3], ground: &dyn Fn(f64, f64) -> f
             }
             tuft(n, 3, 0.09, out);
         }
+    }
+}
+
+/// `s`, plant number `cell`, on `ground`, for what else grows the cover's plants (a wall's foot): each triangle's corners, UVs in
+/// [`TEXTURE`] and normals. Its `size` may be over 1.
+pub(crate) fn plant(s: &Spot, cell: [i32; 2], up: [f64; 3], ground: &dyn Fn(f64, f64) -> f64, add: &mut dyn FnMut(Triangle)) {
+    let mut mesh = Mesh::default();
+    grow(s, cell, up, ground, &mut mesh);
+    let corners = mesh.positions.as_chunks::<3>().0.iter().zip(mesh.uvs.as_chunks::<3>().0).zip(mesh.normals.as_chunks::<3>().0);
+    for ((p, uv), n) in corners {
+        add((p.map(|c| c.map(f64::from)), uv.map(|c| c.map(f64::from)), n.map(|c| c.map(f64::from))));
     }
 }
 

@@ -94,13 +94,16 @@ impl Key {
     }
     /// A number from 0 to 1 that depends only on the text.
     pub(crate) fn random(self) -> f64 {
+        f64::from(self.bits()) / 4_294_967_296.0
+    }
+    /// Any whole number, the same way.
+    pub(crate) fn bits(self) -> u32 {
         let mut a = self.0;
         a ^= a >> 16;
         a = a.wrapping_mul(0x7feb_352d);
         a ^= a >> 15;
         a = a.wrapping_mul(0x846c_a68b);
-        a ^= a >> 16;
-        f64::from(a) / 4_294_967_296.0
+        a ^ (a >> 16)
     }
     /// A number from `-by` to `by` that depends only on the text.
     pub(crate) fn jitter(self, by: f64) -> f64 {

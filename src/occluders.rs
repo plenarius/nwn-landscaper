@@ -105,8 +105,11 @@ impl Stops {
 }
 
 /// What texture `name` does to light, as the game draws it: an environment map's alpha is its reflection mask, not transparency;
-/// punch-through cuts out at half alpha.
+/// punch-through cuts out at half alpha. Ground cover casts no shadow, a wall's no more than the painted.
 fn stops(game: &mg_rules::GameData, name: &str) -> Stops {
+    if name == crate::cover::TEXTURE {
+        return Stops::Nothing;
+    }
     let txi = game.resman.get_named(name, ResType::TXI).ok().map(|d| mg_image::txi::Txi::parse(&d));
     if let Some(t) = &txi {
         if t.blending() == mg_image::txi::Blending::Additive {

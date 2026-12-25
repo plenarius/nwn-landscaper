@@ -28,6 +28,9 @@ pub(super) fn editor_png(game: &GameData, name: &str, max: u32) -> Result<Arc<Ve
     if let Some(own) = crate::models::import_texture(name) {
         return Ok(Arc::new(png(own.0, &own.1, max)?));
     }
+    if name == crate::cover::TEXTURE {
+        return Ok(Arc::new(png(ResType::DDS, &crate::cover::dds(), max)?));
+    }
     let key = (crate::models::game_key(game), name.to_string(), max);
     if let Some((_, p)) = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().find(|(k, _)| *k == key) {
         return Ok(p.clone());
