@@ -161,9 +161,11 @@ workspace = true
 opt-level = 3
 
 # The browser build's profile (scripts/build-wasm.sh): link-time optimisation and no symbols, 2.0 MB with brotli where the release
-# profile gives 2.2, at the same speed (docs/DESIGN-web-demo.md, "Measured").
+# profile gives 2.2, at the same speed (docs/DESIGN-web-demo.md, "Measured"). `opt-level = 2` takes another 5% off for exports about
+# 3% slower ("s" takes 18% off, but exports take half as long again).
 [profile.wasm]
 inherits = "release"
+opt-level = 2
 lto = "fat"
 codegen-units = 1
 strip = true
