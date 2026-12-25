@@ -34,8 +34,13 @@ Click a marker to select it from any tool; right-click it for its menu. A select
 `Esc`. The **Show** menu says which markers show outside the Things tool. In an imported building, **Show > Cut away roofs and
 upper floors** hides what is above a height, so you can see inside.
 
+A creature's, door's or placeable's properties have **Size**: 0.5 draws it half as big, 2 twice, from 0.1 to 5. Size changes only
+its look. In the game a small creature still takes the room of its own size, bumps into others and finds its way as at its own
+size, and a sized door or placeable blocks as at size 1. A sized placeable can't be static.
+
 A placeable's properties have **Tip forwards** and **Lean sideways**: they tilt it about its foot, in degrees, as in
-[Place](scatter.md#place).
+[Place](scatter.md#place). A size or tilt given in the toolset comes back into the area (see
+[Back from the toolset](area-files.md#back-from-the-toolset)).
 
 An imported area's own objects show greyed. Click one to move it, turn it, take it out or change its properties.
 

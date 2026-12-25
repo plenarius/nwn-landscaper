@@ -40,8 +40,9 @@ are merged in. With neither, the tile import runs as before.
 - `settings`: the area's settings as `settings::read` gives them (name, tag, scripts, PvP, rest, weather, music, ambient sound,
   load screen, checks, sky, comments, variables), less the hidden mark;
 - `atmosphere`: light and fog as `atmosphere::read` gives them;
-- `things`: each of the editor's things in the GIT (by its `ls_thing` id): where it stands and faces, and a hash of the rest of
-  its GIT entry (the mark taken out);
+- `things`: each of the editor's things in the GIT (by its `ls_thing` id): where it stands and faces, its size and a
+  placeable's tilt (its visual transform), and hashes of the rest of its GIT entry (the mark taken out): `plain` without the
+  visual transform, `rest` with it (all a summary before sizes kept, still compared when an export's summary has no `plain`);
 - `objects`: the editor's object-mode placeables (their mark `ls_object`, else their tag `<prefix>_p<id>`) and `doors`: its
   entrances' doors (their mark `ls_entrance`, by entrance id), each where it stands and faces, and a door's transition;
 - `others`: how many objects the toolset had placed;
@@ -51,7 +52,8 @@ The same summary of the module's current ARE and GIT is "theirs"; the companion'
 and the workspace's working copy (or the companion's, when the workspace has none) is "ours".
 
 - A setting or a light and fog value that differs between the summaries changed in the toolset: the working copy takes it.
-- A thing the toolset moved or turned: the working copy's thing takes its place and facing.
+- A thing the toolset moved or turned: the working copy's thing takes its place and facing. One it resized or tilted takes
+  its size and tilt.
 - A thing the toolset changed otherwise (its tag, scripts, inventory): it is handed to the toolset. It leaves the editor's things
   and the next export keeps it as a toolset object (its mark is taken off), so nothing the toolset did is made again over.
 - A thing the toolset deleted leaves the working copy.

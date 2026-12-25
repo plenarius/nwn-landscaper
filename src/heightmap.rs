@@ -1174,7 +1174,7 @@ pub const MARGIN: f32 = 10.0;
 pub const SCALE: std::ops::RangeInclusive<f32> = 0.1..=5.0;
 
 /// Whether what was placed on `hm` is where an area can hold it: positions within the area (plus [`MARGIN`]), every number a
-/// number, objects within [`SCALE`], an entrance no wider or deeper than the area. The request body says all of it, and an
+/// number, objects and things within [`SCALE`], an entrance no wider or deeper than the area. The request body says all of it, and an
 /// object scaled by 1e5 or placed a million metres away has the export's footprint and shadow grids loop over millions of cells
 /// (a 3 by 3 area's check was killed out of memory at 3 GB).
 fn in_range(hm: &Heightmap) -> Result<()> {
@@ -1195,6 +1195,7 @@ fn in_range(hm: &Heightmap) -> Result<()> {
         anyhow::ensure!(inside(t.x, t.y), "thing {} at {}: outside the {w} by {h} m area", t.id, at(t.x, t.y));
         anyhow::ensure!(t.bearing.is_finite(), "thing {}: its bearing must be a number", t.id);
         anyhow::ensure!(t.tilt.iter().all(|v| v.is_finite()), "thing {}: its tilt must be numbers", t.id);
+        anyhow::ensure!(SCALE.contains(&t.scale), "thing {}: its size is {}, not {} to {}", t.id, t.scale, SCALE.start(), SCALE.end());
         if let Some(p) = t.outline.iter().find(|p| !inside(p[0], p[1])) {
             bail!("thing {}: its outline point {} is outside the {w} by {h} m area", t.id, at(p[0], p[1]));
         }
@@ -2012,6 +2013,7 @@ pub(crate) mod tests {
             object(serde_json::json!({ "scale": 0.1, "x": 0, "y": 30 })),
             object(serde_json::json!({ "scale": 5, "x": -5, "y": 35 })),
             thing(serde_json::json!({ "id": 1, "kind": "trigger", "x": 1, "y": 2, "outline": [[1, 2], [29, 2], [29, 29]] })),
+            thing(serde_json::json!({ "id": 1, "kind": "creature", "x": 1, "y": 2, "scale": 0.1 })),
             entrance(serde_json::json!({ "x": 15, "y": 0, "dir": 1.57, "width": 6, "depth": 8, "floor": 0 })),
             ambience(serde_json::json!({})),
             ambience(serde_json::json!({ "x": -5, "bearing": 1.57, "scale": 0.5 })),
@@ -2027,6 +2029,7 @@ pub(crate) mod tests {
             (object(serde_json::json!({ "y": -11 })), "outside the 30 by 30 m area"),
             (object(serde_json::json!({ "z": 1e39 })), "must be numbers"),
             (thing(serde_json::json!({ "id": 2, "kind": "creature", "x": 1e9, "y": 2 })), "thing 2"),
+            (thing(serde_json::json!({ "id": 4, "kind": "creature", "x": 1, "y": 2, "scale": 6 })), "thing 4: its size is 6"),
             (
                 thing(serde_json::json!({ "id": 3, "kind": "trigger", "x": 1, "y": 2, "outline": [[1, 2], [5e8, 2], [5, 5]] })),
                 "outline point",

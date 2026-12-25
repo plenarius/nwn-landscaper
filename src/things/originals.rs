@@ -359,6 +359,20 @@ pub fn revert_edit(kind: ObjectKind, s: &mut Struct, og: &Struct, old: &Json) {
     }
 }
 
+/// How an object's visual transform draws it, as the editor keeps it: its `scale` (a creature's, door's or placeable's) and a
+/// placeable's `pitch` and `roll`, each only when not the default.
+pub fn look_of(list: &str, o: &Struct) -> Vec<(&'static str, f32)> {
+    let scale = crate::objects::scale_of(o);
+    let mut out: Vec<(&'static str, f32)> = Vec::new();
+    if matches!(list, "Creature List" | "Door List" | "Placeable List") && (scale - 1.0).abs() > 1e-4 {
+        out.push(("scale", scale));
+    }
+    if list == "Placeable List" {
+        out.extend(["pitch", "roll"].into_iter().zip(crate::objects::tilt_of(o)).filter(|(_, v)| *v != 0.0));
+    }
+    out
+}
+
 /// A trigger's or encounter's outline in absolute coordinates (its points are stored relative to where it stands).
 pub fn outline_of(list: &str, s: &Struct) -> Option<Vec<[f32; 2]>> {
     let (px, py) = if list == "TriggerList" { ("PointX", "PointY") } else { ("X", "Y") };
@@ -428,7 +442,7 @@ pub fn apply_move(list: &str, s: &mut Struct, m: &Json, ground: &dyn Fn(f32, f32
 }
 
 /// What the editor shows of an imported area's original objects: `[{ key, list, kind, tag, resref, name, x, y, z,
-/// bearing, outline?, model?, state?, lamp? }]`, for the editor to draw them, take them out or move them. A door's or placeable's `model` is
+/// bearing, scale?, pitch?, roll?, outline?, model?, state?, lamp? }]`, for the editor to draw them, take them out or move them. A door's or placeable's `model` is
 /// its own appearance's (null when it names none): the toolset often gives a door another look than its blueprint's. Its `state`
 /// says which of its model's effects run (`state_of`), and `lamp` is the light the game hangs on it.
 pub fn describe_originals(game: &GameData, git: &Struct) -> Vec<Json> {
@@ -446,6 +460,9 @@ pub fn describe_originals(game: &GameData, git: &Struct) -> Vec<Json> {
                 "x": x, "y": y, "z": z, "bearing": facing, "outline": outline,
                 "fields": current_fields(game, kind, s), "vars": plain_vars(s), "contents": current_contents(game, kind, s),
             });
+            for (k, v) in look_of(list, s) {
+                o[k] = v.into();
+            }
             if matches!(kind, ObjectKind::Door | ObjectKind::Placeable) {
                 o["model"] = super::struct_model(game, kind, s).into();
                 o["state"] = super::state_of(s).into();

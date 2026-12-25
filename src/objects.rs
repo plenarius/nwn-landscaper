@@ -958,10 +958,20 @@ pub fn visual_transform(scale: f32, rotate: [f32; 3]) -> mg_gff::Value {
     Value::List(vec![entry])
 }
 
+/// The whole object's entry of `s`'s visual transform (scope 0), if it has one.
+fn transform_of(s: &mg_gff::Struct) -> Option<&mg_gff::Struct> {
+    s.list("VisTransformList").and_then(|l| l.iter().find(|e| e.integer("Scope").unwrap_or(0) == 0))
+}
+
 /// How placeable `s` is tilted by its visual transform (radians, [`Object::tilt`]).
 pub fn tilt_of(s: &mg_gff::Struct) -> [f32; 2] {
-    let entry = s.list("VisTransformList").and_then(|l| l.iter().find(|e| e.integer("Scope").unwrap_or(0) == 0));
+    let entry = transform_of(s);
     ["RotateY", "RotateZ"].map(|l| entry.and_then(|e| e.child(l)?.float("ValueTo")).unwrap_or(0.0).to_radians())
+}
+
+/// The size object `s` is drawn at by its visual transform (its X scale; the editor's are the same on every axis), 1 without one.
+pub fn scale_of(s: &mg_gff::Struct) -> f32 {
+    transform_of(s).and_then(|e| e.child("ScaleX")?.float("ValueTo")).filter(|v| v.is_finite() && *v > 0.0).unwrap_or(1.0)
 }
 
 /// The object-mode placeables, as the toolset places a blueprint: the blueprint with their appearance, not static, at their place and

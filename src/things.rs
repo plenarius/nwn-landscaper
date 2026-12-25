@@ -53,6 +53,8 @@ pub struct Thing {
     pub bearing: f32,
     /// A placeable's tilt (radians): tipped about its own X, and leaned about its own Y.
     pub tilt: [f32; 2],
+    /// The size a creature, door or placeable is drawn at (1: its own). Only its look: it blocks and walks as at its own size.
+    pub scale: f32,
     /// Triggers' and encounters' outline, area metres.
     pub outline: Vec<[f32; 2]>,
     /// Its tag, over the blueprint's.
@@ -103,6 +105,11 @@ pub fn kind_name(k: ObjectKind) -> &'static str {
     }
 }
 
+/// Whether a thing of kind `k` has a model the game draws at a size: creatures, doors and placeables.
+pub fn sizes(k: ObjectKind) -> bool {
+    matches!(k, ObjectKind::Creature | ObjectKind::Door | ObjectKind::Placeable)
+}
+
 /// The file extension of a kind's blueprints (`utc`).
 pub fn ext(k: ObjectKind) -> String {
     k.restype().to_string().to_ascii_lowercase()
@@ -130,6 +137,7 @@ impl Thing {
             y: f("y").ok_or_else(|| bad("no north position"))?,
             bearing: f("bearing").unwrap_or(0.0),
             tilt: ["pitch", "roll"].map(|k| f(k).unwrap_or(0.0)),
+            scale: f("scale").unwrap_or(1.0),
             outline,
             tag: j["tag"].as_str().map(str::to_string).filter(|t| !t.is_empty()),
             name: j["name"].as_str().map(str::to_string).filter(|t| !t.is_empty()),
@@ -786,10 +794,14 @@ pub fn place(game: &GameData, t: &Thing, ground: &dyn Fn(f32, f32) -> f32) -> Re
     let at = mg_module::instances::Placement { position: [px, py, ground(px, py)], rotation };
     let mut s = mg_module::instances::instance(&placing, t.kind.restype(), &bp, at, &outline)
         .with_context(|| format!("placing {} {}", kind_name(t.kind), t.blueprint))?;
-    if t.kind == ObjectKind::Placeable && t.tilt != [0.0; 2] {
-        s.set("VisTransformList", crate::objects::visual_transform(1.0, [0.0, t.tilt[0].to_degrees(), t.tilt[1].to_degrees()]));
-        // (The game draws a static placeable upright.)
-        s.set("Static", Value::Byte(0));
+    let tilt = if t.kind == ObjectKind::Placeable { t.tilt } else { [0.0; 2] };
+    let scale = if sizes(t.kind) && (t.scale - 1.0).abs() > 1e-3 { t.scale } else { 1.0 };
+    if scale != 1.0 || tilt != [0.0; 2] {
+        s.set("VisTransformList", crate::objects::visual_transform(scale, [0.0, tilt[0].to_degrees(), tilt[1].to_degrees()]));
+        // (The server sends a static placeable without its visual transform: upright, at its own size.)
+        if t.kind == ObjectKind::Placeable {
+            s.set("Static", Value::Byte(0));
+        }
     }
     Ok((t.kind.list(), s))
 }
