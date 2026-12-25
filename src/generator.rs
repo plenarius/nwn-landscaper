@@ -13,6 +13,7 @@
 
 mod above;
 mod analyse;
+mod before_walls;
 mod cards;
 mod ceiling;
 mod edge;

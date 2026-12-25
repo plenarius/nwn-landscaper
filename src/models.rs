@@ -445,7 +445,7 @@ pub fn surface_texture(name: &str) -> bool {
 }
 
 /// Whether texture `name` is a cut-out picture: from a tenth to nine tenths of it see-through. Read once for each game.
-fn cut_out(game: &GameData, name: &str) -> bool {
+pub fn cut_out(game: &GameData, name: &str) -> bool {
     type Kept = HashMap<(usize, String), bool>;
     static KEPT: std::sync::LazyLock<Mutex<Kept>> = std::sync::LazyLock::new(Mutex::default);
     let key = (game_key(game), name.to_string());
