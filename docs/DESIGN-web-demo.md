@@ -389,7 +389,9 @@ serves (the coi-serviceworker technique). Then a `wasm32-wasip1-threads` build w
 downloads. The job installs wasi-sdk and the `wasm32-wasip1` target and builds with link-time optimisation, stripped. A size
 check fails it above 3 MB with brotli. What WASI can't do (threads, a process id, `mg-area`, TLS for `ureq`) is left out by
 target; the Rust feature `web` adds what only the browser needs (`landscaper wasi-request`, placeholder shaders with no game
-folder). Built that way in step 3 (#71): 7.0 MB, 1.8 MB with brotli, its export still byte for byte the native one.
+folder). Built that way in step 3 (#71): 7.0 MB, 1.8 MB with brotli, its export still byte for byte the native one. On 2026-12-24
+it had grown to the limit, so it is built with `opt-level = 2`: 2.89 MB with brotli instead of 3.04, exports about 3% slower and
+the same bytes. (`"s"`: 2.50 MB, but exports take 1.4 to 1.8 times as long.)
 
 ### 9. Moonglow and nwn-bake
 

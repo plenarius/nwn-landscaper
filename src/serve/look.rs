@@ -263,9 +263,9 @@ fn scratch_dir(who: &Who) -> PathBuf {
 /// Exports area `text` (a save's JSON) into `scratch` (unless it holds an export of these same bytes) and draws `view` of it:
 /// the PNG and its manifest.
 fn draw(text: &str, name: &str, view: View, scratch: &Path, step: impl Fn(&'static str)) -> Result<(Vec<u8>, serde_json::Value)> {
-    // nwn-bake draws a tile's own picture, not the blended ground's shader: the look bakes the paint into the tiles, small.
+    // (Ground baked into the tiles, where the area is set to it or a tile mixes too many paints, is baked small: quicker, and as
+    // fine as the picture shows it.)
     let mut area: serde_json::Value = serde_json::from_str(text)?;
-    area["export"]["ground"] = "baked".into();
     area["export"]["picture"] = 256.into();
     let request = crate::editor_area::request(&area.to_string())?;
     let user = scratch.join("nwn");
@@ -298,9 +298,8 @@ fn draw(text: &str, name: &str, view: View, scratch: &Path, step: impl Fn(&'stat
         haks: nwn_bake::game::Haks::List(haks),
         tlk: nwn_bake::game::Tlk::None,
     })?;
-    let mut scene =
+    let scene =
         nwn_bake::area::scene(&game, &files, &nwn_bake::area::SceneOptions { objects: true, threads: crate::config::export_threads() })?;
-    crate::generator::leave_out_mist(&mut scene);
     let [sx, sy] = scene.size();
     let o = IsoOptions {
         views: vec![view],

@@ -102,7 +102,7 @@ part it changed, the objects added).
 | `edit_by_rule` | Paint, raise, lower, scatter or replace one texture with another wherever the ground meets conditions (slope, height, distance from water, cliffs, objects or a texture), broken into patches by noise (below) |
 | `rebuild_brief`, `clear_for_rebuild`, `move_originals`, `remove_originals`, `refill_band`, `check_paths` | Rebuild an imported area on a clean slate in its spirit, its transitions kept and joined (below) |
 | `fill_ambience`, `place_ambience`, `clear_ambience` | Particles where the area calls for them (mist, fireflies, light shafts), or one kind at points; birds. Its pictures sketch them as dots |
-| `place_objects`, `scatter`, `remove_objects` | Objects one by one, or scattered along a stroke from a seed |
+| `place_objects`, `scatter`, `remove_objects` | Objects one by one, or scattered along a stroke from a seed; `scatter` with `creatures` strews placed creatures instead (at most 20 a call) |
 | `age_objects` | Wears baked objects, grows moss and ivy on them, or ruins, abandons or burns them (`place_objects` takes the same as `age`) |
 | `paint_lights` | The tiles' own lights, as the Light tool gives them: a look or two colours, on some tiles or all |
 | `add_things`, `edit_thing`, `remove_things` | Creatures, waypoints, triggers, doors and the rest |
@@ -195,6 +195,6 @@ draws it straight down, or from a corner at 30°, with the game's models and tex
 - **It is slow:** the export comes first. A 4 by 4 tile area took 9 to 48 seconds on a 6-core machine, the longer when the
   engine built its texture hak for it; another view of the same area took 2 to 4 seconds, and the same view again came at once
   from the engine's cache. A large area takes minutes. The AI is told roughly how long, and asks again for the picture.
-- **The paint is baked** into each tile's picture for the look, at 256 pixels a tile, as nwn-bake draws a tile's picture and
-  not the blended ground the game draws.
+- **Blended ground is drawn blended,** as the game draws it. Ground the export bakes into a tile's picture is baked at 256 pixels
+  a tile for the look.
 - It takes its turn with exports and checks: one heavy job runs at a time.

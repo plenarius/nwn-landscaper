@@ -1,7 +1,7 @@
 # Scatter and Place
 
 Scenery from the game's models: trees, rocks, bushes, ruins. What you put down is baked into the tiles, so it casts baked shadows
-and costs the game no objects.
+and costs the game no objects. Scatter can also strew [creatures](#creatures), which are objects of their own.
 
 To see the ground under a forest while you sculpt or paint, untick **Show > Scenery (Place and Scatter)**: the view hides it,
 but Place, Scatter and Things still show it, and the area and its export keep it.
@@ -11,7 +11,9 @@ but Place, Scatter and Things still show it, and the area and its export keep it
 **Scatter** (`9`) paints models over the ground.
 
 1. Click models in the panel to add them to the mix; click one again to take it out.
-2. Set **Density**, and the **Smallest** and **Largest** size. **Lean up to** leans each its own way, by up to so many degrees: old
+2. Set **Density**, and the **Smallest** and **Largest** size. Density is the closest spacing: no two stand nearer than the
+   distance it shows (12 per 100 m² is 2.9 m apart, 0.1 is 32 m), so a brush held down fills every gap that wide. For a few
+   large trees or ferns on a large brush, go below 1. **Lean up to** leans each its own way, by up to so many degrees: old
    gravestones, posts, wind-bent trees.
 3. With two models or more, the list under the sliders gives each a **share**: how often it is picked against the others. 5 for
    willows and 20 for birches makes one willow in five; the percentage beside each says what it comes to. A share of 0 leaves
@@ -24,7 +26,28 @@ but Place, Scatter and Things still show it, and the area and its export keep it
   base, would block buried roots no one can see. One wholly under the ground blocks nothing.
 - **Not on steep ground or water:** keeps trees off cliffs and out of lakes.
 
+A brush preset saved in Scatter (**Save…** under the brush sliders) keeps the whole panel: the models and their shares,
+Density, Smallest, Largest, Lean up to and the two tick boxes. Loading it puts them back and shows its models at the top of the
+results, picked, whatever the search box says. A Scatter preset saved before keeps only its size and strength.
+
 ![Trees scattered round a lake](../assets/handbook/scatter.webp)
+
+### Creatures
+
+**Creatures**, at the top of the Scatter panel, scatters animals instead of scenery: deer in a meadow, crows on a field, rats in
+a cellar. Each is a placed creature, as [Things](things.md) places one, not part of the tiles.
+
+1. Search the panel's list (the same as **Things > Creature**: the game's and your haks' creatures and their looks) and click
+   creatures to add them to the mix. With two or more, each has a share, as models do.
+2. Set **Density**: from 0.05 to 1 creature per 100 m², 0.2 at first (one every 22 m or so).
+3. Drag over the ground. Each creature faces its own way. Shift-drag erases creatures only, within the brush: scenery, other
+   things and creatures elsewhere stay.
+
+- They stand only on walkable dry ground: never on steep ground, rock, in a chasm or in water, nor against a rock or tree that
+  blocks walking. They stay inside the area, not on the band past its edge.
+- A stroke places at most 20. Every creature runs its own AI in the game, so a few go a long way: a herd, not a crowd.
+- Each stroke, and each erase, is one undo. In a live session the others see them at once.
+- To change one, select it with the Things tool: its tag, name, scripts and look are its own.
 
 ## Place
 
@@ -120,7 +143,7 @@ menu, and scenery shows in Select even when **Show > Scenery** is unticked.
 | **East**, **North**, **Turn** | how far to move it, in metres, and how far to turn it, in degrees. A dashed cyan outline shows where it goes |
 | `Enter` or **Apply** | moves and turns it, as one change |
 | **Nudge** and the arrows | add a step east, west, north or south to the move |
-| `Q`, `E` | turn it 15 degrees at once |
+| `Q`, `E` | turn it 15 degrees at once (a ground paste a quarter turn, below) |
 | `Delete` | delete it |
 | `Shift+F` or **Focus** | bring the camera round it |
 | **Same model** | add every shown one with a model in the selection: the same tree, or for things the same blueprint |
@@ -168,6 +191,30 @@ moves and turns as one.
 **Lines** picks a [Draw](draw.md) curve or a body of water instead. Click one: it turns yellow. **Open in Draw** opens the
 curve as a click on it in Draw does; **Open in Water** goes to the Water tool. **Delete** (or the Delete key) deletes the
 curve, or drains the water. A stream's water goes with its stream.
+
+### Copy the ground
+
+**Picks: Ground heights** makes Box, Circle and Lasso pick a patch of the ground instead of objects, to copy its heights (a
+hill, a hollow, a ridge) and put them down somewhere else, in this area or another.
+
+1. Choose **Ground heights** under **Picks**, then **Box**, **Circle** or **Lasso**, and drag round the ground you want. Its
+   outline lies on the ground in yellow; the panel says how big it is.
+2. Click **Copy**. The copy stays until you copy again, also when you open another area.
+3. Click **Paste**. A cyan mesh follows the pointer, at the heights the paste would give there.
+4. Click to put it down. Paste stays on, to put down more; `Esc` or **Stop pasting** ends it.
+
+| Choice or key | Does |
+| --- | --- |
+| `Q`, `E` or **Turn** | turn it a quarter turn left or right |
+| **Mirror east to west** | put it down mirrored |
+| **Heights: Keep the shape** | add its rise to the ground where it goes: a hill copied off a slope goes down as a hill on the new spot, at that spot's level |
+| **Heights: Exactly** | give the ground the same heights it was copied with |
+| **Soft edge** | how many metres in from its edge it fades into the ground round it (0 to 10), so it leaves no step |
+
+- Only heights: the paint, water and objects stay where they are. Trees, rocks and placeables on the pasted ground stand on
+  it, as with the height brushes.
+- Each paste is one change: one **Ctrl+Z**, and shared in a live session as any change is.
+- The ground is copied as its points 0.625 m apart, and quarter turns keep them on those points, so nothing is smoothed away.
 
 ## Walkable tops
 

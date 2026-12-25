@@ -43,13 +43,18 @@ fn main() {
 }
 
 /// `LANDSCAPER_CHANGES_WAITING`: how many changelog entries changelog.d/ holds (the same rule as `version::fragments`: its
-/// `.md` files, not its dot files such as the folder's markdownlint settings).
+/// `.md` files, not its dot files such as the folder's markdownlint settings). `LANDSCAPER_CHANGELOG_TOP`: CHANGELOG.md's first
+/// `## ` heading, all the version needs of it (the whole of it was 50 KB of the web demo's download).
 fn changes_waiting() {
     let dir = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR")).join("changelog.d");
     println!("cargo:rerun-if-changed={}", dir.display());
     let fragment = |n: &str| !n.starts_with('.') && Path::new(n).extension().is_some_and(|x| x == "md");
     let waiting = std::fs::read_dir(&dir).map_or(0, |d| d.flatten().filter(|e| e.file_name().to_str().is_some_and(fragment)).count());
     println!("cargo:rustc-env=LANDSCAPER_CHANGES_WAITING={waiting}");
+    let changelog = dir.with_file_name("CHANGELOG.md");
+    println!("cargo:rerun-if-changed={}", changelog.display());
+    let text = std::fs::read_to_string(changelog).expect("reading CHANGELOG.md");
+    println!("cargo:rustc-env=LANDSCAPER_CHANGELOG_TOP={}", text.lines().find(|l| l.starts_with("## ")).unwrap_or(""));
 }
 
 /// `LANDSCAPER_SOURCE_DIGEST`: a digest of `src/`, the locked dependencies, the manifest, the target and the features, so a
