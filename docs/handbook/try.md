@@ -80,7 +80,8 @@ the workflow builds the engine itself, with the editor's main branch. A release'
 on the site.
 
 The stock placeables come from the `demo-stock` release's `demo-stock.zip`, which `landscaper demo-stock` makes on a computer
-with the game (the workflow has none): each model, its walkmesh and its textures as the game has them, `placeables.2da`,
+with the game (the workflow has none): each model, its walkmesh and its textures as the game has them, the textures and gates that
+walls, fences, hedges, bridges and wear are built of, `placeables.2da`,
 `surfacemat.2da`, `skyboxes.2da` and the game's skies, the three shaders, and the Place panel's lists. Without that release
 (or `NWN_ROOT`, when the script runs on a computer with the game) the page is built without them, draws every placeable as a
 box, and asks for the game folder at Export for the shaders. The TGA textures go up as `<name>.tga.bin`, which GitHub Pages
@@ -98,7 +99,7 @@ that, so a release's editor is never stale.
 The page needs no header that GitHub Pages can't send. It runs the engine on one thread, so it needs no cross-origin isolation
 (that comes with threads, [DESIGN-web-demo.md](../DESIGN-web-demo.md) question 7). The Service Worker and the engine's Worker
 are the site's own files, and Pages serves the engine as `application/wasm`. The page is about 14 MB, and about 210 MB with
-the stock placeables (1,268 models and 579 textures in 2,841 files, the largest 3 MB), under Pages' 1 GB; a visit fetches only
+the stock placeables (1,292 models and 699 textures, the largest 3 MB), under Pages' 1 GB; a visit fetches only
 the models it uses. [DESIGN-web-demo.md](../DESIGN-web-demo.md) has the rest: how the page runs the engine, and what was measured.
 
 The site (this handbook and the page) counts visits with Cloudflare Web Analytics, which sets no cookies and keeps nothing

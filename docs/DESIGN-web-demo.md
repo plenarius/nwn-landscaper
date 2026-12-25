@@ -207,6 +207,9 @@ the first model it couldn't read ("Live: error") and the view drew nothing for t
   `surfacemat.2da` (which faces of a walkmesh block), the three shaders, and the answers of `/api/placeables` and
   `/api/placeable-groups`; since 2026-11-27 also `skyboxes.2da` and the game's skies (21 models, 38 textures, "The sky
   packs"): 2,904 files, 272 MB, the largest 3 MB.
+  Since 2026-12-25 also the textures and gates the engine builds walls, fences, hedges, bridges and wear of (it refuses one whose
+  textures it lacks), which go in at the start with the tables: 15 MB more on a first visit, kept after it. And the textures of the
+  placeables' flames, smoke and glows. 284 MB in all.
 - **Where from:** Actions has no game, so the folder is made once on a computer with it, zipped, and attached to the
   `demo-stock` release; `scripts/try-page.sh` downloads it into the page's `try/stock/` (or makes it, given `NWN_ROOT`). Made
   again when the game's placeables change.
