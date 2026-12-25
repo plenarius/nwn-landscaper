@@ -214,6 +214,8 @@ mod tests {
             p,
             tex: "rock".into(),
             hint: 0,
+            ground: None,
+            material: String::new(),
         })
     }
 

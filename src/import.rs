@@ -15,6 +15,7 @@
     allow(unused_imports, unused_variables, dead_code, reason = "importing needs mg-area, which the browser build leaves out")
 )]
 
+mod blended;
 mod doorways;
 mod files;
 // (not in the browser build: no threads there, and nothing to upload a model to)
@@ -108,6 +109,11 @@ const DEEP_WATER: u32 = 17;
 const STEEP_NZ: f32 = 0.64;
 /// On a tile the game walks nowhere on, model faces up to this far above its walkmesh are its ground (a mountain's rock).
 const LIFT: f32 = 2.5;
+
+/// Tile `t`'s middle in the area (m), in an area `w` tiles wide.
+fn middle(t: usize, w: usize) -> Vec3 {
+    Vec3::new((t % w) as f32 * TILE + TILE / 2.0, (t / w) as f32 * TILE + TILE / 2.0, 0.0)
+}
 
 /// The lowest and highest ground within 0.75 m of `c`, in a tile's heights by picture pixel: what a face there is told to lie on.
 fn ground_about(ground: &[f32], c: Vec3) -> (f32, f32) {
@@ -231,6 +237,17 @@ struct Face {
     tex: String,
     /// The mesh's transparency hint (cut-out leaves keep theirs).
     hint: u32,
+    /// The Landscaper's ground it is a piece of, which its picture is drawn by (`tex` is what shows most there).
+    ground: Option<std::sync::Arc<blended::Ground>>,
+    /// The material its mesh is drawn with (its texture's name when it names none).
+    material: String,
+}
+
+impl Face {
+    /// Whether it is the Landscaper's ground seen from above, not a cave's ceiling.
+    fn is_ground(&self) -> bool {
+        self.ground.is_some() && blended::normal(&self.p).z > 0.0
+    }
 }
 
 #[derive(Clone)]
@@ -291,6 +308,7 @@ fn import_native(game: &GameData, are: &mg_gff::Struct, open_mouths: bool) -> Re
     notes.extend(read.notes(&tileset_ref.to_string()));
     let mut cache: HashMap<String, Option<(Vec<WalkFace>, Vec<Face>)>> = HashMap::new();
     let mut placed: Vec<Placed> = Vec::new();
+    let mut looks = blended::Looks::default();
     let is_water = |tex: &str| tex.contains("water") && !tex.contains("watcliff") && !tex.contains("fall");
     for t in &model.tiles {
         let Some(name) = &t.model else {
@@ -306,6 +324,19 @@ fn import_native(game: &GameData, are: &mg_gff::Struct, open_mouths: bool) -> Re
         let turn = Mat4::from_rotation_z(f32::from(t.orientation) * std::f32::consts::FRAC_PI_2);
         let lift = Vec3::new(0.0, 0.0, t.position.z);
         let place = |p: Vec3| turn.transform_point3(p) + lift;
+        let off = middle(placed.len(), w as usize);
+        let mut dry = Vec::new();
+        for f in faces.iter().filter(|f| !is_water(&f.tex)) {
+            let look = looks.of(game, &f.material);
+            if matches!(look, blended::Look::Mist) {
+                continue;
+            }
+            let mut f = Face { p: f.p.map(place), ..f.clone() };
+            if let blended::Look::Ground(g) = look {
+                blended::dress(&mut f, &g, off);
+            }
+            dry.push(f);
+        }
         placed.push(Placed {
             walk: walk.iter().map(|f| WalkFace { p: f.p.map(place), material: f.material }).collect(),
             water: faces
@@ -318,7 +349,7 @@ fn import_native(game: &GameData, are: &mg_gff::Struct, open_mouths: bool) -> Re
                 })
                 .map(|f| f.p.map(place))
                 .collect(),
-            faces: faces.iter().filter(|f| !is_water(&f.tex)).map(|f| Face { p: f.p.map(place), ..f.clone() }).collect(),
+            faces: dry,
         });
     }
 
@@ -374,7 +405,10 @@ fn import_native(game: &GameData, are: &mg_gff::Struct, open_mouths: bool) -> Re
         }
         span("    fill gaps", || fill_gaps(&mut z, s));
         let faces: Vec<&Face> = p.faces.iter().chain(&spill[t]).collect();
-        if bare {
+        if faces.iter().any(|f| f.is_ground()) {
+            // (Our export's ground is a mesh of its own: its heights, walked or not.)
+            blended::heights(&mut z, &faces, s);
+        } else if bare {
             lift(&mut z, &faces, s);
         }
         let walk: Vec<&WalkFace> = p.walk.iter().filter(|f| walkable(f.material)).collect();
@@ -442,6 +476,9 @@ fn import_native(game: &GameData, are: &mg_gff::Struct, open_mouths: bool) -> Re
     // Each model face is ground (on it, or a cliff between its levels) or stands on it. A steep face is ground only where the ground
     // steps (a cliff): on flat ground it is something standing there (a trunk's foot, a wall).
     let on_ground = |ground: &[f32], f: &Face| -> bool {
+        if f.is_ground() {
+            return true;
+        }
         let c = (f.p[0] + f.p[1] + f.p[2]) / 3.0;
         let (low, top) = ground_about(ground, c);
         c.z <= top + ON_GROUND && (!steep(f) || top - low > 1.0)
@@ -454,7 +491,7 @@ fn import_native(game: &GameData, are: &mg_gff::Struct, open_mouths: bool) -> Re
         crate::generator::in_parallel_on(threads(), &tiles, |t| {
             let (p, ground) = (&placed[t], top(t));
             let ground_faces: Vec<&Face> = p.faces.iter().chain(&spill[t]).filter(|f| on_ground(ground, f)).collect();
-            let standing: Vec<&Face> = p.faces.iter().filter(|f| !on_ground(ground, f) || steep(f)).collect();
+            let standing: Vec<&Face> = p.faces.iter().filter(|f| !on_ground(ground, f) || (steep(f) && !f.is_ground())).collect();
             (ground_faces, standing)
         })
     });
@@ -488,9 +525,17 @@ fn import_native(game: &GameData, are: &mg_gff::Struct, open_mouths: bool) -> Re
         ..Pick::default()
     };
     for f in split.iter().flat_map(|(ground_faces, _)| ground_faces) {
-        let tex = textures.entry(f.tex.clone()).or_insert_with(|| span("  load texture", || load_texture(game, &f.tex)));
-        if tex.is_some() && pick.names.len() < 255 && !pick.names.contains(&f.tex) {
-            pick.names.push(f.tex.clone());
+        // (Blended ground shows its other textures too.)
+        let others = f.ground.iter().flat_map(|g| g.paints.iter().map(|(t, _)| t));
+        for name in std::iter::once(&f.tex).chain(others) {
+            if textures.contains_key(name) {
+                continue;
+            }
+            let tex = span("  load texture", || load_texture(game, name));
+            if tex.is_some() && pick.names.len() < 255 {
+                pick.names.push(name.clone());
+            }
+            textures.insert(name.clone(), tex);
         }
     }
     let ids_of: HashMap<&str, u8> = pick.names.iter().enumerate().map(|(at, n)| (n.as_str(), at as u8 + 1)).collect();
@@ -503,16 +548,25 @@ fn import_native(game: &GameData, are: &mg_gff::Struct, open_mouths: bool) -> Re
         let mut ids = vec![0u8; s * s];
         let mut img = Rgba::new(PICTURE, PICTURE);
         let mut depth = vec![f32::NEG_INFINITY; s * s];
+        let mut blend = blended::Brush::new(s);
         for f in ground_faces {
             let Some(Some(tex)) = textures.get(&f.tex) else { continue };
             let id = ids_of.get(f.tex.as_str()).copied().unwrap_or(0);
             let (fp, uv) = (f.p, f.uv);
+            let (off, facing) = (middle(t, w as usize), blended::normal(&fp));
             let t_draw = times::begin("    draw ground");
             raster(fp.map(|v| Vec3::new(px(v.x), px(v.y), v.z)), s, |i, j, b| {
                 let k = j * s + i;
                 let z = b[0] * fp[0].z + b[1] * fp[1].z + b[2] * fp[2].z;
                 // The top of the ground there.
                 if (!ground[k].is_nan() && z > ground[k] + ON_GROUND) || z <= depth[k] {
+                    return;
+                }
+                if let Some(g) = &f.ground {
+                    let ([r, gr, bl], paint) = blend.at(g, [i, j], fp[0] * b[0] + fp[1] * b[1] + fp[2] * b[2] + off, facing);
+                    depth[k] = z;
+                    img.data[k * 4..k * 4 + 4].copy_from_slice(&[r, gr, bl, 255]);
+                    ids[k] = ids_of.get(g.paints[paint].0.as_str()).copied().unwrap_or(0);
                     return;
                 }
                 let (u, v) = (b[0] * uv[0][0] + b[1] * uv[1][0] + b[2] * uv[2][0], b[0] * uv[0][1] + b[1] * uv[1][1] + b[2] * uv[2][1]);
@@ -912,6 +966,8 @@ mod tests {
             uv: [[0.0; 2]; 3],
             tex: format!("at {x} {y}"),
             hint: 0,
+            ground: None,
+            material: String::new(),
         };
         // 3 by 2 tiles; the model at (1, 0) reaches into (2, 0), (1, 1) and (2, 1), and past the area's edge (dropped).
         let mut placed: Vec<Placed> = (0..6).map(|_| Placed::default()).collect();
@@ -971,7 +1027,7 @@ mod tests {
     #[test]
     fn a_bare_tile_s_ground_is_its_rock_within_reach_of_its_walkmesh() {
         let v = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
-        let face = |p: [Vec3; 3]| Face { p, uv: [[0.0; 2]; 3], tex: String::new(), hint: 0 };
+        let face = |p: [Vec3; 3]| Face { p, uv: [[0.0; 2]; 3], tex: String::new(), hint: 0, ground: None, material: String::new() };
         let s = 64;
         let at = |x: f32, y: f32| (((y + 5.0) / 10.0 * s as f32) as usize) * s + ((x + 5.0) / 10.0 * s as f32) as usize;
         // A walkmesh at 0 everywhere; rock 1 m over the west half, a roof 4 m over the north-east, a wall up the south-east.
