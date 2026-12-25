@@ -491,9 +491,13 @@ jobs:
           # (Under one name in every release, for the handbook site's /try/ to download.)
           cp artifacts/wasm/landscaper-wasm.zip dist/
           # What the app's version menu shows before it updates: this version's section of each changelog.
-          section() { awk -v v="## $VERSION" '$0 == v {f = 1; next} /^## / {if (f) exit} f' "$1"; }
-          engine=$(section CHANGELOG.md)
-          editor=$(section web-source/CHANGELOG.md)
+          # (Links to our own files are the changelog's, relative: they lead nowhere outside the repository.)
+          section() {
+            awk -v v="## $VERSION" '$0 == v {f = 1; next} /^## / {if (f) exit} f' "$1" |
+              sed -E "s#\]\(([^):]+)\)#](https://github.com/plenarius/$2/blob/v$VERSION/\1)#g"
+          }
+          engine=$(section CHANGELOG.md nwn-landscaper)
+          editor=$(section web-source/CHANGELOG.md nwn-landscaper-web)
           {
             [ -z "$engine" ] || { echo "## Engine"; echo "$engine"; echo; }
             [ -z "$editor" ] || { echo "## Editor"; echo "$editor"; }
@@ -595,9 +599,12 @@ jobs:
             echo "::error::not folded into ${VERSION#v}'s section (scripts/changelog.sh release ${VERSION#v}): $left"
             exit 1
           fi
-          section() { awk -v v="## ${VERSION#v}" '$0 == v {f = 1; next} /^## / {if (f) exit} f' "$1"; }
-          engine=$(section engine/CHANGELOG.md)
-          web=$(section web/CHANGELOG.md)
+          section() {
+            awk -v v="## ${VERSION#v}" '$0 == v {f = 1; next} /^## / {if (f) exit} f' "$1" |
+              sed -E "s#\]\(([^):]+)\)#](https://github.com/plenarius/$2/blob/$VERSION/\1)#g"
+          }
+          engine=$(section engine/CHANGELOG.md nwn-landscaper)
+          web=$(section web/CHANGELOG.md nwn-landscaper-web)
           [ -n "$engine" ] || { echo "::error::engine/CHANGELOG.md has no '## ${VERSION#v}' section"; exit 1; }
           {
             echo "## Engine"; echo "$engine"; echo
