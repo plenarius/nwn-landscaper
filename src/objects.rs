@@ -185,8 +185,8 @@ pub struct Scene {
     pub objects: Vec<Placed>,
     /// Footprint triangles by 2 m cell.
     cells: std::collections::HashMap<(i32, i32), Vec<[[f32; 2]; 3]>>,
-    /// Dry-stone walls' footprints by the same cells: thinner than the walkmesh's samples are apart, they block every face they
-    /// touch ([`Scene::masonry_intersects`]).
+    /// Dry-stone walls' and fences' footprints by the same cells: thinner than the walkmesh's samples are apart, they block every
+    /// face they touch ([`Scene::masonry_intersects`]).
     masonry_cells: std::collections::HashMap<(i32, i32), Vec<[[f32; 2]; 3]>>,
     /// The baked ones' triangles, for shadows.
     occluders: Option<crate::occluders::Occluders>,
@@ -520,7 +520,7 @@ fn section(positions: &[[f32; 3]], z: f32) -> Vec<[f32; 2]> {
 }
 
 /// The convex hull of `points`, anticlockwise (Andrew's monotone chain).
-fn convex_hull(mut points: Vec<[f32; 2]>) -> Vec<[f32; 2]> {
+pub(crate) fn convex_hull(mut points: Vec<[f32; 2]>) -> Vec<[f32; 2]> {
     points.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
     points.dedup();
     if points.len() < 3 {
@@ -587,6 +587,7 @@ fn build_with(
     let mut cells: std::collections::HashMap<(i32, i32), Vec<[[f32; 2]; 3]>> = Default::default();
     let mut under: std::collections::HashMap<(i32, i32), Vec<[[f32; 2]; 3]>> = Default::default();
     let mut tops: std::collections::HashMap<(i32, i32), Vec<([[f32; 3]; 3], u32)>> = Default::default();
+    let mut masonry_cells: std::collections::HashMap<(i32, i32), Vec<[[f32; 2]; 3]>> = Default::default();
     let mut placeable_walls = Vec::new();
     let mut placeable_xs = Vec::new();
     // (Each model's digest once: a forest places a few models thousands of times. The model is held, so its address isn't
@@ -602,6 +603,7 @@ fn build_with(
                 Arc::new(Flat::default())
             }
         };
+        let thin = flat.thin;
         let aged = o.age.filter(|_| o.baked);
         let flat = aged.map_or_else(|| flat.clone(), |a| crate::ageing::aged(&flat, a));
         let model = digests.entry(Arc::as_ptr(&flat)).or_insert_with(|| (model_digest(&flat), flat.clone())).0;
@@ -639,7 +641,13 @@ fn build_with(
         for t in p.footprint.iter().filter(|_| o.solid && !p.halo) {
             let (x0, x1) = (t.iter().map(|q| q[0]).fold(f32::MAX, f32::min), t.iter().map(|q| q[0]).fold(f32::MIN, f32::max));
             let (y0, y1) = (t.iter().map(|q| q[1]).fold(f32::MAX, f32::min), t.iter().map(|q| q[1]).fold(f32::MIN, f32::max));
-            let index = if top.is_some() { &mut under } else { &mut cells };
+            let index = if top.is_some() {
+                &mut under
+            } else if thin {
+                &mut masonry_cells
+            } else {
+                &mut cells
+            };
             for cy in cells_between(y0, y1, CELL, ah) {
                 for cx in cells_between(x0, x1, CELL, aw) {
                     index.entry((cx, cy)).or_default().push(*t);
@@ -664,7 +672,7 @@ fn build_with(
     Scene {
         objects,
         cells,
-        masonry_cells: Default::default(),
+        masonry_cells,
         occluders,
         lowest: 0.0,
         missing: missing.into_iter().collect(),
@@ -1163,6 +1171,43 @@ mod tests {
             assert!(triangles_touch(&a, &b) && triangles_touch(&b, &a));
             assert!(triangles_touch(&[a[2], a[1], a[0]], &b));
         }
+    }
+
+    #[test]
+    fn a_fence_cut_from_tiles_blocks_every_face_it_touches_as_a_wall_does() {
+        // A rail 0.2 m wide: the walkmesh's samples, 0.625 m apart, can fall either side of it.
+        let flat = |thin: bool| {
+            let mut f = Flat { thin, ..Flat::default() };
+            f.mesh.positions = vec![[-1.0, -0.1, 0.0], [1.0, -0.1, 0.0], [1.0, 0.1, 1.0]];
+            f.mesh.uvs = vec![[0.0; 2]; 3];
+            f.mesh.groups = vec![("x".into(), 0, 1)];
+            f.mesh.transparency = vec![0];
+            f.mesh.footprint = vec![[[-1.0, -0.1], [1.0, -0.1], [1.0, 0.1]], [[-1.0, -0.1], [1.0, 0.1], [-1.0, 0.1]]];
+            (f.mesh.min, f.mesh.max) = ([-1.0, -0.1, 0.0], [1.0, 0.1, 1.0]);
+            Arc::new(f)
+        };
+        let o = |model: &str, x: f32| Object {
+            model: model.into(),
+            x,
+            y: 5.0,
+            z: 0.0,
+            bearing: 0.0,
+            tilt: [0.0; 2],
+            age: None,
+            scale: 1.0,
+            solid: true,
+            baked: true,
+            appearance: None,
+            id: None,
+            top: None,
+        };
+        let list = [o("fence", 5.0), o("box", 15.0)];
+        let scene = build_with(&list, 0, [20.0, 10.0], false, false, &|_, _| None, &|m| Ok(flat(m == "fence")));
+        let face = |x: f32| [[x - 0.3, 4.7], [x + 0.3, 4.7], [x, 4.75]];
+        assert!(scene.blocks(5.0, 5.0) && scene.blocks(15.0, 5.0));
+        assert!(scene.masonry_intersects(&[[4.5, 4.7], [5.5, 4.7], [5.0, 5.3]]), "the fence's");
+        assert!(!scene.masonry_intersects(&face(5.0)), "past it");
+        assert!(!scene.masonry_intersects(&[[14.5, 4.7], [15.5, 4.7], [15.0, 5.3]]), "an ordinary solid keeps its point rule");
     }
 
     #[test]
