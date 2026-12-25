@@ -195,6 +195,6 @@ draws it straight down, or from a corner at 30°, with the game's models and tex
 - **It is slow:** the export comes first. A 4 by 4 tile area took 9 to 48 seconds on a 6-core machine, the longer when the
   engine built its texture hak for it; another view of the same area took 2 to 4 seconds, and the same view again came at once
   from the engine's cache. A large area takes minutes. The AI is told roughly how long, and asks again for the picture.
-- **The paint is baked** into each tile's picture for the look, at 256 pixels a tile, as nwn-bake draws a tile's picture and
-  not the blended ground the game draws.
+- **Blended ground is drawn blended,** as the game draws it. Ground the export bakes into a tile's picture is baked at 256 pixels
+  a tile for the look.
 - It takes its turn with exports and checks: one heavy job runs at a time.
