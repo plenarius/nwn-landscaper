@@ -1,7 +1,7 @@
 # Scatter and Place
 
 Scenery from the game's models: trees, rocks, bushes, ruins. What you put down is baked into the tiles, so it casts baked shadows
-and costs the game no objects.
+and costs the game no objects. Scatter can also strew [creatures](#creatures), which are objects of their own.
 
 To see the ground under a forest while you sculpt or paint, untick **Show > Scenery (Place and Scatter)**: the view hides it,
 but Place, Scatter and Things still show it, and the area and its export keep it.
@@ -25,6 +25,23 @@ but Place, Scatter and Things still show it, and the area and its export keep it
 - **Not on steep ground or water:** keeps trees off cliffs and out of lakes.
 
 ![Trees scattered round a lake](../assets/handbook/scatter.webp)
+
+### Creatures
+
+**Creatures**, at the top of the Scatter panel, scatters animals instead of scenery: deer in a meadow, crows on a field, rats in
+a cellar. Each is a placed creature, as [Things](things.md) places one, not part of the tiles.
+
+1. Search the panel's list (the same as **Things > Creature**: the game's and your haks' creatures and their looks) and click
+   creatures to add them to the mix. With two or more, each has a share, as models do.
+2. Set **Density**: from 0.05 to 1 creature per 100 m², 0.2 at first (one every 22 m or so).
+3. Drag over the ground. Each creature faces its own way. Shift-drag erases creatures only, within the brush: scenery, other
+   things and creatures elsewhere stay.
+
+- They stand only on walkable dry ground: never on steep ground, rock, in a chasm or in water, nor against a rock or tree that
+  blocks walking. They stay inside the area, not on the band past its edge.
+- A stroke places at most 20. Every creature runs its own AI in the game, so a few go a long way: a herd, not a crowd.
+- Each stroke, and each erase, is one undo. In a live session the others see them at once.
+- To change one, select it with the Things tool: its tag, name, scripts and look are its own.
 
 ## Place
 
