@@ -21,7 +21,8 @@ isn't buried, and that side stands over the lowered ground. Ctrl+Z puts them bac
 
 Each tool remembers its own size and strength, so going from Raise to Smooth and back doesn't reset either. They are kept in your
 browser (on the Forge, one set for each person). Under the sliders, **Save…** names the current size and strength as a preset for
-that tool, the list brings one back, and **Delete** removes the chosen one.
+that tool, the list brings one back, and **Delete** removes the chosen one. A Scatter preset keeps the Scatter panel too: see
+[Scatter](scatter.md#scatter).
 
 Keep **Walkable** (`W`, in the top bar) on while you work. Red ground is too steep for creatures; the export uses the same rule,
 so what is red in the editor is closed to them in the game.
