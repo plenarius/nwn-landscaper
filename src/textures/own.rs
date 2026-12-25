@@ -35,6 +35,8 @@ pub struct About {
     pub surface: Option<u32>,
     /// Metres of ground one repeat covers.
     pub metres: f64,
+    /// A regular pattern (tiles, bricks, planks): drawn as it is and with sharp edges, as laid surfaces are, whatever its category.
+    pub pattern: bool,
 }
 
 impl About {
@@ -45,7 +47,7 @@ impl About {
         ensure!(surface.is_none_or(|s| s <= 255), "footsteps are a surfacemat.2da row, 0 to 255");
         let metres = metres.unwrap_or(STANDARD_METRES);
         ensure!(METRES.contains(&metres), "a repeat covers 1 to 64 metres, not {metres}");
-        Ok(About { category: category.into(), surface, metres })
+        Ok(About { category: category.into(), surface, metres, pattern: false })
     }
 }
 
@@ -168,6 +170,9 @@ fn put(library: &mut Library, stem: &str, original: &str, name: &str, about: &Ab
     library.put(&spec, if from_file { "Your pictures" } else { "Your haks" }, original, img)?;
     if let Some(e) = library.entries.iter_mut().find(|e| e["id"] == id.as_str()) {
         e["own"] = json!({ "by": crate::workspace::acting_user(), "at": crate::assignments::now() });
+        if about.pattern {
+            e["edge"] = paint::Edge::Crisp.name().into();
+        }
     }
     let note = normal.and_then(|n| {
         let n = unit_normals(resampled(&opaque(n), w, h));
@@ -344,6 +349,20 @@ mod tests {
     }
 
     #[test]
+    fn a_regular_pattern_is_drawn_as_it_is_in_any_category() {
+        let dir = scratch("pattern");
+        let lib = dir.join("lib");
+        let tiles = png(&dir, 64, 64, [0.6; 3]);
+        let file = File { name: "tiles.png", data: &tiles };
+        for pattern in [false, true] {
+            add_picture_to(&lib, file, None, "", &About { pattern, ..about("") }).unwrap();
+            let l = Library::open(&lib).unwrap();
+            assert_eq!((l.entries.len(), paint::vary_of(&l.entries[0])), (1, !pattern));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn it_never_takes_a_starter_textures_id_and_keeps_its_normal_map() {
         let dir = scratch("normal");
         let lib = dir.join("lib");
@@ -403,7 +422,7 @@ mod tests {
 
     #[test]
     fn what_is_said_of_a_texture_is_checked() {
-        assert_eq!(About::new(" ", None, None).unwrap(), About { category: CATEGORY.into(), surface: None, metres: 4.0 });
+        assert_eq!(About::new(" ", None, None).unwrap(), About { category: CATEGORY.into(), surface: None, metres: 4.0, pattern: false });
         assert!(About::new("a\nb", None, None).is_err());
         assert!(About::new("", Some(256), None).is_err());
         assert!(About::new("", None, Some(f64::NAN)).is_err() && About::new("", None, Some(65.0)).is_err());
