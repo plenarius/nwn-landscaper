@@ -1,1 +1,0 @@
-- The path check's report lists the walkable ground no player can get to (`apart`): the top of a cliff, a yard with no gate.
