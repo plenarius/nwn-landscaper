@@ -109,6 +109,15 @@ pub(super) fn tile_model(
         super::foot_cut::cut(&mut g, &mut ground, &mut rock, &mut paints, &foot);
         rock_paint = Some(paints);
     }
+    let (cliffs, cliff_textures) = original_walls([ox, oy]);
+    let own = |c: [[f32; 3]; 3], paint: Option<u8>| {
+        painter.is_some_and(|p| {
+            let middle = |a: usize| (c[0][a] + c[1][a] + c[2][a]) / 3.0;
+            p.imported(paint.unwrap_or_else(|| p.nearest(middle(0) + ox, middle(1) + oy)))
+        })
+    };
+    let drawn = [[0.0; 2], [tiles_x() as f32 * TILE, tiles_y() as f32 * TILE]];
+    let before = super::before_walls::cut(&mut g, &ground, &mut rock, rock_paint.as_mut(), [ox, oy, base], &cliffs, drawn, &own);
     let mut s = format!(
         "newmodel {name}\nsetsupermodel {name} NULL\nclassification tile\nsetanimationscale 1\n\
          beginmodelgeom {name}\nnode dummy {name}\n  parent NULL\nendnode\n"
@@ -164,7 +173,7 @@ pub(super) fn tile_model(
         faces.iter().map(|f| surface(f.map(|v| g.verts[v as usize]))).collect()
     };
     // The ground with fewer faces where it is plain (simplify.rs; LS_FULL_GROUND: the whole grid, to compare).
-    let ground = if std::env::var_os("LS_FULL_GROUND").is_some() {
+    let mut ground = if std::env::var_os("LS_FULL_GROUND").is_some() {
         ground
     } else {
         // (drawn triplanar: a library texture alone on the tile, as the match below picks it)
@@ -197,6 +206,7 @@ pub(super) fn tile_model(
         };
         simplify::ground(&g, &ground, &look)
     };
+    ground.extend(before.floor);
     // Blended ground: the ground's paints and material, drawn by the blend shader from score maps (painter.rs).
     let blend = painter.and_then(|p| {
         let paints = p.blend_paints(tx, ty)?;
@@ -263,6 +273,10 @@ pub(super) fn tile_model(
                 }
                 // Several: the tile's own baked texture over its square (baked from three sides, as the one-texture tiles draw it).
                 _ => lit(&mut s, format!("{name}_gnd"), &baked_name(tx, ty), &ground, Mapping::Vertex(&on_picture), true, true),
+            }
+            for (texture, faces) in &before.like {
+                let bitmap = &cliff_textures[*texture];
+                lit(&mut s, format!("{name}_lk{texture}"), bitmap, faces, Mapping::Boxed(paint::Repeat::PLAIN), false, false);
             }
             // Steep faces: each one's texture from split.rs, else the texture painted nearest the face's middle. On blended ground
             // a face where a brush faded the paint (soft.rs, step 7) is drawn as the ground is, by the score maps (each paint from
@@ -641,6 +655,35 @@ pub(super) fn tile_model(
     }
     let _ = writeln!(s, "donemodel {name}");
     s
+}
+
+/// The steep faces of an import's own cliffs over and beside the tile about (`ox`, `oy`), solid ones only: a fringe of roots or
+/// grass hides nothing. And their textures, by the number each has.
+fn original_walls([ox, oy]: [f32; 2]) -> (Vec<super::before_walls::Wall>, Vec<String>) {
+    let (mut walls, mut textures) = (Vec::new(), Vec::<String>::new());
+    let (Some(hm), Some(scene), Ok(game)) = (heightmap::current(), objects::scene(), crate::models::game()) else {
+        return (walls, textures);
+    };
+    let near = |lo: [f32; 3], hi: [f32; 3]| {
+        let r = TILE / 2.0 + 2.0;
+        lo[0] < ox + r && hi[0] > ox - r && lo[1] < oy + r && hi[1] > oy - r
+    };
+    // (Its boulders and trees too: a cliff's upper edge can be part of one.)
+    let original = |i: usize| hm.objects.get(i).is_some_and(|o| o.model.starts_with(paint::IMPORT));
+    for (_, o) in scene.objects.iter().enumerate().filter(|(i, o)| o.baked && !o.placeable && near(o.min, o.max) && original(*i)) {
+        for (texture, first, count, _) in &o.groups {
+            let faces = (*first..first + count).map(|t| [o.positions[3 * t], o.positions[3 * t + 1], o.positions[3 * t + 2]]);
+            let mut steep = faces.filter(|&f| normal_z(&f, [0, 1, 2]).abs() < WALKABLE_NZ).peekable();
+            if steep.peek().is_some() && !crate::models::cut_out(game, texture) {
+                let known = textures.iter().position(|t| t == texture).unwrap_or_else(|| {
+                    textures.push(texture.clone());
+                    textures.len() - 1
+                });
+                walls.extend(steep.map(|f| (f, known)));
+            }
+        }
+    }
+    (walls, textures)
 }
 
 /// Whether baked object `i` came from an original tile the export keeps (an import's `@import:<name>:<xx><yy>...`).

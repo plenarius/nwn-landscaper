@@ -139,6 +139,17 @@ pub(super) fn open(ground: &mut [f32], faces: &[&Face], walk: &[&WalkFace], door
         (j.saturating_sub(1)..=(j + 1).min(SAMPLES - 1)).any(|j| (i.saturating_sub(1)..=(i + 1).min(SAMPLES - 1)).any(|i| open(i, j)))
     };
     let door = doors.iter().map(|d| d.z).fold(f32::MAX, f32::min);
+    // (The faces told to be the ground's, by the same measure: a lip hangs over ground that is low right under it. Steep faces are the
+    // tile's object's already.)
+    let lying: Vec<&Face> = faces
+        .iter()
+        .copied()
+        .filter(|f| {
+            let n = (f.p[1] - f.p[0]).cross(f.p[2] - f.p[0]);
+            let c = (f.p[0] + f.p[1] + f.p[2]) / 3.0;
+            n.length() >= 1e-6 && (n.z / n.length()).abs() >= STEEP_NZ && c.z <= super::ground_about(&top, c).1 + super::ON_GROUND
+        })
+        .collect();
     let mut roof = Vec::new();
     for j in 0..SAMPLES {
         let mut i = 0;
@@ -151,17 +162,12 @@ pub(super) fn open(ground: &mut [f32], faces: &[&Face], walk: &[&WalkFace], door
                 i += 1;
                 continue;
             }
-            for f in faces {
-                // (Steep faces are the tile's object's already.)
+            for f in &lying {
                 let n = (f.p[1] - f.p[0]).cross(f.p[2] - f.p[0]);
-                if n.length() < 1e-6 || (n.z / n.length()).abs() < STEEP_NZ {
-                    continue;
-                }
                 let lift = Vec3::new(0.0, 0.0, if n.z > 0.0 { LIFT } else { 0.0 });
                 for part in clip(f, [at(from), at(j), at(i), at(j + 1)]) {
                     let c = (part.p[0] + part.p[1] + part.p[2]) / 3.0;
-                    let k = (px(c.y) as usize).min(s - 1) * s + (px(c.x) as usize).min(s - 1);
-                    if c.z >= door + HEADROOM / 2.0 && c.z <= top[k] + super::ON_GROUND {
+                    if c.z >= door + HEADROOM / 2.0 {
                         roof.push(Face { p: part.p.map(|v| v + lift), ..part });
                     }
                 }
@@ -243,6 +249,17 @@ mod tests {
             [[v(-5.0, -5.0), v(5.0, -5.0), v(5.0, 5.0)], [v(-5.0, -5.0), v(5.0, 5.0), v(-5.0, 5.0)]].map(|p| WalkFace { p, material: 3 });
         let m = open(&mut ground, &faces, &walk.iter().collect::<Vec<_>>(), &[Vec3::new(0.0, -0.4, 0.0)]).expect("a mouth");
         assert!(m.floor.is_empty());
+    }
+
+    #[test]
+    fn a_lip_that_hangs_out_over_the_ground_before_a_mouth_is_kept() {
+        let (mut ground, mut faces) = hill();
+        // The hill's top runs on 0.4 m over the ground before it, over the doorway.
+        faces.extend(slab([-1.0, -0.4, 1.0, 0.0], 4.0));
+        let faces: Vec<&Face> = faces.iter().collect();
+        let m = open(&mut ground, &faces, &[], &[Vec3::new(0.0, -0.4, 0.0)]).expect("a mouth");
+        let out = m.roof.iter().flat_map(|f| f.p).map(|p| p.y).fold(f32::MAX, f32::min);
+        assert!((out + 0.4).abs() < 1e-3, "{out}");
     }
 
     #[test]
