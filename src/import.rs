@@ -342,8 +342,7 @@ fn import_native(game: &GameData, are: &mg_gff::Struct, open_mouths: bool) -> Re
         let mut z = vec![f32::NAN; s * s];
         let mut mats = vec![0u8; s * s];
         // (A lake bed some tilesets give a non-walkable surface rather than deep water is ground under the water all the same.)
-        for f in p.walk.iter().filter(|f| walkable(f.material) || f.material == DEEP_WATER || under_water(f, &p.water)) {
-            let material = if walkable(f.material) { f.material } else { DEEP_WATER };
+        for (f, material) in ground_walk(&p.walk, &p.water, walkable) {
             let (face, material) = (f.p, material.min(255) as u8);
             raster(face.map(|v| Vec3::new(px(v.x), px(v.y), v.z)), s, |i, j, b| {
                 let zz = b[0] * face[0].z + b[1] * face[1].z + b[2] * face[2].z;
@@ -838,6 +837,17 @@ fn under_water(f: &WalkFace, water: &[[Vec3; 3]]) -> bool {
     })
 }
 
+/// The walkmesh faces a tile's ground heights come from, each with the surface its ground walks as: those the game walks, and lake
+/// beds (as deep water). A tile the game walks nowhere on (a tileset's mountain: one rock over a ramp it can't walk) has no ground
+/// around its blocked part to take, so its whole walkmesh is its ground (surface 0), or the import finds none and draws nothing.
+fn ground_walk<'a>(walk: &'a [WalkFace], water: &[[Vec3; 3]], walkable: impl Fn(u32) -> bool) -> Vec<(&'a WalkFace, u32)> {
+    let ground = |f: &WalkFace| walkable(f.material) || f.material == DEEP_WATER || under_water(f, water);
+    if !walk.iter().any(ground) {
+        return walk.iter().map(|f| (f, 0)).collect();
+    }
+    walk.iter().filter(|f| ground(f)).map(|f| (f, if walkable(f.material) { f.material } else { DEEP_WATER })).collect()
+}
+
 #[cfg(test)]
 mod tests {
     /// What a fixed part's footprint keeps of the ground as imported: the heights between the samples under each corner, about
@@ -861,7 +871,7 @@ mod tests {
 
     use glam::Vec3;
 
-    use super::{Face, Placed, WalkFace, spilled, under_water};
+    use super::{Face, Placed, WalkFace, ground_walk, spilled, under_water};
 
     #[test]
     fn a_group_model_s_ground_beyond_its_tile_goes_to_the_tiles_it_lies_on() {
@@ -903,6 +913,25 @@ mod tests {
         assert!(!under_water(&bed, &half));
         // No water on the tile at all.
         assert!(!under_water(&bed, &[]));
+    }
+
+    #[test]
+    fn a_tile_the_game_walks_nowhere_on_takes_its_whole_walkmesh_as_ground() {
+        let v = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
+        // A mountain tile: one rock over a ramp from 0 to 5 m, its walkmesh two faces of a surface the game can't walk (7).
+        let ramp = [
+            WalkFace { p: [v(-5.0, 5.0, 5.0), v(-5.0, -5.0, 0.0), v(5.0, 5.0, 5.0)], material: 7 },
+            WalkFace { p: [v(5.0, -5.0, 0.0), v(5.0, 5.0, 5.0), v(-5.0, -5.0, 0.0)], material: 7 },
+        ];
+        let walkable = |m: u32| m == 1 || m == 3;
+        let got = ground_walk(&ramp, &[], walkable);
+        assert_eq!(got.len(), 2);
+        assert!(got.iter().all(|(_, m)| *m == 0));
+        // With ground the game walks beside it, the blocked part takes its ground from that and isn't ground itself.
+        let path = WalkFace { p: [v(-5.0, -5.0, 0.0), v(-4.0, -5.0, 0.0), v(-5.0, -4.0, 0.0)], material: 3 };
+        let mixed = [ramp[0].clone(), ramp[1].clone(), path];
+        let got = ground_walk(&mixed, &[], walkable);
+        assert_eq!(got.iter().map(|(f, m)| (f.material, *m)).collect::<Vec<_>>(), [(3, 3)]);
     }
 
     #[test]
