@@ -6,6 +6,23 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.31.0
+
+- **Team server:** a creature from the game itself, such as a bird in another look, shows in the editor again. The server bakes
+  it when the review service has no such blueprint, and the self-host image has the graphics driver the bake needs.
+- Paint's ground cover has **Dandelions**: a low rosette of toothed leaves with one to five yellow heads on bare stems, now and
+  then a closed bud.
+- A texture in the library can carry its own ground cover (`cover` in `catalog.json`): choosing it sets the Ground cover row.
+- The building list has 61 buildings: the Rural tiles' thatched barn, two more farmhouses, a pair of farmhouses, the water mill, a
+  camp and three halfling homes, and fence pieces (straight, corner and gateway rails, straight and corner logs) to set end to end.
+- **Things:** a creature, door or placeable keeps the size the editor gives it, exported as its visual transform. A size or tilt
+  changed in the toolset comes back into the editor, and an imported area's own objects are drawn at their size.
+- **Things:** an imported area's own creatures, doors and placeables take a size and a tilt from the editor, written by the
+  export as their visual transform. One taken off again goes back to the area's own; one never changed stays the toolset's. A
+  size the toolset changed since comes back into the editor ([Things](docs/handbook/things.md)).
+- **Export:** a property of an imported area's object that the last export set and this one doesn't goes back to the area's own,
+  also when the editor still changes other properties of it.
+
 ## 0.30.1
 
 - **Import:** an area exported here and then deleted opens as the editable area again, as its last export left it. It was rebuilt
