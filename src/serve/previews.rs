@@ -60,9 +60,13 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                     Err(e) => fail(404, &e),
                 }
             } else {
+                // (The service knows its module's blueprints only, not the game's own, such as nw_raven: those are baked here.)
                 match crate::review::call("GET", &format!("/api/v1/blueprints/utc/{resref}/preview"), None) {
                     Ok(v) => json_response(200, &v),
-                    Err(e) => fail(502, &e),
+                    Err(e) => match super::creatures::bake(&resref, None) {
+                        Ok(key) => json_response(200, &serde_json::json!({ "key": key, "look": null })),
+                        Err(_) => fail(502, &e),
+                    },
                 }
             }
         }

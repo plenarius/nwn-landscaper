@@ -27,7 +27,8 @@ RUN curl -sSfL -o /tmp/nim.zip "https://github.com/niv/neverwinter.nim/releases/
  && unzip -q -j /tmp/nim.zip nwn_gff -d /usr/local/bin && chmod +x /usr/local/bin/nwn_gff
 
 FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libstdc++6 curl && rm -rf /var/lib/apt/lists/* \
+# (libvulkan1, mesa-vulkan-drivers: creatures' looks are baked through Vulkan, here with Mesa's software driver.)
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libstdc++6 curl libvulkan1 mesa-vulkan-drivers && rm -rf /var/lib/apt/lists/* \
  && useradd --create-home --uid 1000 landscaper && mkdir -p /data /nwn && chown landscaper /data
 COPY --from=build /src/target/release/landscaper /usr/local/bin/landscaper
 COPY --from=build /usr/local/bin/nwn_gff /usr/local/bin/nwn_gff
