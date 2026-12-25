@@ -1,1 +1,0 @@
-- Weeds along a wall or fence are the ground cover's small modelled plants, not crossed picture cards.

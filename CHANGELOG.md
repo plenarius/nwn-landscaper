@@ -6,6 +6,16 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.30.1
+
+- **Import:** an area exported here and then deleted opens as the editable area again, as its last export left it. It was rebuilt
+  from its game tiles, one flat texture a tile, and its soft paint was gone.
+- **Import:** tiles a Landscaper export made keep the look of their ground when only the tiles are left: their textures are mixed as
+  in the game, where each tile was one flat texture, and mist lies no longer as white ground.
+- The page in the browser shows walls, fences, hedges, gates and bridges, and the flames of torches and fires: `landscaper demo-stock`
+  now takes the game's textures and gates they are made of. Without them the page left them out, in the showcase areas too.
+- Weeds along a wall or fence are the ground cover's small modelled plants, not crossed picture cards.
+
 ## 0.30.0
 
 - A baked object can be old: `age` on an area's object (`wear`, `moss`, `ivy`: 0 to 1; `state`: `ruined`, `abandoned` or `burnt`;
