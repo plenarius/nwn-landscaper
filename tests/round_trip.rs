@@ -6,6 +6,7 @@
 //!
 //! - A module whose area carries the editable area an export left (`<resref>.dat`) opens that area, not a tile import, with the
 //!   toolset's changes since the export merged in (a new tag, a deleted thing), and a note saying so.
+//! - One exported here and deleted since opens from the workspace's copy of its last export.
 //! - The same module without it is imported as any area (here, with no game, the import fails as it always has).
 //! - On a team server, an area the review service sends with its editable area (`source`) opens that area the same way; one
 //!   sent without it is imported as before.
@@ -160,7 +161,9 @@ fn companion() -> Vec<u8> {
         ("area.json", working_copy()),
         (
             "exported.json",
-            json!({ "format": 1, "settings": { "tag": "Glade" }, "atmosphere": {}, "things": { "1": place(10.0), "2": place(20.0) }, "others": 0 }),
+            json!({ "format": 1, "settings": { "tag": "Glade" }, "atmosphere": {}, "things": { "1": place(10.0), "2": place(20.0) }, "others": 0,
+                // (the hash of no tiles)
+                "tiles": "e3b0c44298fc1c149afbf4c8" }),
         ),
     ];
     for (name, v) in parts {
@@ -283,6 +286,20 @@ fn a_module_with_the_editable_area_opens_it_with_the_toolsets_changes_and_one_wi
     let (st, v) = s.json("POST", "/api/import?area=glade1&name=plain&upload=plain.mod", b"");
     assert_ne!(v["broughtBack"].as_bool(), Some(true), "{v}");
     assert_ne!(st, 200, "{v}");
+}
+
+#[test]
+fn an_area_exported_here_and_deleted_opens_from_its_last_export_not_its_tiles() {
+    let s = Server::start("deleted");
+    let exports = s.root.join("xdg/landscaper/exports");
+    std::fs::create_dir_all(&exports).unwrap();
+    std::fs::write(exports.join("glade.source.lsarea"), companion()).unwrap();
+    // The module without the editable area, and no working copy.
+    assert_eq!(s.json("POST", "/api/upload?file=plain.mod", &module(false)).0, 200);
+    let (st, v) = s.json("POST", "/api/import?area=glade1&name=glade&upload=plain.mod", b"");
+    assert_eq!((st, v["broughtBack"].as_bool(), v["name"].as_str()), (200, Some(true), Some("glade")), "{v}");
+    let (st, a) = s.json("GET", "/api/area?name=glade", b"");
+    assert_eq!((st, a["curves"][0]["kind"].as_str(), a["settings"]["tag"].as_str()), (200, Some("road"), Some("Toolset")), "{a}");
 }
 
 #[test]

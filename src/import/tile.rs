@@ -25,13 +25,16 @@ fn game_name(bitmap: &str) -> String {
 
 /// A tile model's walkmesh faces and textured triangles, at rest, in the model's space (centred on the tile).
 pub(super) fn tile_parts(game: &GameData, name: &str) -> Result<(Vec<WalkFace>, Vec<Face>)> {
-    let flat = models::flat(game, name)?;
+    // (Not `models::flat`, which drops the materials.)
+    let flat = nwn_bake::flatten(game, name)?;
     let mut faces = Vec::new();
-    for ((tex, first, count), hint) in flat.groups.iter().zip(&flat.transparency) {
+    for (g, ((tex, first, count), hint)) in flat.groups.iter().zip(&flat.transparency).enumerate() {
+        // (Our export's ground names its material apart from its picture; one without says the same by its texture.)
+        let material = flat.materials[g].clone().unwrap_or_else(|| tex.clone());
         for t in *first..first + count {
             let p = [0, 1, 2].map(|k| Vec3::from_array(flat.positions[t * 3 + k]));
             let uv = [0, 1, 2].map(|k| flat.uvs[t * 3 + k]);
-            faces.push(Face { p, uv, tex: game_name(tex), hint: *hint });
+            faces.push(Face { p, uv, tex: game_name(tex), hint: *hint, ground: None, material: material.clone() });
         }
     }
     let data = game.resman.get_named(name, ResType::WOK).with_context(|| format!("no walkmesh {name}"))?;

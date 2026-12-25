@@ -240,17 +240,17 @@ pub fn find(path: &Path, resref: &str) -> Option<Vec<u8>> {
     walk(path, &file, 4).and_then(|p| std::fs::read(p).ok())
 }
 
-/// The workspace area an export of which `are` is: its tileset is that export's own (the area's name), or its hidden mark is.
+/// The workspace area an export of which `are` is: its tileset is that export's own (the area's name), or its hidden mark is. The
+/// area may be deleted since: its last export's companion ([`kept_path`]) stays.
 pub fn workspace_area(are: &Struct, git: Option<&Struct>) -> Option<String> {
     let tileset = are.resref("Tileset")?.to_string().to_ascii_lowercase();
     // (Its tiles as that export laid them, too: a workspace area that happens to share a name with a game tileset isn't it.)
     let exported = |n: &str| {
-        crate::workspace::exports_dir().join(format!("{n}.json")).is_file()
-            && std::fs::read(kept_path(n))
-                .ok()
-                .and_then(|z| crate::areafile::AreaFile::read(&z).ok())
-                .and_then(|f| serde_json::from_slice::<Json>(f.exported.as_deref()?).ok())
-                .is_some_and(|e| e["tiles"] == tiles_hash(are))
+        std::fs::read(kept_path(n))
+            .ok()
+            .and_then(|z| crate::areafile::AreaFile::read(&z).ok())
+            .and_then(|f| serde_json::from_slice::<Json>(f.exported.as_deref()?).ok())
+            .is_some_and(|e| e["tiles"] == tiles_hash(are))
     };
     if crate::workspace::plain_name(&tileset) && exported(&tileset) {
         return Some(tileset);
@@ -792,7 +792,6 @@ mod tests {
             let are_of = |p: &Path| mg_gff::Gff::read(&area_files(p).0).unwrap().root;
             assert_eq!(workspace_area(&are_of(&installed), None), None, "not exported from this workspace yet");
             std::fs::create_dir_all(crate::workspace::exports_dir()).unwrap();
-            std::fs::write(crate::workspace::exports_dir().join("glade.json"), b"{}").unwrap();
             std::fs::write(kept_path("glade"), &zip).unwrap();
             assert_eq!(workspace_area(&are_of(&installed), None).as_deref(), Some("glade"));
             let mut other = are_of(&installed);

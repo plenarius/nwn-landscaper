@@ -401,13 +401,13 @@ fn round_trip_request(name: &str, undo: Option<String>, base: Option<String>) ->
 }
 
 /// An area the Landscaper exported, coming back from its module (docs/DESIGN-round-trip.md): its editable area opens (the
-/// workspace's, else the one the export left beside it, as `name` when its own name is taken) with what the toolset changed
-/// merged in. None when it has neither: then it is imported.
+/// workspace's, else the one the export left beside it or in the workspace, where it stays when the area is deleted, as `name` when
+/// its own name is taken) with what the toolset changed merged in. None when it has neither: then it is imported.
 fn bring_back_request(src: &crate::import::Source, name: &str) -> Result<Option<serde_json::Value>> {
     let are = mg_gff::Gff::read(&src.are).context("the area's ARE")?;
     let git = src.git.as_deref().and_then(|g| mg_gff::Gff::read(g).ok());
-    let here = crate::roundtrip::workspace_area(&are.root, git.as_ref().map(|g| &g.root)).filter(|t| area_exists(t));
-    let bytes = match (&src.companion, &here) {
+    let known = crate::roundtrip::workspace_area(&are.root, git.as_ref().map(|g| &g.root));
+    let bytes = match (&src.companion, &known) {
         (Some(c), _) => c.clone(),
         (None, Some(t)) => match std::fs::read(crate::roundtrip::kept_path(t)) {
             Ok(b) => b,
@@ -421,7 +421,7 @@ fn bring_back_request(src: &crate::import::Source, name: &str) -> Result<Option<
     }
     let base = crate::areafile::AreaFile { area: file.area.clone(), exported: file.exported.clone(), ..Default::default() };
     let mut notes = Vec::new();
-    let target = match here {
+    let target = match known.filter(|t| area_exists(t)) {
         Some(t) => t,
         None => {
             let own = serde_json::from_slice::<serde_json::Value>(&file.area).ok().and_then(|v| v["name"].as_str().map(str::to_string));

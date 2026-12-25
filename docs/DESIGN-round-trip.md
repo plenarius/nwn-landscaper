@@ -28,7 +28,7 @@ An import of an area (from an uploaded module, the module checkout, or the revie
    download's `source`);
 2. else a workspace area the export came from: the area's tileset is the export's own (`<name>`, the generated tileset) and its
    tiles are the ones that export laid (a hash in the workspace's copy), or its hidden mark (`ls_ref` or `ref:<id>`) names this
-   builder's area.
+   builder's area. The workspace's copy outlives the area: one deleted here comes back as its last export left it.
 
 With one, the editable area opens (the workspace's, or the companion's under the name the builder gave) and the toolset's changes
 are merged in. With neither, the tile import runs as before.
