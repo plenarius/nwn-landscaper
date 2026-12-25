@@ -128,7 +128,8 @@ To paint a whole part of the area at once (a meadow, a rock face, a road's verge
 there. They are part of the ground in the game, not placeables, so they cost no objects and nobody can click them or bump into
 them.
 
-1. Pick **Pebbles**, **Grass**, **Weeds**, **Flowers** or **Mixed** (mostly grass, with some of each of the others).
+1. Pick **Pebbles**, **Grass**, **Weeds**, **Flowers**, **Dandelions** or **Mixed** (mostly grass, with some of each of the
+   others, but no dandelions).
 2. Set **Amount**: a few here and there at a third, thick at full. They grow in loose patches, never evenly.
 3. Paint with the brush or fill a shape. The texture goes down too; tick **Cover only** to keep the ground as it is.
 
@@ -138,6 +139,11 @@ To take cover off, pick **None** and paint over it. With **Cover only** ticked, 
   over it. Move the road and the cover is there again. Cover painted onto a road after it was drawn does grow on it.
 - Cover at the area's edge goes on thinning out over the scenery past it.
 - A tile covered thickly adds up to about 380 KB of model. Paint it where players walk, not over the whole of a large area.
+- A texture can carry its own ground cover: choosing it sets the row to that kind and amount, and you can still change them.
+  Choosing a texture without its own gives back what the row had, unless you changed it in between. In the library's
+  `catalog.json`, such an entry has `"cover": { "kind": "dandelions", "amount": 12 }` (a kind above in lower case, an amount
+  from 1 to 31). Two entries may share a picture: give the second its own `id` and `name` and the same `file`, `render` and
+  `swatch`. It is still a texture of its own, in the area's list and in the hak.
 
 ![Mixed ground cover painted on grass](../assets/handbook/ground-cover.webp)
 

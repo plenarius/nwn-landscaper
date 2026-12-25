@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Ground cover painted with the Paint tool: pebbles, grass shoots, weeds and wild flowers grown out of the ground where it is
+//! Ground cover painted with the Paint tool: pebbles, grass shoots, weeds, wild flowers and dandelions grown out of the ground where it is
 //! painted, as small meshes in the tiles. They block nothing and cast no shadow.
 //!
 //! In the area file: `"cover": "<base64>"`, one byte a sample in the heights' order, of the area's own samples or of its halo's
@@ -41,11 +41,13 @@ pub enum Kind {
     Weeds,
     Flowers,
     Mixed,
+    Dandelions,
 }
 
 /// Sample `v`'s kind and how much of it (0 to 1).
 pub fn read(v: u8) -> Option<(Kind, f64)> {
-    let kind = [Kind::Pebbles, Kind::Grass, Kind::Weeds, Kind::Flowers, Kind::Mixed].get(usize::from(v >> 5).checked_sub(1)?)?;
+    let kind =
+        [Kind::Pebbles, Kind::Grass, Kind::Weeds, Kind::Flowers, Kind::Mixed, Kind::Dandelions].get(usize::from(v >> 5).checked_sub(1)?)?;
     (v & FULL > 0).then(|| (*kind, f64::from(v & FULL) / f64::from(FULL)))
 }
 
@@ -166,6 +168,16 @@ const COLUMNS: [[[u8; 3]; 3]; 16] = [
     [[112, 101, 86], [142, 130, 112], [166, 154, 136]],
     [[78, 77, 75], [102, 101, 98], [126, 124, 120]],
 ];
+/// Columns added after the first sixteen, numbered on from 16 (see [`u_of`]).
+const ADDED: [[[u8; 3]; 3]; 5] = [
+    // a dandelion's leaves: fresh, dark; its stem
+    [[60, 82, 34], [88, 128, 50], [112, 152, 64]],
+    [[50, 68, 30], [72, 108, 42], [94, 130, 54]],
+    [[96, 110, 58], [122, 142, 72], [138, 156, 80]],
+    // its head, middle to edge, and the green under it (a bud's tip turning yellow)
+    [[222, 150, 18], [246, 198, 28], [252, 222, 64]],
+    [[52, 74, 30], [84, 112, 44], [150, 160, 58]],
+];
 /// The first column of each.
 const GRASS: u32 = 0;
 const LEAF: u32 = 4;
@@ -173,16 +185,32 @@ const SEED: u32 = 6;
 const STEM: u32 = 7;
 const PETAL: u32 = 8;
 const STONE: u32 = 13;
+const DLEAF: u32 = 16;
+const DSTEM: u32 = 18;
+const DHEAD: u32 = 19;
+const BRACT: u32 = 20;
 /// A column's width and the sheet's height, in texels.
 const COLUMN: u32 = 16;
 const HIGH: u32 = 64;
+/// Places for columns across the sheet. The first sixteen keep the middles they had on a sheet of sixteen, so tiles exported
+/// before more were added still find their colours: theirs are the odd places, the added ones the even places between.
+const SLOTS: u32 = 32;
 
-/// The colours, a column each, bottom row first.
+/// Column `column`'s place across the sheet, as a texture's u: its middle.
+fn u_of(column: u32) -> f64 {
+    let slot = if column < 16 { 2 * column + 1 } else { 2 * (column - 16) + 2 };
+    f64::from(slot) / f64::from(SLOTS)
+}
+
+/// The colours, a column each, bottom row first. Place `s` reaches half a column each side of its middle; a place with no
+/// column of its own repeats its left neighbour's, so none bleeds into another as the picture is made smaller.
 pub fn sheet() -> Rgba {
-    let mut img = Rgba::new(COLUMN * COLUMNS.len() as u32, HIGH);
+    let mut img = Rgba::new(COLUMN * SLOTS, HIGH);
     for (k, p) in img.data.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let (x, y) = (k as u32 % img.width, k as u32 / img.width);
-        let [a, b, c] = COLUMNS[(x / COLUMN) as usize];
+        let s = (x + COLUMN / 2) / COLUMN % SLOTS;
+        let own = (s % 2 == 0 && s >= 2).then(|| ADDED.get(((s - 2) / 2) as usize)).flatten();
+        let [a, b, c] = *own.unwrap_or(&COLUMNS[((s + 2 * 16 - 1) / 2 % 16) as usize]);
         let t = 2.0 * (y as f32 + 0.5) / HIGH as f32;
         let (from, to, t) = if t < 1.0 { (a, b, t) } else { (b, c, t - 1.0) };
         let v: [u8; 3] = std::array::from_fn(|c| (f32::from(from[c]) + (f32::from(to[c]) - f32::from(from[c])) * t).round() as u8);
@@ -209,7 +237,7 @@ impl Mesh {
     fn add(&mut self, t: [Corner; 3], column: u32) {
         for (p, v, n) in t {
             self.positions.push(p.map(|c| c as f32));
-            self.uvs.push([((f64::from(column) + 0.5) / COLUMNS.len() as f64) as f32, (0.02 + 0.96 * v) as f32]);
+            self.uvs.push([u_of(column) as f32, (0.02 + 0.96 * v) as f32]);
             let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-9);
             self.normals.push(n.map(|c| (c / len) as f32));
         }
@@ -300,6 +328,7 @@ fn grow(s: &Spot, [i, j]: [i32; 2], up: [f64; 3], ground: &dyn Fn(f64, f64) -> f
     };
     match s.kind {
         Kind::Pebbles | Kind::Mixed => pebbles(s, [i, j], ground, out),
+        Kind::Dandelions => dandelion(s, up, &round, &r, out),
         Kind::Grass => tuft(0, 5 + (hash(i, j, 9) * 5.0) as u32, 0.10 + 0.14 * s.size, out),
         // Low broad leaves round a middle, or a few seeding stalks in a tuft.
         Kind::Weeds if hash(i, j, 10) < 0.6 => {
@@ -340,6 +369,74 @@ fn grow(s: &Spot, [i, j]: [i32; 2], up: [f64; 3], ground: &dyn Fn(f64, f64) -> f
             }
             tuft(n, 3, 0.09, out);
         }
+    }
+}
+
+/// A dandelion: a low rosette of long toothed leaves and one to five bare stems of differing height, each with a yellow head
+/// (green under it), now and then a closed bud. `round` and `r` are [`grow`]'s.
+fn dandelion(s: &Spot, up: [f64; 3], round: &dyn Fn(u32, u32, f64) -> ([f64; 3], f64), r: &dyn Fn(u32, u32) -> f64, out: &mut Mesh) {
+    let h = |n: u32| r(15, n);
+    let n = 4 + (h(0) * 3.0) as u32;
+    let column = DLEAF + (h(1) * 2.0) as u32;
+    for k in 0..n {
+        let (foot, turn) = round(k, n, 0.012);
+        let long = (0.09 + 0.08 * s.size) * (0.7 + 0.3 * r(k, 2));
+        leaf(foot, turn, [long, 0.12 + 0.5 * r(k, 3), long * (0.16 + 0.06 * r(k, 4))], column, up, out);
+    }
+    let stems = 1 + (h(2).powi(2) * 5.0) as u32;
+    for k in 8..8 + stems {
+        let (foot, turn) = round(k, stems, 0.008 + 0.012 * r(k, 1));
+        let bud = r(k, 6) < 0.14;
+        let high = (0.14 + 0.16 * s.size) * (0.55 + 0.45 * r(k, 2)) * if bud { 0.6 } else { 1.0 };
+        let stem = Blade { foot, turn, high, out: high * (0.08 + 0.3 * r(k, 3)), wide: 0.006, belly: false, plain: true, column: DSTEM };
+        let tip = stem.grow(up, out);
+        if bud {
+            for t in [turn, turn + std::f64::consts::FRAC_PI_2] {
+                let foot = [tip[0], tip[1], tip[2] - 0.005];
+                Blade { foot, turn: t, high: 0.028, out: 0.006, wide: 0.016, belly: false, plain: true, column: BRACT }.grow(up, out);
+            }
+        } else {
+            head(tip, 0.020 + 0.010 * r(k, 4), turn, 0.1 + 0.35 * r(k, 5), &|q| r(16 + k, q), up, out);
+        }
+    }
+}
+
+/// A runcinate leaf from `foot`, `long` along `turn` and rising `lift` of that: three lobes `wide` at the most, each a triangle
+/// whose back corners stand out as teeth pointing back to the foot, the last and largest the leaf's tip.
+fn leaf(foot: [f64; 3], turn: f64, [long, lift, wide]: [f64; 3], column: u32, up: [f64; 3], out: &mut Mesh) {
+    let (c, s) = (turn.cos(), turn.sin());
+    let n = [up[0] + 0.35 * c, up[1] + 0.35 * s, up[2]];
+    let reach = long * (1.0 - 0.4 * lift);
+    let at = |t: f64, side: f64| -> Corner {
+        let (o, z) = (reach * t, long * lift * (1.0 - (1.0 - t) * (1.0 - t)));
+        ([foot[0] + c * o - s * side, foot[1] + s * o + c * side, foot[2] + z], t, n)
+    };
+    for (back, tip, w) in [(0.06, 0.5, 0.55), (0.36, 0.76, 0.8), (0.62, 1.0, 1.0)] {
+        out.both([at(tip, 0.0), at(back, w * wide), at(back + 0.03, -w * wide)], column);
+    }
+}
+
+/// A dandelion's head at `at`: a ragged disc of rays `wide` across from its middle (`ray(q)`, 0 to 1, for each of its seven
+/// points), domed, facing up and `tilt` towards `turn`, and under it a green cup seen from below.
+fn head(at: [f64; 3], wide: f64, turn: f64, tilt: f64, ray: &dyn Fn(u32) -> f64, up: [f64; 3], out: &mut Mesh) {
+    use std::f64::consts::TAU;
+    const RAYS: u32 = 7;
+    let (c, s) = (turn.cos(), turn.sin());
+    let n = [up[0] + 0.5 * tilt * c, up[1] + 0.5 * tilt * s, up[2]];
+    let rim = |a: f64, far: f64, down: f64| {
+        let (u, v) = (a.cos() * far, a.sin() * far);
+        [at[0] + c * u - s * v, at[1] + s * u + c * v, at[2] - tilt * u - down]
+    };
+    let middle = [at[0], at[1], at[2] + 0.2 * wide];
+    for q in 0..RAYS {
+        let point = |q: u32| (rim(f64::from(q) * TAU / f64::from(RAYS), wide * (0.8 + 0.2 * ray(q % RAYS)), 0.1 * wide), 1.0, n);
+        out.add([(middle, 0.0, n), point(q), point(q + 1)], DHEAD);
+    }
+    let below = n.map(|v| -v);
+    let under = [at[0], at[1], at[2] - 0.35 * wide];
+    for q in 0..3 {
+        let cup = |q: u32| (rim(f64::from(q) * TAU / 3.0 + 0.5, 0.7 * wide, 0.12 * wide), 0.5, below);
+        out.add([(under, 0.0, below), cup(q + 1), cup(q)], BRACT);
     }
 }
 
