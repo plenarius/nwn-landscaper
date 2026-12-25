@@ -31,7 +31,7 @@ const BUILT: &str = "plc_driftwood plc_rope01 tcm02_cobble01 tcm02_flrslabs01 tc
     tcn01_stone18 tdm01_moss01 tdm01_rock03 tdr01_e_plt01 tin01_plank tni01_bark01 \
     tni01_irony tni02_stone01 tno01_bark02 tno01_bark04 tno01_ivy01 tno01_ivy03 tno01_leaves04 tno01_leaves08 tno01_metal01 \
     tno01_rock00 tno01_roof7 tno01_stone06 tno01_stucco1 tno01_window01 tno01_wood011 tno01_wood02 tno01_wood04 trm02_bark01 \
-    trm02_bark04 trm02_branch02 trm02_bush01 trm02_grass3d trm02_ivy01 trm02_leaf01 trm02_leaves04 trm02_plants trm02_rock01 \
+    trm02_bark04 trm02_branch02 trm02_ivy01 trm02_leaf01 trm02_leaves04 trm02_rock01 \
     trm02_rock02 trm02_stone06 trm02_treefol04 trm02_wall01 trm02_wood01 trm02_wood02 trm02_wood04 trs02_metal01 trs02_rock01 \
     ttd01_bark01 ttd01_rock00 ttd01_stone06 ttd01_wood04 ttf01_rock00 ttf02_grass01 ttf02_leaves02 ttf02_stone06 \
     ttf02_treefol03 tti01_rock3 ttr01_rock00 ttr01_stone06 ttr01_treefol04 ttr01_wood03 tts01_rock00 tts01_stone18 \

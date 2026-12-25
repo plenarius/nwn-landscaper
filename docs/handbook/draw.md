@@ -571,8 +571,9 @@ picture.
   more than one small shader in `ls_textures.hak`. An export rebuilds that file; NWSync or your hak download needs the new one.
 - **Soil %** lays dark, damp soil on the ground along its foot, uneven at its edge, and splashes some up its lowest stones or posts.
   Any style can have it. 100 m of stone wall is about 0.3 MB more for players to download with it, a fence a tenth of that.
-- **Weeds %** grows grass, nettles, ferns and a few blue flowers at its foot, on both sides, in patches: about 30 suits a field someone keeps,
-  100 one nobody does. They don't block walking, and leave gateways clear. At 100, 100 m is about 0.2 MB more to download.
+- **Weeds %** grows the ground cover's grass, weeds and a few wild flowers at its foot, on both sides, in patches: about 30 suits a field
+  someone keeps, 100 one nobody does. They don't block walking, and leave gateways clear. 100 m is about 0.4 MB more to download at 30,
+  1.2 MB at 100.
 - **Ivy %** grows ivy up it from the foot, on both faces: a few clumps at 30, over the top in places at 60, nearly all of it covered at 100.
   Any wall or fence can have it, but not a hedge. It is the game's own ivy, and it doesn't block anything the wall doesn't.
 - **Reshuffle** moves the slumps, the moss, the soil, the ivy and the weeds as well as the stones.

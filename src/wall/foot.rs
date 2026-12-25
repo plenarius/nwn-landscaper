@@ -3,17 +3,18 @@
 
 //! What gathers at a wall's foot: soil, dark and damp on the ground beside it and splashed up its lowest stones, and weeds no scythe
 //! reaches. The ground's is in the tiles' shadow maps ([`Soil`]) and the stones' is drawn by the shader ([`stain`]), so neither
-//! costs a triangle; a weed is two or three small cards. The idea of all three is ajh's.
+//! costs a triangle; the weeds are the painted ground cover's little plants (cover.rs). The idea of all three is ajh's.
 
 use std::fmt::Write as _;
 
 use super::fit::{self, Key, Line, P2, add as plus, between, key, left, mul};
 use super::wear::{cloud, smooth};
 use super::{Ground, REPEAT, Style, Tri, Wall, gate, hedge, rough};
+use crate::cover::{self, Kind, Spot};
 use crate::models::Flat;
 
-/// The plants, the game's.
-pub(super) const WEEDS: [(&str, f64); 3] = [("trm02_grass3d", 0.0), ("trm02_bush01", 0.0), ("trm02_plants", 0.0)];
+/// What the weeds are coloured from.
+pub(super) const WEEDS: [(&str, f64); 1] = [(cover::TEXTURE, 0.0)];
 
 /// What soil at its darkest leaves of the ground's colour (the editor's js/soil.js has the same).
 pub(super) const DARK: [f64; 3] = [0.40, 0.31, 0.22];
@@ -146,66 +147,21 @@ pub(super) fn stain(w: &Wall, f: &Flat, ground: &Ground<'_>) -> Vec<[f32; 2]> {
     f.mesh.positions.iter().map(one).collect()
 }
 
-/// A plant: which of [`WEEDS`] it is in, where there its foot's two corners and its top's two are, how many cards it is of, how far
-/// they lean out, how tall it is (m, least and most) and how common.
-struct Plant {
-    texture: usize,
-    corners: [[f64; 2]; 4],
-    cards: usize,
-    lean: f64,
-    tall: [f64; 2],
-    often: f64,
-}
-
-/// Two tussocks, two clumps of seeding stalks, a nettle, a viper's bugloss and a fern (the last two lie on their sides in the picture).
-const PLANTS: [Plant; 7] = [
-    Plant { texture: 0, corners: upright(0.0, 0.505, 0.5, 0.97), cards: 2, lean: 0.0, tall: [0.20, 0.42], often: 0.26 },
-    Plant { texture: 0, corners: upright(0.505, 0.505, 1.0, 0.99), cards: 2, lean: 0.0, tall: [0.18, 0.36], often: 0.20 },
-    Plant { texture: 0, corners: upright(0.10, 0.005, 0.41, 0.45), cards: 2, lean: 0.0, tall: [0.28, 0.50], often: 0.12 },
-    Plant { texture: 0, corners: upright(0.505, 0.005, 0.97, 0.45), cards: 2, lean: 0.0, tall: [0.28, 0.50], often: 0.14 },
-    Plant {
-        texture: 1,
-        corners: [[0.13, 0.005], [0.90, 0.005], [0.62, 0.72], [0.33, 0.72]],
-        cards: 2,
-        lean: 0.0,
-        tall: [0.30, 0.60],
-        often: 0.14,
-    },
-    Plant {
-        texture: 2,
-        corners: [[0.995, 0.48], [0.995, 0.78], [0.04, 0.78], [0.04, 0.48]],
-        cards: 2,
-        lean: 0.0,
-        tall: [0.35, 0.60],
-        often: 0.05,
-    },
-    Plant {
-        texture: 2,
-        corners: [[0.005, 0.39], [0.005, 0.06], [0.98, 0.06], [0.98, 0.39]],
-        cards: 3,
-        lean: 0.75,
-        tall: [0.30, 0.52],
-        often: 0.09,
-    },
-];
-
-const fn upright(u0: f64, v0: f64, u1: f64, v1: f64) -> [[f64; 2]; 4] {
-    [[u0, v0], [u1, v0], [u1, v1], [u0, v1]]
-}
-
 /// How far apart (m) there may be a weed along each side.
-const EVERY: f64 = 0.17;
+const EVERY: f64 = 0.13;
 
-/// The weeds along stretch `line` of wall `w`, both sides, in patches: `add` gets how far along each triangle is, which of [`WEEDS`]
-/// it has, and the triangle. None grows where `held` says another wall stands.
+/// The weeds along stretch `line` of wall `w`, both sides, in patches: `add` gets how far along each triangle is, and the triangle.
+/// None grows where `held` says another wall stands.
 pub(super) fn weeds(
     w: &Wall,
     line: &Line,
     seed: u32,
     ground: &dyn Fn(P2) -> Option<f64>,
     held: &dyn Fn(P2) -> bool,
-    add: &mut dyn FnMut(f64, usize, Tri),
+    add: &mut dyn FnMut(f64, Tri),
 ) {
+    /// How far (m) each way the ground's slope is measured.
+    const STEP: f64 = 0.15;
     let Some(stand) = Stand::of(w) else { return };
     let amount = f64::from(w.weeds);
     let n = (line.len / EVERY).floor() as usize;
@@ -218,54 +174,27 @@ pub(super) fn weeds(
             if id.and("there").random() >= amount * (0.25 + 1.1 * patch) {
                 continue;
             }
-            let off = stand.half + 0.04 + 0.26 * id.and("off").random().powi(2);
+            let off = stand.half + 0.03 + 0.30 * id.and("off").random().powi(2);
             let at = plus(p, mul(left(t), side * off));
             // (Inside a corner the next leg stands there.)
             if stand.off_face(at) < 0.02 || held(at) {
                 continue;
             }
-            let mut pick = id.and("plant").random();
-            let plant = PLANTS.iter().find(|p| {
-                pick -= p.often;
-                pick < 0.0
+            let Some(z) = ground(at) else { continue };
+            let height = |x: f64, y: f64| ground([x, y]).unwrap_or(z);
+            let slope = |[x, y]: P2| (height(at[0] - x, at[1] - y) - height(at[0] + x, at[1] + y)) / (2.0 * STEP);
+            let kind = match id.and("plant").random() {
+                r if r < 0.60 => Kind::Grass,
+                r if r < 0.92 => Kind::Weeds,
+                _ => Kind::Flowers,
+            };
+            // (Taller than out in the open, against the face most: nothing grazes or mows it there.)
+            let size = id.and("tall").random() * (0.7 + 0.5 * amount) + 0.4 * (1.0 - (off - stand.half) / 0.33);
+            let cell = [id.and("cell").bits() as i32, k as i32];
+            let spot = Spot { x: at[0], y: at[1], kind, size };
+            cover::plant(&spot, cell, [slope([STEP, 0.0]), slope([0.0, STEP]), 1.0], &height, &mut |(p, uv, n)| {
+                add(s, (p, uv.map(|c| c.map(|v| v * REPEAT)), n));
             });
-            let tall = id.and("tall").random() * (0.6 + 0.4 * amount);
-            grow(id, plant.unwrap_or(&PLANTS[0]), at, mul(left(t), side), tall, ground, &mut |texture, tri| add(s, texture, tri));
-        }
-    }
-}
-
-/// `plant` at `at`, `tall` of the way from its least height to its most, leaning a little `out` from the wall.
-fn grow(id: Key, plant: &Plant, at: P2, out: P2, tall: f64, ground: &dyn Fn(P2) -> Option<f64>, add: &mut dyn FnMut(usize, Tri)) {
-    let c = plant.corners;
-    let far = |a: P2, b: P2| (a[0] - b[0]).hypot(a[1] - b[1]);
-    let mid = |a: P2, b: P2| [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
-    let high = between(plant.tall[0], plant.tall[1], tall);
-    let scale = high / far(mid(c[0], c[1]), mid(c[2], c[3]));
-    let wide = [far(c[0], c[1]) * scale / 2.0, far(c[2], c[3]) * scale / 2.0];
-    let bow = 0.04 + 0.10 * id.and("bow").random();
-    let from = id.and("turn").random() * std::f64::consts::TAU;
-    for k in 0..plant.cards {
-        // (Two cross; three lean out from their foot.)
-        let turn =
-            from + k as f64 * if plant.lean > 0.0 { std::f64::consts::TAU / plant.cards as f64 } else { std::f64::consts::FRAC_PI_2 };
-        let along = [turn.cos(), turn.sin()];
-        let lean = plus(mul(out, bow), mul(left(along), plant.lean * high));
-        let foot = |sign: f64| {
-            let p = plus(at, mul(along, sign * wide[0]));
-            Some([p[0], p[1], ground(p)? - 0.015])
-        };
-        let (Some(a), Some(b)) = (foot(-1.0), foot(1.0)) else { continue };
-        let rise = high * (1.0 - plant.lean * plant.lean).max(0.0).sqrt();
-        let top = |sign: f64| {
-            let p = plus(plus(at, lean), mul(along, sign * wide[1]));
-            [p[0], p[1], between(a[2], b[2], f64::midpoint(1.0, sign * wide[1] / wide[0])) + rise]
-        };
-        let (p, uv) = ([a, b, top(1.0), top(-1.0)], c.map(|c| c.map(|v| v * REPEAT)));
-        // (Lit as the grass it stands in, whichever way a card looks, and seen from both sides: the game draws one.)
-        let n = [[out[0] * 0.25, out[1] * 0.25, 1.0]; 3];
-        for t in [[0, 1, 2], [0, 2, 3], [0, 2, 1], [0, 3, 2]] {
-            add(plant.texture, (t.map(|k| p[k]), t.map(|k| uv[k]), n));
         }
     }
 }

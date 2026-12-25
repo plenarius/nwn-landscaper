@@ -748,10 +748,8 @@ impl Build<'_> {
         let (mut parts, part) = Self::parts(line);
         let [ox, oy] = self.w.points[0].map(f64::from);
         let held = |p: P2| join::held(&self.bodies, [p[0] + ox, p[1] + oy], 0.0);
-        foot::weeds(self.w, line, seed, &|p| self.height(p[0], p[1]), &held, &mut |s, texture, t| {
-            parts[part(s)].0[texture].extend(self.seen(t));
-        });
-        flats(parts, &foot::WEEDS)
+        foot::weeds(self.w, line, seed, &|p| self.height(p[0], p[1]), &held, &mut |s, t| parts[part(s)].0[0].extend(self.seen(t)));
+        flats(parts, &[foot::WEEDS[0]; 3])
     }
 
     /// The stones that came off coursed stretch `line`.
