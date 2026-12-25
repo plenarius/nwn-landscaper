@@ -17,6 +17,7 @@ fn samples_read() {
     assert_eq!(read(GRASS), None, "none of it");
     assert_eq!(read(GRASS | 31), Some((Kind::Grass, 1.0)));
     assert_eq!(read(5 << 5 | 31).map(|k| k.0), Some(Kind::Mixed));
+    assert_eq!(read(6 << 5 | 31).map(|k| k.0), Some(Kind::Dandelions));
     assert_eq!(read(7 << 5 | 31), None);
 }
 
@@ -86,7 +87,7 @@ fn the_same_plants_as_the_editor() {
         ]
     );
     // Each kind's first eight plants on level ground: triangles, and the sums of their corners' places, colours and normals.
-    let sums = [1u8, 2, 3, 4].map(|kind| {
+    let sums = [1u8, 2, 3, 4, 6].map(|kind| {
         let mut m = Mesh::default();
         let mut n = 0;
         for i in 0.. {
@@ -106,7 +107,49 @@ fn the_same_plants_as_the_editor() {
             sum(m.normals.iter().flatten().copied().collect()),
         )
     });
-    let expected =
-        [(105, 1179.91, 446.16, 201.86), (256, 2932.68, 400.61, 718.09), (342, 3910.25, 770.47, 968.48), (344, 4006.79, 1090.35, 1021.85)];
+    let expected = [
+        (105, 1179.91, 446.16, 201.86),
+        (256, 2932.68, 400.61, 718.09),
+        (342, 3910.25, 770.47, 968.48),
+        (344, 4006.79, 1090.35, 1021.85),
+        (444, 5034.32, 883.22, 1007.78),
+    ];
     assert_eq!(sums, expected);
+}
+
+/// The first sixteen columns keep the middles they had on a sheet of sixteen, so tiles exported before more were added still
+/// find their colours (the editor's tests/cover.test.js checks the same pixels).
+#[test]
+fn the_sheet_keeps_its_first_columns_where_they_were() {
+    let s = sheet();
+    assert_eq!((s.width, s.height), (512, 64));
+    let px = |x: u32, y: u32| &s.data[((y * s.width + x) * 4) as usize..][..3];
+    for c in 0..16u32 {
+        let x = ((f64::from(c) + 0.5) / 16.0 * 512.0) as u32;
+        assert_eq!(u_of(c), (f64::from(c) + 0.5) / 16.0);
+        for y in [0, 31, 63] {
+            assert_eq!(px(x - 1, y), px(x, y), "column {c}");
+        }
+    }
+    assert_eq!(px(304, 31), [235, 195, 44], "the buttercup's yellow");
+    assert_eq!(px(128, 31), [246, 197, 28], "the dandelion's head, between");
+}
+
+/// A dandelion: a few toothed leaves and one to five stems, each with a seven-rayed head or a bud.
+#[test]
+fn dandelions_grow_heads_on_stems() {
+    let mut kinds = std::collections::BTreeSet::new();
+    for i in 0..400 {
+        let Some(s) = spot(i, 7, &|_, _| 6 << 5 | 31) else { continue };
+        assert_eq!(s.kind, Kind::Dandelions);
+        let mut m = Mesh::default();
+        grow(&s, [i, 7], [0.0, 0.0, 1.0], &|_, _| 0.0, &mut m);
+        let high = m.positions.iter().map(|p| p[2]).fold(0.0, f32::max);
+        assert!(high > 0.05 && high < 0.42, "{high} m high");
+        let heads = m.uvs.chunks(3).filter(|t| (f64::from(t[0][0]) - u_of(DHEAD)).abs() < 1e-6).count();
+        assert_eq!(heads % 7, 0);
+        assert!(heads <= 35);
+        kinds.insert(m.positions.len() / 3);
+    }
+    assert!(kinds.len() > 10, "no two alike");
 }
