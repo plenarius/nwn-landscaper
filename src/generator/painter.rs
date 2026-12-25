@@ -1400,6 +1400,22 @@ mod tests {
         assert!(!mtr.contains("texture5") && !mtr.contains("lsR1"), "{mtr}");
     }
 
+    /// The minimaps and `look_in_game` rely on nwn-bake knowing these materials: one it didn't know, it would draw in its first
+    /// texture alone.
+    #[test]
+    fn nwn_bake_blends_the_ground_s_materials() {
+        let images = |mtr: &str| nwn_bake::blend::images(&mg_image::mtr::Mtr::parse(mtr.as_bytes()));
+        let p = painter(|hm, t| {
+            hm.export = Some(serde_json::json!({ "ground": "blended" }));
+            t[1].normal = true;
+        });
+        let map = score_map_name(1, 0, 0);
+        let blended = blend_mtr(&p, 1, 0, &[1, 0], std::slice::from_ref(&map), Some("a_0100s"));
+        assert_eq!(images(&blended).unwrap(), ["ls_dirt", "ls_grass", map.as_str()], "{blended}");
+        let one = tile_mtr("ls_grass", Some("a_0100s"), Some(paint::Repeat { metres: 4.0, vary: 1.5, normal: true }));
+        assert_eq!(images(&one).unwrap(), ["ls_grass"], "{one}");
+    }
+
     /// A painter of a 2 x 1 tile area, 2.5 m between samples, its west tile grass and its east tile dirt, both textures 8 x 8
     /// pictures; `change` first changes the area or the textures.
     fn painter(change: impl FnOnce(&mut heightmap::Heightmap, &mut Vec<paint::Texture>)) -> Painter {

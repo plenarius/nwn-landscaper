@@ -480,6 +480,9 @@ mod tests {
             text(8).contains("sample_framebuffer 1") && text(8).contains("transparency 1") && text(8).contains("texture0 ls_mistnoise")
         );
         assert!(names.iter().all(|n| n.len() <= 16));
+        // nwn-bake knows each of them for mist, so its pictures leave the sheets out.
+        let mist = |k: usize| nwn_bake::blend::is_mist(&mg_image::mtr::Mtr::parse(&f[k].2));
+        assert!([5, 7, 8, 9].into_iter().all(mist));
     }
 
     fn pack() -> Pack {

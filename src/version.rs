@@ -12,7 +12,7 @@ use std::sync::OnceLock;
 /// This build's version: `0.6.1`, or `0.6.1+dev` for a build after 0.6.1 with changes not yet released.
 pub fn text() -> &'static str {
     static TEXT: OnceLock<String> = OnceLock::new();
-    TEXT.get_or_init(|| of(env!("CARGO_PKG_VERSION"), include_str!("../CHANGELOG.md"), env!("LANDSCAPER_CHANGES_WAITING") != "0"))
+    TEXT.get_or_init(|| of(env!("CARGO_PKG_VERSION"), env!("LANDSCAPER_CHANGELOG_TOP"), env!("LANDSCAPER_CHANGES_WAITING") != "0"))
 }
 
 /// `version`, with `+dev` when changes are `waiting` in changelog.d/ or `changelog`'s first `## ` heading is `Unreleased`.

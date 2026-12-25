@@ -445,7 +445,7 @@ pub fn surface_texture(name: &str) -> bool {
 }
 
 /// Whether texture `name` is a cut-out picture: from a tenth to nine tenths of it see-through. Read once for each game.
-fn cut_out(game: &GameData, name: &str) -> bool {
+pub fn cut_out(game: &GameData, name: &str) -> bool {
     type Kept = HashMap<(usize, String), bool>;
     static KEPT: std::sync::LazyLock<Mutex<Kept>> = std::sync::LazyLock::new(Mutex::default);
     let key = (game_key(game), name.to_string());
@@ -541,7 +541,7 @@ fn source_name(label: &str) -> String {
 #[serde(from = "FlatFile")]
 pub struct Flat {
     /// The model's triangles, as nwn-bake flattens them.
-    #[serde(flatten)]
+    #[serde(flatten, serialize_with = "mesh_as_stored")]
     pub mesh: nwn_bake::Flat,
     /// An imported thing's patch of ground (the earth under a tree), drawn on the ground wherever it stands.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -645,7 +645,23 @@ pub struct Emitter {
     pub chunk: bool,
 }
 
-/// An `obj_*.json` file as read: every field of `nwn_bake::Flat` and the four of [`Flat`] it keeps. (A field added to `nwn_bake::Flat` stops
+/// Writes a mesh as `obj_*.json` files and the editor have it: without `materials`, which nothing here reads.
+fn mesh_as_stored<S: serde::Serializer>(mesh: &nwn_bake::Flat, to: S) -> Result<S::Ok, S::Error> {
+    #[derive(serde::Serialize)]
+    struct Stored<'a> {
+        positions: &'a [[f32; 3]],
+        uvs: &'a [[f32; 2]],
+        groups: &'a [(String, usize, usize)],
+        transparency: &'a [u32],
+        footprint: &'a [[[f32; 2]; 3]],
+        min: [f32; 3],
+        max: [f32; 3],
+    }
+    let nwn_bake::Flat { positions, uvs, groups, materials: _, transparency, footprint, min, max } = mesh;
+    serde::Serialize::serialize(&Stored { positions, uvs, groups, transparency, footprint, min: *min, max: *max }, to)
+}
+
+/// An `obj_*.json` file as read: every field of `nwn_bake::Flat` but `materials`, and the four of [`Flat`] it keeps. (A field added to `nwn_bake::Flat` stops
 /// the conversion below from compiling, so it cannot be left out here.)
 #[derive(serde::Deserialize)]
 struct FlatFile {
@@ -674,7 +690,7 @@ impl From<FlatFile> for Flat {
             g.0 = nwn_bake::texture::game_name(&g.0);
         }
         Flat {
-            mesh: nwn_bake::Flat { positions, uvs, groups, transparency, footprint, min, max },
+            mesh: nwn_bake::Flat { positions, uvs, groups, materials: Vec::new(), transparency, footprint, min, max },
             decal,
             fixed,
             footprint_ground,
@@ -689,7 +705,9 @@ impl From<FlatFile> for Flat {
 }
 
 impl From<nwn_bake::Flat> for Flat {
-    fn from(mesh: nwn_bake::Flat) -> Self {
+    fn from(mut mesh: nwn_bake::Flat) -> Self {
+        // (Unused here, and out of step once a model's groups are cut or added to.)
+        mesh.materials = Vec::new();
         Flat {
             mesh,
             decal: None,
@@ -1376,6 +1394,7 @@ mod tests {
             positions: positions.clone(),
             uvs: uvs.clone(),
             groups: groups.clone(),
+            materials: Vec::new(),
             transparency: vec![2],
             footprint: footprint.clone(),
             min,
@@ -1455,6 +1474,7 @@ mod tests {
             positions: vec![[0.5, 1.0, 2.0], [1.5, 1.0, 2.0], [0.5, 2.0, 2.25]],
             uvs: vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
             groups: vec![("tdm01_rock".into(), 0, 1)],
+            materials: vec![None],
             transparency: vec![0],
             footprint: vec![[[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]],
             min: [0.5, 1.0, 2.0],

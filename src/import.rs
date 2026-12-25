@@ -107,6 +107,22 @@ const DEEP_WATER: u32 = 17;
 /// Faces steeper than this (their normal's up part) are cliffs.
 const STEEP_NZ: f32 = 0.64;
 
+/// The lowest and highest ground within 0.75 m of `c`, in a tile's heights by picture pixel: what a face there is told to lie on.
+fn ground_about(ground: &[f32], c: Vec3) -> (f32, f32) {
+    let s = i64::from(PICTURE);
+    let px = |v: f32| ((v + TILE / 2.0) / TILE * PICTURE as f32) as i64;
+    let reach = (0.75 / TILE * PICTURE as f32) as i64;
+    let (mut low, mut top) = (f32::MAX, f32::MIN);
+    for dj in (-reach..=reach).step_by(4) {
+        for di in (-reach..=reach).step_by(4) {
+            let (i, j) = ((px(c.x) + di).clamp(0, s - 1), (px(c.y) + dj).clamp(0, s - 1));
+            let z = ground[(j * s + i) as usize];
+            (low, top) = (low.min(z), top.max(z));
+        }
+    }
+    (low, top)
+}
+
 /// A body of water: filled from sample (i, j) to `level`, no further than
 /// the samples `bounds` (i0, j0, i1, j1) its tile's water faces cover.
 pub struct Water {
@@ -421,22 +437,11 @@ fn import_native(game: &GameData, are: &mg_gff::Struct, open_mouths: bool) -> Re
         let n = (f.p[1] - f.p[0]).cross(f.p[2] - f.p[0]);
         n.length() > 1e-6 && (n.z / n.length()).abs() < STEEP_NZ
     };
-    // Each model face is ground (on it, or a cliff between its levels) or
-    // stands on it: above the highest ground within 0.75 m of its middle.
-    let reach = (0.75 / TILE * PICTURE as f32) as i64;
-    // A steep face is ground only where the ground steps (a cliff): on flat
-    // ground it is something standing there (a trunk's foot, a wall).
+    // Each model face is ground (on it, or a cliff between its levels) or stands on it. A steep face is ground only where the ground
+    // steps (a cliff): on flat ground it is something standing there (a trunk's foot, a wall).
     let on_ground = |ground: &[f32], f: &Face| -> bool {
         let c = (f.p[0] + f.p[1] + f.p[2]) / 3.0;
-        let (ci, cj) = (px(c.x) as i64, px(c.y) as i64);
-        let (mut low, mut top) = (f32::MAX, f32::MIN);
-        for dj in (-reach..=reach).step_by(4) {
-            for di in (-reach..=reach).step_by(4) {
-                let (i, j) = ((ci + di).clamp(0, s as i64 - 1) as usize, (cj + dj).clamp(0, s as i64 - 1) as usize);
-                low = low.min(ground[j * s + i]);
-                top = top.max(ground[j * s + i]);
-            }
-        }
+        let (low, top) = ground_about(ground, c);
         c.z <= top + ON_GROUND && (!steep(f) || top - low > 1.0)
     };
 
