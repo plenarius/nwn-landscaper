@@ -109,7 +109,7 @@ const STEEP_NZ: f32 = 0.64;
 
 /// The lowest and highest ground within 0.75 m of `c`, in a tile's heights by picture pixel: what a face there is told to lie on.
 fn ground_about(ground: &[f32], c: Vec3) -> (f32, f32) {
-    let s = PICTURE as i64;
+    let s = i64::from(PICTURE);
     let px = |v: f32| ((v + TILE / 2.0) / TILE * PICTURE as f32) as i64;
     let reach = (0.75 / TILE * PICTURE as f32) as i64;
     let (mut low, mut top) = (f32::MAX, f32::MIN);
