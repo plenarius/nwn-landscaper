@@ -120,7 +120,7 @@ menu, and scenery shows in Select even when **Show > Scenery** is unticked.
 | **East**, **North**, **Turn** | how far to move it, in metres, and how far to turn it, in degrees. A dashed cyan outline shows where it goes |
 | `Enter` or **Apply** | moves and turns it, as one change |
 | **Nudge** and the arrows | add a step east, west, north or south to the move |
-| `Q`, `E` | turn it 15 degrees at once |
+| `Q`, `E` | turn it 15 degrees at once (a ground paste a quarter turn, below) |
 | `Delete` | delete it |
 | `Shift+F` or **Focus** | bring the camera round it |
 | **Same model** | add every shown one with a model in the selection: the same tree, or for things the same blueprint |
@@ -168,6 +168,30 @@ moves and turns as one.
 **Lines** picks a [Draw](draw.md) curve or a body of water instead. Click one: it turns yellow. **Open in Draw** opens the
 curve as a click on it in Draw does; **Open in Water** goes to the Water tool. **Delete** (or the Delete key) deletes the
 curve, or drains the water. A stream's water goes with its stream.
+
+### Copy the ground
+
+**Picks: Ground heights** makes Box, Circle and Lasso pick a patch of the ground instead of objects, to copy its heights (a
+hill, a hollow, a ridge) and put them down somewhere else, in this area or another.
+
+1. Choose **Ground heights** under **Picks**, then **Box**, **Circle** or **Lasso**, and drag round the ground you want. Its
+   outline lies on the ground in yellow; the panel says how big it is.
+2. Click **Copy**. The copy stays until you copy again, also when you open another area.
+3. Click **Paste**. A cyan mesh follows the pointer, at the heights the paste would give there.
+4. Click to put it down. Paste stays on, to put down more; `Esc` or **Stop pasting** ends it.
+
+| Choice or key | Does |
+| --- | --- |
+| `Q`, `E` or **Turn** | turn it a quarter turn left or right |
+| **Mirror east to west** | put it down mirrored |
+| **Heights: Keep the shape** | add its rise to the ground where it goes: a hill copied off a slope goes down as a hill on the new spot, at that spot's level |
+| **Heights: Exactly** | give the ground the very heights it was copied with |
+| **Soft edge** | how many metres in from its edge it fades into the ground round it (0 to 10), so it leaves no step |
+
+- Only heights: the paint, water and objects stay where they are. Trees, rocks and placeables on the pasted ground stand on
+  it, as with the height brushes.
+- Each paste is one change: one **Ctrl+Z**, and shared in a live session as any change is.
+- The ground is copied as its points 0.625 m apart, and quarter turns keep them on those points, so nothing is smoothed away.
 
 ## Walkable tops
 
