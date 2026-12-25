@@ -508,19 +508,21 @@ pub fn update_installed(
                                 crate::things::apply_move(list, &mut s, &m, &ground);
                                 sills.hang(list, &mut s);
                             }
-                            // Its properties: as the editor has them now; or, edited at the last export and not now, as the
-                            // original had them.
+                            // Its properties: what the editor set at the last export and not now as the original had it, then
+                            // what the editor sets now. (What it never set keeps what the toolset did.)
                             if let Some(kind) = crate::things::kind_of_list(list) {
-                                if let Some(e) = edits["edited"].get(&key) {
-                                    crate::things::apply_edit(kind, &mut s, e);
-                                    if e.get("inventory").is_some() || e.get("creatures").is_some() || e.get("equipment").is_some() {
-                                        crate::things::apply_contents(crate::models::game()?, kind, &mut s, e)
-                                            .with_context(|| format!("the contents of {key}"))?;
-                                    }
-                                } else if let Some(old) = old_originals.and_then(|o| o["edited"].get(&key))
+                                let now = edits["edited"].get(&key).cloned().unwrap_or(serde_json::Value::Null);
+                                if let Some(old) = old_originals.and_then(|o| o["edited"].get(&key))
                                     && let Some(item) = crate::things::orig_place(&key).and_then(|(l, i)| og.list(l)?.get(i))
                                 {
-                                    crate::things::revert_edit(kind, &mut s, item, old);
+                                    crate::things::revert_edit(kind, &mut s, item, &crate::things::left_out(old, &now), &now);
+                                }
+                                if now.is_object() {
+                                    crate::things::apply_edit(kind, &mut s, &now);
+                                    if now.get("inventory").is_some() || now.get("creatures").is_some() || now.get("equipment").is_some() {
+                                        crate::things::apply_contents(crate::models::game()?, kind, &mut s, &now)
+                                            .with_context(|| format!("the contents of {key}"))?;
+                                    }
                                 }
                             }
                         }

@@ -154,7 +154,7 @@ fn tiles_hash(are: &Struct) -> Json {
 pub fn summary(are: &Struct, git: Option<&Struct>) -> Json {
     let empty = Struct::new(0);
     let git = git.unwrap_or(&empty);
-    let mut things = serde_json::Map::new();
+    let (mut things, mut originals) = (serde_json::Map::new(), serde_json::Map::new());
     let (mut objects, mut doors) = (serde_json::Map::new(), serde_json::Map::new());
     let mut others = 0;
     let pose = |list: &str, o: &Struct| {
@@ -185,6 +185,15 @@ pub fn summary(are: &Struct, git: Option<&Struct>) -> Json {
             if list == "Door List" && crate::generator::engine_door(o).is_some() {
                 continue;
             }
+            if let Some(key) = crate::things::orig_mark(o)
+                && matches!(list, "Creature List" | "Door List" | "Placeable List")
+            {
+                let mut look = json!({});
+                for (k, v) in crate::things::look_of(list, o) {
+                    look[k] = json!(v);
+                }
+                originals.insert(key, look);
+            }
             match crate::things::mark_of(o) {
                 Some(id) => {
                     let ([x, y, _], bearing) = position_of(list, o).unwrap_or(([0.0; 3], 0.0));
@@ -205,6 +214,7 @@ pub fn summary(are: &Struct, git: Option<&Struct>) -> Json {
         "things": things,
         "objects": objects,
         "doors": doors,
+        "originals": originals,
         "others": others,
         "tiles": tiles_hash(are),
     })
@@ -410,6 +420,43 @@ pub fn merge(ours: &mut Json, base: &Json, exported: &Json, theirs: &Json) -> Me
             }
         }
     }
+    // An imported area's own objects the editor sized or tilted, sized or tilted in the toolset since: the editor takes the
+    // toolset's look, so the next export doesn't size them over. (One the editor never sized keeps the toolset's anyway.)
+    if let (Some(was), Some(now)) = (exported["originals"].as_object(), theirs["originals"].as_object()) {
+        for (key, e) in was {
+            let Some(th) = now.get(key).filter(|th| looks_apart(th, e)) else { continue };
+            let (list, tag) = (key.split(':').next().unwrap_or_default(), key.splitn(3, ':').nth(2).unwrap_or_default());
+            let keys: &[&str] = if list == "Placeable List" { &["scale", "pitch", "roll"] } else { &["scale"] };
+            let mine = ours["originals"]["edited"].get(key).cloned();
+            let had = base["originals"]["edited"].get(key);
+            let looked = |v: Option<&Json>| v.is_some_and(|v| keys.iter().any(|k| v.get(k).is_some()));
+            if !looked(mine.as_ref()) && !looked(had) {
+                continue;
+            }
+            let kind = crate::things::kind_of_list(list).map_or("object", crate::things::kind_name);
+            let label = format!("original {kind} {}", if tag.is_empty() { key } else { tag });
+            let f = |v: &Json, k: &str, d: f64| v[k].as_f64().unwrap_or(d) as f32;
+            let said = if (f(th, "scale", 1.0) - f(e, "scale", 1.0)).abs() > MOVED { "resized" } else { "tilted" };
+            let num = |v: Option<&Json>, k: &str| v.and_then(|v| v[k].as_f64());
+            let changed = keys.iter().any(|k| match (num(mine.as_ref(), k), num(had, k)) {
+                (Some(a), Some(b)) => (a - b).abs() as f32 > MOVED,
+                (a, b) => a.is_some() != b.is_some(),
+            });
+            if changed {
+                out.clashes.push(json!({ "what": format!("{label} was {said} in the toolset"), "kind": "original", "key": key,
+                    "editor": mine.clone().unwrap_or(Json::Null) }));
+            } else {
+                out.changes.push(format!("{label} was {said} in the toolset"));
+            }
+            if !ours["originals"].is_object() {
+                ours["originals"] = json!({ "removed": [], "moved": {}, "edited": {} });
+            }
+            let edit = &mut ours["originals"]["edited"][key.as_str()];
+            for &k in keys {
+                edit[k] = json!(th[k].as_f64().unwrap_or(if k == "scale" { 1.0 } else { 0.0 }));
+            }
+        }
+    }
     // The editor's things.
     let base_things: Vec<Json> = base["things"].as_array().cloned().unwrap_or_default();
     let things = ours["things"].as_array().cloned().unwrap_or_default();
@@ -515,6 +562,17 @@ pub fn undo(ours: &mut Json, i: usize) -> Result<()> {
             list.push(c["editor"].clone());
             if let Some(r) = ours["roundTrip"]["released"].as_array_mut() {
                 r.retain(|x| x.as_i64() != Some(id));
+            }
+        }
+        Some("original") => {
+            let key = c["key"].as_str().context("the clash names no object")?;
+            if !ours["originals"]["edited"].is_object() {
+                ours["originals"]["edited"] = json!({});
+            }
+            let edited = ours["originals"]["edited"].as_object_mut().context("edited")?;
+            match &c["editor"] {
+                Json::Null => _ = edited.remove(key),
+                e => _ = edited.insert(key.to_string(), e.clone()),
             }
         }
         Some(list @ ("object" | "entrance")) => {
@@ -745,6 +803,50 @@ mod tests {
         let mut ours = base.clone();
         let m = merge(&mut ours, &base, &exported, &exported);
         assert!(m.changes.is_empty() && m.clashes.is_empty() && m.released.is_empty() && ours == base);
+    }
+
+    /// Original `key` of an imported area, at size `scale`, as the export left it in the GIT.
+    fn original_at(key: &str, scale: f32) -> Struct {
+        let mut c = creature_at(0, scale);
+        c.set("VarTable", mg_gff::Value::List(Vec::new()));
+        crate::things::add_var(&mut c, crate::things::ORIG, &json!({ "type": "string", "value": key }));
+        c
+    }
+
+    #[test]
+    fn an_original_the_editor_sized_takes_the_toolsets_size_and_one_it_never_sized_is_left_to_the_toolset() {
+        let (k1, k2) = ("Creature List:0:goblin", "Creature List:1:orc");
+        let base = json!({ "settings": {}, "atmosphere": {}, "things": [],
+            "originals": { "removed": [], "moved": {}, "edited": { k1: { "scale": 0.5, "tag": "small" } } } });
+        let exported = summary_with(vec![original_at(k1, 0.5), original_at(k2, 1.0)]);
+        assert_eq!(exported["originals"][k1], json!({ "scale": 0.5 }));
+        let theirs = summary_with(vec![original_at(k1, 2.0), original_at(k2, 3.0)]);
+        // Resized in the toolset: the editor's edit takes its size (and keeps the rest); the other is the toolset's alone.
+        let mut ours = base.clone();
+        let m = merge(&mut ours, &base, &exported, &theirs);
+        assert_eq!(
+            (m.changes.as_slice(), m.clashes.len()),
+            (["original creature goblin was resized in the toolset".to_string()].as_slice(), 0)
+        );
+        assert_eq!(ours["originals"]["edited"][k1], json!({ "scale": 2.0, "tag": "small" }));
+        assert_eq!(ours["originals"]["edited"].get(k2), None);
+        // Resized in the editor too: a clash, the toolset's size used, Keep mine puts the editor's back.
+        let mut ours = base.clone();
+        ours["originals"]["edited"][k1]["scale"] = json!(0.3);
+        let m = merge(&mut ours, &base, &exported, &theirs);
+        assert_eq!(m.clashes.len(), 1, "{m:?}");
+        assert_eq!(ours["originals"]["edited"][k1]["scale"].as_f64(), Some(2.0));
+        ours["roundTrip"] = json!({ "clashes": m.clashes });
+        undo(&mut ours, 0).unwrap();
+        assert_eq!(ours["originals"]["edited"][k1], json!({ "scale": 0.3, "tag": "small" }));
+        // Back to its own size in the toolset: written as 1, so the export doesn't size it again.
+        let mut ours = base.clone();
+        merge(&mut ours, &base, &exported, &summary_with(vec![original_at(k1, 1.0), original_at(k2, 1.0)]));
+        assert_eq!(ours["originals"]["edited"][k1]["scale"].as_f64(), Some(1.0));
+        // Untouched in the toolset: nothing comes in.
+        let mut ours = base.clone();
+        let m = merge(&mut ours, &base, &exported, &exported);
+        assert!(m.changes.is_empty() && m.clashes.is_empty() && ours == base);
     }
 
     #[test]

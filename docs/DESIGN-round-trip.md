@@ -45,6 +45,8 @@ are merged in. With neither, the tile import runs as before.
   visual transform, `rest` with it (all a summary before sizes kept, still compared when an export's summary has no `plain`);
 - `objects`: the editor's object-mode placeables (their mark `ls_object`, else their tag `<prefix>_p<id>`) and `doors`: its
   entrances' doors (their mark `ls_entrance`, by entrance id), each where it stands and faces, and a door's transition;
+- `originals`: an import's original creatures, doors and placeables (by their `ls_orig` mark), each with its size and a
+  placeable's tilt;
 - `others`: how many objects the toolset had placed;
 - `tiles`: a hash of the tile list, by which the workspace knows its export again.
 
@@ -54,6 +56,9 @@ and the workspace's working copy (or the companion's, when the workspace has non
 - A setting or a light and fog value that differs between the summaries changed in the toolset: the working copy takes it.
 - A thing the toolset moved or turned: the working copy's thing takes its place and facing. One it resized or tilted takes
   its size and tilt.
+- An import's original object the editor sized or tilted, sized or tilted in the toolset: the editor's edit of it takes the
+  toolset's size and tilt (a clash when the editor changed them too since the export). One the editor never sized is left to
+  the export, which keeps the toolset's.
 - A thing the toolset changed otherwise (its tag, scripts, inventory): it is handed to the toolset. It leaves the editor's things
   and the next export keeps it as a toolset object (its mark is taken off), so nothing the toolset did is made again over.
 - A thing the toolset deleted leaves the working copy.
@@ -92,7 +97,7 @@ toolset's kept. After a successful export the kept copy goes.
   and stays in the module as the toolset's.
 - The door of an entrance taken out in the editor goes at the next export only while it has the tag the engine gave it; one the
   toolset renamed stays, as a builder's door.
-- An import's original objects (`originals`) keep the rules they had.
+- An import's original objects (`originals`) keep the rules they had, but for their size and tilt (above).
 - **Keep mine** on a thing handed to the toolset works until the next export; after it, the toolset's copy stays in the module
   beside the editor's.
 - Whether the toolset itself keeps the `dat` resource when it saves a module, and writes the editor's things back field for field,
