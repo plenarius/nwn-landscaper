@@ -106,6 +106,8 @@ const ON_GROUND: f32 = 0.35;
 const DEEP_WATER: u32 = 17;
 /// Faces steeper than this (their normal's up part) are cliffs.
 const STEEP_NZ: f32 = 0.64;
+/// On a tile the game walks nowhere on, model faces up to this far above its walkmesh are its ground (a mountain's rock).
+const LIFT: f32 = 2.5;
 
 /// A body of water: filled from sample (i, j) to `level`, no further than
 /// the samples `bounds` (i0, j0, i1, j1) its tile's water faces cover.
@@ -342,7 +344,8 @@ fn import_native(game: &GameData, are: &mg_gff::Struct, open_mouths: bool) -> Re
         let mut z = vec![f32::NAN; s * s];
         let mut mats = vec![0u8; s * s];
         // (A lake bed some tilesets give a non-walkable surface rather than deep water is ground under the water all the same.)
-        for (f, material) in ground_walk(&p.walk, &p.water, walkable) {
+        let (ground, bare) = ground_walk(&p.walk, &p.water, walkable);
+        for (f, material) in ground {
             let (face, material) = (f.p, material.min(255) as u8);
             raster(face.map(|v| Vec3::new(px(v.x), px(v.y), v.z)), s, |i, j, b| {
                 let zz = b[0] * face[0].z + b[1] * face[1].z + b[2] * face[2].z;
@@ -355,6 +358,9 @@ fn import_native(game: &GameData, are: &mg_gff::Struct, open_mouths: bool) -> Re
         }
         span("    fill gaps", || fill_gaps(&mut z, s));
         let faces: Vec<&Face> = p.faces.iter().chain(&spill[t]).collect();
+        if bare {
+            lift(&mut z, &faces, s);
+        }
         let walk: Vec<&WalkFace> = p.walk.iter().filter(|f| walkable(f.material)).collect();
         let mouths = if open_mouths { mouths::open(&mut z, &faces, &walk, &doors(t)) } else { None };
         (z, mats, mouths)
@@ -416,10 +422,7 @@ fn import_native(game: &GameData, are: &mg_gff::Struct, open_mouths: bool) -> Re
         }
     }
 
-    let steep = |f: &Face| {
-        let n = (f.p[1] - f.p[0]).cross(f.p[2] - f.p[0]);
-        n.length() > 1e-6 && (n.z / n.length()).abs() < STEEP_NZ
-    };
+    let steep = |f: &Face| steep(&f.p);
     // Each model face is ground (on it, or a cliff between its levels) or
     // stands on it: above the highest ground within 0.75 m of its middle.
     let reach = (0.75 / TILE * PICTURE as f32) as i64;
@@ -839,13 +842,37 @@ fn under_water(f: &WalkFace, water: &[[Vec3; 3]]) -> bool {
 
 /// The walkmesh faces a tile's ground heights come from, each with the surface its ground walks as: those the game walks, and lake
 /// beds (as deep water). A tile the game walks nowhere on (a tileset's mountain: one rock over a ramp it can't walk) has no ground
-/// around its blocked part to take, so its whole walkmesh is its ground (surface 0), or the import finds none and draws nothing.
-fn ground_walk<'a>(walk: &'a [WalkFace], water: &[[Vec3; 3]], walkable: impl Fn(u32) -> bool) -> Vec<(&'a WalkFace, u32)> {
+/// around its blocked part to take, so its whole walkmesh is its ground (surface 0), or the import finds none and draws nothing;
+/// the flag says so, for [`lift`].
+fn ground_walk<'a>(walk: &'a [WalkFace], water: &[[Vec3; 3]], walkable: impl Fn(u32) -> bool) -> (Vec<(&'a WalkFace, u32)>, bool) {
     let ground = |f: &WalkFace| walkable(f.material) || f.material == DEEP_WATER || under_water(f, water);
     if !walk.iter().any(ground) {
-        return walk.iter().map(|f| (f, 0)).collect();
+        return (walk.iter().map(|f| (f, 0)).collect(), !walk.is_empty());
     }
-    walk.iter().filter(|f| ground(f)).map(|f| (f, if walkable(f.material) { f.material } else { DEEP_WATER })).collect()
+    (walk.iter().filter(|f| ground(f)).map(|f| (f, if walkable(f.material) { f.material } else { DEEP_WATER })).collect(), false)
+}
+
+/// Whether a face is steeper than ground (a cliff, a wall, a trunk).
+fn steep(p: &[Vec3; 3]) -> bool {
+    let n = (p[1] - p[0]).cross(p[2] - p[0]);
+    n.length() > 1e-6 && (n.z / n.length()).abs() < STEEP_NZ
+}
+
+/// The ground of a tile the game walks nowhere on, `z` (its walkmesh's, per picture pixel), raised to the top of the model's faces
+/// that lie no more than [`LIFT`] above it: a mountain's rock is its ground, not the ramp under it, so the picture and the heights
+/// follow the rock. Steep faces (walls, trunks) and what stands higher (a house, a peak) stay the tile's objects.
+fn lift(z: &mut [f32], faces: &[&Face], s: usize) {
+    let px = |v: f32| (v + TILE / 2.0) / TILE * s as f32;
+    let walk = z.to_vec();
+    for f in faces.iter().filter(|f| !steep(&f.p)) {
+        let p = f.p;
+        raster(p.map(|v| Vec3::new(px(v.x), px(v.y), v.z)), s, |i, j, b| {
+            let (k, zz) = (j * s + i, b[0] * p[0].z + b[1] * p[1].z + b[2] * p[2].z);
+            if !walk[k].is_nan() && zz <= walk[k] + LIFT && zz > z[k] {
+                z[k] = zz;
+            }
+        });
+    }
 }
 
 #[cfg(test)]
@@ -871,7 +898,7 @@ mod tests {
 
     use glam::Vec3;
 
-    use super::{Face, Placed, WalkFace, ground_walk, spilled, under_water};
+    use super::{Face, Placed, WalkFace, ground_walk, lift, spilled, under_water};
 
     #[test]
     fn a_group_model_s_ground_beyond_its_tile_goes_to_the_tiles_it_lies_on() {
@@ -924,14 +951,37 @@ mod tests {
             WalkFace { p: [v(5.0, -5.0, 0.0), v(5.0, 5.0, 5.0), v(-5.0, -5.0, 0.0)], material: 7 },
         ];
         let walkable = |m: u32| m == 1 || m == 3;
-        let got = ground_walk(&ramp, &[], walkable);
+        let (got, bare) = ground_walk(&ramp, &[], walkable);
+        assert!(bare);
         assert_eq!(got.len(), 2);
         assert!(got.iter().all(|(_, m)| *m == 0));
         // With ground the game walks beside it, the blocked part takes its ground from that and isn't ground itself.
         let path = WalkFace { p: [v(-5.0, -5.0, 0.0), v(-4.0, -5.0, 0.0), v(-5.0, -4.0, 0.0)], material: 3 };
         let mixed = [ramp[0].clone(), ramp[1].clone(), path];
-        let got = ground_walk(&mixed, &[], walkable);
+        let (got, bare) = ground_walk(&mixed, &[], walkable);
+        assert!(!bare);
         assert_eq!(got.iter().map(|(f, m)| (f.material, *m)).collect::<Vec<_>>(), [(3, 3)]);
+    }
+
+    #[test]
+    fn a_bare_tile_s_ground_is_its_rock_within_reach_of_its_walkmesh() {
+        let v = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
+        let face = |p: [Vec3; 3]| Face { p, uv: [[0.0; 2]; 3], tex: String::new(), hint: 0 };
+        let s = 64;
+        let at = |x: f32, y: f32| (((y + 5.0) / 10.0 * s as f32) as usize) * s + ((x + 5.0) / 10.0 * s as f32) as usize;
+        // A walkmesh at 0 everywhere; rock 1 m over the west half, a roof 4 m over the north-east, a wall up the south-east.
+        let rock = face([v(-5.0, -5.0, 1.0), v(0.0, -5.0, 1.0), v(-5.0, 5.0, 1.0)]);
+        let roof = face([v(1.0, 1.0, 4.0), v(5.0, 1.0, 4.0), v(5.0, 5.0, 4.0)]);
+        let wall = face([v(1.0, -4.0, 0.0), v(4.0, -4.0, 0.0), v(4.0, -4.0, 2.0)]);
+        let mut z = vec![0.0f32; s * s];
+        lift(&mut z, &[&rock, &roof, &wall], s);
+        assert!((z[at(-4.0, -2.0)] - 1.0).abs() < 1e-4, "{}", z[at(-4.0, -2.0)]);
+        assert_eq!(z[at(4.0, 3.0)], 0.0);
+        assert_eq!(z[at(3.0, -4.0)], 0.0);
+        // Where there is no walkmesh under it, nothing is raised.
+        let mut z = vec![f32::NAN; s * s];
+        lift(&mut z, &[&rock], s);
+        assert!(z.iter().all(|h| h.is_nan()));
     }
 
     #[test]
