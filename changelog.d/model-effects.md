@@ -1,1 +1,0 @@
-- The engine names a model's flames, smoke and glows with the model, so an AI can be told what its pictures leave out.

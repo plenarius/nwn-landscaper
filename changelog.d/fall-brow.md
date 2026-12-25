@@ -1,1 +1,0 @@
-- The rock over a cave's mouth no longer pokes through the waterfall it is behind.

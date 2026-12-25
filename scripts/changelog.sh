@@ -84,7 +84,7 @@ case "$cmd" in
             unreleased_section < "$tmp/log"
             exit 0
         fi
-        if [[ $cmd == release ]] && ! awk -v v="## $version" '$0 == v {f = 1; next} /^## / {f = 0} f && /^- /' "$tmp/log" | grep -q .; then
+        if [[ $cmd == release ]] && ! awk -v v="## $version" '$0 == v {f = 1; next} /^## / {f = 0} f && /^- / {n++} END {exit !n}' "$tmp/log"; then
             die "nothing to release: no fragment in $DIR/ and no entry under ## Unreleased (add one, even 'No change to ...')"
         fi
         cat "$tmp/log" > "$LOG"

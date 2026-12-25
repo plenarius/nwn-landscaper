@@ -6,6 +6,126 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.30.0
+
+- A baked object can be old: `age` on an area's object (`wear`, `moss`, `ivy`: 0 to 1; `state`: `ruined`, `abandoned` or `burnt`;
+  `seed`) gives it stains, fallen plaster, a sagging roof, moss, ivy, broken walls, a roof open to its rafters, boarded windows or soot,
+  from the game's own textures. The engine makes the aged model for the export and the editor alike (`/api/model/<name>?age=`). Its
+  shaders are in `ls_textures.hak`: publish it with the area.
+- An area opened from its last export, its saved file gone, has its land again. With ground past its edge, the export's grid was
+  read as the area's own: the land came out scrambled and nothing on it could be walked on.
+- A bridge can be old: `age` on it (`wear`, `moss`, `ivy`: 0 to 1; `seed`), as on a baked object. Its wear takes boards out of a plank
+  deck and rails off it, slats and ties off a rope bridge and stones off an arch's parapets; creatures walk it as before.
+- 47 buildings to place: cottages, farms, inns, town houses, towers, temples, windmills and more, cut from the tiles of the user's own
+  game when they are asked for. `/api/placeables` lists them with source `buildings` and no `row`; the model of one is
+  `@building:<id>`. They are baked only. The web demo has none.
+- **A canvas can be resized:** `POST /api/canvas-resize` puts the canvas at another size in place of the one there in one step, or
+  changes nothing when another tab saved it since. The old one is set aside with the deleted areas. The editor's **File →
+  Resize canvas…** uses it ([the handbook](docs/handbook/canvases.md#resize-a-canvas)).
+- A canvas's bridges and walls are exported with its pieces, where they were left out. A wall that crosses a cut is the same on both
+  sides of it and has no transition through it; a bridge that crosses one is refused, saying where it is.
+- The edge scenery past a cut shows the neighbouring piece's walls and bridges.
+- A cave's hood no longer stands over low ground beside it: past its rock, its top stays under the ground there unless it is
+  covering the carve's cut, where a hill higher behind the cave carried it on over a lower side (#482).
+- The rock over a cave mouth in a cave's wall is the wall's rock up to the ceiling. The game drew it black, a gap over the mouth.
+- **A cave's or an interior's roof can be from 3 to 20 m high** (`rock` in an area file and in the export's query, 6 when it isn't
+  there). The walls and the ceiling go up to it, but the black over the rock stays 6 m over the floor, in the walkmesh too, so the
+  game's camera sees no less of the floor and a click still lands on it. The editor's **Area → Roof height…** and **New area**
+  set it ([the handbook](docs/handbook/caves.md#roof-height)).
+- A **Ceiling height** over 6 m no longer turns a cave's rock tops into grey ground: the ceiling stops at the roof.
+- The path check's report lists the walkable ground no player can get to (`apart`): the top of a cliff, a yard with no gate.
+- The path check's warning about a tile too costly for the game's search names the trees and other things standing in the way there. It
+  called open ground with two trees on it "too winding".
+- **A creature shows in the look you give it.** The editor asks for a placed creature in the appearance it has there, where it drew
+  its blueprint's own.
+- A canvas piece exported a moment ago no longer reads as changed since its export. About one in ten numbers in an export's
+  file (a crossing's outline or bearing, say) read back one bit off, so most pieces with crossings were left out of **Try on
+  dev**, **Publish** and a package until exported again, which changed nothing.
+- The rock over a cave's mouth no longer pokes through the waterfall it is behind.
+- A stream's waterfall keeps its whole width when a cave is cut behind it: it lands on the ground before the mouth. The part over the
+  dry floor used to go missing.
+- A cave mouth cut behind a stream's waterfall leaves the whole fall as it was: it comes down in one sheet in front of the mouth,
+  thrown clear of the rock over it. Half of it used to vanish, and the rest broke over a ledge half way down. The mouth then has no
+  water, foam or rock lip of its own.
+- The roof of a cave cut into a cliff is the cliff's own top and face, where it bulged up over the ground on the cliff.
+- A road's ford stays a way across its stream. Where a bridge further off joined the banks too, the export could give the ford's tile
+  exits its neighbour didn't have, and creatures walked round by the bridge or couldn't find the way.
+- A wall's gate follows the slope it stands on, up to 20 degrees, between upright posts, in the editor and in the game. It hung level,
+  one end in the ground and the other off it. Export an area again to get it.
+- An area can have ground cover (`cover`, one byte a sample: pebbles, grass, weeds, flowers or mixed, and how much), which the export
+  grows as small modelled plants and stones in the tiles themselves. An area without any exports as it did.
+- An imported area's doorways are listed for the editor, and a door in one stands exactly at its height: it could sink or float by up
+  to 20 cm.
+- An import draws the ground of a tile the game walks nowhere on (a tileset's mountain: rock over a ramp it can't walk) as the
+  rock itself: its whole walkmesh, raised to the model's faces up to 2.5 m above it. It found no ground there, and the tile's
+  picture came out empty. Steep faces and what stands higher (a house, a peak) stay the tile's objects.
+- **Import:** a cave or crypt mouth in a hillside is open, and so is a door under a balcony people walk on (a windmill's, a porch's).
+  The ground stood up there like a wall and hid the door; it now goes in under the hill or balcony, which stands over it as part of
+  the tile. Untouched tiles are exported as the originals, as before. Where such a tile is changed and so rebuilt, nobody walks on
+  top of the part over the opening. Areas imported before stay as they were until imported again (#481).
+- **Wrought iron fences:** a wall's `style` can be `iron`, up to 2.5 m high, and `base` stands it on a low wall of dressed stone. `wear`
+  rusts it in patches, bends a few bars and ages the stone with it. New iron is about 150 triangles a metre, 290 with the low wall.
+  Rust is drawn by the shader moss is, so `ls_textures.hak` changes: publish it with the area.
+- **Ivy on walls and fences:** `ivy` (0 to 1) grows the game's own ivy up any wall or fence but a hedge.
+- **Layonara's own skies come with the Landscaper:** a clear day with photographed clouds, a glowing dawn and dusk, and a night
+  of stars drawn sharp on any screen, for the north and for the south ([Layonara skies](docs/LAYONARA-SKIES.md)). The server
+  fetches the pack by itself the first time it starts (12 MB); offline, everything works as before.
+  `LANDSCAPER_DEFAULT_SKIES=off` keeps it from doing so. Areas already made keep their sky.
+- **Sky packs can hold materials, shaders and TGA textures** (`.mtr`, `.shd`, `.tga`, `.txi`), checked at install as the rest is
+  ([Sky packs](docs/SKY-PACKS.md)). Older packs install as before; an older Landscaper isn't offered the new kind.
+- The Sky & fog panel's pictures and the 3D view show a sky's stars where the game's shader draws them.
+- The browser page shows its skies and the game's placeables again: the engine of 0.29.0 no longer found its game files there.
+- An AI can start an area over while people are in it: `new_area` with `replace` asks them in the chat, and on a person's yes everyone
+  gets the new area. The old one is kept beside it. It had to wait until everyone had left.
+- **Creatures stand in the editor as their models** on your own machine too, dressed as the game shows them. The engine makes them
+  from your game's files; before, only a team server with a review service showed them.
+- The minimap shows blended ground blended. A tile mixing several paints was drawn in one of them, so paths, shores and gravel came
+  out as 10 m squares.
+- **Mist on the ground** no longer covers the minimap, or an AI's `look_in_game` pictures, in solid white: they leave it out. The game
+  draws it as before.
+- The engine names a model's flames, smoke and glows with the model, so an AI can be told what its pictures leave out.
+- The editor is told how a model's flames, smoke and glows are thrown (speed, size, colour, texture frames), in which of a
+  placeable's states they run, and which light the game hangs on a placeable, so its 3D view can draw them. An editor from before
+  this works as it did.
+- A wall's `style` can be `zigzag` (split rails stacked crosswise, no posts), `buck` (poles on crossed legs) or `deadhedge` (cut
+  branches piled between stakes), with the same corners, gates, joins, wear, moss, soil, weeds and textures as the others. The first two
+  block a strip 0.9 m wide, as they stand further out.
+- The water over a cave mouth set **Behind a waterfall** falls as one sheet with an even foot in the game. Where rock stood out
+  beside the mouth, its lines ran down up to 1.5 m apart and tore its lower edge into rags with holes.
+- **nwn-bake 0.11.1.** It draws the Landscaper's blended ground and leaves out its mist by itself, so the minimaps no longer need a
+  picture of each such tile. An AI's `look_in_game` now shows the blended ground the game draws; it baked the paint into the tiles.
+- **Dusk, Dawn and Golden haze have a sky of their own without a sky pack:** Evening, Early morning and Low sun, made from the game's
+  own low-sun skies. An area that is always day shows only its sky's day, so a dusk look was under a plain blue sky. They come in
+  `ls_skies.hak`, as a pack's skies do; an area already made keeps its sky until its look is picked again.
+- **Your own textures from the editor:** `/api/textures/own` lists the textures of the editor's haks and adds them, or picture files,
+  to the texture library, with their normal maps, and takes them out again unless an area paints with them. The editor's
+  **Paint → Add your own…** uses it ([the handbook](docs/handbook/paint.md#your-own-textures)).
+  A texture with a regular pattern (tiles, bricks, planks) can be said to be one, and is drawn unbroken.
+- A placeable, or your own blueprint of one, can be given the state it starts in: on, off, open or closed. A torch or lantern whose
+  blueprint starts it unlit can be lit.
+- A ruin shows no gaps when you look into its broken top: a tower with a ledge showed the ground through its wall, and a broken
+  headstone had holes and streaks in its top.
+- Someone whose computer went to sleep or lost its network leaves a live session's list within three minutes. They could stay in it for
+  many minutes more. Back again, they carry on where they were.
+- **File > Open a showcase:** the canyon has a cave behind its waterfall, and the forest a worn, mossy plank bridge over its
+  stream, with a trail to it beside an old stone wall.
+- **File > Open a showcase:** the rolling grassland has a dry stone wall with a farm gate along its track, a rail fence and a
+  hedge, and the lake valley a plank bridge below its falls, with a trail from the camp over it.
+- **Import:** a changed cliff tile keeps the look of the original's cliff. Slabs of pale rock stood out of the cliff there, and over part
+  of a cave's mouth: the ground's own slope, which is coarser than the cliff, ran up in front of it.
+- **Import:** the top of the hill over a cave's mouth is kept where it hangs out over the ground before it. It was left out, so the
+  sky showed through over the mouth of a changed tile. Import the area again to have it.
+- Where nothing else sets it, players start on open ground nearest the area's middle, on the largest piece that walks as one. They
+  could start on a sliver of shore or beside a cave's rock, with no room to stand, and the path check said nothing led to it.
+- An object (`pitch`, `roll`: radians about its own X and Y) and a placeable of the Things tool can be tilted. Baked, its model,
+  shadow and what it blocks tilt; a real placeable gets the game's visual transform, and is never static, as the game draws a static
+  one upright. A tilt the toolset gives one of the editor's placeables comes back into the area.
+- Generated layouts turn the objects and things of a turned or mirrored piece the right way: their bearings were read as degrees.
+- A wall, fence or hedge can be built of other textures (`textures`, up to three of the game's or a hak's) and be darker or lighter
+  than them (`brightness`, 0.4 to 1.6), by the walls' shader. One with neither is as it was. A texture the install doesn't have is
+  named in the export's report, and that wall is built of its style's own.
+- `GET /api/game-textures?cut=1` finds only cut-out textures, for a hedge's leaves.
+
 ## 0.29.0
 
 - Blended ground no longer shows faint straight lines along the sides of its tiles when seen at a slant. Each tile shone by its

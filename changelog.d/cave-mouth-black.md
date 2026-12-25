@@ -1,1 +1,0 @@
-- The rock over a cave mouth in a cave's wall is the wall's rock up to the ceiling. The game drew it black, a gap over the mouth.
