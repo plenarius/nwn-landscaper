@@ -5,7 +5,7 @@ light shafts, snow gusts, blowing sand, embers and ground fog. The export bakes 
 objects and need no `placeables.2da` rows. Every [waterfall](draw.md#waterfalls) gets waterfall spray at its foot by itself,
 one every 2.5 m of its width: you don't place that.
 
-![The Ambience tool after Fill and the brush: mist on the lake, ground fog over the meadow, past 1,500 particles at night](../assets/handbook/ambience.webp)
+![The Ambience tool after Fill, each kind with how many it placed: mist on the lake, falling leaves among the trees](../assets/handbook/ambience.webp)
 
 ## Fill the area
 
