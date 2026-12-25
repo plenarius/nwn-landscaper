@@ -135,12 +135,12 @@ and uses no hosted framework.
   written with `node:zlib`. `look_in_game` is the game's own drawing, by nwn-bake: `POST /api/session/look` with the AI's copy
   as a save holds it (8 MB at most, as a save) starts a job that takes its turn with the other heavy jobs; the engine exports
   that copy into a scratch folder in the system's temporary folder (`workspace::with_scratch` moves this thread's exports and
-  NWN user folder there; the shared texture hak and the imports are lent by a link, never written), with the paint baked into
-  the tiles at 256 px (nwn-bake draws a tile's own picture, not the blended ground's shader), then draws one view, straight
-  down or from a corner at 30°, about 1,536 px on its long side, with its manifest (`matrix`: game metres to pixels). The
-  engine keeps the last 8 pictures by the area's bytes and the view, and a second view of the same area reuses its export. It
-  refuses without the game's files (503, `no_game`), and refuses invitees, who can't export either. Measured on a 6-core VM, a
-  4 by 4 tile area: 9 to 48 s for the first view, 2 to 4 s for another, at once from the cache.
+  NWN user folder there; the shared texture hak and the imports are lent by a link, never written), with any baked ground at
+  256 px (nwn-bake draws blended ground from its score maps, as the shader does), then draws one view, straight down or from a
+  corner at 30°, about 1,536 px on its long side, with its manifest (`matrix`: game metres to pixels). The engine keeps the last
+  8 pictures by the area's bytes and the view, and a second view of the same area reuses its export. It refuses without the
+  game's files (503, `no_game`), and refuses invitees, who can't export either. Measured on a 6-core VM, a 4 by 4 tile area: 9
+  to 48 s for the first view, 2 to 4 s for another, at once from the cache.
 
 ### Next: AIs on a team server
 

@@ -30,7 +30,7 @@ scenery's first ring. This prototype draws those tiles in the game's shader inst
   showed as a straight line at a slant wherever the two tiles' first paints differed.
 - **Material**: texture0 to 3 (and 4 to 6, 10) the paints, texture7 the shadow map as before, texture8 and 9 the score maps, the
   paints' repeat and mean luminance as parameters. The mesh is box mapped in its middle's paint, so viewers without the shader
-  (Moonglow, nwn-bake) show that texture.
+  (Moonglow) show that texture. nwn-bake blends it as the shader does since 0.11.
 - **Edge scenery** (`overhang.rs`): every halo square gets score maps and its shade as a 32 px map in texture7 (the halo had it baked
   into its picture), drawn by `ls_blf_fs`.
 - Imports and decals still bake, as do tiles mixing more than eight paints (none in the showcase).
@@ -119,8 +119,7 @@ Game client stills on xora (Mesa software rendering: no anti-aliasing or dynamic
 - **Per point versus per tile edge style**: the bake picks soft, broken or crisp per point (the softest of the textures there); the
   prototype per tile (the softest of the tile's textures). They differ only on tiles mixing a soft texture with others.
 - **The editor's view** (nwn-landscaper-web, softpaint.js) already draws mixed ground per pixel at full detail, as blended ground
-  is drawn, so it is baked ground that the game shows softer up close than the editor; the handbook says so. nwn-bake draws the
-  mesh's own texture (its middle's paint), not the blend.
+  is drawn, so it is baked ground that the game shows softer up close than the editor; the handbook says so.
 - **Halo fallback**: the halo mesh's own bitmap names its material, with no picture behind it, so viewers without the shader show
   nothing past the edge.
 - **Score map size**: 64 px; `LS_BLEND_MAP` changes it. 12 KB for two or three paints, 16 KB for four; see "Score map encoding".
