@@ -79,6 +79,9 @@ Click **Pieces** in the top bar. The canvas shows from above, with the pieces on
   one side past the other, and the larger part keeps the piece's name.
 - **Move a cut:** drag a cut line. It snaps to tile lines, and the pieces on both sides follow. An outer edge moves alone,
   leaving a gap behind it. **Esc** puts the cut back.
+- **Move one stretch of a cut:** hold **Alt** and drag a cut. Only the piece you drag from and the pieces directly across the
+  cut from it move, not every piece along the line; the map tints them while Alt is held. A piece across that is wider than
+  yours moves its whole edge. A gap may open beside the stretch, and a move that would make two pieces overlap is refused.
 - **Join:** click a piece, then the one beside it. They must share a whole side.
 - **Grid…:** fills the canvas with an even grid, in place of the pieces there. The new pieces keep the names of the old ones
   they cover most of.
