@@ -42,7 +42,10 @@ A placeable's properties have **Tip forwards** and **Lean sideways**: they tilt 
 [Place](scatter.md#place). A size or tilt given in the toolset comes back into the area (see
 [Back from the toolset](area-files.md#back-from-the-toolset)).
 
-An imported area's own objects show greyed. Click one to move it, turn it, take it out or change its properties.
+An imported area's own objects show greyed. Click one to move it, turn it, take it out or change its properties, its **Size**
+too, and a placeable's **Tip forwards** and **Lean sideways**. The export writes only what you changed: a size or tilt you take
+off again goes back to the one the area had, and one you never changed stays as the toolset left it. If you sized an object
+here and then resize it in the toolset too, the toolset's size comes in, and **Keep mine** puts yours back.
 
 A creature's list also finds **looks**: the game's and the haks' creature looks, a world's birds and beasts among them, even
 those no blueprint uses. A look places a stock raven wearing that look and named after it; change its name, scripts and look

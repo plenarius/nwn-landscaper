@@ -310,11 +310,135 @@ pub fn apply_edit(kind: ObjectKind, s: &mut Struct, e: &Json) {
         }
         s.set("VarTable", Value::List(list));
     }
+    apply_look(kind, s, e);
 }
 
-/// Undoes what `apply_edit` of `old` changed, from the original object `og`: its tag, name, those settings and its
-/// variables as they were.
-pub fn revert_edit(kind: ObjectKind, s: &mut Struct, og: &Struct, old: &Json) {
+/// The look an original of kind `kind` can be given: a creature's, door's or placeable's `scale`, a placeable's `pitch` and `roll`.
+fn look_keys(kind: ObjectKind) -> &'static [&'static str] {
+    match kind {
+        ObjectKind::Placeable => &["scale", "pitch", "roll"],
+        ObjectKind::Creature | ObjectKind::Door => &["scale"],
+        _ => &[],
+    }
+}
+
+/// The visual transform's fields each look key sets (degrees for the tilts, as Aurora keeps them).
+fn look_fields(k: &str) -> &'static [&'static str] {
+    match k {
+        "scale" => &["ScaleX", "ScaleY", "ScaleZ"],
+        "pitch" => &["RotateY"],
+        _ => &["RotateZ"],
+    }
+}
+
+/// `s`'s whole-object visual transform entry (scope 0), made at its own size and upright when it has none.
+fn transform_mut(s: &mut Struct) -> &mut Struct {
+    let Value::List(fresh) = crate::objects::visual_transform(1.0, [0.0; 3]) else { unreachable!("a visual transform is a list") };
+    if !s.list("VisTransformList").is_some_and(|l| l.iter().any(|e| e.integer("Scope").unwrap_or(0) == 0)) {
+        let mut list = s.list("VisTransformList").map_or_default(<[_]>::to_vec);
+        list.extend(fresh.iter().cloned());
+        s.set("VisTransformList", Value::List(list));
+    }
+    let list = s.list_mut("VisTransformList").expect("set above");
+    let entry = list.iter_mut().find(|e| e.integer("Scope").unwrap_or(0) == 0).expect("set above");
+    // (A field the toolset left out is made as Aurora writes it.)
+    for f in &fresh[0].fields {
+        let label = f.label.to_string_lossy();
+        if !entry.contains(&label) {
+            entry.set(&label, f.value.clone());
+        }
+    }
+    entry
+}
+
+/// Sets the size and tilt `e` names (`scale`, `pitch` and `roll` in radians) on original `s`'s visual transform, the rest of it
+/// kept. A sized or tilted placeable isn't static: the server sends a static one without its visual transform.
+fn apply_look(kind: ObjectKind, s: &mut Struct, e: &Json) {
+    let named: Vec<(&str, f32)> =
+        look_keys(kind).iter().filter_map(|&k| Some((k, e[k].as_f64()? as f32))).filter(|(_, v)| v.is_finite()).collect();
+    if named.is_empty() {
+        return;
+    }
+    let entry = transform_mut(s);
+    for (k, v) in named {
+        let to = if k == "scale" { v.clamp(*crate::heightmap::SCALE.start(), *crate::heightmap::SCALE.end()) } else { v.to_degrees() };
+        for &f in look_fields(k) {
+            if let Some(axis) = entry.child_mut(f) {
+                axis.set("ValueTo", Value::Float(to));
+            }
+        }
+    }
+    let tilt = crate::objects::tilt_of(s);
+    if kind == ObjectKind::Placeable && ((crate::objects::scale_of(s) - 1.0).abs() > 1e-4 || tilt != [0.0; 2]) {
+        s.set("Static", Value::Byte(0));
+    }
+}
+
+/// Puts back the size and tilt `old` named as original `og` had them, and a placeable's Static with them (unless `keep` names
+/// it: the editor sets it now). A transform left at its own size and upright where the original had none goes.
+fn revert_look(kind: ObjectKind, s: &mut Struct, og: &Struct, old: &Json, keep: &Json) {
+    let named: Vec<&str> = look_keys(kind).iter().copied().filter(|&k| old.get(k).is_some()).collect();
+    if named.is_empty() {
+        return;
+    }
+    let theirs = og.list("VisTransformList").and_then(|l| l.iter().find(|e| e.integer("Scope").unwrap_or(0) == 0)).cloned();
+    let entry = transform_mut(s);
+    for k in named {
+        for &f in look_fields(k) {
+            let was = theirs.as_ref().and_then(|t| t.child(f)?.float("ValueTo")).unwrap_or(if k == "scale" { 1.0 } else { 0.0 });
+            if let Some(axis) = entry.child_mut(f) {
+                axis.set("ValueTo", Value::Float(was));
+            }
+        }
+    }
+    if theirs.is_none() && (crate::objects::scale_of(s) - 1.0).abs() <= 1e-4 && crate::objects::tilt_of(s) == [0.0; 2] {
+        let plain = |e: &Struct| {
+            ["RotateX", "TranslateX", "TranslateY", "TranslateZ"]
+                .iter()
+                .all(|f| e.child(f).and_then(|a| a.float("ValueTo")).unwrap_or(0.0) == 0.0)
+                && e.child("AnimationSpeed").and_then(|a| a.float("ValueTo")).unwrap_or(1.0) == 1.0
+        };
+        if let Some(list) = s.list_mut("VisTransformList") {
+            list.retain(|e| e.integer("Scope").unwrap_or(0) != 0 || !plain(e));
+            if list.is_empty() {
+                s.remove("VisTransformList");
+            }
+        }
+    }
+    if kind == ObjectKind::Placeable && keep["fields"].get("Static").is_none() {
+        match og.get("Static") {
+            Some(v) => s.set("Static", v.clone()),
+            None => _ = s.remove("Static"),
+        }
+    }
+}
+
+/// What edit `old` (the last export's) changed that `now` (this one's) doesn't, for [`revert_edit`]: its keys `now` lacks, and its
+/// settings `now` leaves alone.
+pub fn left_out(old: &Json, now: &Json) -> Json {
+    let mut out = serde_json::Map::new();
+    for (k, v) in old.as_object().into_iter().flatten() {
+        if k == "fields" {
+            let fields: serde_json::Map<String, Json> = v
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter(|(l, _)| now["fields"].get(l.as_str()).is_none())
+                .map(|(l, v)| (l.clone(), v.clone()))
+                .collect();
+            if !fields.is_empty() {
+                out.insert(k.clone(), Json::Object(fields));
+            }
+        } else if now.get(k).is_none() {
+            out.insert(k.clone(), v.clone());
+        }
+    }
+    Json::Object(out)
+}
+
+/// Undoes what `apply_edit` of `old` changed, from the original object `og`: its tag, name, those settings, its variables, size
+/// and tilt as they were. `now`: what the editor sets on it now (null: nothing), whose Static a reverted size leaves alone.
+pub fn revert_edit(kind: ObjectKind, s: &mut Struct, og: &Struct, old: &Json, now: &Json) {
     let copy = |s: &mut Struct, label: &str| match og.get(label) {
         Some(v) => s.set(label, v.clone()),
         None => {
@@ -357,6 +481,7 @@ pub fn revert_edit(kind: ObjectKind, s: &mut Struct, og: &Struct, old: &Json) {
         );
         s.set("VarTable", Value::List(list));
     }
+    revert_look(kind, s, og, old, now);
 }
 
 /// How an object's visual transform draws it, as the editor keeps it: its `scale` (a creature's, door's or placeable's) and a
@@ -622,11 +747,60 @@ mod tests {
             "tag": "new_tag", "name": "New Name", "fields": { "ScriptSpawn": "newspawn", "ScriptDeath": null }, "vars": [],
         });
         apply_edit(ObjectKind::Creature, &mut s, &e);
-        revert_edit(ObjectKind::Creature, &mut s, &og, &e);
+        revert_edit(ObjectKind::Creature, &mut s, &og, &e, &Json::Null);
         assert_eq!(s.string("Tag"), og.string("Tag"));
         assert_eq!(s.resref("ScriptSpawn"), og.resref("ScriptSpawn"));
         assert_eq!(s.resref("ScriptDeath"), og.resref("ScriptDeath"));
         assert_eq!(names(&s), vec![ORIG.to_string(), "kept".to_string(), "mine".to_string()]);
+    }
+
+    #[test]
+    fn a_size_or_tilt_given_to_an_original_is_written_and_put_back_as_the_original_had_it() {
+        // An original static chest the toolset leaned 10 degrees.
+        let mut og = placeable(1.0, 1.0, 0.0);
+        og.set("Static", Value::Byte(1));
+        og.set("VisTransformList", crate::objects::visual_transform(1.0, [0.0, 0.0, 10.0]));
+        let mut s = og.clone();
+        // Sized in the editor: its size written, its lean kept, no longer static.
+        let e = serde_json::json!({ "scale": 2.5 });
+        apply_edit(ObjectKind::Placeable, &mut s, &e);
+        assert_eq!(crate::objects::scale_of(&s), 2.5);
+        assert!((crate::objects::tilt_of(&s)[1] - 10f32.to_radians()).abs() < 1e-5);
+        assert_eq!(s.get("Static"), Some(&Value::Byte(0)));
+        // Tipped too: radians in, degrees in the file.
+        apply_edit(ObjectKind::Placeable, &mut s, &serde_json::json!({ "pitch": 0.5 }));
+        assert!((crate::objects::tilt_of(&s)[0] - 0.5).abs() < 1e-5);
+        // Out of range: within 0.1 to 5.
+        apply_edit(ObjectKind::Placeable, &mut s, &serde_json::json!({ "scale": 40 }));
+        assert_eq!(crate::objects::scale_of(&s), 5.0);
+        // The size the editor no longer sets goes back to the original's; the tip it still sets stays.
+        let now = serde_json::json!({ "pitch": 0.5 });
+        revert_edit(ObjectKind::Placeable, &mut s, &og, &left_out(&serde_json::json!({ "scale": 5, "pitch": 0.5 }), &now), &now);
+        assert_eq!(crate::objects::scale_of(&s), 1.0);
+        assert!((crate::objects::tilt_of(&s)[0] - 0.5).abs() < 1e-5);
+        // All of it put back: as the original was, static again.
+        revert_edit(ObjectKind::Placeable, &mut s, &og, &now, &Json::Null);
+        assert_eq!(s, og);
+        // A creature has no tilt; one with no transform of its own loses the one the editor gave it.
+        let c = creature();
+        let mut t = c.clone();
+        let e = serde_json::json!({ "scale": 0.4, "pitch": 1.0 });
+        apply_edit(ObjectKind::Creature, &mut t, &e);
+        assert_eq!((crate::objects::scale_of(&t), crate::objects::tilt_of(&t)), (0.4, [0.0; 2]));
+        revert_edit(ObjectKind::Creature, &mut t, &c, &e, &Json::Null);
+        assert_eq!(t, c);
+        // A waypoint has no size.
+        let mut w = c.clone();
+        apply_edit(ObjectKind::Waypoint, &mut w, &serde_json::json!({ "scale": 2 }));
+        assert_eq!(w, c);
+    }
+
+    #[test]
+    fn what_the_last_export_set_and_this_one_does_not_is_left_out() {
+        let old = serde_json::json!({ "tag": "a", "scale": 2, "fields": { "Plot": 1, "Static": 1 } });
+        let now = serde_json::json!({ "tag": "b", "fields": { "Plot": 0 } });
+        assert_eq!(left_out(&old, &now), serde_json::json!({ "scale": 2, "fields": { "Static": 1 } }));
+        assert_eq!(left_out(&old, &Json::Null), old);
     }
 
     #[test]
