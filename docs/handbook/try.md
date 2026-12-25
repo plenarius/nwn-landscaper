@@ -4,7 +4,7 @@
 run in the page, with nothing to install and nothing sent to a server. It paints with textures of its own, and carries the
 game's stock placeables and the shaders an export needs.
 
-![The Landscaper in the browser: a hill sculpted, a dirt road painted with the demo's textures, and the path check](../assets/handbook/try.webp)
+![The Landscaper in the browser: the lake valley showcase, with its plank bridge below the falls](../assets/handbook/try.webp)
 
 ## What works
 
