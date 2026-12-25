@@ -54,10 +54,10 @@ scripts in the toolset, then come back to reshape the ground:
 2. If the area was exported from the Landscaper, it opens as you left it (ground, paint, curves, bridges, layers, scatter,
    ambience), not as baked tiles. Your workspace's copy opens if you still have it; otherwise the one in the module does.
 3. What you changed in the toolset since that export comes in: the area's name, tag, scripts, flags, light, fog, weather, music,
-   load screen and variables, and the things you placed in the Landscaper that you moved, changed or deleted there. A thing you
-   changed beyond moving it (its scripts, inventory, tag) becomes the toolset's: it leaves the Landscaper's Things and the next
-   export keeps it as it is. A placeable in object mode or a cave entrance's door that you moved or turned in the toolset stays
-   where you put it there, and what you set on it there (its tag, scripts, lock, trap, inventory, transition) stays at every
+   load screen and variables, and the things you placed in the Landscaper that you moved, resized, tilted, changed or deleted
+   there. A thing you changed beyond moving, sizing or tilting it (its scripts, inventory, tag) becomes the toolset's: it leaves
+   the Landscaper's Things and the next export keeps it as it is. A placeable in object mode or a cave entrance's door that you
+   moved or turned in the toolset stays where you put it there, and what you set on it there (its tag, scripts, lock, trap, inventory, transition) stays at every
    export; a door you deleted there stays deleted, and the note lets you bring it back. What you placed in the toolset stays
    in the module, and the next export keeps it. The Things tool draws it where it stands, so you don't build over it, and a
    click on it only names it: you move and edit it in the toolset.
