@@ -95,8 +95,11 @@ it. The bed is deepest along its line (**Depth**, 0.25 to 10 m) and shallows to 
   down by itself (**Step down slopes**, on for a new stream): it splits into sections, each with one water level close under
   its own ground, and the water falls from one to the next, 1.1 m or more at a step. The panel says how many steps there are,
   and they are ringed on the line before you press Enter. Ground that falls less than that takes no step. Water never climbs:
-  drawn uphill, the stream steps down towards its start, and where the ground rises again past its lowest, the water runs on
-  level through the rise.
+  it flows whichever way cuts less ground, so drawn uphill the stream steps down towards its start, and where the ground rises
+  again past its lowest, the water runs on level through the rise.
+- Tick **Flows from its first point** (under **Step down slopes**) to make the water start where you began drawing. It only runs
+  down from there, and wherever the ground rises again it runs on level, cut through the rise as a canal however deep that is;
+  past 6 m deep, the status line says how deep. It's off for a new stream, and a saved stream keeps it.
 - The steps are [sections](draw.md#sections) as you make them by hand. Click the stream to open it, then click a step's point to
   move it or change its **Water** level. A saved stream keeps its steps, or its one level, until you tick **Step down slopes**
   while it is open, which works the steps out anew from the ground. Setting a section's level by hand unticks it.
