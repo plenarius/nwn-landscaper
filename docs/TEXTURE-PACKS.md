@@ -196,10 +196,11 @@ one, at `textures/<id>_n.png` beside `textures/<id>.png`, the same size, green u
 
 - **`GET /api/textures/own`**: `{ add, own, haks, haks_error }`: whether this user may add, the library's own textures, and the
   editor's haks that have textures. **`GET /api/textures/own/haks?q=&hak=&skip=`** lists those, 200 at a time.
-- **`POST /api/textures/own`** (admins): `{ textures: [{ resref, name }], category, surface, metres }` adds textures of the haks or
-  the game; `{ textures: [{ id, name, how }], problems }`, `how` being `added`, `updated` or `kept`.
-- **`POST /api/textures/own/picture?file=&name=&category=&surface=&metres=`** (admins): adds the picture file in the body. With
-  `normal=<file name>`, its normal map follows it there, the first `colour=<bytes>` being the picture's own.
+- **`POST /api/textures/own`** (admins): `{ textures: [{ resref, name }], category, surface, metres, pattern }` adds textures of the
+  haks or the game (`pattern`: a regular one, drawn unbroken whatever its category);
+  `{ textures: [{ id, name, how }], problems }`, `how` being `added`, `updated` or `kept`.
+- **`POST /api/textures/own/picture?file=&name=&category=&surface=&metres=&pattern=1`** (admins): adds the picture file in the
+  body. With `normal=<file name>`, its normal map follows it there, the first `colour=<bytes>` being the picture's own.
 - **`POST /api/textures/own/remove?id=<id>`** (admins): takes one out, or 409 with `{ error, areas }` while areas paint with it.
 
 On a team server, installs and removals go into the activity log (`texture_pack`), and starter textures added

@@ -76,7 +76,7 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
             let q = &cx.query;
             let (file, normal, name) = (q.text("file"), q.text("normal"), q.text("name"));
             let about = match About::new(&q.text("category"), q.number("surface"), q.number("metres")) {
-                Ok(a) => a,
+                Ok(a) => About { pattern: q.text("pattern") == "1", ..a },
                 Err(e) => return Some(fail(400, &e)),
             };
             let Some((colour, map)) = body.split_at_checked(q.number("colour").unwrap_or(body.len())) else {
@@ -126,11 +126,12 @@ fn haks() -> Result<Vec<Value>> {
     Ok(counted.filter(|(n, _)| *n > 0).map(|(n, h)| json!({ "name": h, "textures": n })).collect())
 }
 
-/// `{ textures: [{ resref, name }], category, surface, metres }`: what to add from the haks.
+/// `{ textures: [{ resref, name }], category, surface, metres, pattern }`: what to add from the haks.
 fn asked(body: &[u8]) -> Result<(Vec<(String, String)>, About)> {
     let v: Value = serde_json::from_slice(body).context("the request is not JSON")?;
     let surface = v["surface"].as_u64().map(|s| u32::try_from(s).unwrap_or(u32::MAX));
-    let about = About::new(v["category"].as_str().unwrap_or(""), surface, v["metres"].as_f64())?;
+    let mut about = About::new(v["category"].as_str().unwrap_or(""), surface, v["metres"].as_f64())?;
+    about.pattern = v["pattern"].as_bool().unwrap_or(false);
     let mut wanted = Vec::new();
     for t in v["textures"].as_array().context("send {\"textures\": [{\"resref\": a texture's name}]}")? {
         let resref = t["resref"].as_str().unwrap_or("");
@@ -178,9 +179,11 @@ mod tests {
 
     #[test]
     fn a_request_names_textures_and_what_they_are() {
-        let (w, a) = asked(br#"{"textures":[{"resref":"my_road","name":"Road"},{"resref":"b"}],"category":"Earth","surface":1}"#).unwrap();
+        let (w, a) =
+            asked(br#"{"textures":[{"resref":"my_road","name":"Road"},{"resref":"b"}],"category":"Earth","surface":1,"pattern":true}"#)
+                .unwrap();
         assert_eq!(w, [("my_road".into(), "Road".into()), ("b".into(), String::new())]);
-        assert_eq!((a.category.as_str(), a.surface, a.metres), ("Earth", Some(1), 4.0));
+        assert_eq!((a.category.as_str(), a.surface, a.metres, a.pattern), ("Earth", Some(1), 4.0, true));
         for bad in ["{}", r#"{"textures":[]}"#, r#"{"textures":[{"resref":"../x"}]}"#, r#"{"textures":[{"resref":"a"}],"metres":0}"#, "x"] {
             assert!(asked(bad.as_bytes()).is_err(), "{bad}");
         }

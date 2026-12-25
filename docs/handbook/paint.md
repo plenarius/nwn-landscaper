@@ -216,14 +216,15 @@ the Landscaper starts, unless you changed that texture; it is then yours and sta
       without a seam; one larger than 512 px a side is made smaller.
 2. Under **To add**, change a name if you like.
 3. Give them a **Category** in the panel (**My textures** when you leave it empty), the **Footsteps** heard on them, and how many
-   metres of ground the picture covers before it repeats.
+   metres of ground the picture covers before it repeats. Tick **Regular pattern** for tiles, bricks, planks and the like. Other
+   textures have their repeat broken up so it doesn't show as a grid, which would spoil a pattern.
 4. Click **Add**. The first one is then ready to paint with.
 
 - A normal map called as its picture with `_n` after it (`rock.png` and `rock_n.png`, or both in a hak) goes in with it. Green
   points up the picture, as OpenGL has it.
 - Pick pictures of a surface. The gaps of a cut-out one, such as tufts of grass, are filled in on the ground.
 - Adding a hak's texture again takes the place of the one you added before: do that after changing the hak, or to put its
-  category, footsteps or size right.
+  category, footsteps, size or pattern right.
 - **Added to the library**, at the bottom, lists those the library has of its own. **Remove** takes one out, unless an area still
   paints with it.
 - Exports put them in `ls_textures.hak`, so your module needs no other hak for them. Use art you may put in a hak.
