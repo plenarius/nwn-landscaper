@@ -578,6 +578,10 @@ pub struct Flat {
     /// adds it.
     #[serde(skip)]
     pub effects: Vec<Effect>,
+    /// A fence cut from tiles ([`crate::buildings`]): its footprint is thinner than the walkmesh's samples are apart, so it blocks
+    /// every face it touches, as a wall's does. Not written either.
+    #[serde(skip)]
+    pub thin: bool,
 }
 
 /// A particle emitter of a model: the game draws its particles, a flattened model (and so a baked copy) has none.
@@ -700,6 +704,7 @@ impl From<FlatFile> for Flat {
             soil: Vec::new(),
             tones: Vec::new(),
             effects: Vec::new(),
+            thin: false,
         }
     }
 }
@@ -719,6 +724,7 @@ impl From<nwn_bake::Flat> for Flat {
             soil: Vec::new(),
             tones: Vec::new(),
             effects: Vec::new(),
+            thin: false,
         }
     }
 }
@@ -1411,6 +1417,7 @@ mod tests {
             soil: Vec::new(),
             tones: Vec::new(),
             effects: Vec::new(),
+            thin: false,
         };
         let old = Before { positions, uvs, groups, transparency: vec![2], footprint, min, max, decal, fixed };
         (new, old)
@@ -1491,6 +1498,7 @@ mod tests {
             soil: Vec::new(),
             tones: Vec::new(),
             effects: Vec::new(),
+            thin: false,
         };
         assert_eq!(
             serde_json::to_string(&flat).unwrap(),

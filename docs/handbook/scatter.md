@@ -63,9 +63,9 @@ a cellar. Each is a placed creature, as [Things](things.md) places one, not part
 
 ### Buildings
 
-The **building** button lists 47 whole buildings: cottages, farms, inns, town houses, towers, temples, windmills, market stalls and
-tents. (**Buildings**, in the list beside the search, shows only those.) They are cut from the tiles of the game you have, so
-there is nothing to download, and no module needs a hak for them.
+The **building** button lists 61 whole buildings: cottages, farms, barns, inns, town houses, towers, temples, mills, halfling
+homes, market stalls, tents and a camp. (**Buildings**, in the list beside the search, shows only those.) They are cut from the
+tiles of the game you have, so there is nothing to download, and no module needs a hak for them.
 
 - They are always baked into the terrain: the game has no placeable of them. What moves on the tile stands still (a windmill's
   sails), and its lights, smoke and sounds stay behind: add them with [Things](things.md).
@@ -73,6 +73,11 @@ there is nothing to download, and no module needs a hak for them.
 - Creatures walk round a building, with **Blocks walking** on, along its walls.
 - A building stands on the lowest ground under it: level the ground first, or raise it with `H`.
 - One is left out when a hak of yours replaces a tile it is cut from with another.
+
+The list has fence pieces from the Rural tiles too: **Fence, Rails** (straight, corner and gateway) and **Fence, Logs** (straight
+and corner). Each piece ends in a post and runs along its own east–west line, so pieces set end to end, post on post, make one
+fence: a rail piece is 2.47 m from post to post, a log piece 7.08 m, the rail gateway 9.2 m. Turn a piece with `R` or `Q` and
+`E`. For a fence of any length that follows a line, draw one with [Wall](draw.md#walls) instead.
 
 ### Age and growth
 

@@ -33,13 +33,24 @@ struct Building {
     name: String,
     tiles: Vec<Tile>,
     footprint: Vec<[[f32; 2]; 3]>,
+    /// A fence: its footprint is thinner than the walkmesh's samples are apart ([`Flat::thin`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    thin: bool,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Tile {
     model: String,
     at: [f32; 3],
+    /// Degrees it is turned counter-clockwise about its middle before it is moved to `at`: a fence's corner is one stretch twice.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    turn: f32,
     parts: Vec<Part>,
+}
+
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde's skip_serializing_if passes a reference")]
+fn is_zero(v: &f32) -> bool {
+    *v == 0.0
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -68,6 +79,7 @@ pub fn flat(game: &GameData, id: &str) -> Result<Flat> {
     for tile in &b.tiles {
         let model = read(game, &tile.model)?;
         let pose = nwn_bake::rest_pose(&model);
+        let turn = glam::Quat::from_rotation_z(tile.turn.to_radians());
         for part in &tile.parts {
             let (node, count, runs) = match part {
                 Part::Some(node, count, runs) => (*node, *count, runs.clone()),
@@ -81,11 +93,11 @@ pub fn flat(game: &GameData, id: &str) -> Result<Flat> {
             let texture = mesh.textures[0].as_deref().unwrap_or_default();
             let start = f.mesh.positions.len() / 3;
             for v in runs.iter().flat_map(|[first, n]| &triangles[*first..first + n]).flatten().map(|v| *v as usize) {
-                let p = pose[node].transform_point3(glam::Vec3::from_array(mesh.vertices[v])) + glam::Vec3::from_array(tile.at);
+                let p = turn * pose[node].transform_point3(glam::Vec3::from_array(mesh.vertices[v])) + glam::Vec3::from_array(tile.at);
                 f.mesh.positions.push(p.to_array());
                 f.mesh.uvs.push(mesh.uvs[0].get(v).copied().unwrap_or_default());
                 let n = mesh.normals.get(v).copied().unwrap_or_default();
-                f.normals.push(pose[node].transform_vector3(glam::Vec3::from_array(n)).normalize_or_zero().to_array());
+                f.normals.push((turn * pose[node].transform_vector3(glam::Vec3::from_array(n))).normalize_or_zero().to_array());
                 for k in 0..3 {
                     f.mesh.min[k] = f.mesh.min[k].min(p[k]);
                     f.mesh.max[k] = f.mesh.max[k].max(p[k]);
@@ -96,6 +108,7 @@ pub fn flat(game: &GameData, id: &str) -> Result<Flat> {
         }
     }
     f.mesh.footprint.clone_from(&b.footprint);
+    f.thin = b.thin;
     Ok(f)
 }
 
@@ -139,6 +152,27 @@ mod tests {
             for p in b.footprint.iter().flatten() {
                 assert!((0..2).all(|k| p[k] > f.min[k] - 0.3 && p[k] < f.max[k] + 0.3), "{}: {p:?}", b.id);
             }
+        }
+    }
+
+    #[test]
+    fn a_straight_fence_ends_in_posts_on_its_line_so_pieces_join_end_to_end() {
+        let Ok(game) = crate::models::game() else { return };
+        if list(game).next().is_none() {
+            return;
+        }
+        for (id, long) in [("railfence", 2.47), ("railgate", 9.2), ("logfence", 7.08)] {
+            let f = flat(game, id).unwrap();
+            assert!(all().iter().any(|b| b.id == id && b.thin), "{id}");
+            // Each end's post: the middle of the corners within half a metre of that end, at its foot.
+            let post = |end: f32| {
+                let near: Vec<&[f32; 3]> = f.positions.iter().filter(|p| (p[0] - end).abs() < 0.5 && p[2] < 0.5).collect();
+                let n = near.len() as f32;
+                (near.iter().map(|p| p[0]).sum::<f32>() / n, near.iter().map(|p| p[1]).sum::<f32>() / n)
+            };
+            let ((x0, y0), (x1, y1)) = (post(f.min[0]), post(f.max[0]));
+            assert!(y0.abs() < 0.08 && y1.abs() < 0.08, "{id}: posts at y {y0} and {y1}");
+            assert!((x0 + x1).abs() < 0.1 && (x1 - x0 - long).abs() < 0.1, "{id}: posts at x {x0} and {x1}");
         }
     }
 
@@ -283,7 +317,7 @@ mod tests {
                 });
                 let parts: Vec<Part> = parts.collect();
                 if !parts.is_empty() {
-                    tiles.push(Tile { model: name.clone(), at: at.to_array().map(round), parts });
+                    tiles.push(Tile { model: name.clone(), at: at.to_array().map(round), turn: 0.0, parts });
                 }
             }
             let pwk = std::fs::read(dir.join(format!("{}.pwk", from.id))).unwrap();
@@ -300,9 +334,279 @@ mod tests {
                 }));
             }
             println!("{:10} {found} of {} triangles, {} tiles", from.id, want.len(), tiles.len());
-            out.push(Building { id: from.id, name: from.name, tiles, footprint });
+            out.push(Building { id: from.id, name: from.name, tiles, footprint, thin: false });
         }
         let lines: Vec<String> = out.iter().map(|b| serde_json::to_string(b).unwrap()).collect();
+        std::fs::write("src/buildings.json", format!("[\n{}\n]\n", lines.join(",\n"))).unwrap();
+    }
+
+    /// Every drawn mesh of the tiles `BUILDINGS_DUMP` names (comma-separated): its place among the nodes, name, texture,
+    /// triangles and box, then the box of the walkmesh's faces nothing walks on, by surface. To write a cut ([`cut`]) by.
+    #[test]
+    #[ignore = "lists tiles' meshes"]
+    #[expect(clippy::disallowed_macros, reason = "what it lists, for who runs it")]
+    fn dump() {
+        let game = crate::models::game().unwrap();
+        for name in std::env::var("BUILDINGS_DUMP").unwrap().split(',') {
+            let m = read(game, name).unwrap();
+            let pose = nwn_bake::rest_pose(&m);
+            println!("{name}");
+            for (i, n) in m.nodes.iter().enumerate() {
+                let Some(mesh) = n.mesh() else { continue };
+                let tex = mesh.textures[0].as_deref().unwrap_or_default();
+                let (mut lo, mut hi) = (glam::Vec3::MAX, glam::Vec3::MIN);
+                for v in &mesh.vertices {
+                    let p = pose[i].transform_point3(glam::Vec3::from_array(*v));
+                    (lo, hi) = (lo.min(p), hi.max(p));
+                }
+                let r = if mesh.render { "" } else { " (not drawn)" };
+                let count = mesh.triangles().count();
+                println!(
+                    "  {i:3} {:20} {tex:18} {count:4}  {:.1} {:.1} {:.1} .. {:.1} {:.1} {:.1}{r}",
+                    n.name, lo.x, lo.y, lo.z, hi.x, hi.y, hi.z
+                );
+            }
+            let surfacemat = game.table("surfacemat").ok();
+            let walkable = |s: u32| surfacemat.as_ref().and_then(|t| t.get(s as usize, "Walk")).is_some_and(|v| v.trim() == "1");
+            let mut by: std::collections::BTreeMap<u32, (usize, glam::Vec3, glam::Vec3)> = Default::default();
+            for (p, s) in walkmesh(game, name) {
+                let e = by.entry(s).or_insert((0, glam::Vec3::MAX, glam::Vec3::MIN));
+                *e = (e.0 + 1, p.iter().fold(e.1, |a, b| a.min(*b)), p.iter().fold(e.2, |a, b| a.max(*b)));
+            }
+            for (s, (n, lo, hi)) in by {
+                let w = if walkable(s) { "walked" } else { "blocked" };
+                println!("  surface {s:2} {w:7} {n:4} faces  {:.1} {:.1} {:.1} .. {:.1} {:.1} {:.1}", lo.x, lo.y, lo.z, hi.x, hi.y, hi.z);
+            }
+        }
+    }
+
+    /// Writes each building `BUILDINGS_SHOW` names (comma-separated; `all`: every one) as an ASCII model `<id>.mdl` in folder
+    /// `BUILDINGS_TO`, a mesh a texture, and prints its footprint's edges as a picture's lines, to look at it with nwn-bake.
+    #[test]
+    #[ignore = "writes models to look at"]
+    #[expect(clippy::disallowed_macros, reason = "what it wrote, for who runs it")]
+    fn show() {
+        use std::fmt::Write as _;
+        let game = crate::models::game().unwrap();
+        let to = std::path::PathBuf::from(std::env::var("BUILDINGS_TO").unwrap());
+        let want = std::env::var("BUILDINGS_SHOW").unwrap();
+        for b in all().iter().filter(|b| want == "all" || want.split(',').any(|w| w == b.id)) {
+            let f = flat(game, &b.id).unwrap();
+            let mut m = format!(
+                "newmodel {0}\nsetsupermodel {0} null\nclassification placeable\nbeginmodelgeom {0}\nnode dummy {0}\n  parent NULL\nendnode\n",
+                b.id
+            );
+            for (k, (tex, first, count)) in f.groups.iter().enumerate() {
+                let _ = writeln!(m, "node trimesh m{k}\n  parent {}\n  bitmap {tex}\n  verts {}", b.id, count * 3);
+                for p in &f.positions[first * 3..(first + count) * 3] {
+                    let _ = writeln!(m, "    {} {} {}", p[0], p[1], p[2]);
+                }
+                let _ = writeln!(m, "  tverts {}", count * 3);
+                for t in &f.uvs[first * 3..(first + count) * 3] {
+                    let _ = writeln!(m, "    {} {} 0", t[0], t[1]);
+                }
+                let _ = writeln!(m, "  faces {count}");
+                for t in 0..*count {
+                    let _ = writeln!(m, "    {0} {1} {2} 1 {0} {1} {2} 0", t * 3, t * 3 + 1, t * 3 + 2);
+                }
+                m.push_str("endnode\n");
+            }
+            let _ = write!(m, "endmodelgeom {0}\ndonemodel {0}\n", b.id);
+            std::fs::write(to.join(format!("{}.mdl", b.id)), m).unwrap();
+            let lines: Vec<String> = b
+                .footprint
+                .iter()
+                .flat_map(|t| (0..3).map(move |k| (t[k], t[(k + 1) % 3])))
+                .map(|(a, c)| format!(r##"{{"from":[{},{},0.05],"to":[{},{},0.05],"colour":"#ff3030"}}"##, a[0], a[1], c[0], c[1]))
+                .collect();
+            println!("{} {:?} {:?} lines [{}]", b.id, f.min, f.max, lines.join(","));
+        }
+    }
+
+    /// Tile `name`'s walkmesh faces, each with its surface (surfacemat.2da row).
+    fn walkmesh(game: &GameData, name: &str) -> Vec<([glam::Vec3; 3], u32)> {
+        let data = game.resman.get_named(name, ResType::WOK).unwrap();
+        let wok = mg_mdl::walkmesh::Walkmesh::read(&data, mg_mdl::walkmesh::WalkmeshKind::Tile).unwrap();
+        let pose = nwn_bake::rest_pose(&wok.model);
+        let mut out = Vec::new();
+        for (i, node) in wok.model.nodes.iter().enumerate() {
+            let Some(mesh) = node.mesh() else { continue };
+            out.extend(
+                mesh.faces.iter().map(|f| (f.vertices.map(|v| pose[i].transform_point3(mesh.vertices[v as usize].into())), f.material)),
+            );
+        }
+        out
+    }
+
+    /// Adds to `buildings.json` (or replaces there) the buildings `src/buildings-cut.json` cuts straight from tiles, where there is
+    /// no finished model to find their triangles by ([`make`]): each tile's drawn triangles whose middles lie in its box, but those
+    /// of the textures left out (the ground's), or only its meshes named. What one blocks is its tiles' walkmesh's unwalked faces in
+    /// the boxes, or the rectangles given. It stands on the walked ground's middle height in its box, its middle the middle of
+    /// what it blocks.
+    #[test]
+    #[ignore = "adds to buildings.json"]
+    #[expect(clippy::disallowed_macros, reason = "what the generator did, for who runs it")]
+    fn cut() {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Cut {
+            id: String,
+            name: String,
+            tiles: Vec<CutTile>,
+            /// Texture names (their starts) none of it is made of.
+            #[serde(default)]
+            leave: Vec<String>,
+            /// The rectangles (opposite corners) it blocks, as placed; none: the walkmesh's.
+            #[serde(default)]
+            blocks: Vec<[[f32; 2]; 2]>,
+            #[serde(default)]
+            thin: bool,
+            /// What it blocks is the walkmesh's faces themselves, not the outline round them (a doorway's recess is walked).
+            #[serde(default)]
+            exact: bool,
+        }
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct CutTile {
+            model: String,
+            /// Where its middle stands, and how it is turned ([`Tile::turn`]).
+            #[serde(default)]
+            at: [f32; 2],
+            #[serde(default)]
+            turn: f32,
+            /// The box (opposite corners, as placed) its triangles' middles lie in.
+            keep: [[f32; 2]; 2],
+            /// Only these meshes, by name; none: any.
+            #[serde(default)]
+            nodes: Vec<String>,
+            /// Not these (a tree beside it).
+            #[serde(default)]
+            skip: Vec<String>,
+            /// Nothing higher (m, the tile's own heights): a shelter's roof over a fence.
+            #[serde(default)]
+            top: Option<f32>,
+        }
+        let game = crate::models::game().unwrap();
+        let surfacemat = game.table("surfacemat").unwrap();
+        let walkable = |s: u32| surfacemat.get(s as usize, "Walk").is_some_and(|v| v.trim() == "1");
+        let round = |v: f32| (v * 1000.0).round() / 1000.0 + 0.0;
+        let inside = |b: &[[f32; 2]; 2], p: glam::Vec3| (0..2).all(|k| (b[0][k].min(b[1][k])..=b[0][k].max(b[1][k])).contains(&p[k]));
+        let cuts: Vec<Cut> = serde_json::from_slice(&std::fs::read("src/buildings-cut.json").unwrap()).unwrap();
+        let mut made = Vec::new();
+        for c in cuts {
+            let mut tiles = Vec::new();
+            let mut footprint: Vec<[[f32; 2]; 3]> = Vec::new();
+            let mut ground = Vec::new();
+            // What is kept spans, as placed: no walkmesh face blocks further out than it shows.
+            let (mut lo, mut hi) = (glam::Vec3::MAX, glam::Vec3::MIN);
+            for t in &c.tiles {
+                let model = read(game, &t.model).unwrap();
+                let pose = nwn_bake::rest_pose(&model);
+                let turn = glam::Quat::from_rotation_z(t.turn.to_radians());
+                let place = |p: glam::Vec3| turn * p + glam::vec3(t.at[0], t.at[1], 0.0);
+                let mut parts = Vec::new();
+                for (i, n) in model.nodes.iter().enumerate() {
+                    let Some(mesh) = n.mesh().filter(|m| m.render) else { continue };
+                    let Some(tex) = mesh.textures[0].as_deref().filter(|t| !t.is_empty() && !t.eq_ignore_ascii_case("null")) else {
+                        continue;
+                    };
+                    let tex = tex.to_ascii_lowercase();
+                    if c.leave.iter().any(|l| tex.starts_with(l.as_str()))
+                        || !(t.nodes.is_empty() || t.nodes.iter().any(|w| w.eq_ignore_ascii_case(&n.name)))
+                        || t.skip.iter().any(|w| w.eq_ignore_ascii_case(&n.name))
+                    {
+                        continue;
+                    }
+                    let all: Vec<[u32; 3]> = mesh.triangles().collect();
+                    let mut runs: Vec<[usize; 2]> = Vec::new();
+                    for (k, tri) in all.iter().enumerate() {
+                        let corners = tri.map(|v| pose[i].transform_point3(mesh.vertices[v as usize].into()));
+                        let middle = corners.iter().sum::<glam::Vec3>() / 3.0;
+                        if !inside(&t.keep, place(middle)) || t.top.is_some_and(|top| middle.z > top) {
+                            continue;
+                        }
+                        (lo, hi) = corners.iter().fold((lo, hi), |(l, h), p| (l.min(place(*p)), h.max(place(*p))));
+                        match runs.last_mut() {
+                            Some(r) if r[0] + r[1] == k => r[1] += 1,
+                            _ => runs.push([k, 1]),
+                        }
+                    }
+                    match runs.as_slice() {
+                        [] => {}
+                        [[0, n]] if *n == all.len() => parts.push(Part::All(i, all.len())),
+                        _ => parts.push(Part::Some(i, all.len(), runs)),
+                    }
+                }
+                // (The ground's faces are large: those near a fence's narrow box too.)
+                let near = [
+                    [t.keep[0][0].min(t.keep[1][0]) - 2.0, t.keep[0][1].min(t.keep[1][1]) - 2.0],
+                    [t.keep[0][0].max(t.keep[1][0]) + 2.0, t.keep[0][1].max(t.keep[1][1]) + 2.0],
+                ];
+                for (p, s) in walkmesh(game, &t.model) {
+                    let p = p.map(place);
+                    let middle = (p[0] + p[1] + p[2]) / 3.0;
+                    if walkable(s) && inside(&near, middle) {
+                        ground.push(middle.z);
+                    } else if !walkable(s) && c.blocks.is_empty() && inside(&t.keep, middle) {
+                        footprint.push(p.map(|q| [q.x, q.y]));
+                    }
+                }
+                println!("  {}: {} meshes", t.model, parts.len());
+                // (A tile only some of what it blocks is on.)
+                if !parts.is_empty() {
+                    tiles.push((t, parts));
+                }
+            }
+            if !(c.exact || footprint.is_empty()) {
+                let hull = crate::objects::convex_hull(footprint.iter().flatten().copied().collect());
+                footprint = (2..hull.len()).map(|k| [hull[0], hull[k - 1], hull[k]]).collect();
+            }
+            footprint.iter_mut().flatten().for_each(|p| *p = [p[0].clamp(lo.x - 0.2, hi.x + 0.2), p[1].clamp(lo.y - 0.2, hi.y + 0.2)]);
+            for b in &c.blocks {
+                let ([x0, y0], [x1, y1]) = (b[0], b[1]);
+                footprint.extend([[[x0, y0], [x1, y0], [x1, y1]], [[x0, y0], [x1, y1], [x0, y1]]]);
+            }
+            ground.sort_by(f32::total_cmp);
+            let z = ground.get(ground.len() / 2).copied().unwrap_or_default();
+            let corners = || footprint.iter().flatten();
+            let lo = corners().fold([f32::MAX; 2], |a, p| [a[0].min(p[0]), a[1].min(p[1])]);
+            let hi = corners().fold([f32::MIN; 2], |a, p| [a[0].max(p[0]), a[1].max(p[1])]);
+            let middle = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+            let tiles = tiles
+                .into_iter()
+                .map(|(t, parts)| Tile {
+                    model: t.model.clone(),
+                    at: [round(t.at[0] - middle[0]), round(t.at[1] - middle[1]), round(-z)],
+                    turn: t.turn,
+                    parts,
+                })
+                .collect();
+            let footprint = footprint.iter().map(|t| t.map(|p| [round(p[0] - middle[0]), round(p[1] - middle[1])])).collect();
+            println!("{:10} {:.1} by {:.1} m, ground {z:.2} m", c.id, hi[0] - lo[0], hi[1] - lo[1]);
+            made.push(Building { id: c.id, name: c.name, tiles, footprint, thin: c.thin });
+        }
+        // The file's other lines as they are, one building a line; one made goes where it was, else before the first named after it.
+        let text = std::fs::read_to_string("src/buildings.json").unwrap();
+        let mut lines: Vec<(String, String)> = text
+            .lines()
+            .filter(|l| l.starts_with('{'))
+            .map(|l| {
+                let l = l.trim_end_matches(',');
+                let b: Building = serde_json::from_str(l).unwrap();
+                (b.id, l.to_owned())
+            })
+            .collect();
+        for b in &made {
+            let line = serde_json::to_string(b).unwrap();
+            if let Some(old) = lines.iter_mut().find(|(id, _)| *id == b.id) {
+                old.1 = line;
+                continue;
+            }
+            let name = |id: &str| all().iter().find(|o| o.id == id).map_or("", |o| o.name.as_str()).to_owned();
+            let at = lines.iter().position(|(id, _)| name(id) > b.name).unwrap_or(lines.len());
+            lines.insert(at, (b.id.clone(), line));
+        }
+        let lines: Vec<String> = lines.into_iter().map(|(_, l)| l).collect();
         std::fs::write("src/buildings.json", format!("[\n{}\n]\n", lines.join(",\n"))).unwrap();
     }
 }
