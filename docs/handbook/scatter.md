@@ -11,7 +11,9 @@ but Place, Scatter and Things still show it, and the area and its export keep it
 **Scatter** (`9`) paints models over the ground.
 
 1. Click models in the panel to add them to the mix; click one again to take it out.
-2. Set **Density**, and the **Smallest** and **Largest** size. **Lean up to** leans each its own way, by up to so many degrees: old
+2. Set **Density**, and the **Smallest** and **Largest** size. Density is the closest spacing: no two stand nearer than the
+   distance it shows (12 per 100 m² is 2.9 m apart, 0.1 is 32 m), so a brush held down fills every gap that wide. For a few
+   large trees or ferns on a large brush, go below 1. **Lean up to** leans each its own way, by up to so many degrees: old
    gravestones, posts, wind-bent trees.
 3. With two models or more, the list under the sliders gives each a **share**: how often it is picked against the others. 5 for
    willows and 20 for birches makes one willow in five; the percentage beside each says what it comes to. A share of 0 leaves
@@ -23,6 +25,10 @@ but Place, Scatter and Things still show it, and the area and its export keep it
   side) blocks only within its outline where it comes out of the ground, as its walkmesh, wide enough for roots flaring at its
   base, would block buried roots no one can see. One wholly under the ground blocks nothing.
 - **Not on steep ground or water:** keeps trees off cliffs and out of lakes.
+
+A brush preset saved in Scatter (**Save…** under the brush sliders) keeps the whole panel: the models and their shares,
+Density, Smallest, Largest, Lean up to and the two tick boxes. Loading it puts them back and shows its models at the top of the
+results, picked, whatever the search box says. A Scatter preset saved before keeps only its size and strength.
 
 ![Trees scattered round a lake](../assets/handbook/scatter.webp)
 
