@@ -191,10 +191,16 @@ The fields under the kind set the next entrance, or change the open one:
 - **Textures**: each built part of it (a gate's **Face**, **Pillars**, **Lintel** and **Steps**, a mine's **Timbers** and
   **Rails**, a barrow's **Slabs**, a stair's **Walls**) shows its texture; click one to pick another, as a bridge's
   ([Bridges](draw.md#bridges)). **×** puts the kind's own back. A gate's face is dressed stone unless you pick another.
+- **Rock** (a cave mouth, choked cave, sinkhole, sea cave or a cave behind a waterfall): the texture of its rock arch, its cut
+  walls and the rock round it. A new one takes the rock that suits the hill behind it: the hill's own rock, mossy rock by
+  grass, canyon rock by earth or sand, winter rock in snow. Click it to pick another from the texture library. With no
+  entrance open, **×** goes back to the hill's. The arch is a model, not ground, so the brush can't paint it: change its rock
+  here.
 - **Footsteps**: the floor's walkmesh surface. A built kind's floor is stone, a mine's dirt; a cave's takes its paint's.
 
 Click an entrance to open it: its fields then change it at once, carving it again as it now is (the ground it was carved
-from is kept with it, so a narrower one leaves no trace of the wider). Each change is one Ctrl+Z, and is shared in a live
+from is kept with it, so a narrower one leaves no trace of the wider). Carving it again paints its floor and cut walls anew,
+over any paint you put on them since, so paint them after its last change. Each change is one Ctrl+Z, and is shared in a live
 session. Escape closes it.
 
 Check paths walks to every entrance's door from outside it. A wider or deeper sinkhole or stairwell than a new one leaves
