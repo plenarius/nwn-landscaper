@@ -185,7 +185,7 @@ hill, a hollow, a ridge) and put them down somewhere else, in this area or anoth
 | `Q`, `E` or **Turn** | turn it a quarter turn left or right |
 | **Mirror east to west** | put it down mirrored |
 | **Heights: Keep the shape** | add its rise to the ground where it goes: a hill copied off a slope goes down as a hill on the new spot, at that spot's level |
-| **Heights: Exactly** | give the ground the very heights it was copied with |
+| **Heights: Exactly** | give the ground the same heights it was copied with |
 | **Soft edge** | how many metres in from its edge it fades into the ground round it (0 to 10), so it leaves no step |
 
 - Only heights: the paint, water and objects stay where they are. Trees, rocks and placeables on the pasted ground stand on
