@@ -477,7 +477,7 @@ Kits are a server's: list them in `bridge_kits.json` in the data folder (`~/.loc
 
 **Wall** builds a dry-stone field wall, stone by stone, along a line you click, or a [fence or hedge](#fences-and-hedges).
 
-1. Set the wall's **Style** and its **Height** (0.6 to 1.8 m).
+1. Set the wall's **Style** and its **Height** (0.6 to 1.8 m; some fences and hedges can be higher).
 2. Click the ground where the wall starts, then at each point along it. The wall curves smoothly through the points.
 3. Press Enter (or **Apply**) to build it, or click the first point to close it in a ring, for a fold or a garden. The 3D view
    shows the stones the export will build. Ctrl+Z takes it back.
@@ -512,18 +512,22 @@ cross them.
 - **Clipped hedge** can be up to 2.5 m high, over anyone's head, for a maze or a garden nobody sees into.
 - **Wrought iron** is thin bars with spear heads between knobbed posts, for a graveyard, a manor or a town garden. It can be up to 2.5 m
   high. All its gates hang on stone pillars.
+- **Palisade** is round logs sharpened to a point, set side by side and tied to two rails on the right of the line as you draw it,
+  for a fort, a camp or a village's stockade. It can be up to 3 m high, and starts at 2.6 m. Its gates' posts stand as tall as its
+  logs; its own gate is **Stockade** ([Gates in a wall](#gates-in-a-wall)).
 - **On a low wall** (iron only) stands the fence on two courses of dressed stone under a flat coping, 45 cm high. **Height** is the two
   together, 1 m at least. The stone ages with the iron: **Wear %** darkens it, chips it, shifts its slabs, brings moss and lichen
   and stains it with rust. The gates' pillars age too.
 - They stand on the ground as it runs: posts stand closer where it rises, dips or the line bends.
 - **Wear %** makes a fence lean, takes rails and pales off it and breaks others; a wattle fence loses its top rows, a zigzag its
-  top rails, and a dead hedge sinks. It lets a clipped hedge grow ragged. Iron
+  top rails, a palisade some of its logs, and a dead hedge sinks. It lets a clipped hedge grow ragged. Iron
   rusts, first near the ground and where its bars meet the rails, and some of its bars bend or go missing. **Moss %** grows on
   timber too, but not on a clipped hedge, and under an iron fence only on its low wall.
 - One drawn into a stone wall ends at the wall's face, and a fence at a hedge's. Fences that meet are left whole; the low
   walls under two iron ones are joined.
 - For players, post and rail is about a tenth of the download of a coursed wall as long, as are zigzag and buck, picket and wrought iron a
-  seventh and a clipped hedge a fifth. Wattle, with its hundreds of rods, is about a third, and a dead hedge a little under half.
+  seventh, a palisade a fifteenth and a clipped hedge a fifth. Wattle, with its hundreds of rods, is about a third, and a dead hedge a
+  little under half.
 
 ### Stone, wood and leaves
 
@@ -581,8 +585,8 @@ picture.
 ### Gates in a wall
 
 1. Click a wall to open it, then a kind under **Gates**: **Field** (a pair of barred farm gates, 3.7 m wide), **Garden** (a
-   boarded gate with an arched top, 2 m), **Iron** (a pair of iron gates taller than the wall, 2 m) or **Gap** (a way through 2 m
-   wide with nothing in it).
+   boarded gate with an arched top, 2 m), **Iron** (a pair of iron gates taller than the wall, 2 m), **Stockade** (a pair of leaves of
+   sharpened logs, 2.4 m high and 3.7 m wide, for a palisade) or **Gap** (a way through 2 m wide with nothing in it).
 2. Click the wall where it goes: its opening lights in yellow under the pointer, or red where it doesn't fit.
    The wall ends on either side of it, with a post at each side of a gate: stone in a wall, timber in a fence or a hedge, where
    only **Iron** hangs on stone.
@@ -592,7 +596,11 @@ picture.
 - A gate needs 1.2 m of wall on each side and a fairly straight stretch.
 - A gate follows the slope it stands on, up to 20 degrees, between upright posts. On steeper ground one end stands off it:
   [flatten](terrain.md) the ground under it first. An area exported before this takes it on its next export.
-- The gates are the game's own, so players download nothing more for them. In the module each is a door, tagged
+- **Stockade** is a door the Landscaper makes, in the shared texture hak. The module's `doortypes.2da` needs a row for it,
+  once: `Model` `ls_palgate_01`, `TemplateResRef` `nw_door_ttr_07`, `StringRefGame` 5349, `BlockSight` 0, `VisibleModel` 1,
+  `SoundAppType` 0. Until it has one, an export with a stockade gate stops and says so. In a palisade over 2.8 m high a beam
+  crosses over the gate, with sharpened logs on it up to the palisade's top.
+- The other gates are the game's own, so players download nothing more for them. In the module each is a door, tagged
   `<area>_w<wall>g<gate>`: lock it, give it a key or a script in the toolset, and it keeps them when you export again. Creatures
   open one that isn't locked by themselves; a player clicks it.
 - **Check paths** walks through every gate from all round it. The game joins its 10 m tiles only at a few points along their

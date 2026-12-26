@@ -12,7 +12,7 @@
 use anyhow::{Context, Result, bail, ensure};
 
 use super::fit::{Line, P2};
-use super::{BLOCKS, Ground, Looks, Part, REPEAT, STONES, Style, Wall, across, fence};
+use super::{BLOCKS, Ground, Looks, Part, REPEAT, STONES, Style, Wall, across, fence, stockade};
 use crate::models::Flat;
 
 /// The most gates a wall may have.
@@ -37,14 +37,16 @@ pub enum GateKind {
     Garden,
     /// A pair of iron gates, taller than the wall.
     Iron,
+    /// A pair of leaves of sharpened logs, for a palisade ([`stockade`]).
+    Stockade,
     /// Nothing: a way through.
     Gap,
 }
 
 /// A gate's door in the game and the posts it hangs between.
 struct Look {
-    /// Its doortypes.2da row and that row's model.
-    row: u32,
+    /// Its doortypes.2da row (None: the module's row for the stockade gate) and that row's model.
+    row: Option<u32>,
     model: &'static str,
     /// How wide the leaf is (m).
     wide: f64,
@@ -58,6 +60,7 @@ impl GateKind {
             "field" => GateKind::Field,
             "garden" => GateKind::Garden,
             "iron" => GateKind::Iron,
+            "stockade" => GateKind::Stockade,
             "gap" => GateKind::Gap,
             _ => return None,
         })
@@ -66,9 +69,10 @@ impl GateKind {
     fn look(self) -> Option<Look> {
         let look = |row, model, wide, post| Some(Look { row, model, wide, post });
         match self {
-            GateKind::Field => look(5028, "trm_udoor_09", 3.69, [0.26, 1.62]),
-            GateKind::Garden => look(5029, "trm_udoor_10", 2.05, [0.28, 1.72]),
-            GateKind::Iron => look(5030, "trm_udoor_11", 2.04, [0.42, 2.30]),
+            GateKind::Field => look(Some(5028), "trm_udoor_09", 3.69, [0.26, 1.62]),
+            GateKind::Garden => look(Some(5029), "trm_udoor_10", 2.05, [0.28, 1.72]),
+            GateKind::Iron => look(Some(5030), "trm_udoor_11", 2.04, [0.42, 2.30]),
+            GateKind::Stockade => look(None, stockade::MODEL, stockade::WIDE, stockade::POST),
             GateKind::Gap => None,
         }
     }
@@ -81,7 +85,9 @@ impl GateKind {
 
 /// Whether doortypes.2da's `row` is a gate's look.
 pub fn gate_look(row: Option<i64>) -> bool {
-    [GateKind::Field, GateKind::Garden, GateKind::Iron].iter().filter_map(|k| k.look()).any(|l| Some(i64::from(l.row)) == row)
+    let fixed = [GateKind::Field, GateKind::Garden, GateKind::Iron].iter().filter_map(|k| k.look()?.row);
+    let stockade = crate::models::game().ok().and_then(stockade::row);
+    fixed.chain(stockade).any(|r| Some(i64::from(r)) == row)
 }
 
 /// A gate as the area file has it.
@@ -105,7 +111,7 @@ pub(super) fn gates_of(j: &serde_json::Value) -> Result<Vec<Gate>> {
         let id = g["id"].as_u64().filter(|v| (1..1000).contains(v)).context("a gate's id is a number from 1 to 999")? as u32;
         ensure!(out.iter().all(|o| o.id != id), "two of its gates are gate {id}");
         let kind = g["kind"].as_str().and_then(GateKind::of);
-        let kind = kind.with_context(|| format!("gate {id}: kind is {}, not field, garden, iron or gap", g["kind"]))?;
+        let kind = kind.with_context(|| format!("gate {id}: kind is {}, not field, garden, iron, stockade or gap", g["kind"]))?;
         let at = g["at"].as_f64().filter(|v| (0.0..=1.0).contains(v));
         let at = at.with_context(|| format!("gate {id}: at is {}, not 0 to 1", g["at"]))? as f32;
         let flip = match &g["flip"] {
@@ -224,6 +230,8 @@ impl Seat {
         let mut part = Part::default();
         for (post, x) in Seat::posts_at(&look).into_iter().enumerate() {
             let [side, tall] = look.post;
+            // (A palisade's stand as tall as its logs.)
+            let tall = if w.style == Style::Palisade { tall.max(f64::from(w.height) + 0.1) } else { tall };
             // Its section from the foot up: how high, and half how wide.
             let up = [(-POST_FOOT, side / 2.0), (tall - 0.07, side / 2.0 * 0.94), (tall, side / 2.0 * 0.66)];
             let ring = |(z, r): (f64, f64)| {
@@ -250,7 +258,57 @@ impl Seat {
             }
             quad(rings[2], [[0.0, 0.0], [side, 0.0], [side, side], [0.0, side]]);
         }
+        if self.gate.kind == GateKind::Stockade && w.style == Style::Palisade {
+            self.lintel(w, &look, &lie, &mut part);
+        }
         Some(part.flat(looks))
+    }
+
+    /// Over a stockade gate in a palisade higher than its leaves, a beam from post to post and sharpened logs on it up to the
+    /// palisade's height, in `part`.
+    fn lintel(&self, w: &Wall, look: &Look, lie: &Lie, part: &mut Part) {
+        let height = f64::from(w.height);
+        let beam_at = stockade::TOP + 0.12;
+        if height < beam_at + 0.3 {
+            return;
+        }
+        let at = |x: f64, z: f64| {
+            let p = w.in_area(self.point(x, 0.0));
+            [f64::from(p[0]), f64::from(p[1]), lie.z + x * lie.tilt.tan() + z]
+        };
+        let reach = look.wide / 2.0 + HINGE + look.post[0] / 2.0;
+        let l = [-self.way[1], self.way[0], 0.0];
+        let mut add = |t: super::Tri| {
+            let (p, uv, n) = t;
+            part.0[0].push((p, uv.map(|c| c.map(|v| v / REPEAT)), n));
+        };
+        let id = super::fit::Key::of("lintel|").and(&format!("{}|{}", w.seed, self.gate.id));
+        let b = fence::Beam { ends: [at(-reach, beam_at), at(reach, beam_at)], l, size: [[0.20, 0.22]; 2], sides: 6, capped: [true; 2] };
+        fence::beam(id, &b, &mut add);
+        let n = (2.0 * reach / 0.25).round().max(1.0) as usize;
+        for j in 0..n {
+            let id = id.and(&format!("log{j}"));
+            let x = -reach + 2.0 * reach * (j as f64 + 0.5) / n as f64;
+            let thick = 0.24 * (1.0 + id.and("thick").jitter(0.12));
+            let top = height + id.and("high").jitter(0.04);
+            let neck = top - thick * 1.3;
+            let (s, c) = id.and("turn").jitter(std::f64::consts::PI).sin_cos();
+            let turned = [l[0] * c - l[1] * s, l[0] * s + l[1] * c, 0.0];
+            let bottom = beam_at + 0.08;
+            if neck <= bottom {
+                continue;
+            }
+            fence::beam(
+                id,
+                &fence::Beam { ends: [at(x, bottom), at(x, neck)], l: turned, size: [[thick; 2]; 2], sides: 7, capped: [true, false] },
+                &mut add,
+            );
+            fence::beam(
+                id,
+                &fence::Beam { ends: [at(x, neck), at(x, top)], l: turned, size: [[thick; 2], [0.012; 2]], sides: 7, capped: [false; 2] },
+                &mut add,
+            );
+        }
     }
 
     /// Its door, along the ground from post to post.
@@ -271,7 +329,8 @@ impl Seat {
             position: [x, y, (lie.z + on * lie.tilt.tan()) as f32],
             bearing,
             tilt: tilt as f32,
-            look: look.row,
+            // (0 for a stockade gate the module has no row for: the export refuses it.)
+            look: look.row.or_else(|| crate::models::game().ok().and_then(stockade::row)).unwrap_or(0),
             model: look.model,
         })
     }
@@ -295,7 +354,7 @@ pub struct GateDoor {
     pub tilt: f32,
     /// Its doortypes.2da row.
     pub look: u32,
-    model: &'static str,
+    pub model: &'static str,
 }
 
 impl GateDoor {
@@ -347,7 +406,8 @@ pub(super) fn hung(w: &Wall, ground: &Ground<'_>) -> Result<Vec<Flat>> {
     let Ok(game) = crate::models::game() else { return Ok(Vec::new()) };
     let mut out = Vec::new();
     for d in of(w, ground)? {
-        let mut f = (*crate::models::flat(game, d.model)?).clone();
+        // (The stockade gate is the Landscaper's own: drawn as it makes it.)
+        let mut f = if d.model == stockade::MODEL { stockade::shut() } else { (*crate::models::flat(game, d.model)?).clone() };
         let (s, c) = d.bearing.sin_cos();
         // (As the game draws it: GateDoor::lies.)
         let (up, on) = d.tilt.sin_cos();

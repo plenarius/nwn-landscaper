@@ -182,6 +182,12 @@ fn made() -> Result<Vec<Resource>> {
     }
     out.push((ResRef::from_str(falls::FLOW_VS)?, ResType::SHD, flow_shader()?.into_bytes()));
     out.push((ResRef::from_str(falls::FLOW_FS)?, ResType::SHD, flow_fs()?.into_bytes()));
+    // The walls' stockade gate, a door the Landscaper makes (wall/stockade.rs).
+    let gate = ResRef::from_str(crate::wall::stockade::MODEL)?;
+    let model = crate::wall::stockade::model();
+    let compiled = mg_mdl::compile::compile(model.as_bytes(), &Default::default()).context("compiling the stockade gate")?;
+    out.push((gate, ResType::MDL, compiled.binary));
+    out.push((gate, ResType::DWK, crate::wall::stockade::walkmesh().replace('\n', "\r\n").into_bytes()));
     Ok(out)
 }
 

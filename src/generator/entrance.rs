@@ -1555,6 +1555,12 @@ pub fn gates(game: &mg_rules::GameData) -> anyhow::Result<Vec<mg_gff::Struct>> {
         if !(0.0..w).contains(&d.position[0]) || !(0.0..h).contains(&d.position[1]) {
             continue;
         }
+        anyhow::ensure!(
+            d.model != crate::wall::stockade::MODEL || crate::wall::stockade::row(game).is_some(),
+            "wall {} has a stockade gate, and {}",
+            d.wall,
+            crate::wall::stockade::missing_row()
+        );
         let mut door = placed_door(game, GATE_BLUEPRINT, d.position, d.bearing, (d.look, 0))?;
         if let Some((size, lean)) = d.lies() {
             door.set("VisTransformList", crate::objects::visual_transform(size, [0.0, 0.0, lean]));

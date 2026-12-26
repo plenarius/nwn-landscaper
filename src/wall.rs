@@ -11,7 +11,7 @@
 //! in a smooth curve (area metres). `closed` joins the last to the first. `height` is how much stands out of the ground
 //! ([`HEIGHT`]); the rest of the same 1.83 m wall is under it, so a slope never shows its foot. `cap` is `broad` (the default) or
 //! `pointed`, `seed` picks other stones. `style` is `coursed` (the default, ajh's) or `rough` ([`rough`]: rubble with loose rocks
-//! on top, which has no `cap`), a fence ([`fence`]: `rail`, `picket`, `wattle`; [`split`]: `zigzag`, `buck`; [`iron`]: `iron`), a clipped `hedge` ([`hedge`]) or a
+//! on top, which has no `cap`), a fence ([`fence`]: `rail`, `picket`, `wattle`; [`split`]: `zigzag`, `buck`; [`iron`]: `iron`; [`palisade`]: `palisade`), a clipped `hedge` ([`hedge`]) or a
 //! `deadhedge` ([`dead`]), which stand on the same line and take the same gates and corners. `base` stands an iron fence on a low stone wall ([`plinth`]). `corners` numbers the points (from 0) at which it turns at once instead of in a curve
 //! ([`corner`]). `gates` are its ways through ([`gate`]). A wall that ends in another or crosses it is joined to it ([`join`]).
 //! `wear` and `moss` (0 to 1) are how broken down and how mossy it is ([`wear`]), `soil` and `weeds` how much has gathered at its
@@ -31,9 +31,11 @@ mod hedge;
 mod iron;
 pub(crate) mod ivy;
 mod join;
+mod palisade;
 mod plinth;
 pub(crate) mod rough;
 mod split;
+pub mod stockade;
 mod stone;
 pub(crate) mod wear;
 
@@ -47,10 +49,13 @@ pub use foot::Soil;
 pub use gate::{Gate, GateKind, doors, doorsteps, gate_look, gated_ring, ring};
 use wear::Wear;
 
-/// How far (m) a wall may stand out of the ground: from 2 to 6 feet; and the most a hedge or an iron fence may, over anyone's head.
+/// How far (m) a wall may stand out of the ground: from 2 to 6 feet; and the most a hedge or an iron fence may, over anyone's head,
+/// and a palisade, which stands 2.6 m when no height is given.
 pub const HEIGHT: std::ops::RangeInclusive<f32> = 0.6..=1.8;
 const TALL_MOST: f32 = 2.5;
+const PALISADE_MOST: f32 = 3.0;
 const HEIGHT_USUAL: f32 = 1.2;
+const PALISADE_USUAL: f32 = 2.6;
 /// How bright a wall's textures may be made: 1 is as they are.
 const BRIGHTNESS: std::ops::RangeInclusive<f32> = 0.4..=1.6;
 /// The most points a wall may run through, and the least there may be between two of them (m).
@@ -102,6 +107,8 @@ pub enum Style {
     Buck,
     /// Wrought iron bars.
     Iron,
+    /// Sharpened logs side by side.
+    Palisade,
     Hedge,
     /// Cut branches between stakes.
     DeadHedge,
@@ -118,6 +125,7 @@ impl Style {
             "zigzag" => Style::Zigzag,
             "buck" => Style::Buck,
             "iron" => Style::Iron,
+            "palisade" => Style::Palisade,
             "hedge" => Style::Hedge,
             "deadhedge" => Style::DeadHedge,
             _ => return None,
@@ -125,7 +133,7 @@ impl Style {
     }
 
     fn fence(self) -> bool {
-        matches!(self, Style::Rail | Style::Picket | Style::Wattle | Style::Zigzag | Style::Buck | Style::Iron)
+        matches!(self, Style::Rail | Style::Picket | Style::Wattle | Style::Zigzag | Style::Buck | Style::Iron | Style::Palisade)
     }
 
     /// Half how wide (m) it blocks walking.
@@ -203,10 +211,6 @@ impl Wall {
             corners.windows(2).all(|w| w[0] < w[1]) && corners.iter().all(|k| inner.contains(k)),
             "its corners are numbers of its points, in order, and not of its ends"
         );
-        let height = match &j["height"] {
-            serde_json::Value::Null => HEIGHT_USUAL,
-            v => v.as_f64().with_context(|| format!("height is {v}, not a number of metres"))? as f32,
-        };
         let pointed = match &j["cap"] {
             serde_json::Value::Null => false,
             v => match v.as_str() {
@@ -218,10 +222,19 @@ impl Wall {
         let style = match &j["style"] {
             serde_json::Value::Null => Style::Coursed,
             v => v.as_str().and_then(Style::of).with_context(|| {
-                format!("style is {v}, not coursed, rough, rail, picket, wattle, zigzag, buck, iron, hedge or deadhedge")
+                format!("style is {v}, not coursed, rough, rail, picket, wattle, zigzag, buck, iron, palisade, hedge or deadhedge")
             })?,
         };
-        let most = if matches!(style, Style::Hedge | Style::Iron) { TALL_MOST } else { *HEIGHT.end() };
+        let height = match &j["height"] {
+            serde_json::Value::Null if style == Style::Palisade => PALISADE_USUAL,
+            serde_json::Value::Null => HEIGHT_USUAL,
+            v => v.as_f64().with_context(|| format!("height is {v}, not a number of metres"))? as f32,
+        };
+        let most = match style {
+            Style::Hedge | Style::Iron => TALL_MOST,
+            Style::Palisade => PALISADE_MOST,
+            _ => *HEIGHT.end(),
+        };
         let base = match &j["base"] {
             serde_json::Value::Null => false,
             v => v.as_bool().with_context(|| format!("base is {v}, not true or false"))? && style == Style::Iron,
