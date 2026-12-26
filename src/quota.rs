@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! What a builder's workspace may hold on a team server's disk: [`MAX_AREAS`] areas (a canvas counts as one) and [`MAX_BYTES`]
-//! in all, its uploads aside (they have limits of their own, `upload.rs`). Saves, imports, exports and checks are refused with
+//! What a builder's workspace may hold on a team server's disk: [`MAX_AREAS`] areas (a canvas counts as one) and [`max_bytes`]
+//! in all (`LANDSCAPER_WORKSPACE_GB`, default [`DEFAULT_GB`]), its uploads aside (they have limits of their own, `upload.rs`). Saves, imports, exports and checks are refused with
 //! 413 once the workspace is full. Without this a signed-in builder could fill the server's disk at 8 MB a request: an area's
 //! name has 37^9 values, and every `/api/save?replace=1` kept another copy of the area it replaced.
 //!
@@ -16,9 +16,39 @@ use std::time::{Duration, Instant};
 /// The most areas a workspace may have (its working copies, exports and imports, by name).
 pub const MAX_AREAS: usize = 100;
 
-/// The most bytes a workspace may take, its uploads aside: about 50 MB for each of [`MAX_AREAS`] areas (a working copy of a few MB, 32 at most,
-/// its export's heights, paint, module and hak).
-pub const MAX_BYTES: u64 = 5 << 30;
+/// The most gigabytes (GiB) a workspace may take, its uploads aside, when `LANDSCAPER_WORKSPACE_GB` doesn't say: about 50 MB
+/// for each of [`MAX_AREAS`] areas. An imported area keeps its tiles' pictures (up to about 1 GB for a large one) and each
+/// export its hak, so a team that imports or exports large areas sets more.
+pub const DEFAULT_GB: u64 = 5;
+
+/// The most bytes a workspace may take, its uploads aside: `LANDSCAPER_WORKSPACE_GB`, else [`DEFAULT_GB`]. Read once: a bad
+/// value is reported a single time and ignored.
+pub fn max_bytes() -> u64 {
+    static GB: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *GB.get_or_init(|| {
+        gb_from(crate::config::setting(SETTING).as_deref())
+            .unwrap_or_else(|v| {
+                progress!("{SETTING}={v:?} is not a whole number of GB from 1 to 1000000; ignoring it ({DEFAULT_GB} GB)");
+                None
+            })
+            .unwrap_or(DEFAULT_GB)
+    }) << 30
+}
+
+/// The setting of a workspace's size, in GB.
+pub const SETTING: &str = "LANDSCAPER_WORKSPACE_GB";
+
+/// `LANDSCAPER_WORKSPACE_GB`'s value `v`: a whole number of 1 to 1,000,000 as it is, none when unset or empty, and the
+/// (trimmed) value back as an error otherwise.
+fn gb_from(v: Option<&str>) -> Result<Option<u64>, String> {
+    match v.map(str::trim).filter(|v| !v.is_empty()) {
+        None => Ok(None),
+        Some(v) => match v.parse::<u64>() {
+            Ok(n) if (1..=1_000_000).contains(&n) => Ok(Some(n)),
+            _ => Err(v.to_string()),
+        },
+    }
+}
 
 /// How many copies of an area a workspace keeps set aside, of each kind, the newest: those another area of the same name
 /// replaced (`areas/<name>.json.replaced-<seconds>`), and those the builder deleted (`deleted/<name>-<seconds>/`).
@@ -46,21 +76,21 @@ pub fn room(name: &str, adding: u64) -> Result<(), Full> {
         return Ok(());
     }
     let root = crate::workspace::root();
-    room_in(&root, name, adding, used(&root))
+    room_in(&root, name, adding, used(&root), max_bytes())
 }
 
-/// [`room`] in the workspace `root`, which takes `used` bytes now.
-fn room_in(root: &Path, name: &str, adding: u64, used: u64) -> Result<(), Full> {
+/// [`room`] in the workspace `root`, which takes `used` bytes now and may take `max`.
+fn room_in(root: &Path, name: &str, adding: u64, used: u64, max: u64) -> Result<(), Full> {
     let names = area_names(root);
     if !names.contains(name) && names.len() >= MAX_AREAS {
         return Err(Full(format!(
             "your workspace has {MAX_AREAS} areas, the most it may hold: open one of them, or delete one you no longer need"
         )));
     }
-    if used.saturating_add(adding) > MAX_BYTES {
+    if used.saturating_add(adding) > max {
         return Err(Full(format!(
             "your workspace is full ({} GB): delete areas you no longer need, or ask an admin to clear their deleted copies",
-            MAX_BYTES >> 30
+            max >> 30
         )));
     }
     Ok(())
@@ -218,6 +248,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The default limit, which the tests measure against.
+    const MAX: u64 = DEFAULT_GB << 30;
+
+    #[test]
+    fn the_size_setting_is_a_whole_number_of_gigabytes() {
+        assert_eq!(gb_from(None), Ok(None));
+        assert_eq!(gb_from(Some(" ")), Ok(None));
+        assert_eq!(gb_from(Some("20")), Ok(Some(20)));
+        assert_eq!(gb_from(Some(" 1 ")), Ok(Some(1)));
+        for bad in ["0", "-5", "2.5", "20GB", "lots", "1000001"] {
+            assert_eq!(gb_from(Some(bad)), Err(bad.to_string()), "{bad}");
+        }
+    }
+
     #[test]
     fn a_full_workspace_refuses_new_bytes_and_new_areas_but_not_its_own() {
         let dir = scratch("room");
@@ -225,15 +269,19 @@ mod tests {
         for i in 1..MAX_AREAS {
             std::fs::write(dir.join(format!("areas/a{i}.json")), b"{}").unwrap();
         }
-        assert!(room_in(&dir, "a7", 1, 0).is_ok(), "an area it has");
-        let e = room_in(&dir, "fresh", 1, 0).unwrap_err();
+        assert!(room_in(&dir, "a7", 1, 0, MAX).is_ok(), "an area it has");
+        let e = room_in(&dir, "fresh", 1, 0, MAX).unwrap_err();
         assert!(e.to_string().contains("100 areas"), "{e}");
         let _ = std::fs::remove_file(dir.join("areas/a1.json"));
-        assert!(room_in(&dir, "fresh", 1, 0).is_ok());
-        assert!(room_in(&dir, "a7", 8 << 20, MAX_BYTES - (8 << 20)).is_ok(), "up to the limit");
-        let e = room_in(&dir, "a7", 8 << 20, MAX_BYTES - 1).unwrap_err();
+        assert!(room_in(&dir, "fresh", 1, 0, MAX).is_ok());
+        assert!(room_in(&dir, "a7", 8 << 20, MAX - (8 << 20), MAX).is_ok(), "up to the limit");
+        let e = room_in(&dir, "a7", 8 << 20, MAX - 1, MAX).unwrap_err();
         assert!(e.to_string().contains("full (5 GB)"), "{e}");
-        assert!(room_in(&dir, "a7", u64::MAX, u64::MAX).is_err(), "no overflow");
+        assert!(room_in(&dir, "a7", u64::MAX, u64::MAX, MAX).is_err(), "no overflow");
+        // (A larger limit, as LANDSCAPER_WORKSPACE_GB=20 gives: what 5 GB refused fits, and the message says its own size.)
+        assert!(room_in(&dir, "a7", 8 << 20, MAX - 1, 20 << 30).is_ok());
+        let e = room_in(&dir, "a7", 8 << 20, (20 << 30) - 1, 20 << 30).unwrap_err();
+        assert!(e.to_string().contains("full (20 GB)"), "{e}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -265,6 +265,12 @@ pub fn serve(bind: &str, port: u16, web: &Path, reload_on_rebuild: bool) -> Resu
             crate::workspace::workspaces_dir().display(),
             if secret { "required" } else { "NOT set (--insecure): only run it where nothing but the sign-in proxy can reach it" }
         );
+        progress!(
+            "a workspace holds up to {} areas and {} GB, its uploads aside ({})",
+            crate::quota::MAX_AREAS,
+            crate::quota::max_bytes() >> 30,
+            crate::quota::SETTING
+        );
     } else {
         println!("Landscaper editor: http://{bind}:{port}/   (serving {}; exports in {})", web.display(), exports_dir().display());
         if OPEN_BROWSER.load(std::sync::atomic::Ordering::Relaxed) {
