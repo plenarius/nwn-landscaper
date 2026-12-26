@@ -6,6 +6,23 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.31.1
+
+- The building list has the Rural tiles' five halfling hovels, each dug into a grass hill (or ridge) that comes with it, to walk
+  over with **Walkable top** ([Buildings](docs/handbook/scatter.md#buildings)).
+- **Palisade:** a wall's `style` can be `palisade`: round logs sharpened to a point, side by side, tied to two rails behind. It can
+  be up to 3 m high (2.6 m when no `height` is given), and takes the same corners, gates, joins, wear, moss, soil, weeds, ivy and
+  textures as the other fences. Its gates' posts stand as tall as its logs. About 120 triangles a metre.
+- **Stockade gate:** a gate's `kind` can be `stockade`, a pair of leaves of sharpened logs 2.4 m high and 3.7 m wide, which the
+  Landscaper makes and puts in the shared hak (`ls_palgate_01`, with its walkmesh). The module's `doortypes.2da` needs a row whose
+  `Model` is `ls_palgate_01`; an export stops and says so until it has one. Over one in a palisade higher than 2.8 m a beam carries
+  sharpened logs up to the palisade's top. `ls_textures.hak` changes: publish it with the area.
+- **Export:** a stacked bridge's deck has no more holes where it leaves the bank it rests on, in the walkmesh players click on,
+  and deep water less than 0.25 m under the deck no longer counts as ground there: clicks from the bank onto such a deck failed.
+- **Team server:** `LANDSCAPER_WORKSPACE_GB` sets how much disk a builder's workspace may take (default 5 GB, as before). An
+  imported area keeps up to about 1 GB of tile pictures and each export its hak, so 5 GB fills after a few large areas; the
+  start's log says the size in use ([CONFIGURATION.md](docs/CONFIGURATION.md)).
+
 ## 0.31.0
 
 - **Team server:** a creature from the game itself, such as a bird in another look, shows in the editor again. The server bakes
