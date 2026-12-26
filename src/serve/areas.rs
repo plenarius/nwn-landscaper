@@ -420,7 +420,7 @@ fn save_checked(name: &str, body: &[u8], new: bool, replace: bool, base: Option<
 /// - its working copy (`areas/<name>.json`, and its underlay `areas/<name>.underlay`), its import (`exports/<name>.import/`
 ///   and its picture) and its record of hand-overs (a new area of that name is no one else's) are moved, as they are,
 ///   into a folder of their own in `deleted/` (`<name>-<Unix seconds>/`, see [`crate::workspace::deleted_dir`]), for an admin
-///   to bring back. On a team server, the newest 3 deleted copies of each name stay, and they count towards the 5 GB.
+///   to bring back. On a team server, the newest 3 deleted copies of each name stay, and they count towards its size limit.
 /// - what can be made again from them is removed: the copy before the last save (`.bak`), the last export (its header,
 ///   heights, paint and build folder) and what the editor's Check left of it.
 /// - the installed module and the area's hak stay: the module is the builder's own work and may hold other areas, and it

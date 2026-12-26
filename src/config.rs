@@ -41,6 +41,8 @@
 //!   are empty; see [`has_game`].
 //! - `LANDSCAPER_PARTICLES`: another particle pack's folder for an area's ambience. Default: the one built into the program
 //!   (`packs/particles`); see [`crate::ambience::installed`].
+//! - `LANDSCAPER_WORKSPACE_GB`: how much disk a builder's workspace on a team server may take, in GB; see
+//!   [`crate::quota::max_bytes`]. Default: 5.
 //! - `LANDSCAPER_DEFAULT_SKIES`: `off` keeps the server from fetching the default sky pack by itself; see
 //!   [`crate::skies::standard`].
 //!

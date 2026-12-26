@@ -106,11 +106,11 @@ and is never read as empty or written over: until it is fixed, every route that 
   names may not collide with the module's. A file is at most 150 MB, a workspace keeps at most 20 files and 500 MB of them, and
   uploads take turns: one at a time per builder, four at once in all (more answer 429).
 - **A workspace has a disk quota:** at most 100 areas (working copies, exports and imports, by name; a canvas counts as one) and
-  5 GB, its uploads aside.
+  5 GB, its uploads aside (`LANDSCAPER_WORKSPACE_GB` sets another size, in whole GB; the start's log says the one in use).
   A save, import, export or check that would go over is answered 413 and writes nothing. A builder makes room by deleting areas
   they no longer need (see "Deleted areas" below). Of the copies kept when a save replaces another area of the same name
   (`<name>.json.replaced-<Unix seconds>`), the newest 3 stay, and so do the newest 3 deleted copies of each name; both count
-  towards the 5 GB, so a workspace full of them needs an admin to clear `workspaces/<user>/deleted/`.
+  towards that size, so a workspace full of them needs an admin to clear `workspaces/<user>/deleted/`.
 - **Answers name files as the builder knows them:** relative to their workspace (`exports/.check/cave_nwn/cave.mod`), never
   by the server's path; errors read `your workspace`, `<data>`, `<module>` or `<game>` where the server's folders were. The
   server's log keeps the whole paths.

@@ -168,7 +168,7 @@ conversations. A team can limit who may import which of the module's areas (assi
   graphics driver (a software one will do); without one they stay markers. With a review service, pictures of creatures and items
   come from it, if it draws them ([REVIEW-SERVICE.md](REVIEW-SERVICE.md), "Previews").
 - A team server limits uploads (150 MB a file; 20 files and 500 MB a workspace; one at a time per builder, four at once), what
-  a workspace holds (100 areas and 5 GB besides its uploads), how slowly a request may arrive, and searches;
+  a workspace holds (100 areas and 5 GB besides its uploads, or `LANDSCAPER_WORKSPACE_GB`), how slowly a request may arrive, and searches;
   [TEAM-SERVER.md](TEAM-SERVER.md) has the limits and how it answers requests from other sites (the security headers it sends,
   which a proxy in front must not replace).
 - **Try on dev** in the Publish dialog (an area on the dev server with no restart) shows only when the review service answers
