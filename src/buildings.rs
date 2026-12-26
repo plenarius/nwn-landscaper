@@ -464,6 +464,9 @@ mod tests {
             /// What it blocks is the walkmesh's faces themselves, not the outline round them (a doorway's recess is walked).
             #[serde(default)]
             exact: bool,
+            /// The height it stands on (m, its tiles' own), where its walked faces' middle height isn't: a tile whose ground slopes.
+            #[serde(default)]
+            ground: Option<f32>,
         }
         #[derive(serde::Deserialize)]
         #[serde(deny_unknown_fields)]
@@ -567,7 +570,7 @@ mod tests {
                 footprint.extend([[[x0, y0], [x1, y0], [x1, y1]], [[x0, y0], [x1, y1], [x0, y1]]]);
             }
             ground.sort_by(f32::total_cmp);
-            let z = ground.get(ground.len() / 2).copied().unwrap_or_default();
+            let z = c.ground.or_else(|| ground.get(ground.len() / 2).copied()).unwrap_or_default();
             let corners = || footprint.iter().flatten();
             let lo = corners().fold([f32::MAX; 2], |a, p| [a[0].min(p[0]), a[1].min(p[1])]);
             let hi = corners().fold([f32::MIN; 2], |a, p| [a[0].max(p[0]), a[1].max(p[1])]);

@@ -63,7 +63,7 @@ a cellar. Each is a placed creature, as [Things](things.md) places one, not part
 
 ### Buildings
 
-The **building** button lists 61 whole buildings: cottages, farms, barns, inns, town houses, towers, temples, mills, halfling
+The **building** button lists 66 whole buildings: cottages, farms, barns, inns, town houses, towers, temples, mills, halfling
 homes, market stalls, tents and a camp. (**Buildings**, in the list beside the search, shows only those.) They are cut from the
 tiles of the game you have, so there is nothing to download, and no module needs a hak for them.
 
@@ -73,6 +73,10 @@ tiles of the game you have, so there is nothing to download, and no module needs
 - Creatures walk round a building, with **Blocks walking** on, along its walls.
 - A building stands on the lowest ground under it: level the ground first, or raise it with `H`.
 - One is left out when a hak of yours replaces a tile it is cut from with another.
+
+The halfling hovels (**Halfling Hovel in a Hill** and **in a Ridge**) are dug into a grass hill 5 m high, cut with it from the
+Rural tiles: a hill 20 m across, or 20 by 30 m for a ridge. Tick **Walkable top** before placing one to walk over the hill as a
+slope ([Walkable tops](#walkable-tops)); without it the whole hill blocks walking.
 
 The list has fence pieces from the Rural tiles too: **Fence, Rails** (straight, corner and gateway) and **Fence, Logs** (straight
 and corner). Each piece ends in a post and runs along its own east–west line, so pieces set end to end, post on post, make one
