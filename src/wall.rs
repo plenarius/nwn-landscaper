@@ -35,6 +35,7 @@ mod palisade;
 mod plinth;
 pub(crate) mod rough;
 mod split;
+pub mod stockade;
 mod stone;
 pub(crate) mod wear;
 

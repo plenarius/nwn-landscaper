@@ -1157,3 +1157,61 @@ fn a_palisade_is_logs_side_by_side_over_ones_head_and_still_not_fade() {
     assert_eq!(posts.len(), 1, "one model of its two posts");
     assert!(posts[0].mesh.max[2] > 2.85, "its posts stand {} m", posts[0].mesh.max[2]);
 }
+
+#[test]
+fn the_stockade_gate_is_a_door_the_game_can_open_each_way() {
+    let c = mg_mdl::compile::compile(stockade::model().as_bytes(), &Default::default()).expect("it compiles");
+    let m = mg_mdl::Model::read(&c.binary).unwrap();
+    for anim in ["closed", "opening1", "opened1", "closing1", "opening2", "opened2", "closing2", "die", "dead", "trans"] {
+        assert!(m.animation(anim).is_some(), "no {anim}");
+    }
+    // Its leaves turn opposite ways about their hinges, and back.
+    let turn = |anim: &str, node: &str| {
+        let a = m.animation(anim).unwrap();
+        let n = a.nodes.iter().find(|n| n.name.eq_ignore_ascii_case(node)).unwrap();
+        let c = n.controllers.iter().find(|c| c.name == "orientation").unwrap();
+        c.row(c.times.len() - 1).to_vec()
+    };
+    let (l, r) = (turn("opened1", "a_l"), turn("opened1", "a_r"));
+    assert!((l[2] + r[2]).abs() < 1e-3 && l[2].abs() > 0.5, "{l:?} {r:?}");
+    assert_ne!(turn("opened1", "a_l"), turn("opened2", "a_l"));
+    // The game finds its walkmesh's parts by the model's last two letters.
+    let w = stockade::walkmesh();
+    for part in ["wg_closed", "wg_open1", "wg_open2", "dp_open1_01", "dp_open2_01", "dp_closed_01", "dp_closed_02"] {
+        assert!(w.contains(&format!("node {} 01_DWK_{part}\n", if part.starts_with("wg") { "trimesh" } else { "dummy" })), "{part}");
+    }
+    assert!(stockade::MODEL.len() <= 16 && stockade::MODEL.ends_with("01"));
+    // The editor draws its leaves shut, as tall as the game will, across its opening.
+    let f = stockade::shut();
+    assert!((f.mesh.max[2] - stockade::TOP as f32).abs() < 0.08 && f.mesh.min[2] > 0.0);
+    assert!((f.mesh.max[0] - f.mesh.min[0] - stockade::WIDE as f32).abs() < 0.1);
+}
+
+#[test]
+fn a_stockade_gate_takes_the_modules_row_and_a_beam_over_it_on_a_high_palisade() {
+    let table = |rows: &str| {
+        let mut mem = mg_resman::MemContainer::new();
+        let text = format!("2DA V2.0\n\n Label Model TileSet TemplateResRef\n0 A trm_udoor_09 **** ****\n{rows}");
+        mem.insert(mg_resman::ResKey::parse("doortypes", mg_core::ResType::TWODA).unwrap(), text.into_bytes());
+        let mut rm = mg_resman::ResMan::new();
+        rm.add(mg_resman::priority::KEY, "key:data/nwn_base", mg_resman::LayerClass::Key, mem);
+        mg_rules::GameData::new(rm, mg_tlk::Tlk::new(mg_core::Language::ENGLISH))
+    };
+    assert_eq!(stockade::row(&table("1 B other **** ****\n2 LS_StockadeGate LS_PalGate_01 **** nw_door_ttr_07\n")), Some(2));
+    assert_eq!(stockade::row(&table("1 B other **** ****\n")), None);
+    assert!(stockade::missing_row().contains(stockade::MODEL));
+    let of = |h: f32| {
+        wall(serde_json::json!({ "id": 2, "points": [[5, 5], [25, 5]], "style": "palisade", "height": h,
+            "gates": [{ "id": 1, "kind": "stockade", "at": 0.5 }] }))
+    };
+    let flat = |_: f32, _: f32| Some(0.0);
+    let d = doors(std::slice::from_ref(&of(3.0)), &flat);
+    assert_eq!(d.iter().map(|d| d.model).collect::<Vec<_>>(), [stockade::MODEL]);
+    // Over the opening: nothing past its leaves on a palisade a little higher, a beam and logs to its top on a high one.
+    let over =
+        |w: &Wall| tris(w, &flat).iter().flatten().filter(|p| (p[0] - 15.0).abs() < 1.5 && p[2] > 2.45).map(|p| p[2]).fold(0.0, f32::max);
+    assert!(over(&of(2.6)) < 0.1, "{}", over(&of(2.6)));
+    assert!((2.95..3.1).contains(&over(&of(3.0))), "{}", over(&of(3.0)));
+    // Its opening is clear below the beam.
+    assert!(!tris(&of(3.0), &flat).iter().flatten().any(|p| (p[0] - 15.0).abs() < 1.6 && p[2] < 2.4));
+}
