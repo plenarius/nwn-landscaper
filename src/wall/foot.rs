@@ -87,6 +87,7 @@ fn half(w: &Wall) -> f64 {
         Style::Buck => 0.10,
         Style::Iron if w.base => super::plinth::HALF,
         Style::Iron => super::iron::HALF,
+        Style::Palisade => super::palisade::HALF,
         _ => super::fence::HALF,
     }
 }

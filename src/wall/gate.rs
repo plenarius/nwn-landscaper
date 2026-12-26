@@ -224,6 +224,8 @@ impl Seat {
         let mut part = Part::default();
         for (post, x) in Seat::posts_at(&look).into_iter().enumerate() {
             let [side, tall] = look.post;
+            // (A palisade's stand as tall as its logs.)
+            let tall = if w.style == Style::Palisade { tall.max(f64::from(w.height) + 0.1) } else { tall };
             // Its section from the foot up: how high, and half how wide.
             let up = [(-POST_FOOT, side / 2.0), (tall - 0.07, side / 2.0 * 0.94), (tall, side / 2.0 * 0.66)];
             let ring = |(z, r): (f64, f64)| {

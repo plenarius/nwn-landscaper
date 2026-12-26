@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 
 use super::fit::{Key, Line, P2, between, key, left};
 use super::wear::Wear;
-use super::{Style, Tri, across, iron, split};
+use super::{Style, Tri, across, iron, palisade, split};
 
 type P3 = [f64; 3];
 
@@ -225,6 +225,7 @@ pub(super) fn build(f: &Site<'_>, style: Style, add: &mut dyn FnMut(f64, f64, Tr
         Style::Zigzag => split::zigzag(f, add),
         Style::Buck => split::buck(f, add),
         Style::Iron => iron::build(f, add),
+        Style::Palisade => palisade::build(f, add),
         _ => rails(f, add),
     }
 }
