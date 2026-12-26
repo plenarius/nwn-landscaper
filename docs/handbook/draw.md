@@ -526,7 +526,8 @@ cross them.
 - One drawn into a stone wall ends at the wall's face, and a fence at a hedge's. Fences that meet are left whole; the low
   walls under two iron ones are joined.
 - For players, post and rail is about a tenth of the download of a coursed wall as long, as are zigzag and buck, picket and wrought iron a
-  seventh, a palisade a fifteenth and a clipped hedge a fifth. Wattle, with its hundreds of rods, is about a third, and a dead hedge a little under half.
+  seventh, a palisade a fifteenth and a clipped hedge a fifth. Wattle, with its hundreds of rods, is about a third, and a dead hedge a
+  little under half.
 
 ### Stone, wood and leaves
 
