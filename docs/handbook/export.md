@@ -294,6 +294,20 @@ stands on. Without the plugin, creatures walk only the placed tile's walkmesh, t
 The export lists the stacked tiles and whether each bridge is crossed on its deck; **Check paths** says the same, and a
 bridge not crossed is a warning. The bridge's model is baked into the tiles it crosses, casting shadows like a baked object.
 
+### Shelters
+
+The game's rain falls through placeables, so a shed or a tent would be wet inside. The export finds each roof with room to stand
+beneath, whether its object is a placeable or baked, and hides a flat cover over it in the tile's model that stops the drops.
+Nobody sees it, and walking, clicking and the walkmesh stay as they were.
+
+- Leaves and bare branches are no roof, nor is anything under 1.9 m high or without a clear square metre beneath. A building nobody
+  can enter gets no cover.
+- The cover hangs 4.6 to 5.5 m over the ground, above a low roof, as a lower one would turn a character back while the mouse button
+  is held. Close to, a few drops end in the air over a low roof.
+- A shelter on ground that rises more than 0.9 m under it gets no cover.
+- An import's tile [kept as it was](#an-imported-areas-tiles) can't hold one: change its ground to have the export make the tile.
+- Snow is kept out only where the weather's snow model stops at the ground (`bounce 1`). The game's own falls through every roof.
+
 ### An imported area's tiles
 
 An imported area's export keeps every tile you left as it was as the original tileset's own tile (its model, walkmesh, path

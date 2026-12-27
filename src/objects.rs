@@ -468,7 +468,7 @@ fn above(m: &[[f32; 3]; 3]) -> Vec<[f32; 2]> {
 }
 
 /// The signed area of polygon `poly` (positive anticlockwise).
-fn polygon_area(poly: &[[f32; 2]]) -> f32 {
+pub(crate) fn polygon_area(poly: &[[f32; 2]]) -> f32 {
     (0..poly.len())
         .map(|i| {
             let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
@@ -553,7 +553,7 @@ fn clip_to(t: &[[f32; 2]; 3], hull: &[[f32; 2]]) -> Vec<[[f32; 2]; 3]> {
 }
 
 /// Convex polygon `poly`'s part inside convex polygon `hull` (anticlockwise); fewer than three corners when none.
-fn clip_polygon(mut poly: Vec<[f32; 2]>, hull: &[[f32; 2]]) -> Vec<[f32; 2]> {
+pub(crate) fn clip_polygon(mut poly: Vec<[f32; 2]>, hull: &[[f32; 2]]) -> Vec<[f32; 2]> {
     for k in 0..hull.len() {
         let (a, b) = (hull[k], hull[(k + 1) % hull.len()]);
         let side = |p: [f32; 2]| (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
@@ -848,12 +848,12 @@ pub fn is_tree(p: &Placed) -> bool {
 }
 
 /// Twice triangle `t`'s area seen from above (signed).
-fn area_2d(t: &[[f32; 3]; 3]) -> f32 {
+pub(crate) fn area_2d(t: &[[f32; 3]; 3]) -> f32 {
     (t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[2][0] - t[0][0]) * (t[1][1] - t[0][1])
 }
 
 /// The height of triangle `t` straight above or below (x, y), if it covers that point seen from above.
-fn height_on(t: &[[f32; 3]; 3], x: f32, y: f32) -> Option<f32> {
+pub(crate) fn height_on(t: &[[f32; 3]; 3], x: f32, y: f32) -> Option<f32> {
     let d = area_2d(t);
     let w1 = ((x - t[0][0]) * (t[2][1] - t[0][1]) - (t[2][0] - t[0][0]) * (y - t[0][1])) / d;
     let w2 = ((t[1][0] - t[0][0]) * (y - t[0][1]) - (x - t[0][0]) * (t[1][1] - t[0][1])) / d;
