@@ -413,7 +413,10 @@ fn bring_back_request(src: &crate::import::Source, name: &str) -> Result<Option<
             Ok(b) => b,
             Err(_) => return Ok(None),
         },
-        (None, None) => return Ok(None),
+        (None, None) => match crate::roundtrip::canvas_piece(&are.root, git.as_ref().map(|g| &g.root)) {
+            Some(why) => anyhow::bail!(why),
+            None => return Ok(None),
+        },
     };
     let file = crate::areafile::AreaFile::read(&bytes).context("the editable area beside it")?;
     if file.exported.is_none() {
