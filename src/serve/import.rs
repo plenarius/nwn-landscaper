@@ -79,6 +79,7 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
             Err(e) => fail(400, &e),
         },
         // A round trip's note (crate::roundtrip): a clash put back as the editor had it, or the note read and put away.
+        (Method::Post, "/api/round-trip") if query.get("piece").is_some() => super::canvases::round_trip(query),
         (Method::Post, "/api/round-trip") => match round_trip_request(&query.text("name"), query.get("undo"), query.get("base")) {
             Ok(r) => json_response(200, &r),
             Err(e) => fail(400, &e),
@@ -329,57 +330,87 @@ pub(super) fn import_request(
     upload: Option<String>,
 ) -> Result<serde_json::Value> {
     anyhow::ensure!(area_name_ok(&name), "the name must be 1-9 letters, digits or _ (it prefixes every resref)");
-    let dir = exports_dir();
-    if area_exists(&name) {
-        return Err(Taken(name).into());
+    let free = || -> Result<()> {
+        if area_exists(&name) {
+            return Err(Taken(name.clone()).into());
+        }
+        anyhow::ensure!(!super::canvases::canvas_exists(&name), "there is a canvas called {name}: pick another name");
+        Ok(())
+    };
+    let admin = crate::workspace::acting_admin();
+    let mut src = match source_of(area.as_deref(), source.as_deref(), upload.as_deref(), admin) {
+        Ok(s) => s,
+        Err(e) => {
+            free()?;
+            return Err(e);
+        }
+    };
+    // (Before the name is looked at: a canvas's piece goes into its canvas, whatever the import would be called.)
+    let elsewhere = match super::canvases::bring_back(&src)? {
+        Some(Ok(r)) => return Ok(r),
+        Some(Err(super::canvases::NotHere)) => true,
+        None => false,
+    };
+    free()?;
+    // Their copy's name can't be one of the module's areas' (it would collide when published).
+    if (upload.is_some() || !admin) && crate::import::production_name(&name)? {
+        return Err(Denied::ProductionName(name).into());
     }
-    anyhow::ensure!(!super::canvases::canvas_exists(&name), "there is a canvas called {name}: pick another name");
-    // Their own file: theirs to import, no assignment. Its name can't be one of the module's areas' (it would collide when published).
-    if let Some(file) = upload {
-        let resref = area.context("which area of the file?")?;
-        if crate::import::production_name(&name)? {
-            return Err(Denied::ProductionName(name).into());
-        }
-        // (`import_to` refuses an area too big, or whose tile list doesn't match its size, before it opens the game.)
-        let mut src = crate::import::Source::module(&crate::upload::path_of(&file)?, &resref)?;
-        // Not a production area, so nothing ties it to an assignment. (Named as the builder knows it, not by its path.)
+    if upload.is_some() {
+        // Not a production area, so nothing ties it to an assignment.
         src.area = String::new();
-        src.label = format!("{file}:{resref}");
-        if let Some(r) = bring_back_request(&src, &name)? {
-            return Ok(r);
-        }
-        let r = crate::import::import_to(&src, &name, &dir)?;
-        let note = crate::paint::import_dir(&name).join("source.json");
-        if let Some(mut j) = std::fs::read(&note).ok().and_then(|d| serde_json::from_slice::<serde_json::Value>(&d).ok()) {
-            j["upload"] = serde_json::json!({ "file": file, "area": resref });
-            std::fs::write(&note, serde_json::to_vec(&j)?)?;
-        }
+    }
+    if !elsewhere && let Some(r) = bring_back_request(&src, &name)? {
         return Ok(r);
     }
-    let admin = crate::workspace::acting_admin();
+    // (`import_to` refuses an area too big, or whose tile list doesn't match its size, before it opens the game.)
+    let made = crate::import::import_to(&src, &name, &exports_dir());
+    let mut r = if elsewhere { made.context(ELSEWHERE)? } else { made? };
+    if elsewhere {
+        let note = format!("{ELSEWHERE}, so its tiles were imported as a new area");
+        match r["notes"].as_array_mut() {
+            Some(n) => n.insert(0, note.into()),
+            None => r["notes"] = serde_json::json!([note]),
+        }
+    }
+    if let Some(file) = upload {
+        let note = crate::paint::import_dir(&name).join("source.json");
+        if let Some(mut j) = std::fs::read(&note).ok().and_then(|d| serde_json::from_slice::<serde_json::Value>(&d).ok()) {
+            j["upload"] = serde_json::json!({ "file": file, "area": area });
+            std::fs::write(&note, serde_json::to_vec(&j)?)?;
+        }
+    }
+    Ok(r)
+}
+
+/// What is said of a canvas's piece whose canvas isn't here (never whose it is).
+const ELSEWHERE: &str = "this is a piece of a canvas that isn't in this workspace";
+
+/// The area an import names: `area` of the uploaded file `upload` (theirs to import, no assignment), or one [`import::sources`]
+/// lists, which a builder must be assigned.
+///
+/// [`import::sources`]: crate::import::sources
+fn source_of(area: Option<&str>, source: Option<&str>, upload: Option<&str>, admin: bool) -> Result<crate::import::Source> {
+    if let Some(file) = upload {
+        let resref = area.context("which area of the file?")?;
+        let mut src = crate::import::Source::module(&crate::upload::path_of(file)?, resref)?;
+        // (Named as the builder knows it, not by its path.)
+        src.label = format!("{file}:{resref}");
+        return Ok(src);
+    }
     let list = crate::import::sources()?;
     // A builder names the area (its resref); only an admin (or your own machine) may point at a file.
-    let entry = match (&area, &source) {
+    let entry = match (area, source) {
         (Some(a), _) => list.iter().find(|s| s["area"].as_str().is_some_and(|x| x.eq_ignore_ascii_case(a))),
-        (None, Some(src)) if admin => list.iter().find(|s| s["source"].as_str() == Some(src.as_str())),
+        (None, Some(src)) if admin => list.iter().find(|s| s["source"].as_str() == Some(src)),
         _ => None,
     }
     .context("not an area I can import")?;
     let resref = entry["area"].as_str().unwrap_or_default().to_ascii_lowercase();
-    if !admin {
-        if !crate::assignments::allows(&crate::workspace::acting_user(), &resref)? {
-            return Err(Denied::NotAssigned(resref).into());
-        }
-        // Their copy's name can't be another of the module's areas'.
-        if crate::import::production_name(&name)? {
-            return Err(Denied::ProductionName(name).into());
-        }
+    if !admin && !crate::assignments::allows(&crate::workspace::acting_user(), &resref)? {
+        return Err(Denied::NotAssigned(resref).into());
     }
-    let src = crate::import::Source::parse(entry["source"].as_str().context("no source")?)?;
-    if let Some(r) = bring_back_request(&src, &name)? {
-        return Ok(r);
-    }
-    crate::import::import_to(&src, &name, &dir)
+    crate::import::Source::parse(entry["source"].as_str().context("no source")?)
 }
 
 /// Area `name`'s round-trip note: clash `undo` (its index) put back as the editor had it, or without one, the note put away.
@@ -413,10 +444,7 @@ fn bring_back_request(src: &crate::import::Source, name: &str) -> Result<Option<
             Ok(b) => b,
             Err(_) => return Ok(None),
         },
-        (None, None) => match crate::roundtrip::canvas_piece(&are.root, git.as_ref().map(|g| &g.root)) {
-            Some(why) => anyhow::bail!(why),
-            None => return Ok(None),
-        },
+        (None, None) => return Ok(None),
     };
     let file = crate::areafile::AreaFile::read(&bytes).context("the editable area beside it")?;
     if file.exported.is_none() {

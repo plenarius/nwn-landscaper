@@ -66,4 +66,4 @@ scripts in the toolset, then come back to reshape the ground:
    toolset's version is used, and the box lists each with **Keep mine**, which puts yours back.
 
 An area from a module with no such file (or with one an old Landscaper left without what the export put in the module) is
-imported as before.
+imported as before. A piece of a canvas goes [back into its canvas](canvases.md#a-piece-back-from-the-toolset).

@@ -33,6 +33,9 @@
 //!   (none named: all), as `/api/package` makes one.
 //! - `POST /api/canvas-trial?name=&pieces=&note=`: the pieces (none named: all) on dev together, as `/api/dev-trial`.
 //!
+//! - `POST /api/round-trip?name=&piece=<id>&undo=<n>|all&base=`: the note of what piece `id` brought back from the toolset
+//!   (`crate::canvas_back`): clash `n`, or everything, put back as the canvas had it; without `undo`, the note read.
+//!
 //! On a team server a canvas is one more item of the builder's workspace, as an area is (the same quota, an admin reads it
 //! without changing it). A builder needs, as for an area, an assignment that still stands for every existing area the canvas
 //! is built from: its name's import, the imports its paint and objects use, and any piece named like an existing area.
@@ -378,6 +381,109 @@ fn ground(name: &str, size: canvas::Size, b: BlockBody) -> Result<(BlockId, Stri
     Ok((id, b.base, block))
 }
 
+/// The area `src` being imported, when it is a piece of one of this workspace's canvases: what the toolset changed in it merged into
+/// the canvas (docs/DESIGN-canvas-roundtrip.md), and the import's answer. A piece of a canvas that isn't here: `Err` of nothing in
+/// the inner result, so the caller imports its tiles. None: no piece.
+pub(super) fn bring_back(src: &crate::import::Source) -> Result<Option<Result<serde_json::Value, NotHere>>> {
+    use crate::canvas_back::{Found, find, merge, stage};
+    // (Left out of the browser's engine for its size: it imports no areas, docs/DESIGN-web-demo.md, stage 4.)
+    if cfg!(target_family = "wasm") {
+        return Ok(None);
+    }
+    let are = mg_gff::Gff::read(&src.are).context("the area's ARE")?;
+    // (One that can't be read isn't one with everything deleted; `find` needs it only for its marks.)
+    let git = src.git.as_deref().map(mg_gff::Gff::read).transpose().context("the area's GIT");
+    let companion = match find(&are.root, git.as_ref().ok().and_then(|g| g.as_ref()).map(|g| &g.root), src.companion.as_deref())? {
+        Found::No => return Ok(None),
+        Found::Elsewhere => return Ok(Some(Err(NotHere))),
+        Found::Ours(c) => c,
+    };
+    let git = git?.context("the file has no GIT for this area: nothing says what was placed in it")?;
+    let name = companion.piece.canvas.clone();
+    let c = canvas(&name)?;
+    let lock = canvas::lock(&c.dir);
+    let _turn = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let old = c.header()?;
+    guard(&name, &old.json)?;
+    let mut back = merge(&old, &companion, &are.root, Some(&git.root), &src.label)?;
+    let staged = stage(&companion, &src.are, Some(&git.root), &mut back)?;
+    guard(&name, &back.header)?;
+    let versions = write_header(&name, &c, std::mem::take(&mut back.header), old.version)?;
+    staged.keep()?;
+    if back.there {
+        crate::canvas_publish::Published::came_back(&c, companion.piece.id)?;
+    }
+    Ok(Some(Ok(serde_json::json!({
+        "name": name, "canvas": true, "piece": companion.piece.id, "pieceName": back.piece, "broughtBack": true,
+        "changes": back.merged.changes.len(), "clashes": back.merged.clashes.len(), "version": versions.version, "notes": [],
+    }))))
+}
+
+/// The area is a piece of a canvas that isn't in this workspace.
+#[derive(Debug)]
+pub(super) struct NotHere;
+
+/// Saves `header` as canvas `c`'s (`name`), from the version `base`; the caller holds its lock.
+fn write_header(name: &str, c: &Canvas, header: serde_json::Value, base: String) -> Result<canvas::Versions> {
+    let plan = c.plan(canvas::Save { header: Some((header, base)), blocks: Vec::new() })?;
+    crate::quota::room(name, plan.adding)?;
+    let adding = plan.adding;
+    let saved = c.write(plan)?;
+    crate::quota::wrote(adding);
+    Ok(saved)
+}
+
+/// The answer to `POST /api/round-trip` for canvas `name`: see the module comment.
+pub(super) fn round_trip(query: super::query::Query<'_>) -> Answer {
+    if cfg!(target_family = "wasm") {
+        return super::refuse(501, "the browser's engine brings no pieces back from the toolset");
+    }
+    let done = || -> Result<serde_json::Value> {
+        let name = query.text("name");
+        let id: u64 = query.text("piece").parse().context("which piece?")?;
+        let c = canvas(&name)?;
+        let lock = canvas::lock(&c.dir);
+        let _turn = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let old = c.header()?;
+        guard(&name, &old.json)?;
+        let mut header = old.json;
+        match query.get("undo").as_deref() {
+            Some("all") => crate::canvas_back::undo(&mut header, id, None)?,
+            Some(i) => crate::canvas_back::undo(&mut header, id, Some(i.parse().context("which clash?")?))?,
+            None => {
+                let mut notes = header["roundTrips"].as_array_mut().into_iter().flatten();
+                notes.find(|n| n["piece"].as_u64() == Some(id)).context("no such note")?["seen"] = true.into();
+            }
+        }
+        guard(&name, &header)?;
+        let notes = header["roundTrips"].clone();
+        let saved = write_header(&name, &c, header, query.get("base").unwrap_or(old.version))?;
+        Ok(serde_json::json!({ "version": saved.version, "roundTrips": notes }))
+    };
+    match done() {
+        Ok(v) => json_response(200, &v),
+        Err(e) => answer_error(&e),
+    }
+}
+
+/// What was placed in the toolset in canvas `name`'s pieces and stays there at every export, in canvas metres.
+pub(super) fn toolset_objects(name: &str) -> Result<Vec<serde_json::Value>> {
+    let c = canvas(name)?;
+    guard(name, &c.header()?.json)?;
+    let game = crate::models::game()?;
+    let mut out = Vec::new();
+    for (piece, [x, y], git) in crate::canvas_back::toolset_objects(&c)? {
+        for o in crate::things::describe_originals(game, &git) {
+            let mut o = cut::in_piece(&o, [-x, -y]);
+            o["key"] = format!("toolset:{piece}:{}", o["key"].as_str().unwrap_or_default()).into();
+            o["toolset"] = true.into();
+            o["piece"] = piece.as_str().into();
+            out.push(o);
+        }
+    }
+    Ok(out)
+}
+
 /// Checks the groups, layers and underlay pictures of a canvas header `h`, where it has them.
 fn check_lists(h: &serde_json::Value) -> Result<()> {
     let list = |k: &str| h.get(k).filter(|v| !v.is_null());
@@ -646,7 +752,15 @@ fn state(name: &str) -> Result<(Canvas, crate::canvas_publish::State)> {
     let now = crate::canvas_publish::now(&c)?;
     anyhow::ensure!(!now.pieces.is_empty(), "canvas {name} has no pieces yet: cut it into pieces first");
     let dir = crate::workspace::exports_dir();
-    let exported = now.pieces.iter().map(|p| (p.name.clone(), crate::canvas_publish::exported_print(&dir, &p.name, name))).collect();
+    let print = |p: &cut::Piece| {
+        let mut print = crate::canvas_publish::exported_print(&dir, &p.name, name)?;
+        // (What came back from the toolset isn't in that export: it is an old one.)
+        if crate::canvas_back::waiting(&c, p.id) {
+            print.objects.clear();
+        }
+        Some(print)
+    };
+    let exported = now.pieces.iter().map(|p| (p.name.clone(), print(p))).collect();
     let published = crate::canvas_publish::Published::read(&c)?;
     Ok((c, crate::canvas_publish::State { now, exported, published }))
 }

@@ -331,6 +331,7 @@ service that doesn't take it yet publishes as before; one that does commits it b
 `source` with the area (REVIEW-SERVICE.md, `GET /api/v1/areas/<resref>`). An import that finds it
 (or whose area is one the builder exported) opens the editable area with the toolset's changes merged in instead of importing
 the tiles (`docs/DESIGN-round-trip.md`); `POST /api/round-trip?name=[&undo=<n>]` undoes a clash, or puts the note away.
+A canvas takes its piece too (`&piece=<id>`), and `undo=all`.
 
 ## Audit log, hidden mark, notices
 

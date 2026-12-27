@@ -50,21 +50,30 @@ pub(crate) fn install(json: &Path, before: &Before, report: &mut serde_json::Val
         });
     // The module's area as a round trip brought it back (crate::roundtrip): the area the update starts from, its things handed
     // to the toolset unmarked.
-    let staged = crate::roundtrip::staged_dir(&name).join("area.are").is_file();
-    let released: Vec<i64> = crate::atomic::read(&crate::workspace::areas_dir().join(format!("{name}.json")))
-        .ok()
-        .and_then(|d| serde_json::from_slice::<serde_json::Value>(&d).ok())
-        .and_then(|v| v["roundTrip"]["released"].as_array().map(|r| r.iter().filter_map(serde_json::Value::as_i64).collect()))
-        .unwrap_or_default();
+    // (A canvas's piece has its own, in the canvas's folder: the area a canvas was made from may share its name.)
+    let piece = crate::canvas_back::Piece::of(&header);
+    let staged_dir = piece.as_ref().map_or_else(|| crate::roundtrip::staged_dir(&name), crate::canvas_back::Piece::staged_dir);
+    let staged = staged_dir.join("area.are").is_file();
+    let released: Vec<i64> = if let Some(p) = &piece {
+        p.released()
+    } else {
+        crate::atomic::read(&crate::workspace::areas_dir().join(format!("{name}.json")))
+            .ok()
+            .and_then(|d| serde_json::from_slice::<serde_json::Value>(&d).ok())
+            .and_then(|v| v["roundTrip"]["released"].as_array().map(|r| r.iter().filter_map(serde_json::Value::as_i64).collect()))
+            .unwrap_or_default()
+    };
     let existed = dest.exists() || staged;
-    let has_area = has_area || (staged && !dest.exists());
+    let had_area = has_area;
+    // (a staged area without one in the module is put there first, below)
+    let has_area = has_area || staged;
     // Every change is made to a copy, which replaces the module in one step once all of them worked (see `replace_module`).
     replace_module(&dest, |work| {
         if staged {
-            if dest.exists() && !has_area {
+            if dest.exists() && !had_area {
                 crate::update::add_area(work, &fresh, &name)?;
             }
-            crate::roundtrip::apply_staged(&name, work, &fresh, &released)?;
+            crate::roundtrip::apply_staged(&staged_dir, &name, work, &fresh, &released)?;
             report["brought_back"] = true.into();
         }
         if existed && !has_area {
@@ -76,7 +85,11 @@ pub(crate) fn install(json: &Path, before: &Before, report: &mut serde_json::Val
             let atmosphere = header.get("atmosphere").filter(|a| a.is_object());
             let changed = atmosphere.filter(|a| before.atmosphere.as_ref() != Some(*a));
             let settings = header.get("settings").filter(|s| s.is_object());
-            let changed_settings = settings.filter(|s| before.settings.as_ref() != Some(*s));
+            // (A piece back from the toolset may come from an older export than the last: the canvas's settings, the toolset's
+            // merged into them, are the newest.)
+            let newest = staged && piece.is_some();
+            let changed = atmosphere.filter(|_| newest).or(changed);
+            let changed_settings = settings.filter(|s| newest || before.settings.as_ref() != Some(*s));
             let changes = crate::update::Changes {
                 atmosphere: changed,
                 settings: changed_settings,
@@ -115,11 +128,14 @@ pub(crate) fn install(json: &Path, before: &Before, report: &mut serde_json::Val
             crate::audit::log("marker", Some(&name), true, &id);
         }
         // The editable area, beside the area's files: what brings it back from the module (docs/DESIGN-round-trip.md).
-        crate::roundtrip::write_companion(&name, work)?;
+        match &piece {
+            Some(p) => p.write_companion(&header, work)?,
+            None => crate::roundtrip::write_companion(&name, work)?,
+        }
         Ok(())
     })?;
     if staged {
-        let _ = std::fs::remove_dir_all(crate::roundtrip::staged_dir(&name));
+        let _ = std::fs::remove_dir_all(&staged_dir);
     }
     report["installed_module"] = serde_json::json!(dest);
     Ok(())

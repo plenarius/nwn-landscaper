@@ -61,6 +61,11 @@ pub struct Piece {
 }
 
 impl Piece {
+    /// Its south-west corner in canvas metres.
+    pub fn corner(&self) -> [f64; 2] {
+        [self.x, self.y].map(|v| v as f64 * f64::from(TILE_M))
+    }
+
     /// Its rectangle in canvas metres: west, south, east, north.
     fn metres(&self) -> [f32; 4] {
         let t = |v: usize| v as f32 * TILE_M;
@@ -112,6 +117,39 @@ pub fn pieces(header: &Header) -> Vec<Piece> {
             })
         })
         .collect()
+}
+
+/// `v` metres moved by `by`, to the nanometre, in f64: in f32 a point 90 m out moves 2 µm, enough to tip an object's footprint over
+/// a walkmesh cell, so a piece that is a whole area would not give that area back.
+fn slid(v: &Value, by: f64) -> f64 {
+    v.as_f64().map_or(0.0, |x| ((x + by) * 1e9).round() / 1e9)
+}
+
+/// Record `v` of the canvas's (an object, a thing, an entrance, a particle spot) in the metres of a piece whose corner is `corner`:
+/// its place, its outline, and an entrance's door where the toolset put it.
+pub fn in_piece(v: &Value, corner: [f64; 2]) -> Value {
+    let [west, south] = corner;
+    let mut out = v.clone();
+    out["x"] = slid(&v["x"], -west).into();
+    out["y"] = slid(&v["y"], -south).into();
+    if let Some(l) = v["outline"].as_array().filter(|l| !l.is_empty()) {
+        out["outline"] = l.iter().map(|q| json!([slid(&q[0], -west), slid(&q[1], -south)])).collect();
+    }
+    if let (Some(x), Some(y)) = (v["door"]["x"].as_f64(), v["door"]["y"].as_f64()) {
+        // (A canvas made from an area once kept such doors in that area's metres: a door stands by its entrance, so the
+        // nearer reading is the right one.)
+        let off = |x: f64, y: f64| (x - v["x"].as_f64().unwrap_or(0.0)).hypot(y - v["y"].as_f64().unwrap_or(0.0));
+        if off(x, y) <= off(x + west, y + south) {
+            out["door"]["x"] = slid(&v["door"]["x"], -west).into();
+            out["door"]["y"] = slid(&v["door"]["y"], -south).into();
+        }
+    }
+    out
+}
+
+/// [`in_piece`]'s inverse for one place: `[x, y]` of the piece's in canvas metres.
+pub fn on_canvas(x: &Value, y: &Value, corner: [f64; 2]) -> [f64; 2] {
+    [slid(x, corner[0]), slid(y, corner[1])]
 }
 
 /// The whole canvas's ground, its blocks put together, and its water flooded.
@@ -466,6 +504,11 @@ pub fn area(canvas: &str, header: &Header, g: &Ground, p: &Piece, crossings: &[C
     let mut h = json!({
         "name": p.name, "tiles": p.w, "tilesY": p.h, "spacing": SPACING, "width": nx, "height": ny,
         "tagPrefix": tag_prefix(canvas, header), "module": canvas, "origin": { "kind": "canvas", "from": canvas },
+        // (what brings it back from the toolset: crate::canvas_back)
+        "piece": {
+            "canvas": canvas, "created": header.json["created"], "id": p.id, "name": p.name, "rect": [p.x, p.y, p.w, p.h],
+            "tiles": [header.size.tiles_x, header.size.tiles_y],
+        },
     });
     if halo > 0 {
         h["halo"] = halo.into();
@@ -501,17 +544,8 @@ pub fn area(canvas: &str, header: &Header, g: &Ground, p: &Piece, crossings: &[C
     let [west, south, east, north] = p.metres();
     let canvas_m = [header.size.tiles_x as f32 * TILE_M, header.size.tiles_y as f32 * TILE_M];
     let shift = |x: f32, y: f32| [x - west, y - south];
-    // What the builder placed moves in f64, to the nanometre: in f32 a point 90 m out moves 2 µm, enough to tip an object's
-    // footprint over a walkmesh cell, so a piece that is a whole area would not give that area back.
-    let moved = |v: &Value| {
-        let at = |q: &Value, o: f32| q.as_f64().map_or(0.0, |x| ((x - f64::from(o)) * 1e9).round() / 1e9);
-        [at(&v[0], west), at(&v[1], south)]
-    };
-    let place = |v: &mut Value| {
-        let [x, y] = moved(&json!([v["x"], v["y"]]));
-        v["x"] = x.into();
-        v["y"] = y.into();
-    };
+    let corner = p.corner();
+    let moved = |v: &Value| [slid(&v[0], -corner[0]), slid(&v[1], -corner[1])];
     let f = |v: &Value, k: &str| v[k].as_f64().map(|x| x as f32);
     // Objects: those standing in it, and those on its halo (drawn only in its edge scenery).
     let reach = halo as f32 * SPACING;
@@ -525,9 +559,7 @@ pub fn area(canvas: &str, header: &Header, g: &Ground, p: &Piece, crossings: &[C
             held.insert(format!("object:{}", o["id"]));
         }
         if p.holds(x, y, canvas_m) || (on_halo && !p.covers(x, y)) {
-            let mut o = o.clone();
-            place(&mut o);
-            objects.push(o);
+            objects.push(in_piece(o, corner));
         }
     }
     if !objects.is_empty() {
@@ -553,12 +585,7 @@ pub fn area(canvas: &str, header: &Header, g: &Ground, p: &Piece, crossings: &[C
         };
         if mine {
             held.insert(format!("thing:{}", t["id"]));
-            let mut t = t.clone();
-            place(&mut t);
-            if !outline.is_empty() {
-                t["outline"] = json!(t["outline"].as_array().into_iter().flatten().map(moved).collect::<Vec<_>>());
-            }
-            things.push(t);
+            things.push(in_piece(t, corner));
         }
     }
     for c in crossings {
@@ -601,9 +628,7 @@ pub fn area(canvas: &str, header: &Header, g: &Ground, p: &Piece, crossings: &[C
         if corners.iter().any(|(cx, cy)| !p.covers(*cx, *cy)) {
             bail!("entrance {}'s cave crosses the edge of piece {}: move it inside one piece", e["id"], p.name);
         }
-        let mut e = e.clone();
-        place(&mut e);
-        entrances.push(e);
+        entrances.push(in_piece(e, corner));
     }
     if !entrances.is_empty() {
         h["entrances"] = Value::Array(entrances);
@@ -613,11 +638,7 @@ pub fn area(canvas: &str, header: &Header, g: &Ground, p: &Piece, crossings: &[C
         .into_iter()
         .flatten()
         .filter(|a| f(a, "x").zip(f(a, "y")).is_some_and(|(x, y)| p.holds(x, y, canvas_m)))
-        .map(|a| {
-            let mut a = a.clone();
-            place(&mut a);
-            a
-        })
+        .map(|a| in_piece(a, corner))
         .collect();
     if !ambience.is_empty() {
         h["ambience"] = Value::Array(ambience);
@@ -715,12 +736,7 @@ pub fn area(canvas: &str, header: &Header, g: &Ground, p: &Piece, crossings: &[C
         h["originals"] = o.clone();
     }
     for key in ["settings", "atmosphere"] {
-        // (merged, not replaced: a piece given its own name keeps the canvas's scripts)
-        let mut v = header.json.get(key).filter(|v| v.is_object()).cloned().unwrap_or(Value::Null);
-        if let Some(own) = p.json.get(key).filter(|v| v.is_object()) {
-            merge(&mut v, own);
-        }
-        if v.is_object() {
+        if let Some(v) = own_or_canvas(&header.json, p, key) {
             h[key] = v;
         }
     }
@@ -744,6 +760,16 @@ fn bridges_of(header: &Header) -> Result<Vec<(&Value, crate::heightmap::Bridge)>
 fn walls_of(header: &Header) -> Result<Vec<(&Value, crate::wall::Wall)>> {
     let list = &header.json["walls"];
     Ok(list.as_array().into_iter().flatten().zip(crate::wall::walls_of(list)?).collect())
+}
+
+/// Piece `p`'s `key` (settings, atmosphere): its own laid on the canvas's, not in place of it, so a piece given its own name keeps
+/// the canvas's scripts.
+pub fn own_or_canvas(header: &Value, p: &Piece, key: &str) -> Option<Value> {
+    let mut v = header.get(key).filter(|v| v.is_object()).cloned().unwrap_or(Value::Null);
+    if let Some(own) = p.json.get(key).filter(|v| v.is_object()) {
+        merge(&mut v, own);
+    }
+    v.is_object().then_some(v)
 }
 
 /// `over` laid on `base`, object by object: what `over` sets wins, what it leaves out stays.
