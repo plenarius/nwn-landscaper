@@ -489,7 +489,8 @@ fn delete_area(name: &str, base: Option<&str>) -> Result<String> {
 }
 
 /// The other areas of the workspace that use area `name`'s import (`@import:<name>` in their paint or objects): working copies
-/// and exports, by name. Only what [`imports_in`] reads of each file is kept, not its heights.
+/// and exports, by name, and canvases, as `canvas <name>` (one made from the area keeps its paint and baked objects). Only what
+/// [`imports_in`] reads of each file is kept, not its heights.
 pub(super) fn import_users(name: &str) -> Vec<String> {
     #[derive(serde::Deserialize)]
     struct Uses {
@@ -498,19 +499,32 @@ pub(super) fn import_users(name: &str) -> Vec<String> {
         #[serde(default)]
         objects: serde_json::Value,
     }
+    let uses = |path: &std::path::Path| {
+        let Some(uses) = crate::atomic::read(path).ok().and_then(|d| serde_json::from_slice::<Uses>(&d).ok()) else { return false };
+        let palette: Vec<String> = uses.palette.iter().filter_map(|p| p.as_str().map(str::to_string)).collect();
+        imports_in(&palette, &serde_json::json!({ "objects": uses.objects })).iter().any(|i| i == name)
+    };
     let mut by = std::collections::BTreeSet::new();
     for dir in [areas_dir(), exports_dir()] {
         for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             let file = e.file_name().to_string_lossy().into_owned();
             let Some(other) = file.strip_suffix(".json").filter(|n| area_name_ok(n) && *n != name) else { continue };
-            let Some(uses) = crate::atomic::read(&e.path()).ok().and_then(|d| serde_json::from_slice::<Uses>(&d).ok()) else { continue };
-            let palette: Vec<String> = uses.palette.iter().filter_map(|p| p.as_str().map(str::to_string)).collect();
-            if imports_in(&palette, &serde_json::json!({ "objects": uses.objects })).iter().any(|i| i == name) {
+            if uses(&e.path()) {
                 by.insert(other.to_string());
             }
         }
     }
-    by.into_iter().collect()
+    let canvases = crate::workspace::canvases_dir();
+    let mut used: Vec<String> = std::fs::read_dir(&canvases)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str().filter(|n| crate::canvas::name_ok(n)).map(str::to_string))
+        .filter(|c| uses(&crate::canvas::Canvas::at(&canvases, c).dir.join(crate::canvas::HEADER)))
+        .map(|c| format!("canvas {c}"))
+        .collect();
+    used.sort();
+    by.into_iter().chain(used).collect()
 }
 
 /// What the area list and the links read of a saved area or an export's header. Its heights and paint, by far the biggest
