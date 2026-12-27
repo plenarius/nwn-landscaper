@@ -132,6 +132,7 @@ nav:
   - Internals:
       - Areas that look alive: DESIGN-ambience.md
       - Cut into pieces: DESIGN-canvas-cut.md
+      - A canvas's piece back from the toolset: DESIGN-canvas-roundtrip.md
       - A desktop app: DESIGN-desktop-app.md
       - In a browser: DESIGN-web-demo.md
       - Soft paint: DESIGN-soft-paint.md

@@ -342,6 +342,11 @@ pub fn workspace_area(are: &Struct, git: Option<&Struct>) -> Option<String> {
     if crate::workspace::plain_name(&tileset) && exported(&tileset) {
         return Some(tileset);
     }
+    marked_area(are, git).filter(|area| exported(area))
+}
+
+/// The area its hidden mark says this is, when the mark is the acting builder's.
+fn marked_area(are: &Struct, git: Option<&Struct>) -> Option<String> {
     // (In the GIT, where the toolset keeps an area's variables; an older export left it in the ARE.)
     let mark = git
         .into_iter()
@@ -351,7 +356,49 @@ pub fn workspace_area(are: &Struct, git: Option<&Struct>) -> Option<String> {
     let id = mark.and_then(|v| v.string("Value")).map(|b| String::from_utf8_lossy(b).into_owned())?;
     let who = crate::marker::who(&id).ok().flatten()?;
     let (user, area) = who.split_once('/')?;
-    (user == crate::workspace::acting_user() && exported(area)).then(|| area.to_string())
+    (user == crate::workspace::acting_user()).then(|| area.to_string())
+}
+
+/// The canvas of this workspace that has a piece of the name `tileset` (each piece is an area on a tileset of its own name), or had
+/// one when it was last exported.
+fn canvas_with(tileset: &str) -> Option<String> {
+    let dir = crate::workspace::canvases_dir();
+    let has = |h: &crate::canvas::Header| crate::cut::pieces(h).iter().any(|p| p.name == tileset);
+    if let Some((canvas, ..)) = crate::canvas::list(&dir).into_iter().find(|(_, h, _)| h.as_ref().is_ok_and(has)) {
+        return Some(canvas);
+    }
+    // (Renamed or taken out since: its last export names the canvas's module. An area of its own has a companion there.)
+    let header = std::fs::read(crate::workspace::exports_dir().join(format!("{tileset}.json"))).ok()?;
+    let module = serde_json::from_slice::<Json>(&header).ok()?["module"].as_str()?.to_string();
+    let canvas = crate::canvas::name_ok(&module) && crate::canvas::Canvas::at(&dir, &module).exists();
+    (canvas && !kept_path(tileset).exists()).then_some(module)
+}
+
+/// Why an area on tileset `tileset` can't be imported, when that is a piece of one of this workspace's canvases by its name; None
+/// when it isn't one of theirs (another builder's says nothing of itself).
+pub fn canvas_piece_named(tileset: &str) -> Option<String> {
+    let tileset = tileset.to_ascii_lowercase();
+    let canvas = Some(&tileset).filter(|t| crate::workspace::plain_name(t)).and_then(|t| canvas_with(t))?;
+    Some(format!(
+        "this is {tileset}, a piece of your canvas {canvas}. Changes made to a piece in the toolset can't come back into its canvas yet: \
+         open {canvas} (File > Open canvas) and make them there"
+    ))
+}
+
+/// [`canvas_piece_named`] of the area `are` (with its GIT), when it is certain that a canvas export made it: its hidden mark is
+/// this builder's, or its tiles are those the canvas's module has. (Its name alone could be a game tileset's.)
+pub fn canvas_piece(are: &Struct, git: Option<&Struct>) -> Option<String> {
+    let tileset = are.resref("Tileset")?.to_string().to_ascii_lowercase();
+    let said = canvas_piece_named(&tileset)?;
+    let marked = || marked_area(are, git).is_some_and(|area| area == tileset);
+    let laid = || {
+        let path = crate::workspace::nwn_folder("modules")?.join(format!("{}.mod", canvas_with(&tileset)?));
+        let m = mg_module::Module::open(&path).ok()?;
+        let res = area_on(&m, &tileset).ok()??;
+        let last = m.gff(&mg_resman::ResKey { resref: res, restype: ResType::ARE })?.ok()?;
+        Some(tiles_hash(&last.root) == tiles_hash(are))
+    };
+    (marked() || laid() == Some(true)).then_some(said)
 }
 
 /// What a merge did: sentences for the builder, the clashes (each with the editor's value, to undo it), and the things handed to
@@ -1289,6 +1336,47 @@ mod tests {
         let plain = dir.join("plain.mod");
         module(&plain, "Glade", vec![]);
         assert!(crate::import::Source::module(&plain, "glade1").unwrap().companion.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_piece_of_the_builders_own_canvas_is_known_and_nobody_elses() {
+        let dir = std::env::temp_dir().join(format!("ls-canvas-piece-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::workspace::with_scratch(&dir, || {
+            let installed = dir.join("a.mod");
+            module(&installed, "Glade", vec![]);
+            let are = mg_gff::Gff::read(&area_files(&installed).0).unwrap().root;
+            // No canvas here has a piece `glade`: someone else's, or no canvas's at all.
+            assert_eq!((canvas_piece_named("glade"), canvas_piece(&are, None)), (None, None));
+            let canvas = |piece: &str| {
+                let folder = crate::workspace::canvases_dir().join("rivl");
+                std::fs::create_dir_all(&folder).unwrap();
+                let header = json!({ "name": "rivl", "tiles": 20, "pieces": [{ "id": 1, "name": piece, "x": 0, "y": 0, "w": 8, "h": 8 }] });
+                std::fs::write(folder.join("canvas.json"), header.to_string()).unwrap();
+            };
+            canvas("glade");
+            let said = canvas_piece_named("GLADE").expect("a piece");
+            assert!(said.contains("glade, a piece of your canvas rivl"), "{said}");
+            // By its name alone it may be a game tileset's: certain only once the canvas's module has the same tiles.
+            assert_eq!(canvas_piece(&are, None), None);
+            let modules = crate::workspace::nwn_folder("modules").unwrap();
+            std::fs::create_dir_all(&modules).unwrap();
+            std::fs::copy(&installed, modules.join("rivl.mod")).unwrap();
+            assert_eq!(canvas_piece(&are, None), Some(said.clone()));
+            let mut other = are.clone();
+            let mut t = Struct::new(1);
+            t.set("Tile_ID", mg_gff::Value::Int(3));
+            other.set("Tile_List", mg_gff::Value::List(vec![t]));
+            assert_eq!(canvas_piece(&other, None), None);
+            // Renamed on the canvas since: its last export says whose it was.
+            canvas("meadow");
+            assert_eq!(canvas_piece_named("glade"), None);
+            std::fs::create_dir_all(crate::workspace::exports_dir()).unwrap();
+            std::fs::write(crate::workspace::exports_dir().join("glade.json"), br#"{"name":"glade","module":"rivl"}"#).unwrap();
+            assert_eq!(canvas_piece_named("glade"), Some(said));
+        });
         let _ = std::fs::remove_dir_all(&dir);
     }
 

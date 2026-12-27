@@ -132,6 +132,10 @@ piece's path warnings and whether every piece can be walked into from the start 
 every piece the same way, without building. On the command line, `landscaper canvas-export <canvas> [<piece>...]` builds
 every piece or only those, and `--check` checks them.
 
+**A piece can't come back from the toolset yet.** You can add to a piece in the toolset, and the next export into the same module
+keeps what you added there. But **File → Import…** refuses a module or `.erf` with a piece in it, and names the canvas: change the
+ground, and what you placed in the Landscaper, on the canvas. [The plan](../DESIGN-canvas-roundtrip.md) for bringing a piece back.
+
 ## Publish a canvas
 
 **Publish to the team…** sends the canvas for review as one request, so the pieces' crossings and edges match.

@@ -296,8 +296,9 @@ fn import_native(game: &GameData, are: &mg_gff::Struct, open_mouths: bool) -> Re
     let tileset_ref = are.resref("Tileset").context("the area has no tileset")?;
     let read = span("  tileset", || nwn_bake::area::tileset(game, tileset_ref)).with_context(|| {
         format!(
-            "the tileset {tileset_ref} isn't in the game or in the haks this area comes with; its hak has to be in your hak folder \
-             and in the module's hak list (the file's own, else the module's: LANDSCAPER_MODULE_REPO or the review service)"
+            "the tileset {tileset_ref} isn't in the game or in the haks this area comes with. A file of areas (.erf) never carries \
+             haks, and a module (.mod) only names them: the hak with this tileset has to be in the hak folder here, and in the \
+             module's hak list (the file's own, else the module's: LANDSCAPER_MODULE_REPO or the review service)"
         )
     })?;
     let tileset = &read.tileset;

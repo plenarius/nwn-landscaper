@@ -147,6 +147,12 @@ pub fn import_to(src: &Source, name: &str, dir: &Path) -> Result<serde_json::Val
             game.add_haks(&more)?;
             added_default = true;
         }
+        // (A canvas's piece: its tileset is in that export's own hak, which no file brings along.)
+        if !have(&game)
+            && let Some(why) = crate::roundtrip::canvas_piece_named(&tileset)
+        {
+            anyhow::bail!(why);
+        }
     }
     let mut imp = span("import", || import(&game, &are_gff.root))?;
     if added_default {
