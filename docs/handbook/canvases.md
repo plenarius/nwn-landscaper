@@ -144,9 +144,10 @@ Export the canvas, work on a piece in the toolset, save the module, then choose 
   Things tool draws them on the canvas, and the next export keeps them.
 - **What never comes back:** the ground, and the transitions between the pieces, which every export makes again from the cuts.
 
-**Back from the toolset** lists what came in for each piece, and what couldn't. Where you changed the same thing on the canvas since
-the export, the toolset's version is used, and **Keep mine** puts yours back. **Put the canvas back as it was** undoes all of that
-import on the canvas. In **Pieces**, **Back from the toolset…** opens the list again. Resizing the canvas clears it.
+**Back from the toolset** lists what came in for each piece, and what couldn't. Where you changed the same thing on the canvas
+since the export, the toolset's version is used, and **Keep mine** puts yours back. **Put the canvas back as it was** undoes all
+of that import on the canvas; a setting the canvas never had stays in the module as the toolset left it. In **Pieces**, **Back
+from the toolset…** opens the list again. Resizing the canvas clears it.
 
 The import refuses a piece, and says why, when it can't be sure of the result:
 
