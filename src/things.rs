@@ -887,7 +887,7 @@ pub fn mark_of(s: &Struct) -> Option<i64> {
 
 /// The model a placeable's or door's blueprint shows (lower case): by its appearance row, as the game reads it.
 /// `model` is null when the row names none or a model nobody has (the preview then has nothing to draw). And its [`state_of`], whether
-/// it is static, and its [`lamp_of`].
+/// it is static, its [`lamp_of`], and the script it runs when used (`used`).
 pub fn model_of(game: &GameData, kind: ObjectKind, resref: &str) -> Result<Json> {
     let bp = blueprint(game, kind.restype(), resref)?.with_context(|| format!("no {} blueprint {resref}", kind_name(kind)))?;
     Ok(serde_json::json!({
@@ -895,6 +895,7 @@ pub fn model_of(game: &GameData, kind: ObjectKind, resref: &str) -> Result<Json>
         "state": state_of(&bp),
         "static": bp.integer("Static").unwrap_or(0) != 0,
         "lamp": lamp_of(game, kind, &bp),
+        "used": bp.resref("OnUsed").map(|r| r.to_string()),
     }))
 }
 

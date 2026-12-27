@@ -60,6 +60,19 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                 _ => refuse(400, "a placeable or door resref, please"),
             }
         }
+        // The seat a placeable of `model` with the OnUsed script `script` is (seats.rs), null when nobody sits on it: the editor
+        // draws the way a sitter faces.
+        (Method::Get, "/api/seat") => {
+            let (model, script) = (query.lower("model"), query.lower("script"));
+            if !super::query::resource_name_ok(&model) || !(script.is_empty() || crate::newbp::resref_ok(&script)) {
+                refuse(400, "a model and a script's resref, please")
+            } else {
+                match crate::models::game() {
+                    Ok(g) => json_response(200, &serde_json::json!({ "seat": crate::seats::seat(g, &model, &script) })),
+                    Err(e) => fail(500, &e),
+                }
+            }
+        }
         (Method::Get, "/api/area-lists") => match crate::models::game() {
             Ok(g) => json_response(200, &crate::settings::lists(g)),
             Err(e) => fail(500, &e),
