@@ -1431,6 +1431,11 @@ fn deleting_an_area_sets_it_aside_removes_its_export_and_frees_its_name() {
         "&new=1",
         &serde_json::json!({ "name": "copy", "tiles": 3, "heights": "", "palette": ["@import:town"] }).to_string().into_bytes(),
     );
+    // And a canvas made from town, which keeps its baked objects.
+    let plan = s.data().join("canvases/plan");
+    std::fs::create_dir_all(&plan).unwrap();
+    std::fs::write(plan.join("canvas.json"), br#"{"name":"plan","tiles":3,"objects":[{"model":"@import:town:0101_0","baked":true}]}"#)
+        .unwrap();
     let before = names_in(&exports);
     // Refused: without a version; with the one before the last save (another tab saved since); while `copy` uses its import.
     let (st, b) = delete("town", "");
@@ -1441,6 +1446,12 @@ fn deleting_an_area_sets_it_aside_removes_its_export_and_frees_its_name() {
     assert_eq!(st, 409, "{b}");
     let v: serde_json::Value = serde_json::from_str(&b).unwrap();
     assert!(v["moved"] == true && v["version"] == last.as_str() && v["saved"].as_u64().is_some(), "{b}");
+    let (st, b) = delete("town", &last);
+    assert_eq!(st, 409, "{b}");
+    let v: serde_json::Value = serde_json::from_str(&b).unwrap();
+    assert_eq!(v["used_by"], serde_json::json!(["copy", "canvas plan"]), "{b}");
+    assert!(v["error"].as_str().unwrap().contains("delete them first"), "{b}");
+    std::fs::remove_dir_all(&plan).unwrap();
     let (st, b) = delete("town", &last);
     assert_eq!(st, 409, "{b}");
     let v: serde_json::Value = serde_json::from_str(&b).unwrap();
