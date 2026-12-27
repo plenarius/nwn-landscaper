@@ -21,7 +21,7 @@ pub const RESTYPE: ResType = ResType::DAT;
 /// `exported.json`'s format.
 const FORMAT: u64 = 1;
 /// How far (m) or how much (radians) a thing must have moved to count as moved: a toolset rewrite rounds floats.
-const MOVED: f32 = 0.01;
+pub(crate) const MOVED: f32 = 0.01;
 
 /// The workspace's copy of the last export's companion (`exports/<name>.source.lsarea`).
 pub fn kept_path(name: &str) -> PathBuf {
@@ -65,7 +65,7 @@ fn canonical(v: &Json) -> Json {
 
 /// A hash of what a thing's GIT entry holds besides where it stands and faces (and the marks), and with `look` its visual
 /// transform too: a summary keeps both, `plain` without it, so an older summary's `rest` still compares.
-fn rest_hash(s: &Struct, look: bool) -> String {
+pub(crate) fn rest_hash(s: &Struct, look: bool) -> String {
     use sha2::Digest;
     let mut s = s.clone();
     for l in ["X", "Y", "Z", "Bearing", "XPosition", "YPosition", "ZPosition", "XOrientation", "YOrientation"] {
@@ -109,8 +109,12 @@ pub fn module_git(name: &str, module: &str) -> Option<Struct> {
     }
     let plain = !module.is_empty() && module.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
     let path = crate::workspace::nwn_folder("modules").filter(|_| plain)?.join(format!("{module}.mod"));
-    let m = mg_module::Module::open(&path).ok()?;
-    let res = area_on(&m, name).ok()??;
+    git_on(&mg_module::Module::open(&path).ok()?, name)
+}
+
+/// The GIT of module `m`'s area on tileset `name`.
+pub(crate) fn git_on(m: &mg_module::Module, name: &str) -> Option<Struct> {
+    let res = area_on(m, name).ok()??;
     m.gff(&mg_resman::ResKey { resref: res, restype: ResType::GIT })?.ok().map(|g| g.root)
 }
 
@@ -139,7 +143,7 @@ fn looks_apart(a: &Json, b: &Json) -> bool {
 
 /// The height the export works out at a point of the area as it was last exported: `(list, x, y)` to that height, and how far off it
 /// (m) a toolset that puts an object on the walkmesh there may be. None when it isn't known.
-type Ground<'a> = dyn Fn(&str, f32, f32) -> Option<(f32, f32)> + 'a;
+pub(crate) type Ground<'a> = dyn Fn(&str, f32, f32) -> Option<(f32, f32)> + 'a;
 
 /// How far (m) the toolset has an object of `list` above the height the export works out, when it changed that since the export
 /// (`e`, `th`: its poses then and now): `was` is its raise then. An object the toolset moved it also put on the ground there, so its
@@ -178,10 +182,18 @@ fn set_height(o: &mut Json, key: &str, v: f32) {
     }
 }
 
+/// The summary the last export of area or piece `name` here left ([`kept_path`]).
+fn kept_summary(name: &str) -> Option<Json> {
+    let kept = std::fs::read(kept_path(name)).ok()?;
+    if let Some(c) = crate::canvas_back::Companion::read(&kept).ok()? {
+        return Some(c.exported);
+    }
+    serde_json::from_slice(crate::areafile::AreaFile::read(&kept).ok()?.exported.as_deref()?).ok()
+}
+
 /// [`Ground`] of area `name` from the files of its last export here, when that is the export `exported` describes.
-fn exported_ground(name: &str, exported: &Json) -> Option<impl Fn(&str, f32, f32) -> Option<(f32, f32)> + use<>> {
-    let kept = crate::areafile::AreaFile::read(&std::fs::read(kept_path(name)).ok()?).ok()?;
-    if serde_json::from_slice::<Json>(kept.exported.as_deref()?).ok()? != *exported {
+pub(crate) fn exported_ground(name: &str, exported: &Json) -> Option<impl Fn(&str, f32, f32) -> Option<(f32, f32)> + use<>> {
+    if kept_summary(name)? != *exported {
         return None;
     }
     let hm = crate::heightmap::read(&crate::workspace::exports_dir().join(format!("{name}.json"))).ok()?;
@@ -202,7 +214,7 @@ fn exported_ground(name: &str, exported: &Json) -> Option<impl Fn(&str, f32, f32
 }
 
 /// A hash of an area's tiles (model, turn, height of each): the export's own, which the toolset leaves as they are.
-fn tiles_hash(are: &Struct) -> Json {
+pub(crate) fn tiles_hash(are: &Struct) -> Json {
     use sha2::Digest;
     let mut h = sha2::Sha256::new();
     for t in are.list("Tile_List").unwrap_or(&[]) {
@@ -367,21 +379,24 @@ fn canvas_with(tileset: &str) -> Option<String> {
     if let Some((canvas, ..)) = crate::canvas::list(&dir).into_iter().find(|(_, h, _)| h.as_ref().is_ok_and(has)) {
         return Some(canvas);
     }
-    // (Renamed or taken out since: its last export names the canvas's module. An area of its own has a companion there.)
+    // (Renamed or taken out since: its last export names the canvas's module.)
     let header = std::fs::read(crate::workspace::exports_dir().join(format!("{tileset}.json"))).ok()?;
-    let module = serde_json::from_slice::<Json>(&header).ok()?["module"].as_str()?.to_string();
-    let canvas = crate::canvas::name_ok(&module) && crate::canvas::Canvas::at(&dir, &module).exists();
-    (canvas && !kept_path(tileset).exists()).then_some(module)
+    let header = serde_json::from_slice::<Json>(&header).ok()?;
+    let module = header["module"].as_str()?.to_string();
+    let piece = header["origin"]["kind"] == "canvas" || !kept_path(tileset).exists();
+    (piece && crate::canvas::name_ok(&module) && crate::canvas::Canvas::at(&dir, &module).exists()).then_some(module)
 }
 
-/// Why an area on tileset `tileset` can't be imported, when that is a piece of one of this workspace's canvases by its name; None
-/// when it isn't one of theirs (another builder's says nothing of itself).
+/// Why an area on tileset `tileset` can't be imported, when that is a piece of one of this workspace's canvases by its name and
+/// nothing says what its export left; None when it isn't one of theirs (another builder's says nothing of itself).
 pub fn canvas_piece_named(tileset: &str) -> Option<String> {
     let tileset = tileset.to_ascii_lowercase();
     let canvas = Some(&tileset).filter(|t| crate::workspace::plain_name(t)).and_then(|t| canvas_with(t))?;
-    Some(format!(
-        "this is {tileset}, a piece of your canvas {canvas}. Changes made to a piece in the toolset can't come back into its canvas yet: \
-         open {canvas} (File > Open canvas) and make them there"
+    Some(crate::canvas_back::refusal(
+        &tileset,
+        &canvas,
+        "the file doesn't hold what its export left there, so what changed since can't be told",
+        &format!("export {canvas} again and work in the toolset on that module"),
     ))
 }
 
@@ -431,6 +446,8 @@ pub fn merge(ours: &mut Json, base: &Json, exported: &Json, theirs: &Json, groun
             if !ours[part].is_object() {
                 ours[part] = Json::Object(t.clone());
             }
+            // (The area's name is read as `nameText`; the one the editor sets, and the export writes, is `name`.)
+            let k = if part == "settings" && k == "nameText" && tv.is_string() { "name" } else { k.as_str() };
             let (ov, bv) = (ours[part][k].clone(), base[part][k].clone());
             if ov != bv && ov != *tv {
                 out.clashes.push(json!({
@@ -786,21 +803,19 @@ pub fn bring_back(
         "from": from, "at": crate::assignments::now(), "changes": m.changes, "clashes": m.clashes, "released": m.released,
         "toolsetObjects": m.toolset_objects,
     });
-    let dir = staged_dir(name);
-    std::fs::create_dir_all(&dir)?;
+    stage(&staged_dir(name), are, git_g, git, &m.raised)?;
+    Ok(m)
+}
+
+/// Keeps the module's ARE and GIT (`git_g` read, `git` its bytes) in `dir` for the next export, the originals `raised` in the
+/// toolset marked with their raise.
+fn stage(dir: &Path, are: &[u8], git_g: Option<mg_gff::Gff>, git: Option<&[u8]>, raised: &[(String, f32)]) -> Result<()> {
+    std::fs::create_dir_all(dir)?;
     crate::atomic::write(&dir.join("area.are"), are)?;
     match git {
-        // (An original raised there says so: the next export then knows its own height from the raise the editor has now.)
-        Some(_) if !m.raised.is_empty() => {
+        Some(_) if !raised.is_empty() => {
             let mut g = git_g.context("the area's GIT")?;
-            for list in LISTS {
-                for o in g.root.list_mut(list).into_iter().flatten() {
-                    let raised = crate::things::orig_mark(o).and_then(|k| m.raised.iter().find(|(r, _)| *r == k));
-                    if let Some((_, raise)) = raised {
-                        crate::things::mark_raise(o, *raise);
-                    }
-                }
-            }
+            mark_raised(&mut g.root, raised);
             crate::atomic::write(&dir.join("area.git"), &g.to_bytes()?)?;
         }
         Some(g) => crate::atomic::write(&dir.join("area.git"), g)?,
@@ -808,14 +823,39 @@ pub fn bring_back(
             let _ = std::fs::remove_file(dir.join("area.git"));
         }
     }
-    Ok(m)
+    Ok(())
 }
 
-/// At an export's install: puts the ARE and GIT a merge staged for area `name` into the module `work`'s area on that tileset
+/// Marks the originals `raised` in the toolset with their raise: the next export then knows each one's own height from the raise
+/// the editor has now.
+pub(crate) fn mark_raised(git: &mut Struct, raised: &[(String, f32)]) {
+    for list in LISTS {
+        for o in git.list_mut(list).into_iter().flatten() {
+            let to = crate::things::orig_mark(o).and_then(|k| raised.iter().find(|(r, _)| *r == k));
+            if let Some((_, raise)) = to {
+                crate::things::mark_raise(o, *raise);
+            }
+        }
+    }
+}
+
+/// Takes the mark off the things `released` to the toolset, in GIT `git`.
+pub(crate) fn unmark(git: &mut Struct, released: &[i64]) {
+    for list in LISTS {
+        for o in git.list_mut(list).into_iter().flatten() {
+            if crate::things::mark_of(o).is_some_and(|id| released.contains(&id))
+                && let Some(vars) = o.list_mut("VarTable")
+            {
+                vars.retain(|v| v.string("Name") != Some(MARK.as_bytes()));
+            }
+        }
+    }
+}
+
+/// At an export's install: puts the ARE and GIT a merge staged in `dir` for area `name` into the module `work`'s area on that tileset
 /// (made from the freshly generated `fresh` when `work` has none), taking the marks off the things the note hands to the toolset.
 /// Whether anything was staged.
-pub fn apply_staged(name: &str, work: &Path, fresh: &Path, released: &[i64]) -> Result<bool> {
-    let dir = staged_dir(name);
+pub fn apply_staged(dir: &Path, name: &str, work: &Path, fresh: &Path, released: &[i64]) -> Result<bool> {
     let Ok(are) = std::fs::read(dir.join("area.are")) else { return Ok(false) };
     let git = std::fs::read(dir.join("area.git")).ok();
     if !work.exists() || std::fs::metadata(work).map_or(0, |m| m.len()) == 0 {
@@ -825,18 +865,12 @@ pub fn apply_staged(name: &str, work: &Path, fresh: &Path, released: &[i64]) -> 
     let area = area_on(&m, name)?.context("the module has no area on this area's tileset")?;
     let mut are_g = mg_gff::Gff::read(&are)?;
     are_g.root.set("ResRef", mg_gff::Value::resref(area));
+    // (a canvas's piece may be called something else since the export it came back from)
+    are_g.root.set("Tileset", mg_gff::Value::resref(mg_core::ResRef::from_str(name)?));
     m.set_gff(mg_resman::ResKey { resref: area, restype: ResType::ARE }, &are_g)?;
     if let Some(g) = git {
         let mut git_g = mg_gff::Gff::read(&g)?;
-        for list in LISTS {
-            for o in git_g.root.list_mut(list).into_iter().flatten() {
-                if crate::things::mark_of(o).is_some_and(|id| released.contains(&id))
-                    && let Some(vars) = o.list_mut("VarTable")
-                {
-                    vars.retain(|v| v.string("Name") != Some(MARK.as_bytes()));
-                }
-            }
-        }
+        unmark(&mut git_g.root, released);
         m.set_gff(mg_resman::ResKey { resref: area, restype: ResType::GIT }, &git_g)?;
     }
     crate::atomic::write(work, &m.to_archive_bytes()?)?;
@@ -854,7 +888,7 @@ pub fn write_companion(name: &str, work: &Path) -> Result<()> {
 }
 
 /// The area of module `module` on area `name`'s tileset (the export's own).
-fn area_on(m: &mg_module::Module, name: &str) -> Result<Option<mg_core::ResRef>> {
+pub(crate) fn area_on(m: &mg_module::Module, name: &str) -> Result<Option<mg_core::ResRef>> {
     Ok(m.areas()?.into_iter().find(|a| {
         m.gff(&mg_resman::ResKey { resref: *a, restype: ResType::ARE })
             .and_then(Result::ok)
@@ -1316,7 +1350,7 @@ mod tests {
             // The next export, into a workspace that hasn't the module: the module's area as it came back, placeable 2 unmarked.
             let (fresh, work) = (dir.join("fresh.mod"), dir.join("work.mod"));
             module(&fresh, "Glade", vec![placed(1, 15.0, 10.0)]);
-            assert!(apply_staged("glade", &work, &fresh, &m.released).unwrap());
+            assert!(apply_staged(&staged_dir("glade"), "glade", &work, &fresh, &m.released).unwrap());
             let (are, git) = area_files(&work);
             let git = mg_gff::Gff::read(&git.unwrap()).unwrap();
             let p = git.root.list("Placeable List").unwrap();

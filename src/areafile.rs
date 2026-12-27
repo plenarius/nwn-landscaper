@@ -313,6 +313,7 @@ fn read_zip(bytes: &[u8]) -> Result<AreaFile> {
         if entry.is_dir() && ["textures/", "blueprints/", "scripts/", "underlays/"].contains(&name.as_str()) {
             continue;
         }
+        ensure!(name != crate::canvas_back::PIECE, "that is a piece of a canvas: import the module or .erf it came in (File > Import)");
         let part = Part::of(&name)
             .filter(|_| entry.enclosed_name().is_some() && !entry.is_dir() && !entry.is_symlink())
             .with_context(|| format!("the area file holds {name:?}, which isn't part of an area file"))?;

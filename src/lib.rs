@@ -23,6 +23,7 @@ mod blueprints;
 mod bridge;
 mod buildings;
 mod canvas;
+mod canvas_back;
 mod canvas_publish;
 mod cli;
 mod clock;

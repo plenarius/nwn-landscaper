@@ -202,6 +202,10 @@ pub fn areas_dir() -> PathBuf {
 
 /// The editor's canvases, a folder each (`<name>/`, see `crate::canvas`).
 pub fn canvases_dir() -> PathBuf {
+    // (Tests make canvases: never in the data folder of whoever runs them, nor in each other's.)
+    if let Some(d) = scratch().filter(|_| cfg!(test)) {
+        return d.join("canvases");
+    }
     root().join("canvases")
 }
 

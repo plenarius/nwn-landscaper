@@ -89,6 +89,11 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
             let name = query.text("name");
             if !area_name_ok(&name) {
                 refuse(400, &format!("bad area name {name:?}"))
+            } else if super::canvases::canvas_exists(&name) {
+                match super::canvases::toolset_objects(&name) {
+                    Ok(list) => json_response(200, &serde_json::json!({ "objects": list })),
+                    Err(e) => fail(if e.downcast_ref::<Denied>().is_some() { 403 } else { 400 }, &e),
+                }
             } else if let Err(e) = guard_assignment(&name, &[]) {
                 fail(403, &e)
             } else {

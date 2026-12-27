@@ -132,9 +132,30 @@ piece's path warnings and whether every piece can be walked into from the start 
 every piece the same way, without building. On the command line, `landscaper canvas-export <canvas> [<piece>...]` builds
 every piece or only those, and `--check` checks them.
 
-**A piece can't come back from the toolset yet.** You can add to a piece in the toolset, and the next export into the same module
-keeps what you added there. But **File → Import…** refuses a module or `.erf` with a piece in it, and names the canvas: change the
-ground, and what you placed in the Landscaper, on the canvas. [The plan](../DESIGN-canvas-roundtrip.md) for bringing a piece back.
+## A piece back from the toolset
+
+Export the canvas, work on a piece in the toolset, save the module, then choose **File → Import…** and pick the piece from your
+`.mod`. The canvas opens at that piece, with the toolset's changes on it, and the rest of the canvas is as it was.
+
+- **What comes back:** the things, object-mode placeables and cave entrance doors you moved, turned, raised, resized, tilted or
+  deleted there, and the area's name, tag, scripts, weather, music, light and fog. Those settings become the piece's own; the other
+  pieces keep the canvas's.
+- **What stays in the module:** what you placed in the toolset, and a thing you gave another tag, script or inventory there. The
+  Things tool draws them on the canvas, and the next export keeps them.
+- **What never comes back:** the ground, and the transitions between the pieces, which every export makes again from the cuts.
+
+**Back from the toolset** lists what came in for each piece, and what couldn't. Where you changed the same thing on the canvas since
+the export, the toolset's version is used, and **Keep mine** puts yours back. **Put the canvas back as it was** undoes all of that
+import on the canvas. In **Pieces**, **Back from the toolset…** opens the list again. Resizing the canvas clears it.
+
+The import refuses a piece, and says why, when it can't be sure of the result:
+
+- Its tiles were changed in the toolset.
+- A cut of the piece was moved so that its south-west corner is elsewhere or it is smaller, since the export you worked on.
+- The piece came back once already and the canvas hasn't been exported since. Export the canvas, then import the second copy.
+- It was exported by a Landscaper from before pieces could come back. Export the canvas again and work on that module.
+
+Import before you export the canvas again: an export puts what you placed in the Landscaper back where the canvas has it.
 
 ## Publish a canvas
 

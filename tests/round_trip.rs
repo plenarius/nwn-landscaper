@@ -7,6 +7,8 @@
 //! - A module whose area carries the editable area an export left (`<resref>.dat`) opens that area, not a tile import, with the
 //!   toolset's changes since the export merged in (a new tag, a deleted thing), and a note saying so.
 //! - One exported here and deleted since opens from the workspace's copy of its last export.
+//! - The first piece of a canvas made from an area, exported by an older Landscaper, carries that area's editable area: importing it
+//!   never touches the area.
 //! - The same module without it is imported as any area (here, with no game, the import fails as it always has).
 //! - On a team server, an area the review service sends with its editable area (`source`) opens that area the same way; one
 //!   sent without it is imported as before.
@@ -326,4 +328,47 @@ fn an_area_from_the_review_service_with_its_editable_area_opens_it_and_one_witho
     let (st, v) = s.json("POST", "/api/import?area=glade2&name=plain", b"");
     assert_ne!(v["broughtBack"].as_bool(), Some(true), "{v}");
     assert_ne!(st, 200, "{v}");
+}
+
+/// [`module`]'s with what the export of a canvas left: its summary names a crossing.
+fn canvas_module() -> Vec<u8> {
+    let crossing = json!({ "list": "TriggerList", "x": 29.0, "y": 10.0, "bearing": 0.0, "rest": "r" });
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(companion())).unwrap();
+    let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for i in 0..z.len() {
+        let mut f = z.by_index(i).unwrap();
+        let mut v: Json = serde_json::from_reader(&mut f).unwrap();
+        if f.name() == "exported.json" {
+            v["things"]["1000000123"] = crossing.clone();
+        }
+        out.start_file(f.name(), zip::write::SimpleFileOptions::default()).unwrap();
+        out.write_all(v.to_string().as_bytes()).unwrap();
+    }
+    let r = ResRef::from_str("glade1").unwrap();
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("round_trip-canvas-{}.mod", std::process::id()));
+    std::fs::write(&dir, module(false)).unwrap();
+    let mut m = mg_module::Module::open(&dir).unwrap();
+    std::fs::remove_file(&dir).unwrap();
+    m.set(ResKey { resref: r, restype: ResType::DAT }, out.finish().unwrap().into_inner());
+    m.to_archive_bytes().unwrap()
+}
+
+#[test]
+fn a_piece_of_a_canvas_made_from_an_area_never_goes_into_that_area() {
+    let s = Server::start("canvas");
+    let mut area = working_copy();
+    area["roundTrip"] = Json::Null;
+    let folder = s.root.join("xdg/landscaper");
+    std::fs::create_dir_all(folder.join("areas")).unwrap();
+    std::fs::write(folder.join("areas/glade.json"), area.to_string()).unwrap();
+    let header = json!({ "name": "vale", "tiles": 6, "tilesY": 3, "ground": 0.0, "palette": ["grassMedium"], "created": "vale-1",
+        "pieceNextId": 3, "pieces": [{ "id": 1, "name": "glade", "x": 0, "y": 0, "w": 3, "h": 3 }, { "id": 2, "name": "glade_b", "x": 3, "y": 0, "w": 3, "h": 3 }] });
+    let (st, v) = s.json("POST", "/api/canvas-new?name=vale", header.to_string().as_bytes());
+    assert_eq!(st, 200, "{v}");
+    let before = s.json("GET", "/api/area?name=glade", b"").1;
+    assert_eq!(s.json("POST", "/api/upload?file=vale.mod", &canvas_module()).0, 200);
+    let (st, v) = s.json("POST", "/api/import?area=glade1&name=other&upload=vale.mod", b"");
+    assert_eq!(s.json("GET", "/api/area?name=glade", b"").1, before, "the area the canvas was made from is as it was");
+    assert_eq!(st, 400, "{v}");
+    assert!(v["error"].as_str().unwrap().contains("glade, a piece of your canvas vale"), "{v}");
 }

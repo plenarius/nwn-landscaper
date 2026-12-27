@@ -1,7 +1,6 @@
 # Design: a canvas's piece back from the toolset
 
-Status: design, for the maintainer's decision. Only the message is built: an import that recognises a piece of the builder's own
-canvas says which canvas it is, and that the change has to be made there. Written 2026-12-27.
+Status: steps 1 to 3 are built (`src/canvas_back.rs`); step 4 is not. "As built", at the end, says where the code differs.
 
 An area of its own goes to the toolset and comes back ([round trips](DESIGN-round-trip.md)). A *piece* of a canvas
 ([cut into pieces](DESIGN-canvas-cut.md)) goes, and can't come back. This note is how it could.
@@ -17,7 +16,7 @@ back ground. Leave step 4 (cuts moved since) until a builder needs it, and until
   small: 3 to 10 KB for most areas measured, against 300 to 750 KB with the ground.
 - Opening the piece as an area of its own instead would be less work, but it makes two copies of one landscape that never meet again.
 
-## What happens today
+## What happened before
 
 - The export cuts the canvas and exports each piece as an area on a tileset of the piece's name, into the module `<canvas>.mod`.
 - The companion (the editable area beside the area's files) is made from the workspace's working copy of that name,
@@ -127,3 +126,16 @@ Steps 1 and 2 are worth having alone only if step 3 follows soon: without the no
 - Whether the toolsets keep the `dat` resource when they save an area as an `.erf`. Without it only the workspace's kept copy finds
   the piece.
 - The sizes above are of areas, not of pieces cut from a real canvas.
+
+## As built
+
+- `piece.json` also holds the crossings' tags, to name one that was changed, and a hash of each object placed in the toolset before
+  the export. With those, an older copy imported later keeps what someone else placed since, and doesn't bring back what they took
+  out.
+- The module's area waits in the canvas's folder, `toolset/<piece id>/`, for the piece's next export, so a rename doesn't lose it.
+- The notes are the header's `roundTrips`, one a piece. Each keeps every record it changed as it was, so the whole import can be
+  undone. The engine does the undoing (`POST /api/round-trip` with `piece`), and the editor opens the canvas again.
+- Settings are written to the piece value by value, so what the toolset left alone still follows the canvas.
+- A piece that is gone from the canvas is refused if the canvas was resized since, or if none of its records is where the export had
+  it: nothing says where the piece lay.
+- A module exported before this holds no such companion. Its pieces are refused, with a message to export the canvas again.

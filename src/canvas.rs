@@ -811,6 +811,7 @@ impl Canvas {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => return Err(e.into()),
             }
+            crate::canvas_back::copy_staged(&self.dir, &tmp)?;
             std::fs::rename(&self.dir, aside)?;
             if let Err(e) = std::fs::rename(&tmp, &self.dir) {
                 std::fs::rename(aside, &self.dir).with_context(|| format!("putting canvas {} back after {e}", self.name))?;

@@ -38,10 +38,11 @@ pub struct Print {
 }
 
 /// Header keys that name files or are counted by the export, not the landscape.
-const NOT_SETTINGS: [&str; 26] = [
+const NOT_SETTINGS: [&str; 27] = [
     "name",
     "module",
     "origin",
+    "piece",
     "tagPrefix",
     "tiles",
     "tilesY",
@@ -247,6 +248,9 @@ pub struct Sent {
 pub struct Published {
     #[serde(default)]
     pub pieces: BTreeMap<String, Sent>,
+    /// The pieces (by id) that came back from the toolset since: what was placed there is in no [`Print`].
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub back: BTreeSet<u64>,
 }
 
 impl Published {
@@ -264,8 +268,22 @@ impl Published {
         let lock = crate::canvas::lock(&c.dir);
         let _turn = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut p = Published::read(c)?;
+        for (_, s) in &sent {
+            p.back.remove(&s.id);
+        }
         p.pieces.extend(sent);
-        crate::atomic::write(&c.dir.join(PUBLISHED), serde_json::to_string_pretty(&p)?.as_bytes())
+        p.write(c)
+    }
+
+    /// Notes that piece `id` came back from the toolset (the caller holds the canvas's lock).
+    pub fn came_back(c: &Canvas, id: u64) -> Result<()> {
+        let mut p = Published::read(c)?;
+        p.back.insert(id);
+        p.write(c)
+    }
+
+    fn write(&self, c: &Canvas) -> Result<()> {
+        crate::atomic::write(&c.dir.join(PUBLISHED), serde_json::to_string_pretty(self)?.as_bytes())
     }
 }
 
@@ -284,7 +302,7 @@ fn why(kind: &str, text: String) -> Value {
 ///
 /// `{ pieces: [{ name, id, exported, stale, published, changed, why: [{ kind, text, from? }] }], removed: [{ name, id,
 /// renamed? }], ticked }`. `kind` is `new`, `ground`, `objects`, `edge` (with `from`, the neighbours whose change shows in it),
-/// `crossings` (with `from`), `settings`, `moved` (its corner moved: numbers in scripts no longer point at the same place) or
+/// `crossings` (with `from`), `settings`, `toolset` (it came back from there), `moved` (its corner moved: numbers in scripts no longer point at the same place) or
 /// `refused` (the cut refuses it). `stale`: the last export isn't the canvas now (export it again before publishing). `ticked`
 /// are the changed pieces, which Publish sends when not told which.
 pub fn changes(now: &Now, exported: &BTreeMap<String, Option<Print>>, published: &Published) -> Value {
@@ -360,6 +378,9 @@ pub fn changes(now: &Now, exported: &BTreeMap<String, Option<Print>>, published:
                 }
                 if n.settings != o.settings {
                     reasons.push(why("settings", "its settings changed".into()));
+                }
+                if published.back.contains(&p.id) {
+                    reasons.push(why("toolset", "it came back from the toolset".into()));
                 }
             }
         }
@@ -615,7 +636,10 @@ mod tests {
     /// Three pieces in a row, all published as `a`.
     fn three() -> (Vec<Piece>, Published) {
         let pieces = vec![piece(1, 0), piece(2, 8), piece(3, 16)];
-        let published = Published { pieces: (1..=3).map(|i| (format!("rivl{i:02}"), sent(i, (i as usize - 1) * 8, p("a")))).collect() };
+        let published = Published {
+            pieces: (1..=3).map(|i| (format!("rivl{i:02}"), sent(i, (i as usize - 1) * 8, p("a")))).collect(),
+            ..Default::default()
+        };
         (pieces, published)
     }
 

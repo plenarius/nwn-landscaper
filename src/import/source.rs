@@ -148,7 +148,10 @@ pub fn import_to(src: &Source, name: &str, dir: &Path) -> Result<serde_json::Val
             added_default = true;
         }
         // (A canvas's piece: its tileset is in that export's own hak, which no file brings along.)
+        // (Another builder's says so itself, and may only share a name with one here.)
+        let marked = src.companion.as_deref().is_some_and(crate::canvas_back::is_piece);
         if !have(&game)
+            && !marked
             && let Some(why) = crate::roundtrip::canvas_piece_named(&tileset)
         {
             anyhow::bail!(why);
