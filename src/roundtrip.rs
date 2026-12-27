@@ -137,6 +137,70 @@ fn looks_apart(a: &Json, b: &Json) -> bool {
     [("scale", 1.0), ("pitch", 0.0), ("roll", 0.0)].iter().any(|&(k, d)| (f(a, k, d) - f(b, k, d)).abs() > MOVED)
 }
 
+/// The height the export works out at a point of the area as it was last exported: `(list, x, y)` to that height, and how far off it
+/// (m) a toolset that puts an object on the walkmesh there may be. None when it isn't known.
+type Ground<'a> = dyn Fn(&str, f32, f32) -> Option<(f32, f32)> + 'a;
+
+/// How far (m) the toolset has an object of `list` above the height the export works out, when it changed that since the export
+/// (`e`, `th`: its poses then and now): `was` is its raise then. An object the toolset moved it also put on the ground there, so its
+/// raise is read against that ground, give or take what the walkmesh and our ground differ by. None: as it was, or not known (an
+/// export before heights were kept).
+fn raise_now(list: &str, e: &Json, th: &Json, was: f32, ground: &Ground<'_>) -> Option<f32> {
+    let f = |v: &Json, k: &str| v[k].as_f64().map(|v| v as f32);
+    let (ez, z, x, y) = (f(e, "z")?, f(th, "z")?, f(th, "x")?, f(th, "y")?);
+    let moved = (x - f(e, "x")?).abs() > MOVED || (y - f(e, "y")?).abs() > MOVED;
+    let now = if !moved {
+        was + z - ez
+    } else if matches!(list, "TriggerList" | "Encounter List") {
+        // (Aurora stands these at 0, their outline's points at their heights.)
+        return None;
+    } else {
+        let (h, near) = ground(list, x, y)?;
+        match z - h {
+            r if (r - was).abs() <= near => return None,
+            r if r.abs() <= near => 0.0,
+            r => r,
+        }
+    };
+    let now = now.clamp(*crate::heightmap::RAISE.start(), *crate::heightmap::RAISE.end());
+    // (To the millimetre, so a rewrite's rounding is no raise.)
+    let now = (now * 1000.0).round() / 1000.0;
+    ((now - was).abs() > MOVED).then_some(if now.abs() <= MOVED { 0.0 } else { now })
+}
+
+/// Sets `o`'s `key` (a thing's `raise`, an object's `lift`) to `v` metres, left out at 0.
+fn set_height(o: &mut Json, key: &str, v: f32) {
+    if v == 0.0 {
+        o.as_object_mut().map(|o| o.remove(key));
+    } else {
+        // (through its text: 0.35, not 0.3499999940395355)
+        o[key] = json!(v.to_string().parse::<f64>().unwrap_or(0.0));
+    }
+}
+
+/// [`Ground`] of area `name` from the files of its last export here, when that is the export `exported` describes.
+fn exported_ground(name: &str, exported: &Json) -> Option<impl Fn(&str, f32, f32) -> Option<(f32, f32)> + use<>> {
+    let kept = crate::areafile::AreaFile::read(&std::fs::read(kept_path(name)).ok()?).ok()?;
+    if serde_json::from_slice::<Json>(kept.exported.as_deref()?).ok()? != *exported {
+        return None;
+    }
+    let hm = crate::heightmap::read(&crate::workspace::exports_dir().join(format!("{name}.json"))).ok()?;
+    let scene = crate::objects::scene_of(&hm);
+    let imported = crate::import::original(name).is_some();
+    let sills = crate::import::Sills::new(imported.then_some(name));
+    Some(move |list: &str, x: f32, y: f32| {
+        if let Some(z) = sills.height(x, y).filter(|_| list == "Door List") {
+            return Some((z, 0.02));
+        }
+        let at = |x: f32, y: f32| crate::things::stands_at(&hm, scene.as_ref(), x, y);
+        let h = at(x, y);
+        // (On a slope the walkmesh cuts across our samples; an imported tile's can be 20 cm off them anywhere.)
+        let relief =
+            [(0.3, 0.0), (-0.3, 0.0), (0.0, 0.3), (0.0, -0.3)].iter().map(|(a, b)| (at(x + a, y + b) - h).abs()).fold(0.0, f32::max);
+        Some((h, (0.02 + relief + if imported { 0.25 } else { 0.0 }).min(0.5)))
+    })
+}
+
 /// A hash of an area's tiles (model, turn, height of each): the export's own, which the toolset leaves as they are.
 fn tiles_hash(are: &Struct) -> Json {
     use sha2::Digest;
@@ -185,10 +249,9 @@ pub fn summary(are: &Struct, git: Option<&Struct>) -> Json {
             if list == "Door List" && crate::generator::engine_door(o).is_some() {
                 continue;
             }
-            if let Some(key) = crate::things::orig_mark(o)
-                && matches!(list, "Creature List" | "Door List" | "Placeable List")
-            {
-                let mut look = json!({});
+            if let Some(key) = crate::things::orig_mark(o) {
+                let mut look = pose(list, o);
+                look.as_object_mut().map(|o| o.remove("bearing"));
                 for (k, v) in crate::things::look_of(list, o) {
                     look[k] = json!(v);
                 }
@@ -196,8 +259,8 @@ pub fn summary(are: &Struct, git: Option<&Struct>) -> Json {
             }
             match crate::things::mark_of(o) {
                 Some(id) => {
-                    let ([x, y, _], bearing) = position_of(list, o).unwrap_or(([0.0; 3], 0.0));
-                    let mut t = json!({ "list": list, "x": x, "y": y, "bearing": bearing, "rest": rest_hash(o, true), "plain": rest_hash(o, false) });
+                    let ([x, y, z], bearing) = position_of(list, o).unwrap_or(([0.0; 3], 0.0));
+                    let mut t = json!({ "list": list, "x": x, "y": y, "z": z, "bearing": bearing, "rest": rest_hash(o, true), "plain": rest_hash(o, false) });
                     for (k, v) in crate::things::look_of(list, o) {
                         t[k] = json!(v);
                     }
@@ -299,12 +362,15 @@ pub struct Merged {
     pub clashes: Vec<Json>,
     pub released: Vec<i64>,
     pub toolset_objects: usize,
+    /// An imported area's own objects the toolset raised or lowered, by key, each with its raise now (m).
+    pub raised: Vec<(String, f32)>,
 }
 
 /// Merges into the working copy `ours` what the toolset changed since the export: `base` is the working copy the export wrote
 /// (the companion's `area.json`), `exported` that export's summary, `theirs` the summary of the module as it came back. The
-/// toolset's change wins a clash.
-pub fn merge(ours: &mut Json, base: &Json, exported: &Json, theirs: &Json) -> Merged {
+/// toolset's change wins a clash. `ground`: see [`Ground`].
+pub fn merge(ours: &mut Json, base: &Json, exported: &Json, theirs: &Json, ground: &Ground<'_>) -> Merged {
+    let first_edits = ours["originals"]["edited"].clone();
     let mut out = Merged { toolset_objects: theirs["others"].as_u64().unwrap_or(0) as usize, ..Merged::default() };
     // Settings and light: value by value.
     for (part, what) in [("settings", "the area's"), ("atmosphere", "the area's light and fog:")] {
@@ -352,11 +418,25 @@ pub fn merge(ours: &mut Json, base: &Json, exported: &Json, theirs: &Json) -> Me
                     }
                 }
                 Some(th) => {
-                    if apart(th, e) {
-                        if in_base.is_some_and(|b| apart(b, &o)) {
+                    // (Its height too: an object has its own, `z`, and says how far that is over the ground, `lift`.)
+                    let lift = |o: &Json| o["lift"].as_f64().unwrap_or(0.0) as f32;
+                    let was = in_base.map_or(0.0, lift);
+                    let lifted = raise_now("Placeable List", e, th, was, ground);
+                    let number = |v: &Json, k: &str| v[k].as_f64().unwrap_or(0.0);
+                    let sideways = ["x", "y"].iter().any(|k| (number(th, k) - number(e, k)).abs() as f32 > MOVED);
+                    if apart(th, e) || lifted.is_some() {
+                        if in_base.is_some_and(|b| apart(b, &o) || (lift(b) - lift(&o)).abs() > MOVED) {
                             out.clashes.push(json!({ "what": format!("{label} was moved in the toolset"), "kind": "object", "id": id, "editor": o.clone() }));
                         } else {
                             out.changes.push(format!("{label} was moved in the toolset"));
+                        }
+                        if sideways && th["z"].is_number() {
+                            o["z"] = th["z"].clone();
+                        } else if let (Some(lifted), Some(z)) = (lifted, o["z"].as_f64()) {
+                            o["z"] = json!(z + f64::from(lifted - lift(&o)));
+                        }
+                        if let Some(lifted) = lifted {
+                            set_height(&mut o, "lift", lifted);
                         }
                         for k in ["x", "y", "bearing"] {
                             o[k] = th[k].clone();
@@ -457,6 +537,36 @@ pub fn merge(ours: &mut Json, base: &Json, exported: &Json, theirs: &Json) -> Me
             }
         }
     }
+    // Raised or lowered in the toolset: the editor's raise takes it, whether or not the editor had raised it, so it is drawn there.
+    // (One the toolset moved sideways is the toolset's, as before.)
+    if let (Some(was), Some(now)) = (exported["originals"].as_object(), theirs["originals"].as_object()) {
+        for (key, e) in was {
+            let Some(th) = now.get(key) else { continue };
+            let raise = |v: &Json| crate::things::raise_in(&v[key.as_str()]);
+            let had = raise(&base["originals"]["edited"]);
+            let list = key.split(':').next().unwrap_or_default();
+            let Some(raised) = raise_now(list, e, th, had, &|_, _, _| None) else { continue };
+            let tag = key.splitn(3, ':').nth(2).unwrap_or_default();
+            let kind = crate::things::kind_of_list(list).map_or("object", crate::things::kind_name);
+            let label = format!("original {kind} {}", if tag.is_empty() { key } else { tag });
+            let said = if raised > had { "raised" } else { "lowered" };
+            if (raise(&first_edits) - had).abs() > MOVED {
+                out.clashes.push(json!({ "what": format!("{label} was {said} in the toolset"), "kind": "original", "key": key,
+                    "editor": first_edits.get(key).cloned().unwrap_or(Json::Null) }));
+            } else {
+                out.changes.push(format!("{label} was {said} in the toolset"));
+            }
+            if !ours["originals"].is_object() {
+                ours["originals"] = json!({ "removed": [], "moved": {}, "edited": {} });
+            }
+            let edited = &mut ours["originals"]["edited"];
+            set_height(&mut edited[key.as_str()], "raise", raised);
+            if edited[key.as_str()].as_object().is_none_or(serde_json::Map::is_empty) {
+                edited.as_object_mut().map(|o| o.remove(key));
+            }
+            out.raised.push((key.clone(), raised));
+        }
+    }
     // The editor's things.
     let base_things: Vec<Json> = base["things"].as_array().cloned().unwrap_or_default();
     let things = ours["things"].as_array().cloned().unwrap_or_default();
@@ -517,6 +627,17 @@ pub fn merge(ours: &mut Json, base: &Json, exported: &Json, theirs: &Json) -> Me
                     t["x"] = json!(th["x"]);
                     t["y"] = json!(th["y"]);
                     t["bearing"] = json!(th["bearing"]);
+                }
+                // Raised or lowered there: the editor takes its height over the ground.
+                let was = in_base.map_or(0.0, |b| f(b, "raise"));
+                if let Some(raised) = raise_now(e["list"].as_str().unwrap_or_default(), e, th, was, ground) {
+                    let said = if raised > was { "raised" } else { "lowered" };
+                    if (f(&t, "raise") - was).abs() > MOVED {
+                        clash(&mut out, &format!("was {said} in the toolset"));
+                    } else {
+                        out.changes.push(format!("{label} was {said} in the toolset"));
+                    }
+                    set_height(&mut t, "raise", raised);
                 }
                 // Sized or tilted in the toolset: the editor takes its look.
                 if e["plain"].is_string() && looks_apart(th, e) {
@@ -609,7 +730,11 @@ pub fn bring_back(
     let are_g = mg_gff::Gff::read(are).context("the area's ARE")?;
     let git_g = git.map(mg_gff::Gff::read).transpose().context("the area's GIT")?;
     let theirs = summary(&are_g.root, git_g.as_ref().map(|g| &g.root));
-    let m = merge(ours, &base, &exported, &theirs);
+    // (The last export's ground is read, a second or so, only once an object moved.)
+    let ground = std::cell::OnceCell::new();
+    let m = merge(ours, &base, &exported, &theirs, &|list, x, y| {
+        ground.get_or_init(|| exported_ground(name, &exported)).as_ref().and_then(|g| g(list, x, y))
+    });
     ours["roundTrip"] = json!({
         "from": from, "at": crate::assignments::now(), "changes": m.changes, "clashes": m.clashes, "released": m.released,
         "toolsetObjects": m.toolset_objects,
@@ -618,6 +743,19 @@ pub fn bring_back(
     std::fs::create_dir_all(&dir)?;
     crate::atomic::write(&dir.join("area.are"), are)?;
     match git {
+        // (An original raised there says so: the next export then knows its own height from the raise the editor has now.)
+        Some(_) if !m.raised.is_empty() => {
+            let mut g = git_g.context("the area's GIT")?;
+            for list in LISTS {
+                for o in g.root.list_mut(list).into_iter().flatten() {
+                    let raised = crate::things::orig_mark(o).and_then(|k| m.raised.iter().find(|(r, _)| *r == k));
+                    if let Some((_, raise)) = raised {
+                        crate::things::mark_raise(o, *raise);
+                    }
+                }
+            }
+            crate::atomic::write(&dir.join("area.git"), &g.to_bytes()?)?;
+        }
         Some(g) => crate::atomic::write(&dir.join("area.git"), g)?,
         None => {
             let _ = std::fs::remove_file(dir.join("area.git"));
@@ -700,6 +838,11 @@ pub fn put_companion(area: &[u8], name: &str, work: &Path) -> Result<Option<Vec<
 mod tests {
     use super::*;
 
+    /// No export's ground to read a moved object's height against.
+    fn unknown(_: &str, _: f32, _: f32) -> Option<(f32, f32)> {
+        None
+    }
+
     fn thing(id: i64, x: f64, y: f64) -> Json {
         json!({ "id": id, "kind": "placeable", "blueprint": "plc_chest1", "x": x, "y": y, "bearing": 0.0, "tag": format!("T{id}") })
     }
@@ -724,7 +867,7 @@ mod tests {
         let mut ours = base.clone();
         ours["things"][3] = thing(4, 44.0, 40.0);
         ours["atmosphere"]["fogClip"] = 90.0.into();
-        let m = merge(&mut ours, &base, &exported, &theirs);
+        let m = merge(&mut ours, &base, &exported, &theirs, &unknown);
         assert_eq!(ours["settings"]["tag"], "New");
         assert_eq!(ours["atmosphere"]["fogClip"], 90.0, "the editor's own change stays");
         let ids: Vec<i64> = ours["things"].as_array().unwrap().iter().map(|t| t["id"].as_i64().unwrap()).collect();
@@ -750,7 +893,7 @@ mod tests {
         let theirs = summary_of(&[], "Toolset");
         let mut ours = base.clone();
         ours["settings"]["tag"] = "Editor".into();
-        let m = merge(&mut ours, &base, &exported, &theirs);
+        let m = merge(&mut ours, &base, &exported, &theirs, &unknown);
         assert_eq!(ours["settings"]["tag"], "Toolset");
         assert_eq!((m.clashes[0]["key"].as_str(), m.clashes[0]["editor"].as_str()), (Some("tag"), Some("Editor")));
         ours["roundTrip"] = json!({ "clashes": m.clashes });
@@ -785,23 +928,23 @@ mod tests {
         assert_eq!(exported["things"]["1"]["scale"].as_f64(), Some(0.5));
         // Made bigger in the toolset: still the editor's, at the toolset's size.
         let mut ours = base.clone();
-        let m = merge(&mut ours, &base, &exported, &summary_with(vec![creature_at(1, 1.5)]));
+        let m = merge(&mut ours, &base, &exported, &summary_with(vec![creature_at(1, 1.5)]), &unknown);
         assert_eq!((m.released.len(), m.clashes.len()), (0, 0), "{m:?}");
         assert_eq!(m.changes, ["creature 1 was resized in the toolset"]);
         assert_eq!(ours["things"][0]["scale"].as_f64(), Some(1.5));
         // Back to its own size there: the editor's has none.
         let mut ours = base.clone();
-        merge(&mut ours, &base, &exported, &summary_with(vec![creature_at(1, 1.0)]));
+        merge(&mut ours, &base, &exported, &summary_with(vec![creature_at(1, 1.0)]), &unknown);
         assert_eq!(ours["things"][0].get("scale"), None);
         // Resized in the editor too: a clash, the toolset's size used, the editor's kept to put back.
         let mut ours = base.clone();
         ours["things"][0]["scale"] = json!(0.3);
-        let m = merge(&mut ours, &base, &exported, &summary_with(vec![creature_at(1, 1.5)]));
+        let m = merge(&mut ours, &base, &exported, &summary_with(vec![creature_at(1, 1.5)]), &unknown);
         assert_eq!(m.clashes.len(), 1, "{m:?}");
         assert_eq!((ours["things"][0]["scale"].as_f64(), m.clashes[0]["editor"]["scale"].as_f64()), (Some(1.5), Some(0.3)));
         // Untouched: nothing comes in.
         let mut ours = base.clone();
-        let m = merge(&mut ours, &base, &exported, &exported);
+        let m = merge(&mut ours, &base, &exported, &exported, &unknown);
         assert!(m.changes.is_empty() && m.clashes.is_empty() && m.released.is_empty() && ours == base);
     }
 
@@ -819,11 +962,11 @@ mod tests {
         let base = json!({ "settings": {}, "atmosphere": {}, "things": [],
             "originals": { "removed": [], "moved": {}, "edited": { k1: { "scale": 0.5, "tag": "small" } } } });
         let exported = summary_with(vec![original_at(k1, 0.5), original_at(k2, 1.0)]);
-        assert_eq!(exported["originals"][k1], json!({ "scale": 0.5 }));
+        assert_eq!(exported["originals"][k1], json!({ "x": 5.0, "y": 6.0, "z": 0.0, "scale": 0.5 }));
         let theirs = summary_with(vec![original_at(k1, 2.0), original_at(k2, 3.0)]);
         // Resized in the toolset: the editor's edit takes its size (and keeps the rest); the other is the toolset's alone.
         let mut ours = base.clone();
-        let m = merge(&mut ours, &base, &exported, &theirs);
+        let m = merge(&mut ours, &base, &exported, &theirs, &unknown);
         assert_eq!(
             (m.changes.as_slice(), m.clashes.len()),
             (["original creature goblin was resized in the toolset".to_string()].as_slice(), 0)
@@ -833,7 +976,7 @@ mod tests {
         // Resized in the editor too: a clash, the toolset's size used, Keep mine puts the editor's back.
         let mut ours = base.clone();
         ours["originals"]["edited"][k1]["scale"] = json!(0.3);
-        let m = merge(&mut ours, &base, &exported, &theirs);
+        let m = merge(&mut ours, &base, &exported, &theirs, &unknown);
         assert_eq!(m.clashes.len(), 1, "{m:?}");
         assert_eq!(ours["originals"]["edited"][k1]["scale"].as_f64(), Some(2.0));
         ours["roundTrip"] = json!({ "clashes": m.clashes });
@@ -841,12 +984,108 @@ mod tests {
         assert_eq!(ours["originals"]["edited"][k1], json!({ "scale": 0.3, "tag": "small" }));
         // Back to its own size in the toolset: written as 1, so the export doesn't size it again.
         let mut ours = base.clone();
-        merge(&mut ours, &base, &exported, &summary_with(vec![original_at(k1, 1.0), original_at(k2, 1.0)]));
+        merge(&mut ours, &base, &exported, &summary_with(vec![original_at(k1, 1.0), original_at(k2, 1.0)]), &unknown);
         assert_eq!(ours["originals"]["edited"][k1]["scale"].as_f64(), Some(1.0));
         // Untouched in the toolset: nothing comes in.
         let mut ours = base.clone();
-        let m = merge(&mut ours, &base, &exported, &exported);
+        let m = merge(&mut ours, &base, &exported, &exported, &unknown);
         assert!(m.changes.is_empty() && m.clashes.is_empty() && ours == base);
+    }
+
+    /// GIT entry `s` (as [`creature_at`] makes one) at (x, z) instead.
+    fn at(mut s: Struct, x: f32, z: f32) -> Struct {
+        s.set("XPosition", mg_gff::Value::Float(x));
+        s.set("ZPosition", mg_gff::Value::Float(z));
+        s
+    }
+
+    #[test]
+    fn a_height_given_in_the_toolset_comes_back_as_the_things_raise() {
+        let base = json!({ "settings": {}, "atmosphere": {}, "things": [
+            { "id": 1, "kind": "creature", "blueprint": "nw_goblina", "x": 5.0, "y": 6.0, "bearing": 0.0, "raise": 1.5 }] });
+        // (on ground at 2 m, which lies at 4 m from x = 10 on, give or take 5 cm)
+        let ground = |_: &str, x: f32, _: f32| Some((if x < 10.0 { 2.0 } else { 4.0 }, 0.05));
+        let exported = summary_with(vec![at(creature_at(1, 1.0), 5.0, 3.5)]);
+        let back =
+            |x: f32, z: f32, ours: &mut Json| merge(ours, &base, &exported, &summary_with(vec![at(creature_at(1, 1.0), x, z)]), &ground);
+        let raise = |v: &Json| v["things"][0]["raise"].as_f64();
+        // Raised, lowered, put on the ground, sunk under it: still the editor's, at that height.
+        for (z, want, said) in
+            [(5.0, Some(3.0), "raised"), (2.25, Some(0.25), "lowered"), (2.0, None, "lowered"), (1.0, Some(-1.0), "lowered")]
+        {
+            let mut ours = base.clone();
+            let m = back(5.0, z, &mut ours);
+            assert_eq!((raise(&ours), m.changes), (want, vec![format!("creature 1 was {said} in the toolset")]), "at {z}");
+            assert!(m.clashes.is_empty() && m.released.is_empty());
+        }
+        // A rewrite's rounding is no raise.
+        let mut ours = base.clone();
+        let m = back(5.0, 3.504, &mut ours);
+        assert!(m.changes.is_empty() && ours == base, "{:?}", m.changes);
+        // Moved, and put down on the ground there (the walkmesh's, a little off ours): no raise. Moved at its height, or over it.
+        for (z, want) in [(4.03, None), (5.52, Some(1.5)), (7.0, Some(3.0))] {
+            let mut ours = base.clone();
+            back(12.0, z, &mut ours);
+            assert_eq!((ours["things"][0]["x"].as_f64(), raise(&ours)), (Some(12.0), want), "at {z}");
+        }
+        // Moved over ground that isn't known: its raise stays as it was.
+        let mut ours = base.clone();
+        merge(&mut ours, &base, &exported, &summary_with(vec![at(creature_at(1, 1.0), 12.0, 9.0)]), &unknown);
+        assert_eq!(raise(&ours), Some(1.5));
+        // Raised in the editor too: a clash, the toolset's used, Keep mine puts the editor's back.
+        let mut ours = base.clone();
+        ours["things"][0]["raise"] = json!(0.5);
+        let m = back(5.0, 5.0, &mut ours);
+        assert_eq!((raise(&ours), m.clashes.len()), (Some(3.0), 1), "{m:?}");
+        ours["roundTrip"] = json!({ "clashes": m.clashes });
+        undo(&mut ours, 0).unwrap();
+        assert_eq!(raise(&ours), Some(0.5));
+        // An export from before heights were kept: nothing to compare, nothing comes in.
+        let mut old = exported.clone();
+        old["things"]["1"].as_object_mut().unwrap().remove("z");
+        let mut ours = base.clone();
+        let m = merge(&mut ours, &base, &old, &summary_with(vec![at(creature_at(1, 1.0), 5.0, 9.0)]), &ground);
+        assert!(m.changes.is_empty() && ours == base, "{:?}", m.changes);
+    }
+
+    #[test]
+    fn an_originals_height_given_in_the_toolset_is_its_raise_and_its_edit_goes_once_it_says_nothing() {
+        let key = "Creature List:0:goblin";
+        let base = json!({ "settings": {}, "atmosphere": {}, "things": [] });
+        let own = original_at(key, 1.0);
+        let exported = summary_with(vec![at(own.clone(), 5.0, 2.0)]);
+        let raised = summary_with(vec![at(own.clone(), 5.0, 3.25)]);
+        let mut ours = base.clone();
+        let m = merge(&mut ours, &base, &exported, &raised, &unknown);
+        assert_eq!(ours["originals"]["edited"], json!({ key: { "raise": 1.25 } }));
+        assert_eq!(m.changes, ["original creature goblin was raised in the toolset"]);
+        assert_eq!(m.raised, [(key.to_string(), 1.25)]);
+        // Put back down there: no raise, and no edit left; the same when the editor had taken the raise off too (a clash).
+        let base = ours.clone();
+        for mut ours in [base.clone(), json!({ "originals": { "removed": [], "moved": {}, "edited": {} } })] {
+            merge(&mut ours, &base, &raised, &exported, &unknown);
+            assert_eq!(ours["originals"]["edited"], json!({}));
+        }
+    }
+
+    #[test]
+    fn a_placeable_objects_height_given_in_the_toolset_is_its_lift() {
+        let base = json!({ "things": [], "objects": [{ "id": 5, "x": 10.0, "y": 10.0, "z": 2.0, "bearing": 0.0, "model": "plc_a09", "baked": false }] });
+        let summary = |x: f32, z: f32| {
+            json!({ "format": 1, "settings": {}, "atmosphere": {}, "things": {}, "others": 0,
+                "objects": { "5": { "x": x, "y": 10.0, "z": z, "bearing": 0.0 } } })
+        };
+        let ground = |_: &str, _: f32, _: f32| Some((2.0, 0.05));
+        for (x, z, want) in [(10.0, 3.5, (3.5, Some(1.5))), (14.0, 2.02, (2.02, None)), (14.0, 1.0, (1.0, Some(-1.0)))] {
+            let mut ours = base.clone();
+            merge(&mut ours, &base, &summary(10.0, 2.0), &summary(x, z), &ground);
+            let o = &ours["objects"][0];
+            let z = o["z"].as_f64().unwrap();
+            assert!((z - want.0).abs() < 1e-3 && o["lift"].as_f64() == want.1 && o["x"].as_f64() == Some(f64::from(x)), "{o}");
+        }
+        let mut ours = base.clone();
+        merge(&mut ours, &base, &summary(10.0, 2.0), &summary(10.0, 2.004), &ground);
+        assert_eq!(ours, base);
     }
 
     #[test]
@@ -856,10 +1095,10 @@ mod tests {
         let mut old = summary_with(vec![creature_at(1, 1.0)]);
         old["things"]["1"].as_object_mut().unwrap().remove("plain");
         let mut ours = base.clone();
-        let m = merge(&mut ours, &base, &old, &summary_with(vec![creature_at(1, 1.0)]));
+        let m = merge(&mut ours, &base, &old, &summary_with(vec![creature_at(1, 1.0)]), &unknown);
         assert!(m.changes.is_empty() && m.released.is_empty(), "{m:?}");
         // (Its look was part of what an older export hashed: a size given in the toolset hands it over, as before.)
-        let m = merge(&mut ours, &base, &old, &summary_with(vec![creature_at(1, 0.5)]));
+        let m = merge(&mut ours, &base, &old, &summary_with(vec![creature_at(1, 0.5)]), &unknown);
         assert_eq!(m.released, [1]);
     }
 
@@ -868,7 +1107,7 @@ mod tests {
         let base = json!({ "settings": { "tag": "A", "pvp": 0 }, "atmosphere": { "fogClip": 150.0 }, "things": [thing(1, 1.0, 1.0)] });
         let s = summary_of(&[(1, 1.0, 1.0, "a")], "A");
         let mut ours = base.clone();
-        let m = merge(&mut ours, &base, &s, &s);
+        let m = merge(&mut ours, &base, &s, &s, &unknown);
         assert_eq!(ours, base);
         assert!(m.changes.is_empty() && m.clashes.is_empty() && m.released.is_empty());
     }
@@ -1071,7 +1310,7 @@ mod tests {
         let theirs = summary(moved, json!({ "x": 22.0, "y": 31.0, "z": 2.5, "bearing": 0.0 }));
         let mut ours = base.clone();
         ours["objects"][1]["x"] = 25.0.into();
-        let m = merge(&mut ours, &base, &exported, &theirs);
+        let m = merge(&mut ours, &base, &exported, &theirs, &unknown);
         assert!(m.clashes.is_empty(), "{:?}", m.clashes);
         assert_eq!(m.changes.len(), 2, "{:?}", m.changes);
         assert_eq!((ours["objects"][0]["x"].as_f64(), ours["objects"][0]["bearing"].as_f64()), (Some(14.0), Some(0.5)));
@@ -1084,7 +1323,7 @@ mod tests {
         let mut ours = base.clone();
         ours["objects"][0]["x"] = 11.0.into();
         ours["entrances"][0]["width"] = 5.0.into();
-        let m = merge(&mut ours, &base, &exported, &theirs);
+        let m = merge(&mut ours, &base, &exported, &theirs, &unknown);
         assert_eq!(m.clashes.len(), 2, "{:?}", m.clashes);
         assert_eq!(ours["objects"][0]["x"].as_f64(), Some(14.0));
         ours["roundTrip"] = json!({ "clashes": m.clashes });
@@ -1107,7 +1346,7 @@ mod tests {
         // The toolset: door 1 deleted, door 2 linked to a waypoint.
         let theirs = summary(json!({ "2": door("wp_far") }));
         let mut ours = base.clone();
-        let m = merge(&mut ours, &base, &exported, &theirs);
+        let m = merge(&mut ours, &base, &exported, &theirs, &unknown);
         assert_eq!(ours["entrances"][0]["door"], false, "the entrance stays, without its door");
         assert_eq!(ours["entrances"][1]["link"], "wp_far");
         assert_eq!(m.changes, ["the door of entrance 2 had its transition changed in the toolset"]);
@@ -1117,7 +1356,7 @@ mod tests {
         // The next trip, the door still deleted: nothing new.
         let again = summary(json!({ "2": door("wp_far") }));
         let mut next = ours.clone();
-        assert!(merge(&mut next, &ours, &again, &again).clashes.is_empty());
+        assert!(merge(&mut next, &ours, &again, &again, &unknown).clashes.is_empty());
         // Keep mine: the door comes back.
         ours["roundTrip"] = json!({ "clashes": m.clashes });
         undo(&mut ours, 0).unwrap();

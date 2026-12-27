@@ -493,6 +493,12 @@ pub fn update_installed(
                                 out.originals_removed += 1;
                                 continue;
                             }
+                            // (Its own height, less the editor's raise at the last export, until what follows is done.)
+                            let raise = crate::things::raise_in(&edits["edited"][&key]);
+                            let moves = edits["moved"].get(&key).is_some() || old_originals.is_some_and(|o| o["moved"].get(&key).is_some());
+                            if moves || raise != crate::things::raise_mark(&s) {
+                                crate::things::raise_original(list, &mut s, 0.0);
+                            }
                             // Moved in the editor; or, moved there at the last export and not now, back where the
                             // original had it. (One the editor never moved keeps what the toolset did to it.)
                             let target = edits["moved"].get(&key).cloned().or_else(|| {
@@ -506,8 +512,9 @@ pub fn update_installed(
                             });
                             if let Some(m) = target {
                                 crate::things::apply_move(list, &mut s, &m, &ground);
-                                sills.hang(list, &mut s);
+                                sills.hang(list, &mut s, 0.0);
                             }
+                            crate::things::raise_original(list, &mut s, raise);
                             // Its properties: what the editor set at the last export and not now as the original had it, then
                             // what the editor sets now. (What it never set keeps what the toolset did.)
                             if let Some(kind) = crate::things::kind_of_list(list) {

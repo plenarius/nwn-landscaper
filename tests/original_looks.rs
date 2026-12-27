@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 plenarius
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The size and tilt the editor gives an imported area's own objects, through a real export from `landscaper serve` and a
+//! The size, tilt and raise the editor gives an imported area's own objects, through a real export from `landscaper serve` and a
 //! re-export over the installed module: written as their visual transform; one the editor no longer sets back as the original had it; one the editor never
 //! touched as the toolset left it. Ignored by default, because it needs the game's files:
 //! `NWN_ROOT=<the game> cargo test --test original_looks -- --ignored`. It works in a scratch folder.
@@ -175,7 +175,7 @@ fn an_originals_size_and_tilt_are_written_put_back_and_otherwise_the_toolsets() 
     let import = (h.clone(), file("data"), file("materials"));
     run.serve();
     let mut sent = json!({ "originals": { "removed": [], "moved": {}, "edited": {
-        &goblin: { "scale": 0.4 }, &door: { "scale": 1.5 }, &chest: { "scale": 2.0, "pitch": 0.3, "roll": -0.2 },
+        &goblin: { "scale": 0.4, "raise": 1.5 }, &door: { "scale": 1.5, "raise": 2.0 }, &chest: { "scale": 2.0, "pitch": 0.3, "roll": -0.2 },
     } } });
     run.export("imp", &import, &sent);
     let git = run.git("imp", "imp").root;
@@ -187,6 +187,10 @@ fn an_originals_size_and_tilt_are_written_put_back_and_otherwise_the_toolsets() 
     assert!(near(transform(c, "RotateZ"), (-0.2f32).to_degrees()));
     assert_eq!(c.get("Static"), Some(&Value::Byte(0)), "a sized placeable isn't static");
     assert_eq!(transform(original(&git, "Placeable List", 1), "ScaleX"), None, "the other chest as it was");
+    let own = |list: &str, z: &str| og.root.list(list).unwrap()[0].float(z).unwrap();
+    let (goblin_z, door_z) = (own("Creature List", "ZPosition"), own("Door List", "Z"));
+    assert!(near(original(&git, "Creature List", 0).float("ZPosition"), goblin_z + 1.5));
+    assert!(near(original(&git, "Door List", 0).float("Z"), door_z + 2.0));
     // In the toolset: the other chest made three times its size.
     let mut m = mg_module::Module::open(&run.module("imp")).unwrap();
     let mut g = run.git("imp", "imp");
@@ -198,11 +202,13 @@ fn an_originals_size_and_tilt_are_written_put_back_and_otherwise_the_toolsets() 
     m.set_gff(ResKey { resref: ResRef::from_str("imp").unwrap(), restype: ResType::GIT }, &g).unwrap();
     std::fs::write(run.module("imp"), m.to_archive_bytes().unwrap()).unwrap();
     // The goblin's size taken off in the editor, the chest's tilt kept: exported again over the installed module.
-    sent["originals"]["edited"] = json!({ &door: { "scale": 1.5 }, &chest: { "pitch": 0.3, "roll": -0.2 } });
+    sent["originals"]["edited"] = json!({ &door: { "scale": 1.5, "raise": 2.0 }, &chest: { "pitch": 0.3, "roll": -0.2 } });
     run.export("imp", &import, &sent);
     let git = run.git("imp", "imp").root;
     let gob = original(&git, "Creature List", 0);
     assert!(transform(gob, "ScaleX").is_none_or(|v| v == 1.0), "the goblin at its own size again");
+    assert!(near(gob.float("ZPosition"), goblin_z), "and put back down");
+    assert!(near(original(&git, "Door List", 0).float("Z"), door_z + 2.0), "raised once, not twice");
     assert!(near(transform(original(&git, "Door List", 0), "ScaleX"), 1.5));
     let c = original(&git, "Placeable List", 0);
     assert!(near(transform(c, "ScaleX"), 1.0) && near(transform(c, "RotateY"), 0.3f32.to_degrees()), "its size back, its tilt kept");

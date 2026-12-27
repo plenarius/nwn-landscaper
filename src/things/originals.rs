@@ -24,6 +24,57 @@ pub const LISTS: [&str; 9] =
 /// (`"Creature List:3"`), so an edit made in the editor (taken out, moved) finds them again on a re-export.
 pub const ORIG: &str = "ls_orig";
 
+/// The local variable (a float) on an original the editor raises: how far, in metres. Its height in the GIT has the raise in it, so
+/// a later export takes this off again before it raises it anew.
+pub const RAISED: &str = "ls_raise";
+
+/// Every local variable the export puts on objects for itself, but the team's own mark.
+pub const MARKS: [&str; 3] = [MARK, ORIG, RAISED];
+
+/// How far edit `e` of an original raises it (m, within [`crate::heightmap::RAISE`]); 0 when it doesn't.
+pub fn raise_in(e: &Json) -> f32 {
+    let r = crate::heightmap::RAISE;
+    e["raise"].as_f64().map(|v| v as f32).filter(|v| v.is_finite()).map_or(0.0, |v| v.clamp(*r.start(), *r.end()))
+}
+
+/// How far the last export raised original `s` ([`RAISED`]); 0 when it didn't.
+pub fn raise_mark(s: &Struct) -> f32 {
+    let mark = s.list("VarTable").and_then(|l| l.iter().find(|v| v.string("Name") == Some(RAISED.as_bytes())));
+    mark.and_then(|v| v.float("Value")).unwrap_or(0.0)
+}
+
+/// Marks original `s` as raised by `raise` metres, its height left alone; no mark at 0.
+pub fn mark_raise(s: &mut Struct, raise: f32) {
+    if raise != 0.0 {
+        super::add_var(s, RAISED, &serde_json::json!({ "type": "float", "value": raise }));
+    } else if raise_mark(s) != 0.0
+        && let Some(vars) = s.list_mut("VarTable")
+    {
+        vars.retain(|v| v.string("Name") != Some(RAISED.as_bytes()));
+    }
+}
+
+/// Puts original `s` of GIT list `list` `raise` metres over its own height, whatever the last export raised it by. (A trigger or an
+/// encounter by its outline's points, which hold its height: Aurora stands the object itself at 0.)
+pub fn raise_original(list: &str, s: &mut Struct, raise: f32) {
+    let by = raise - raise_mark(s);
+    if by == 0.0 {
+        return;
+    }
+    let up = |s: &mut Struct, label: &str| {
+        if let Some(z) = s.float(label) {
+            s.set(label, Value::Float(z + by));
+        }
+    };
+    match list {
+        "TriggerList" => s.list_mut("Geometry").into_iter().flatten().for_each(|p| up(p, "PointZ")),
+        "Encounter List" => s.list_mut("Geometry").into_iter().flatten().for_each(|p| up(p, "Z")),
+        "Placeable List" | "Door List" => up(s, "Z"),
+        _ => up(s, "ZPosition"),
+    }
+    mark_raise(s, raise);
+}
+
 /// `"<list>:<index>:<tag>"`. The tag is there so that an edit can't land on another object if the original's
 /// lists shift (an object added or taken out of the module's area): the key then matches nothing.
 pub fn orig_key(list: &str, index: usize, tag: &str) -> String {
@@ -68,7 +119,7 @@ pub fn kind_of_list(list: &str) -> Option<ObjectKind> {
 /// The local variables of an object that are its own (not the editor's marks), as the editor lists them:
 /// `[{name, type: int|float|string, value}]`.
 pub fn plain_vars(s: &Struct) -> Vec<Json> {
-    let marks = [crate::marker::VAR, MARK, ORIG];
+    let marks = [crate::marker::VAR, MARK, ORIG, RAISED];
     s.list("VarTable")
         .unwrap_or(&[])
         .iter()
@@ -302,7 +353,7 @@ pub fn apply_edit(kind: ObjectKind, s: &mut Struct, e: &Json) {
         }
     }
     if let Some(vars) = e["vars"].as_array() {
-        let marks = [crate::marker::VAR, MARK, ORIG];
+        let marks = [crate::marker::VAR, MARK, ORIG, RAISED];
         let mut list: Vec<Struct> = s.list("VarTable").map_or_default(<[_]>::to_vec);
         list.retain(|v| v.string("Name").is_some_and(|n| marks.contains(&String::from_utf8_lossy(n).as_ref())));
         if let Some(Value::List(new)) = crate::settings::var_table(vars) {
@@ -469,7 +520,7 @@ pub fn revert_edit(kind: ObjectKind, s: &mut Struct, og: &Struct, old: &Json, no
         copy(s, "CreatureList");
     }
     if old.get("vars").is_some() {
-        let marks = [crate::marker::VAR, MARK, ORIG];
+        let marks = [crate::marker::VAR, MARK, ORIG, RAISED];
         let mut list: Vec<Struct> = s.list("VarTable").map_or_default(<[_]>::to_vec);
         list.retain(|v| v.string("Name").is_some_and(|n| marks.contains(&String::from_utf8_lossy(n).as_ref())));
         list.extend(

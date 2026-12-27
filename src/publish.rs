@@ -52,7 +52,7 @@ fn strip_mark(v: &mut Value) {
     match v {
         Value::Object(map) => {
             if let Some(list) = map.get_mut("VarTable").and_then(|t| t.get_mut("value")).and_then(Value::as_array_mut) {
-                let ours = |n: &str| n == marker::VAR || n == crate::things::MARK || n == crate::things::ORIG;
+                let ours = |n: &str| n == marker::VAR || crate::things::MARKS.contains(&n);
                 list.retain(|e| !e["Name"]["value"].as_str().is_some_and(ours));
             }
             if map.get("VarTable").is_some_and(|t| t["value"].as_array().is_some_and(Vec::is_empty)) {
