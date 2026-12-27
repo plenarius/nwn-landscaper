@@ -6,6 +6,21 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.32.0
+
+- **Import:** an area that is a piece of one of your canvases now says so, and that changes made to a piece in the toolset can't
+  come back into its canvas yet. It used to blame the module's haks. An area whose tileset isn't found says that an `.erf` never
+  carries haks ([the plan for bringing a piece back](docs/DESIGN-canvas-roundtrip.md)).
+- **Seats:** the engine tells the editor which placeables are seats and where a sitter faces, by the game's own rule
+  (`/api/seat`): a placeable whose `OnUsed` script calls `ActionSit`, or, with no script or one it can't read, a model
+  `placeables.2da` names for a chair, bench, stool, throne or the like. `/api/blueprint-model` gives a placeable's `OnUsed` script
+  (`used`) ([Things](docs/handbook/things.md#seats)).
+- **Things:** a door, placeable, creature, waypoint or any other thing takes a **raise**: metres above the height the export works
+  out for it, or below it, for a door in the opening of a house's upper floor. An imported area's own objects take one too, over
+  the height they had. Without one, the area and its haks export as before ([Things](docs/handbook/things.md)).
+- **Back from the toolset:** a height changed in the toolset comes back as the raise instead of being lost, a placeable object's
+  as its height above the ground.
+
 ## 0.31.1
 
 - The building list has the Rural tiles' five halfling hovels, each dug into a grass hill (or ridge) that comes with it, to walk
