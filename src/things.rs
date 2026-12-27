@@ -51,6 +51,9 @@ pub struct Thing {
     pub y: f32,
     /// Its facing: radians anticlockwise from east, as the game's.
     pub bearing: f32,
+    /// How far above the height the export works out for it stands (m; below it when negative): the ground, a walkable top or an
+    /// imported doorway's sill.
+    pub raise: f32,
     /// A placeable's tilt (radians): tipped about its own X, and leaned about its own Y.
     pub tilt: [f32; 2],
     /// The size a creature, door or placeable is drawn at (1: its own). Only its look: it blocks and walks as at its own size.
@@ -136,6 +139,7 @@ impl Thing {
             x: f("x").ok_or_else(|| bad("no east position"))?,
             y: f("y").ok_or_else(|| bad("no north position"))?,
             bearing: f("bearing").unwrap_or(0.0),
+            raise: f("raise").unwrap_or(0.0),
             tilt: ["pitch", "roll"].map(|k| f(k).unwrap_or(0.0)),
             scale: f("scale").unwrap_or(1.0),
             outline,
@@ -768,8 +772,11 @@ fn named(t: &Thing) -> String {
     }
 }
 
-/// One thing as its GIT entry: (list name, instance). `ground` gives the terrain height at a point.
+/// One thing as its GIT entry: (list name, instance). `ground` gives the terrain height at a point; the thing stands its `raise`
+/// above it.
 pub fn place(game: &GameData, t: &Thing, ground: &dyn Fn(f32, f32) -> f32) -> Result<(&'static str, Struct)> {
+    let raised = |x: f32, y: f32| ground(x, y) + t.raise;
+    let ground: &dyn Fn(f32, f32) -> f32 = if t.raise == 0.0 { ground } else { &raised };
     let item = |r: ResRef| blueprint(game, ResType::UTI, &r.to_string()).ok().flatten();
     let placing = mg_module::instances::Placing { game, item: &item };
     let bp = prepared(game, t).with_context(|| named(t))?;
@@ -806,22 +813,28 @@ pub fn place(game: &GameData, t: &Thing, ground: &dyn Fn(f32, f32) -> f32) -> Re
     Ok((t.kind.list(), s))
 }
 
-/// Every thing of the loaded terrain as GIT entries: (list name, instance).
-pub fn instances(game: &GameData) -> Result<Vec<(&'static str, Struct)>> {
+/// The height a thing at (x, y) of area `hm`, its objects placed as `scene`, stands at: its ground, or a walkable top over it,
+/// where the walkmesh is.
+pub fn stands_at(hm: &crate::heightmap::Heightmap, scene: Option<&crate::objects::Scene>, x: f32, y: f32) -> f32 {
+    let floor = hm.floor_at(x, y);
+    scene.and_then(|s| s.top_at(x, y)).map_or(floor, |(z, _)| z.max(floor))
+}
+
+/// Every thing of the loaded terrain as GIT entries: (list name, instance). A door in one of `sills` hangs at its height.
+pub fn instances(game: &GameData, sills: &crate::import::Sills) -> Result<Vec<(&'static str, Struct)>> {
     let Some(hm) = crate::heightmap::current() else { return Ok(Vec::new()) };
-    // (On a walkable top, where the walkmesh is.)
     let scene = crate::objects::scene();
-    let ground = |x: f32, y: f32| {
-        let floor = hm.floor_at(x, y);
-        scene.as_ref().and_then(|s| s.top_at(x, y)).map_or(floor, |(z, _)| z.max(floor))
-    };
+    let ground = |x: f32, y: f32| stands_at(&hm, scene.as_deref(), x, y);
     hm.things
         .iter()
         .map(|t| {
             // A door pushed into an interior's wall goes onto the wall's line, as the editor draws it: behind the upright wall
             // it would be hidden.
             let [x, y] = if t.kind == ObjectKind::Door { hm.wall_foot(t.x, t.y) } else { [t.x, t.y] };
-            if [x, y] == [t.x, t.y] { place(game, t, &ground) } else { place(game, &Thing { x, y, ..t.clone() }, &ground) }
+            let (list, mut s) =
+                if [x, y] == [t.x, t.y] { place(game, t, &ground) } else { place(game, &Thing { x, y, ..t.clone() }, &ground) }?;
+            sills.hang(list, &mut s, t.raise);
+            Ok((list, s))
         })
         .collect()
 }

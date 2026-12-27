@@ -1173,6 +1173,10 @@ pub const MARGIN: f32 = 10.0;
 /// box's `min` and `max`).
 pub const SCALE: std::ops::RangeInclusive<f32> = 0.1..=5.0;
 
+/// How far (m) a thing may be raised over the height the export works out, or sunk under it: the editor's own range (`RAISE_MAX` in
+/// landscaper-web's `area.js`).
+pub const RAISE: std::ops::RangeInclusive<f32> = -100.0..=100.0;
+
 /// Whether what was placed on `hm` is where an area can hold it: positions within the area (plus [`MARGIN`]), every number a
 /// number, objects and things within [`SCALE`], an entrance no wider or deeper than the area. The request body says all of it, and an
 /// object scaled by 1e5 or placed a million metres away has the export's footprint and shadow grids loop over millions of cells
@@ -1194,6 +1198,7 @@ fn in_range(hm: &Heightmap) -> Result<()> {
     for t in &hm.things {
         anyhow::ensure!(inside(t.x, t.y), "thing {} at {}: outside the {w} by {h} m area", t.id, at(t.x, t.y));
         anyhow::ensure!(t.bearing.is_finite(), "thing {}: its bearing must be a number", t.id);
+        anyhow::ensure!(RAISE.contains(&t.raise), "thing {}: its raise is {}, not {} to {}", t.id, t.raise, RAISE.start(), RAISE.end());
         anyhow::ensure!(t.tilt.iter().all(|v| v.is_finite()), "thing {}: its tilt must be numbers", t.id);
         anyhow::ensure!(SCALE.contains(&t.scale), "thing {}: its size is {}, not {} to {}", t.id, t.scale, SCALE.start(), SCALE.end());
         if let Some(p) = t.outline.iter().find(|p| !inside(p[0], p[1])) {

@@ -851,12 +851,11 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
         m.set_gff(git_key, &git)?;
     }
     // The things the editor placed: creatures, doors, triggers, waypoints, sounds...
-    let things = things::instances(game)?;
+    let things = things::instances(game, &sills)?;
     if !things.is_empty() {
         let git_key = ResKey { resref: area, restype: ResType::GIT };
         let mut git = m.gff(&git_key).context("no GIT")??;
-        for (list, mut s) in things {
-            sills.hang(list, &mut s);
+        for (list, s) in things {
             let mut items = git.root.list(list).map_or_default(<[_]>::to_vec);
             items.push(s);
             git.root.set(list, Value::List(items));

@@ -77,7 +77,7 @@ pub fn adopt(o: &Original, sills: &super::Sills, are: &mut mg_gff::Struct, git: 
             let mut s = s.clone();
             if let Some(m) = edits["moved"].get(&key) {
                 crate::things::apply_move(list, &mut s, m, &ground);
-                sills.hang(list, &mut s);
+                sills.hang(list, &mut s, 0.0);
             }
             if let (Some(e), Some(kind)) = (edits["edited"].get(&key), crate::things::kind_of_list(list)) {
                 crate::things::apply_edit(kind, &mut s, e);
@@ -88,6 +88,9 @@ pub fn adopt(o: &Original, sills: &super::Sills, are: &mut mg_gff::Struct, git: 
                     }
                 }
             }
+            // (An area exported before and imported again: its own height is the one it came with.)
+            crate::things::mark_raise(&mut s, 0.0);
+            crate::things::raise_original(list, &mut s, crate::things::raise_in(&edits["edited"][&key]));
             crate::things::add_var(&mut s, crate::things::ORIG, &serde_json::json!({ "type": "string", "value": key }));
             mine.push(s);
         }

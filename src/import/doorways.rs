@@ -48,12 +48,20 @@ impl Sills {
         Self { import: name.map(str::to_string), doorways: OnceCell::new() }
     }
 
-    /// Door `s` (an instance of `list`) at the height of the doorway it stands in: the ground sampled there can be 20 cm off it.
-    pub fn hang(&self, list: &str, s: &mut mg_gff::Struct) {
+    /// Door `s` (an instance of `list`) `raise` above the height of the doorway it stands in: the ground sampled there can be 20 cm
+    /// off it.
+    pub fn hang(&self, list: &str, s: &mut mg_gff::Struct, raise: f32) {
         if list != "Door List" {
             return;
         }
         let (Some(x), Some(y)) = (s.float("X"), s.float("Y")) else { return };
+        if let Some(z) = self.height(x, y) {
+            s.set("Z", mg_gff::Value::Float(z + raise));
+        }
+    }
+
+    /// The height of the doorway a door at (x, y) hangs in; None when it stands in none.
+    pub fn height(&self, x: f32, y: f32) -> Option<f32> {
         let all = self.doorways.get_or_init(|| {
             let read = |name: &String| {
                 let dir = crate::paint::import_dir(name);
@@ -62,9 +70,7 @@ impl Sills {
             };
             self.import.as_ref().map(read).and_then(Result::ok).unwrap_or_default()
         });
-        if let Some(d) = all.iter().find(|d| (d.x - x).abs() <= IN_IT && (d.y - y).abs() <= IN_IT) {
-            s.set("Z", mg_gff::Value::Float(d.z));
-        }
+        all.iter().find(|d| (d.x - x).abs() <= IN_IT && (d.y - y).abs() <= IN_IT).map(|d| d.z)
     }
 }
 
@@ -128,16 +134,18 @@ mod tests {
 
         // A door in it stands at its height; one beside it, or a placeable, keeps its own.
         let sills = Sills { import: None, doorways: OnceCell::from(doors) };
-        let height = |list: &str, x: f32, y: f32| {
+        let height = |list: &str, x: f32, y: f32, raise: f32| {
             let mut s = mg_gff::Struct::new(8);
             for (l, v) in [("X", x), ("Y", y), ("Z", 1.0)] {
                 s.set(l, mg_gff::Value::Float(v));
             }
-            sills.hang(list, &mut s);
+            sills.hang(list, &mut s, raise);
             s.float("Z")
         };
-        assert_eq!(height("Door List", 10.0, 17.004), Some(5.5));
-        assert_eq!(height("Door List", 10.5, 17.0), Some(1.0));
-        assert_eq!(height("Placeable List", 10.0, 17.0), Some(1.0));
+        assert_eq!(height("Door List", 10.0, 17.004, 0.0), Some(5.5));
+        assert_eq!(height("Door List", 10.5, 17.0, 0.0), Some(1.0));
+        assert_eq!(height("Placeable List", 10.0, 17.0, 0.0), Some(1.0));
+        // Raised over its sill, or under it.
+        assert_eq!((height("Door List", 10.0, 17.0, 3.25), height("Door List", 10.0, 17.0, -1.5)), (Some(8.75), Some(4.0)));
     }
 }

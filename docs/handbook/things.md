@@ -34,6 +34,14 @@ Click a marker to select it from any tool; right-click it for its menu. A select
 `Esc`. The **Show** menu says which markers show outside the Things tool. In an imported building, **Show > Cut away roofs and
 upper floors** hides what is above a height, so you can see inside.
 
+Every thing's properties have **Raise**: how many metres above its usual height it stands, or below it when negative, from -100
+to 100. Its usual height is the ground, the top of what is walkable there (a dock, a bridge), or the sill of an imported tile's
+doorway. Give a door the height of the opening it belongs in, such as the upper floor of a house or a doorstep on a high
+foundation. The raise goes with the thing: move it, or reshape the ground under it, and it stands as far above the ground there.
+The game keeps doors, placeables and waypoints at their raise, over the ground or under it. It stands every creature on the walkable
+ground when the area loads, whatever its raise. A height changed in the toolset comes back as the raise (see
+[Back from the toolset](area-files.md#back-from-the-toolset)).
+
 A creature's, door's or placeable's properties have **Size**: 0.5 draws it half as big, 2 twice, from 0.1 to 5. Size changes only
 its look. In the game a small creature still takes the room of its own size, bumps into others and finds its way as at its own
 size, and a sized door or placeable blocks as at size 1. A sized placeable can't be static.
@@ -43,8 +51,9 @@ A placeable's properties have **Tip forwards** and **Lean sideways**: they tilt 
 [Back from the toolset](area-files.md#back-from-the-toolset)).
 
 An imported area's own objects show greyed. Click one to move it, turn it, take it out or change its properties, its **Size**
-too, and a placeable's **Tip forwards** and **Lean sideways**. The export writes only what you changed: a size or tilt you take
-off again goes back to the one the area had, and one you never changed stays as the toolset left it. If you sized an object
+and **Raise** (over the height it has in the area) too, and a placeable's **Tip forwards** and **Lean sideways**. The export writes
+only what you changed: a size, tilt or raise you take off again goes back to the one the area had, and one you never changed stays
+as the toolset left it. If you sized an object
 here and then resize it in the toolset too, the toolset's size comes in, and **Keep mine** puts yours back.
 
 A creature's list also finds **looks**: the game's and the haks' creature looks, a world's birds and beasts among them, even

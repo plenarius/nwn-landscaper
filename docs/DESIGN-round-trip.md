@@ -40,13 +40,12 @@ are merged in. With neither, the tile import runs as before.
 - `settings`: the area's settings as `settings::read` gives them (name, tag, scripts, PvP, rest, weather, music, ambient sound,
   load screen, checks, sky, comments, variables), less the hidden mark;
 - `atmosphere`: light and fog as `atmosphere::read` gives them;
-- `things`: each of the editor's things in the GIT (by its `ls_thing` id): where it stands and faces, its size and a
-  placeable's tilt (its visual transform), and hashes of the rest of its GIT entry (the mark taken out): `plain` without the
+- `things`: each of the editor's things in the GIT (by its `ls_thing` id): where it stands (its height too) and faces, its size
+  and a placeable's tilt (its visual transform), and hashes of the rest of its GIT entry (the mark taken out): `plain` without the
   visual transform, `rest` with it (all a summary before sizes kept, still compared when an export's summary has no `plain`);
 - `objects`: the editor's object-mode placeables (their mark `ls_object`, else their tag `<prefix>_p<id>`) and `doors`: its
   entrances' doors (their mark `ls_entrance`, by entrance id), each where it stands and faces, and a door's transition;
-- `originals`: an import's original creatures, doors and placeables (by their `ls_orig` mark), each with its size and a
-  placeable's tilt;
+- `originals`: an import's original objects (by their `ls_orig` mark), each where it stands, with its size and a placeable's tilt;
 - `others`: how many objects the toolset had placed;
 - `tiles`: a hash of the tile list, by which the workspace knows its export again.
 
@@ -56,6 +55,14 @@ and the workspace's working copy (or the companion's, when the workspace has non
 - A setting or a light and fog value that differs between the summaries changed in the toolset: the working copy takes it.
 - A thing the toolset moved or turned: the working copy's thing takes its place and facing. One it resized or tilted takes
   its size and tilt.
+- A thing the toolset raised or lowered by more than 1 cm: the working copy's `raise` changes by as much. One it moved sideways it
+  also put on the ground there, so its raise is read against the ground of the last export (the workspace's `exports/<name>.json`),
+  and a height within what the walkmesh and our samples differ by there (2 cm, more on a slope, 25 cm more on an imported tile)
+  is no raise. Without that export at hand, or in one from before heights were kept, the raise stays as it was. An object-mode
+  placeable's `lift` follows the same rules.
+- An import's original object the toolset raised or lowered where it stood: the editor's edit of it takes the `raise`, over the
+  object's own height, whether or not the editor had raised it. The export marks a raised one with how far (`ls_raise`), so the
+  next export knows its own height again.
 - An import's original object the editor sized or tilted, sized or tilted in the toolset: the editor's edit of it takes the
   toolset's size and tilt (a clash when the editor changed them too since the export). One the editor never sized is left to
   the export, which keeps the toolset's.
@@ -97,7 +104,7 @@ toolset's kept. After a successful export the kept copy goes.
   and stays in the module as the toolset's.
 - The door of an entrance taken out in the editor goes at the next export only while it has the tag the engine gave it; one the
   toolset renamed stays, as a builder's door.
-- An import's original objects (`originals`) keep the rules they had, but for their size and tilt (above).
+- An import's original objects (`originals`) keep the rules they had, but for their size, tilt and raise (above).
 - **Keep mine** on a thing handed to the toolset works until the next export; after it, the toolset's copy stays in the module
   beside the editor's.
 - Whether the toolset itself keeps the `dat` resource when it saves a module, and writes the editor's things back field for field,
