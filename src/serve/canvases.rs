@@ -386,6 +386,10 @@ fn ground(name: &str, size: canvas::Size, b: BlockBody) -> Result<(BlockId, Stri
 /// the inner result, so the caller imports its tiles. None: no piece.
 pub(super) fn bring_back(src: &crate::import::Source) -> Result<Option<Result<serde_json::Value, NotHere>>> {
     use crate::canvas_back::{Found, find, merge, stage};
+    // (Left out of the browser's engine for its size: it imports no areas, docs/DESIGN-web-demo.md, stage 4.)
+    if cfg!(target_family = "wasm") {
+        return Ok(None);
+    }
     let are = mg_gff::Gff::read(&src.are).context("the area's ARE")?;
     // (One that can't be read isn't one with everything deleted; `find` needs it only for its marks.)
     let git = src.git.as_deref().map(mg_gff::Gff::read).transpose().context("the area's GIT");
@@ -431,6 +435,9 @@ fn write_header(name: &str, c: &Canvas, header: serde_json::Value, base: String)
 
 /// The answer to `POST /api/round-trip` for canvas `name`: see the module comment.
 pub(super) fn round_trip(query: super::query::Query<'_>) -> Answer {
+    if cfg!(target_family = "wasm") {
+        return super::refuse(501, "the browser's engine brings no pieces back from the toolset");
+    }
     let done = || -> Result<serde_json::Value> {
         let name = query.text("name");
         let id: u64 = query.text("piece").parse().context("which piece?")?;
