@@ -96,13 +96,10 @@ pub fn source(game: &mg_rules::GameData, resref: &str) -> Option<Vec<u8>> {
     game.resman.get(&key).ok().map(std::borrow::Cow::into_owned)
 }
 
-/// Compiles `text` as script `resref` (which may replace one of the builder's own, but sees the rest). The compiler stops at
-/// the first error: `{ ok, error: { file, line, message } }`.
-pub fn check(game: &mg_rules::GameData, resref: &str, text: &str) -> Result<Json> {
-    anyhow::ensure!(crate::newbp::resref_ok(resref), "a script name is 1 to 16 lower case letters, digits or _");
-    anyhow::ensure!(text.len() <= MAX_BYTES, "a script is up to {} KB", MAX_BYTES / 1024);
+/// The compiler for script `resref` with source `text`, the scripts it includes read as [`source`] finds them.
+fn compiler<'a>(game: &'a mg_rules::GameData, resref: &str, text: &str) -> mg_script::Compiler<'a> {
     let me = (resref.to_string(), text.as_bytes().to_vec());
-    let mut compiler = mg_script::Compiler::new(|name: &str, t: ResType| {
+    mg_script::Compiler::new(move |name: &str, t: ResType| {
         if t != ResType::NSS {
             return None;
         }
@@ -111,7 +108,21 @@ pub fn check(game: &mg_rules::GameData, resref: &str, text: &str) -> Result<Json
             return Some(me.1.clone());
         }
         source(game, &name)
-    });
+    })
+}
+
+/// Script `resref` compiled from its [`source`]; None when there is none, or it doesn't compile.
+pub fn compile(game: &mg_rules::GameData, resref: &str) -> Option<Vec<u8>> {
+    let text = String::from_utf8_lossy(&source(game, resref)?).into_owned();
+    compiler(game, resref, &text).compile(resref).ok().map(|c| c.ncs)
+}
+
+/// Compiles `text` as script `resref` (which may replace one of the builder's own, but sees the rest). The compiler stops at
+/// the first error: `{ ok, error: { file, line, message } }`.
+pub fn check(game: &mg_rules::GameData, resref: &str, text: &str) -> Result<Json> {
+    anyhow::ensure!(crate::newbp::resref_ok(resref), "a script name is 1 to 16 lower case letters, digits or _");
+    anyhow::ensure!(text.len() <= MAX_BYTES, "a script is up to {} KB", MAX_BYTES / 1024);
+    let mut compiler = compiler(game, resref, text);
     // (A conditional script has no `main`.)
     compiler.set_require_entry_point(false);
     Ok(match compiler.compile(resref) {

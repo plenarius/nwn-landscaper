@@ -73,6 +73,7 @@ mod review;
 mod roundtrip;
 mod rtin;
 mod seams;
+mod seats;
 mod serve;
 mod settings;
 mod shade;

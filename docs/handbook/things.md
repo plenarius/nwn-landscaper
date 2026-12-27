@@ -54,6 +54,23 @@ many alike.
 
 To move, turn or delete several things at once, use [Select](scatter.md#select-several).
 
+### Seats
+
+Every bench, chair and other seat that shows has an arrow: the way someone sitting on it faces in the game. It turns with the
+seat as you turn it, and the pointer over it says the direction, as the seat's properties do. **Show > Seats: the way a sitter
+faces** hides the arrows.
+
+- **Blue:** the sitter faces the arrow's way. The game turns them from the seat's centre towards the nearer of the use points in its
+  model's walkmesh, so a seat can face another way than it looks.
+- **Broken and orange:** every sitter faces east, whichever way the seat is turned, because its model has no use point the game
+  reads. A seat raised so far that its use point is more than 60 degrees below it does the same.
+
+A seat is a placeable whose **On used** script sits its user down (it calls `ActionSit`). One with no script, or with a script the
+editor can't read, counts when the game's placeables list names it a chair, bench, stool, throne, couch or the like. A
+placeable with **Static** on has no arrow, nor has scenery baked into the terrain: nobody can sit on either. Many of the game's own
+chair blueprints are static and have no script: turn **Static** off, **Can be used** on, and give **On used** a script such as the
+game's `x2_plc_used_sit`.
+
 ## What you can set
 
 - tag, name, scripts and local variables, on every kind;
