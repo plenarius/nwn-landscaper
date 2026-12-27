@@ -300,6 +300,7 @@ The game's rain falls through placeables, so a shed or a tent would be wet insid
 beneath, whether its object is a placeable or baked, and hides a flat cover over it in the tile's model that stops the drops.
 Nobody sees it, and walking, clicking and the walkmesh stay as they were.
 
+- The cover reaches down a tent's sloping sides too, but not over a table or a guy rope beside it.
 - Leaves and bare branches are no roof, nor is anything under 1.9 m high or without a clear square metre beneath. A building nobody
   can enter gets no cover.
 - The cover hangs 4.6 to 5.5 m over the ground, above a low roof, as a lower one would turn a character back while the mouse button

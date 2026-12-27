@@ -33,6 +33,8 @@ const FLOOR: f32 = 0.4;
 const CELL: f32 = 0.25;
 /// A shelter has a free square this many cells (1 m) a side: a branch, a sign or a lamp's arm has none.
 const FREE: usize = 4;
+/// How far (m) a lower cell's surface may lie off its neighbour's plane and still be the same canvas, sloping on down.
+const FOLD: f32 = 0.2;
 /// How far (m) round a shelter higher ground counts, as somebody on it points under the roof.
 const ROUND: f32 = 3.0;
 /// A rectangle, or else the hull, stands for the roof unless it covers more than this many times as much (an L, a ring).
@@ -89,9 +91,9 @@ fn covers(
     }
     let at = |k: usize| [o.min[0] + ((k % nx) as f32 + 0.5) * CELL, o.min[1] + ((k / nx) as f32 + 0.5) * CELL];
     let grounds: Vec<Option<f32>> = (0..nx * ny).map(at).map(|[x, y]| ground(x, y)).collect();
-    // Each cell's highest surface with room under it, and whether something lower is in the way.
-    let mut roof = vec![f32::MIN; nx * ny];
-    let mut taken = vec![false; nx * ny];
+    // Each cell's highest surface with room under it, and its highest lower one, which is in the way.
+    let mut roof = vec![Lie::NONE; nx * ny];
+    let mut lower = vec![Lie::NONE; nx * ny];
     for (texture, first, count, _) in &o.groups {
         let tris = &o.positions.as_chunks::<3>().0[*first..first + count];
         if tris.is_empty() || leaves(texture) {
@@ -109,15 +111,15 @@ fn covers(
                 if z > g + TALLEST {
                     continue;
                 } else if z >= g + ROOM {
-                    roof[k] = roof[k].max(z);
+                    roof[k] = roof[k].higher(z, t);
                 } else if z > g + FLOOR {
-                    taken[k] = true;
+                    lower[k] = lower[k].higher(z, t);
                 }
             }
         }
     }
-    let covered: Vec<bool> = roof.iter().map(|&z| z > f32::MIN).collect();
-    let free: Vec<bool> = (0..nx * ny).map(|k| covered[k] && !taken[k] && !shut(at(k)[0], at(k)[1])).collect();
+    let covered: Vec<bool> = roof.iter().map(|r| r.z > f32::MIN).collect();
+    let free: Vec<bool> = (0..nx * ny).map(|k| covered[k] && lower[k].z == f32::MIN && !shut(at(k)[0], at(k)[1])).collect();
     let mut seen = vec![false; nx * ny];
     let mut out = Vec::new();
     for start in 0..nx * ny {
@@ -129,10 +131,7 @@ fn covers(
         let mut next = 0;
         while let Some(&k) = cells.get(next) {
             next += 1;
-            let (cx, cy) = (k % nx, k / nx);
-            let beside =
-                [(cx > 0).then(|| k - 1), (cx + 1 < nx).then_some(k + 1), (cy > 0).then(|| k - nx), (cy + 1 < ny).then_some(k + nx)];
-            for b in beside.into_iter().flatten() {
+            for b in beside(k, nx, ny) {
                 if covered[b] && !std::mem::replace(&mut seen[b], true) {
                     cells.push(b);
                 }
@@ -142,19 +141,15 @@ fn covers(
         if !cells.iter().any(|&k| room(k)) {
             continue;
         }
-        let top = cells.iter().map(|&k| roof[k]).fold(f32::MIN, f32::max);
+        let top = cells.iter().map(|&k| roof[k].z).fold(f32::MIN, f32::max);
         let (low, high) = cells.iter().filter_map(|&k| grounds[k]).fold((f32::MAX, f32::MIN), |(lo, hi), g| (lo.min(g), hi.max(g)));
-        let corners: Vec<[f32; 2]> = cells
-            .iter()
-            .flat_map(|&k| {
-                let [x, y] = at(k);
-                let h = CELL / 2.0;
-                [[x - h, y - h], [x + h, y - h], [x + h, y + h], [x - h, y + h]]
-            })
-            .collect();
-        let hull = objects::convex_hull(corners);
-        let area = cells.len() as f32 * CELL * CELL;
-        if area < FILLED * objects::polygon_area(&hull) {
+        let hull_of = |cells: &[usize]| {
+            let h = CELL / 2.0;
+            let corners = cells.iter().map(|&k| at(k)).flat_map(|[x, y]| [[x - h, y - h], [x + h, y - h], [x + h, y + h], [x - h, y + h]]);
+            objects::convex_hull(corners.collect())
+        };
+        let hull = hull_of(&cells);
+        if (cells.len() as f32 * CELL * CELL) < FILLED * objects::polygon_area(&hull) {
             continue;
         }
         let near = (0..16).filter_map(|i| {
@@ -164,6 +159,12 @@ fn covers(
         });
         let step = transition - HELD + OVER;
         let Some(z) = height(low, high, near.fold(high, f32::max), top, step) else { continue };
+        // Its sides too, where they slope on down to the ground: rain would fall along the inside of a tent's walls. (Not where the
+        // ground is so high that the cover would turn held walking back.)
+        let sides = sides(&cells, &roof, &lower, [nx, ny], &|k| grounds[k].is_some_and(|g| g + step <= z + 1e-3));
+        let hull = if sides.is_empty() { hull } else { hull_of(&[&cells[..], &sides[..]].concat()) };
+        cells.extend(sides);
+        let area = cells.len() as f32 * CELL * CELL;
         let fits = |outline: &[[f32; 2]]| objects::polygon_area(outline) <= LOOSE * area;
         let plain = rectangle_round(&hull);
         if fits(&plain) {
@@ -180,6 +181,67 @@ fn covers(
         }
     }
     out
+}
+
+/// A surface over a cell's middle: its height there, and how much it climbs a metre east and north.
+#[derive(Clone, Copy)]
+struct Lie {
+    z: f32,
+    climb: [f32; 2],
+}
+
+impl Lie {
+    /// No surface.
+    const NONE: Lie = Lie { z: f32::MIN, climb: [0.0; 2] };
+
+    /// The higher of this and triangle `t`, at `z` here.
+    fn higher(self, z: f32, t: &[[f32; 3]; 3]) -> Lie {
+        if z <= self.z {
+            return self;
+        }
+        let [u, v] = [1, 2].map(|k| [0, 1, 2].map(|i| t[k][i] - t[0][i]));
+        let d = u[0] * v[1] - v[0] * u[1];
+        Lie { z, climb: [(u[2] * v[1] - v[2] * u[1]) / d, (v[2] * u[0] - u[2] * v[0]) / d] }
+    }
+
+    /// Whether `other`, `dx` and `dy` metres from here, carries this surface on: either's plane meets the other.
+    fn runs_on(self, other: Lie, [dx, dy]: [f32; 2]) -> bool {
+        let off = |l: Lie| (self.z + l.climb[0] * dx + l.climb[1] * dy - other.z).abs();
+        self.z > f32::MIN && other.z > f32::MIN && off(self).min(off(other)) <= FOLD
+    }
+}
+
+/// The cells beside cell `k` of a grid `nx` by `ny`.
+fn beside(k: usize, nx: usize, ny: usize) -> impl Iterator<Item = usize> {
+    let (cx, cy) = (k % nx, k / nx);
+    [(cx > 0).then(|| k - 1), (cx + 1 < nx).then_some(k + 1), (cy > 0).then(|| k - nx), (cy + 1 < ny).then_some(k + nx)]
+        .into_iter()
+        .flatten()
+}
+
+/// The cells past a roof's `cells` where its surface slopes on down (`lower`), as far as it goes and `open` allows. Two cells wide at
+/// least: a guy rope is not.
+fn sides(cells: &[usize], roof: &[Lie], lower: &[Lie], [nx, ny]: [usize; 2], open: &dyn Fn(usize) -> bool) -> Vec<usize> {
+    let covered = |k: usize| roof[k].z > f32::MIN;
+    let lie = |k: usize| if covered(k) { roof[k] } else { lower[k] };
+    let some = |k: usize| lie(k).z > f32::MIN;
+    let wide = |k: usize| {
+        let (cx, cy) = (k % nx, k / nx);
+        let pair = |c: usize, n: usize| (c.saturating_sub(1)..=c).filter(move |a| a + 1 < n);
+        pair(cy, ny).any(|y| pair(cx, nx).any(|x| [0, 1, nx, nx + 1].iter().all(|i| some(y * nx + x + i))))
+    };
+    let mut queue = cells.to_vec();
+    let mut found = std::collections::BTreeSet::new();
+    while let Some(k) = queue.pop() {
+        for b in beside(k, nx, ny) {
+            let step = [(b % nx) as f32 - (k % nx) as f32, (b / nx) as f32 - (k / nx) as f32].map(|v| v * CELL);
+            if !covered(b) && !found.contains(&b) && open(b) && wide(b) && lie(k).runs_on(lower[b], step) {
+                found.insert(b);
+                queue.push(b);
+            }
+        }
+    }
+    found.into_iter().collect()
 }
 
 /// A cover's height, for a roof up to `top` over ground from `low` to `high`, with ground up to `near` round it: at least `step`
@@ -330,6 +392,38 @@ mod tests {
         assert!((found[0].z - 8.6).abs() < 1e-3, "4.6 m over the ground, not {}", found[0].z - 4.0);
         assert!([(12.1, 13.1), (17.9, 16.9), (15.0, 15.0)].iter().all(|&(x, y)| within(&found[0], x, y)));
         assert!([(11.7, 15.0), (18.3, 15.0), (15.0, 12.7), (15.0, 17.3)].iter().all(|&(x, y)| !within(&found[0], x, y)));
+    }
+
+    /// A ridge tent 4 m wide and 5 m long, its ridge at 2.8 m, its sides down to the ground.
+    fn tent() -> Vec<[f32; 3]> {
+        [-2.0f32, 2.0]
+            .iter()
+            .flat_map(|&x| [[x, -2.5, 0.0], [0.0, -2.5, 2.8], [0.0, 2.5, 2.8], [x, -2.5, 0.0], [0.0, 2.5, 2.8], [x, 2.5, 0.0]])
+            .collect()
+    }
+
+    #[test]
+    fn a_tent_is_covered_down_its_sides_at_the_height_its_ridge_asks_for() {
+        let found = on_flat(&placed(&tent(), "cloth", [15.0, 15.0], 0.0, 1.0));
+        assert_eq!(found.len(), 1);
+        assert!((found[0].z - 8.6).abs() < 1e-3, "{}", found[0].z);
+        assert!([(13.35, 15.0), (16.65, 15.0), (13.35, 12.7), (16.65, 17.3)].iter().all(|&(x, y)| within(&found[0], x, y)));
+        assert!([(12.9, 15.0), (17.1, 15.0), (15.0, 12.3)].iter().all(|&(x, y)| !within(&found[0], x, y)));
+        // (Nobody can stand under it when it is this low: its sides don't make it a shelter.)
+        assert!(on_flat(&placed(&tent(), "cloth", [15.0, 15.0], 0.0, 0.7)).is_empty());
+    }
+
+    #[test]
+    fn a_table_a_crate_and_a_guy_rope_beside_a_shelter_are_left_out() {
+        let shed_and = |more: Vec<[f32; 3]>| on_flat(&placed(&[shed(), more].concat(), "wood", [15.0, 15.0], 0.0, 1.0));
+        for (what, more) in [("a table", sheet([3.0, -1.0, 5.0, 1.0], 0.9)), ("a crate", sheet([3.0, -1.0, 4.5, 1.0], 1.6))] {
+            let found = shed_and(more);
+            assert!(!found.is_empty() && !found.iter().any(|c| within(c, 18.6, 15.0)), "{what} got a cover");
+        }
+        let mut camp = tent();
+        camp.extend([[-1.0, 0.0, 1.4], [-4.0, -0.1, 0.45], [-4.0, 0.1, 0.45]]);
+        let found = on_flat(&placed(&camp, "cloth", [15.0, 15.0], 0.0, 1.0));
+        assert!(!found.is_empty() && !found.iter().any(|c| within(c, 12.4, 15.0)), "a guy rope got a cover");
     }
 
     #[test]
