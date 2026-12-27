@@ -266,6 +266,8 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
     let overhang = if edges { super::overhang::Overhang::plan(dump.then_some(out_dir), painter.as_ref())? } else { None };
     // The baked textures whose objects are shaded as the ground under them (object_shade.rs).
     let shaded = super::object_shade::Materials::plan(strength);
+    // The hidden covers that keep rain and snow out of the shelters (shelter.rs).
+    let covers = super::shelter::plan();
     lap("planned");
     // (The browser's engine works on one thread, whatever it is told.)
     let threads = if cfg!(target_family = "wasm") { 1 } else { crate::config::export_threads() };
@@ -356,11 +358,14 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
         };
         let baked_here = ambience.tiles.get(&(tx, ty)).map_or(&[][..], Vec::as_slice);
         let particles = pack.filter(|_| !baked_here.is_empty() || !sheets.is_empty()).map(|p| (baked_here, sheets.as_slice(), p));
+        let [ox, oy] = [tx, ty].map(|t| (t as f32 + 0.5) * super::TILE);
+        // (In the model alone: the `.wok` below is `w` as it is.)
+        let sheltered = super::shelter::over(&w, &covers, [ox, oy, tile_level(tx, ty) as f32 * super::transition()]);
         let text = tile_model(
             &name,
             tx,
             ty,
-            &w,
+            sheltered.as_ref().unwrap_or(&w),
             painter.as_ref(),
             shadow.is_some(),
             &mut mtrs,

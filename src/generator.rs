@@ -29,6 +29,7 @@ mod overhang;
 mod painter;
 mod plan;
 mod progress;
+mod shelter;
 mod simplify;
 mod soft;
 mod split;
