@@ -6,6 +6,18 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.32.1
+
+- **Canvases:** a piece changed in the toolset comes back into its canvas with **Import…**: what you moved, turned, raised, resized,
+  tilted or deleted there, and the piece's own settings. The ground never does. A note lists what came in and what couldn't, with
+  **Keep mine** on each clash and a button that puts the canvas back as it was
+  ([A piece back from the toolset](docs/handbook/canvases.md#a-piece-back-from-the-toolset)). Export the canvas once with this
+  version first. A piece that can't come back still says which canvas it is a piece of, and now why.
+- **Canvases:** importing the first piece of a canvas made from an area no longer changes that area instead of the canvas.
+- **Round trips:** an area's name changed in the toolset comes back; it was lost.
+- **Delete:** an imported area that a canvas still paints with, or whose baked objects it holds, can no longer be deleted. Its
+  delete took the import away and the canvas lost those objects; it now names the canvas, as it names the areas that use it.
+
 ## 0.32.0
 
 - **Import:** an area that is a piece of one of your canvases now says so, and that changes made to a piece in the toolset can't
