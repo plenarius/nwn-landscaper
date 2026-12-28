@@ -11,7 +11,7 @@
 //!   never touches the area.
 //! - The same module without it is imported as any area (here, with no game, the import fails as it always has).
 //! - On a team server, an area the review service sends with its editable area (`source`) opens that area the same way; one
-//!   sent without it is imported as before.
+//!   sent without it is imported as before. A builder's opens under the name they chose (its own is one of the module's areas').
 
 mod common;
 
@@ -104,11 +104,15 @@ impl Server {
     }
 
     fn json(&self, method: &str, target: &str, body: &[u8]) -> (u16, Json) {
-        // (on a team server, as `root` through the sign-in proxy)
+        self.json_as("root", method, target, body)
+    }
+
+    /// On a team server, as `user` through the sign-in proxy.
+    fn json_as(&self, user: &str, method: &str, target: &str, body: &[u8]) -> (u16, Json) {
         let (host, who) = if self.team {
-            ("landscaper.test".to_string(), "X-Forwarded-User: root\r\n")
+            ("landscaper.test".to_string(), format!("X-Forwarded-User: {user}\r\n"))
         } else {
-            (format!("127.0.0.1:{}", self.port), "")
+            (format!("127.0.0.1:{}", self.port), String::new())
         };
         let head = format!(
             "{method} {target} HTTP/1.1\r\nHost: {host}\r\nX-Landscaper: 1\r\n{who}Connection: close\r\nContent-Length: {}\r\n\r\n",
@@ -242,7 +246,7 @@ fn review() -> String {
                 let path = head.split(' ').nth(1).unwrap_or_default().split('?').next().unwrap_or_default().to_string();
                 let (status, body) = match path.as_str() {
                     "/api/v1/areas/index" => {
-                        ("200 OK", r#"{"areas":[{"area":"glade1","tag":"Toolset"},{"area":"glade2","tag":"Toolset"}]}"#.to_string())
+                        ("200 OK", r#"{"areas":[{"area":"glade1","tag":"glade"},{"area":"glade2","tag":"Toolset"}]}"#.to_string())
                     }
                     "/api/v1/areas/glade1" => ("200 OK", with.to_string()),
                     "/api/v1/areas/glade2" => ("200 OK", area.to_string()),
@@ -323,6 +327,13 @@ fn an_area_from_the_review_service_with_its_editable_area_opens_it_and_one_witho
     assert_eq!(st, 200, "{a}");
     assert_eq!((a["curves"][0]["kind"].as_str(), a["settings"]["tag"].as_str()), (Some("road"), Some("Toolset")), "{a}");
     assert_eq!(a["roundTrip"]["from"], "module:glade1");
+
+    // A builder can't have the editable area's own name (glade1's tag): it opens under the name they chose.
+    assert_eq!(s.json("POST", "/api/assignments?user=bob&area=glade1", b"").0, 200);
+    let (st, v) = s.json_as("bob", "POST", "/api/import?area=glade1&name=mine", b"");
+    assert_eq!((st, v["broughtBack"].as_bool(), v["name"].as_str()), (200, Some(true), Some("mine")), "{v}");
+    let (st, a) = s.json_as("bob", "GET", "/api/area?name=mine", b"");
+    assert_eq!((st, a["curves"][0]["kind"].as_str()), (200, Some("road")), "{a}");
 
     // Sent without it (a service that keeps none), and no area of the workspace's: the tile import, as before.
     let (st, v) = s.json("POST", "/api/import?area=glade2&name=plain", b"");
