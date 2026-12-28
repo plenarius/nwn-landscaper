@@ -6,6 +6,11 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.32.4
+
+- **A script can dim the mist.** Water mist and ground fog keep their own light when the area goes dark. A script can now turn it
+  down for one player ([Ambience](docs/handbook/ambience.md)). Nothing changes unless a script asks. Export an area again to get it.
+
 ## 0.32.3
 
 - Import: an area the Landscaper exported to the module opens for a builder under the name they chose, not its own, which is one of the
