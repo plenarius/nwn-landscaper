@@ -6,6 +6,12 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.32.2
+
+- **Rain stays out of shelters.** An export keeps falling rain out from under placed sheds, tents, awnings and other roofs with room to
+  stand beneath ([Shelters](docs/handbook/export.md#shelters)). Nothing to set. Export an area again to get it. Snow stays out too
+  where your haks' snow stops at the ground; the game's own falls through every roof.
+
 ## 0.32.1
 
 - **Canvases:** a piece changed in the toolset comes back into its canvas with **Import…**: what you moved, turned, raised, resized,
