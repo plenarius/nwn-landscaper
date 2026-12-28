@@ -311,6 +311,7 @@ const FS_TEXT: &str =
 #include \"inc_uniforms\"
 #include \"inc_framebuffer\"
 #include \"inc_standard\"
+#include \"inc_scriptable\"
 
 // The tile's day and night animations key the mesh's self-illumination colour (the mist's colour) and alpha (its density).
 uniform mediump vec4 materialFrontDiffuse;
@@ -355,7 +356,8 @@ void main ()
     // Added, not blended: what alpha blending would add over the scene behind (the gate's copy of it, without the mist), each sheet
     // its share of what the stack would hide, so the mist never outshines its colour nor brightens what is brighter than it.
     a = (1.0 - pow(1.0 - a, lsMistLayers)) / lsMistLayers;
-    vec3 c = materialFrontEmissive.rgb;
+    // No area light dims the mist, so a module's script can: scriptableVec13.x is the share of its light taken away (0: none).
+    vec3 c = materialFrontEmissive.rgb * (1.0 - clamp(scriptableVec13.x, 0.0, 1.0));
     ApplyFog(c);
     vec3 behind = texture2D(texFBColor, gl_FragCoord.xy * vPixelSize).rgb;
     gl_FragColor = vec4(max(c - behind, vec3(0.0)), a);

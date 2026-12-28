@@ -62,6 +62,10 @@ Water mist and ground fog show in the view as the game draws them, in drifting s
 kinds the view only sketches where the particles go. The game draws the particle pack's own emitters, so look at the result in the
 game before you call an area done.
 
+Water mist and ground fog have a light of their own, which the area's light doesn't dim. A script can dim them for one player,
+in a cutscene say: `SetShaderUniformVec(oPC, SHADER_UNIFORM_13, 0.7, 0.0, 0.0, 0.0)` takes 70% of their light away, and all
+zeros give it back.
+
 !!! note "The particle pack"
     The kinds come from the particle pack built into the engine. A team can ship its own pack instead
     (`LANDSCAPER_PARTICLES`, see [Configuration](../CONFIGURATION.md)).
