@@ -6,6 +6,11 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.32.3
+
+- Import: an area the Landscaper exported to the module opens for a builder under the name they chose, not its own, which is one of the
+  module's areas' and refused them every time.
+
 ## 0.32.2
 
 - **Rain stays out of shelters.** An export keeps falling rain out from under placed sheds, tents, awnings and other roofs with room to
