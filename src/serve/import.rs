@@ -456,7 +456,10 @@ fn bring_back_request(src: &crate::import::Source, name: &str) -> Result<Option<
         Some(t) => t,
         None => {
             let own = serde_json::from_slice::<serde_json::Value>(&file.area).ok().and_then(|v| v["name"].as_str().map(str::to_string));
-            let target = own.filter(|o| area_name_ok(o) && !area_exists(o)).unwrap_or_else(|| name.to_string());
+            // (Its own name only when it may have it: a builder's can't be one of the module's areas', and the import's name was checked.)
+            let target = own
+                .filter(|o| area_name_ok(o) && !area_exists(o) && super::areas::guard_new_name(o).is_ok())
+                .unwrap_or_else(|| name.to_string());
             let opened = super::areafile::open(file, &target, false)?;
             notes.extend(opened["notes"].as_array().cloned().unwrap_or_default());
             target
