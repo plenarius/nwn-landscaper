@@ -798,11 +798,13 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
     }
     let sills = import::Sills::new(import_name().as_deref());
     // An imported area: the original's identity, scripts and objects. (LS_NO_ORIGINAL: without them, to test pathing alone.)
-    let original = import_name().filter(|_| std::env::var_os("LS_NO_ORIGINAL").is_none()).and_then(|n| import::original(&n));
+    let imported = import_name().filter(|_| std::env::var_os("LS_NO_ORIGINAL").is_none());
+    let original = imported.as_deref().and_then(import::original);
     if let Some(o) = &original {
         let git_key = ResKey { resref: area, restype: ResType::GIT };
         let mut git = m.gff(&git_key).context("no GIT")??;
-        import::adopt(o, &sills, &mut are.root, &mut git.root);
+        let risen = imported.as_deref().and_then(import::risen_since);
+        import::adopt(o, &sills, &mut are.root, &mut git.root, &|x, y| risen.as_ref().map_or(0.0, |r| r(x, y)));
         // (The original's sky, unless this is now a cave: a new area starts with none.)
         if !underground && let Some(sky) = o.are.get("SkyBox") {
             are.root.set("SkyBox", sky.clone());

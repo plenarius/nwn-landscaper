@@ -53,7 +53,8 @@ A placeable's properties have **Tip forwards** and **Lean sideways**: they tilt 
 An imported area's own objects show greyed. Click one to move it, turn it, take it out or change its properties, its **Size**
 and **Raise** (over the height it has in the area) too, and a placeable's **Tip forwards** and **Lean sideways**. The export writes
 only what you changed: a size, tilt or raise you take off again goes back to the one the area had, and one you never changed stays
-as the toolset left it. If you sized an object
+as the toolset left it. Where you reshaped the ground since the import, they go up or down with it: each stands as high over the
+ground as it stood over the ground it was imported on, moved or not. If you sized an object
 here and then resize it in the toolset too, the toolset's size comes in, and **Keep mine** puts yours back.
 
 A creature's list also finds **looks**: the game's and the haks' creature looks, a world's birds and beasts among them, even

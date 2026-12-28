@@ -52,9 +52,22 @@ pub fn original(name: &str) -> Option<Original> {
     Some(Original { are, git, haks, tlk })
 }
 
+/// How far the ground at an area point has risen since import `name` (the editor's now less the import's), for its original
+/// objects to follow; None when the import's ground can't be found again or the area's size has changed since.
+pub fn risen_since(name: &str) -> Option<impl Fn(f32, f32) -> f32 + use<>> {
+    let hm = crate::heightmap::current()?;
+    let then = super::as_imported(name)?;
+    if then.width != hm.tiles * 16 + 1 || then.heights.len() != then.width * (hm.tiles_y * 16 + 1) {
+        return None;
+    }
+    // (Within a centimetre: the editor's heights are kept to the centimetre.)
+    Some(move |x: f32, y: f32| Some(hm.at(x, y) - then.at(x, y)).filter(|d| d.is_finite() && d.abs() > 0.01).unwrap_or(0.0))
+}
+
 /// The original area's fields and objects into `are` and `git` (a fresh
-/// export's): its identity and scripts, and everything placed in it. `sills`: its doorways, for a door moved into one.
-pub fn adopt(o: &Original, sills: &super::Sills, are: &mut mg_gff::Struct, git: &mut mg_gff::Struct) {
+/// export's): its identity and scripts, and everything placed in it. `sills`: its doorways, for a door moved into one. `risen`:
+/// how far the ground has risen at an area point since the import ([`risen_since`]), which every original follows.
+pub fn adopt(o: &Original, sills: &super::Sills, are: &mut mg_gff::Struct, git: &mut mg_gff::Struct, risen: &dyn Fn(f32, f32) -> f32) {
     for f in KEPT {
         if let Some(v) = o.are.get(f) {
             are.set(f, v.clone());
@@ -75,6 +88,8 @@ pub fn adopt(o: &Original, sills: &super::Sills, are: &mut mg_gff::Struct, git: 
                 continue;
             }
             let mut s = s.clone();
+            // (As high over the ground now as over the ground it was imported on; a move then keeps that.)
+            crate::things::follow_ground(list, &mut s, risen);
             if let Some(m) = edits["moved"].get(&key) {
                 crate::things::apply_move(list, &mut s, m, &ground);
                 sills.hang(list, &mut s, 0.0);
@@ -286,6 +301,30 @@ pub fn remove_imports_of(user: &str, area: &str) -> anyhow::Result<Vec<String>> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mg_gff::{Struct, Value};
+
+    /// Every original follows the ground risen under it since the import; one taken out goes, the area's fields come along.
+    #[test]
+    fn adopted_originals_stand_on_the_ground_as_it_is_now() {
+        let placeable = |x: f32, z: f32| {
+            let mut s = Struct::new(9);
+            s.set("Tag", Value::String(b"crate".to_vec()));
+            for (l, v) in [("X", x), ("Y", 5.0), ("Z", z), ("Bearing", 0.0)] {
+                s.set(l, Value::Float(v));
+            }
+            s
+        };
+        let mut og = Struct::new(0);
+        og.set("Placeable List", Value::List(vec![placeable(10.0, 0.0), placeable(40.0, 1.5)]));
+        let mut oa = Struct::new(0);
+        oa.set("Tag", Value::String(b"Glade".to_vec()));
+        let o = Original { are: oa, git: Some(og), haks: vec![], tlk: None };
+        let (mut are, mut git) = (Struct::new(0), Struct::new(0));
+        adopt(&o, &super::super::Sills::new(None), &mut are, &mut git, &|x, _| x / 10.0);
+        let z: Vec<_> = git.list("Placeable List").unwrap().iter().map(|s| s.float("Z").unwrap()).collect();
+        assert_eq!(z, vec![1.0, 5.5]);
+        assert_eq!(are.string("Tag"), Some(&b"Glade"[..]));
+    }
 
     #[test]
     fn only_a_missing_import_note_means_not_an_import() {
