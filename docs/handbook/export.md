@@ -32,7 +32,7 @@ the dialog without exporting. For a canvas, the dialog's choices are its every p
 - **Imported tiles**: **Keep untouched** (the default) or **Rebuild all** ([below](#imported-tiles)).
 - **Ground picture size**: **512 px** (the default), **256 px** or **1024 px** ([below](#ground-picture-size)).
 - **Trees as placeables**: **On** (the default) or **Off** ([below](#trees-as-placeables)).
-- **Deep water**: **Closed** (the default), **Walkable (lake bed)** or **Swim depth** ([below](#walkable-deep-water)).
+- **Deep water**: **Closed** (the default), **Walkable (lake bed)**, **Swim depth** or **Diving** ([below](#walkable-deep-water)).
 
 The sizes come from the open area: its tiles, the tiles that mix textures, the objects past the edge, and an import's kept
 tiles as the last path check counted them. They are estimates, from the measurements in the sections below. Once the area has
@@ -147,7 +147,7 @@ An area with nothing standing in it has no trees to write, and the dialog hides 
 
 ### Walkable deep water
 
-**Deep water: Walkable (lake bed)** and **Swim depth** are for a module that scripts swimming. Such a script tells deep
+**Deep water: Walkable (lake bed)**, **Swim depth** and **Diving** are for a module that scripts swimming or diving. Such a script tells deep
 water from the shallows by the walkmesh surface under the creature (`GetSurfaceMaterial`), so the water deeper than 0.5 m keeps
 the game's deep-water surface (row 17 of `surfacemat.2da`), but the Landscaper treats it as walked ground: the tile walkmeshes
 keep it as ground creatures stand on, the path nodes and the path check route through it, and a canvas's crossings may cross
@@ -163,7 +163,7 @@ much of it creatures can't enter and how many routes stop there, its routes stop
 named for swimming before plain water), and **Use row** sets Export's surface row to the first one (Undo takes it back). Tiles an
 import keeps as the original tileset's walk as that tileset made them.
 
-**Surface row** (beside the choice, for Walkable and Swim depth): the `surfacemat.2da` row walked deep water is written with,
+**Surface row** (beside the choice, for all but Closed): the `surfacemat.2da` row walked deep water is written with,
 17 (deep water) unless you set another, a whole number from 0 to 255. A team server may set its module's own row
 (`LANDSCAPER_DEEP_WATER_SURFACE`, [Configuration](../CONFIGURATION.md)): the box then starts from that one, for an area whose
 deep water was closed until now. Many modules use row 17 for chasms, pits or lava too, so
@@ -184,6 +184,16 @@ Which to pick:
   Only the walkmesh at swim depth, 0.8 m or more under the water, takes the deep-water surface row; the slope up to the shore,
   over deep water but shallower than that, keeps the wading surface (row 6), so a swim script never swims a creature that
   would stick out of the water. Creatures walk both.
+- **Diving**: for a module that scripts diving, drawing a swimmer anywhere between the surface and the bed by lifting their body
+  from the walkmesh. By the shore the walkmesh and its rows are as at Swim depth, so creatures walk in and out the same way. From where they swim, it becomes a
+  smooth floor going down to the depth of the bed over the next 24 m, measured over the water from the nearest place a creature
+  can walk in; cliffs and walls are no such place. The floor has one full depth for each body of water, that of all but the
+  deepest twentieth of its bed, and at least 1.4 m under the surface. It doesn't follow the bed: it may lie over or under it,
+  and shoals, rocks and cliffs under the water leave no holes in it. Rocks and land that come out of the water stay closed, and so
+  does a solid object. All of it takes the surface row, however deep. A walkable object lower than swim depth is swum through.
+  Water more than about 17 m deep gets a longer ramp, as creatures can't walk a steeper one. At a step between two water levels
+  the floor is a slope; more than about 0.75 m apart, a wall, each side a body of water of its own. Water with no shore to walk in
+  from lies at full depth everywhere, and **Check paths** and the export's report say so.
 
 **Short swimmers' row** (beside the surface row, empty unless you set one): a second `surfacemat.2da` row for the water
 only short creatures swim, so a module's swimming can let tall ones wade there. It goes by the depth of the bed under the
@@ -193,7 +203,7 @@ in its `export`; a team server may set the row and the depths for every area (`L
 `LANDSCAPER_SHORT_SWIM_DEPTHS`). The module must walk this row too, and **Check paths** says so where it doesn't, as for the
 surface row. Empty, the export is the same as before it came.
 
-At swim depth, where the band reaches deeper than 0.9 m, the walkmesh follows the bed down to the band's deeper end, so a tall
+At Swim depth and Diving, where the band reaches deeper than 0.9 m, the walkmesh follows the bed down to the band's deeper end, so a tall
 creature wading there stands in water up to its chest or arms rather than its waist. Past it, the walkmesh rises back to swim
 depth half as steeply as the bed falls, a slope with no step; that slope takes the short swimmers' row too, as only the
 walkmesh at swim depth (0.8 to 1.0 m under the water) takes the surface row. A short creature swimming where the walkmesh

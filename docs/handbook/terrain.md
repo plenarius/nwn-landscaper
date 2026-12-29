@@ -75,7 +75,7 @@ what the game shows beyond the area's edge, so the hills, the valley or the shor
 
 **Water** (`6`): click in a hollow and drag up to fill it. Drag on water to change its level; Shift-click water to drain it.
 Creatures don't walk into deep water, and the path check treats it as closed, unless the area's export makes it
-[walkable](export.md#walkable-deep-water), on its bed or at swim depth, for a module that scripts swimming.
+[walkable](export.md#walkable-deep-water), on its bed, at swim depth or on a diving floor, for a module that scripts swimming.
 
 Where water spills over a drop of 1 m or more into lower water, it falls: see [Waterfalls](draw.md#waterfalls).
 

@@ -50,7 +50,12 @@ pub(crate) fn on_top(x: f32, y: f32, step: f32) -> Option<(f32, bool, bool)> {
     if !scene.near_top(x, y, 0.5 * step) {
         return None;
     }
-    top_sample(x, y, step, &walk_ground, &|x, y| scene.top_at(x, y).map(|t| t.0))
+    top_sample(x, y, step, &walk_ground, &|x, y| top_over(&scene, x, y).map(|t| t.0))
+}
+
+/// The highest walkable top at (x, y), if any ([`objects::Scene::top_at`]): over a diving floor, none lower than swim depth.
+fn top_over(scene: &objects::Scene, x: f32, y: f32) -> Option<(f32, u32)> {
+    scene.top_at(x, y).filter(|(t, _)| heightmap::dive_over(x, y).is_none_or(|over| *t > over))
 }
 
 /// [`on_top`] over ground `ground` and tops `top` (the highest top's height at a point, if any).
@@ -99,8 +104,8 @@ pub(crate) fn walk_point(x: f32, y: f32, step: f32) -> (f32, bool) {
     }
 }
 
-/// The ground creatures walk on at (x, y): [`height`], or the swim surface where the area walks deep water at swimming depth
-/// ([`heightmap::swim_height`]).
+/// The ground creatures walk on at (x, y): [`height`], or the swim surface where the area walks deep water at swimming depth or on a
+/// diving floor ([`heightmap::swim_height`]).
 pub(crate) fn walk_ground(x: f32, y: f32) -> f32 {
     heightmap::swim_height(x, y).unwrap_or_else(|| height(x, y))
 }
@@ -108,7 +113,7 @@ pub(crate) fn walk_ground(x: f32, y: f32) -> f32 {
 /// The walk surface (surfacemat.2da row) of a walkable top over the ground at (x, y), if one is.
 pub(crate) fn top_surface(x: f32, y: f32) -> Option<u32> {
     let scene = objects::scene()?;
-    scene.top_at(x, y).filter(|(t, _)| *t > walk_ground(x, y)).map(|(_, s)| s)
+    top_over(&scene, x, y).filter(|(t, _)| *t > walk_ground(x, y)).map(|(_, s)| s)
 }
 
 /// Whether (x, y) is in a chasm (see `heightmap::fit_chasm`): nothing walks there, however flat its floor.
