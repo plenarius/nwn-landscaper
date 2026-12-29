@@ -319,7 +319,10 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
         let w = if full_walkmesh { w } else { w.simplified() };
         // A stacked tile: its deck layer's faces on the deck too, as clients click on it.
         let w = match (stacked(tx, ty), &layers) {
-            (Some(k), Some(l)) => super::stack::placed(&w, &deck_layer(&l.deck[k].0, tx, ty, painter.as_ref()), tx, ty),
+            (Some(k), Some(l)) => {
+                let deck = deck_layer(&l.deck[k].0, tx, ty, painter.as_ref());
+                super::stack::placed(&w, &deck, super::stack::Meet::Joined, tx, ty)
+            }
             _ => w,
         };
         // Under a tall roof the rock tops as low as they are drawn: a click over them reaches the floor seen past them.
