@@ -6,6 +6,13 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.32.6
+
+- Place can level the ground under a building or other baked object, so a building's door is flush with the ground on a
+  slope: the editor's **Level the ground under it** ([Level the ground under it](docs/handbook/scatter.md#level-the-ground-under-it)).
+  The engine now sends where each building's doors are, from its tileset, with the building's model.
+- The MCP tool `level_objects`, and `level_pct` on `place_objects` ([AI assistants](docs/handbook/mcp.md)).
+
 ## 0.32.5
 
 - **The page in the browser:** exporting an area works again: the engine stopped every time it made the export's build folder.
