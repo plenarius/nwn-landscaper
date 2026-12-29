@@ -287,6 +287,14 @@ fn model_response(f: &crate::models::Flat) -> Answer {
         text.extend(serde_json::to_vec(&f.effects).unwrap_or_default());
         text.push(b'}');
     }
+    // (a building's doors, to the centimetre: where the editor levels the ground under it from)
+    if !f.doors.is_empty() {
+        let doors: Vec<[f32; 4]> = f.doors.iter().map(|d| d.map(|v| (v * 100.0).round() / 100.0 + 0.0)).collect();
+        text.pop();
+        text.extend(b",\"doors\":");
+        text.extend(serde_json::to_vec(&doors).unwrap_or_default());
+        text.push(b'}');
+    }
     Response::from_data(text).with_header(response_header("Content-Type", "application/json"))
 }
 
@@ -354,5 +362,15 @@ mod tests {
             text,
             r#"{"positions":[[0.1,-1.0,123.457]],"uvs":[[0.3333,0.0]],"groups":[["tin01_plank",0,1]],"transparency":[],"footprint":[],"min":[0.0,0.0,0.0],"max":[0.1,1.0,2.0]}"#
         );
+    }
+
+    #[test]
+    fn a_buildings_doors_are_sent_to_the_centimetre() {
+        let f = crate::models::Flat { doors: vec![[1.157_3, 2.19, -0.020_4, std::f32::consts::FRAC_PI_2]], ..Default::default() };
+        let j: serde_json::Value = serde_json::from_reader(super::model_response(&f).into_reader()).unwrap();
+        assert_eq!(j["doors"].to_string(), "[[1.16,2.19,-0.02,1.57]]");
+        // (a model without any says nothing of them)
+        let none: serde_json::Value = serde_json::from_reader(super::model_response(&Default::default()).into_reader()).unwrap();
+        assert!(none.get("doors").is_none());
     }
 }

@@ -582,6 +582,11 @@ pub struct Flat {
     /// every face it touches, as a wall's does. Not written either.
     #[serde(skip)]
     pub thin: bool,
+    /// A building's doors ([`crate::buildings`]): where each of its tiles' tileset puts one (`[TILE<n>DOOR<d>]`), in the
+    /// building's own metres, and the bearing it hangs at (radians). The editor levels the ground under a building at the height
+    /// of the ground at its door, so the door is flush with it. Empty: none. Not written either; `/api/model` adds it.
+    #[serde(skip)]
+    pub doors: Vec<[f32; 4]>,
 }
 
 /// A particle emitter of a model: the game draws its particles, a flattened model (and so a baked copy) has none.
@@ -705,6 +710,7 @@ impl From<FlatFile> for Flat {
             tones: Vec::new(),
             effects: Vec::new(),
             thin: false,
+            doors: Vec::new(),
         }
     }
 }
@@ -725,6 +731,7 @@ impl From<nwn_bake::Flat> for Flat {
             tones: Vec::new(),
             effects: Vec::new(),
             thin: false,
+            doors: Vec::new(),
         }
     }
 }
@@ -947,7 +954,9 @@ pub fn flat(game: &GameData, resref: &str) -> Result<Arc<Flat>> {
         return Ok(f.clone());
     }
     if let Some(id) = kept.1.strip_prefix(crate::buildings::PREFIX) {
-        let f = Arc::new(crate::buildings::flat(game, id)?);
+        let mut f = crate::buildings::flat(game, id)?;
+        f.doors = crate::buildings::doors(game, id);
+        let f = Arc::new(f);
         cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(kept, f.clone());
         return Ok(f);
     }
@@ -1418,6 +1427,7 @@ mod tests {
             tones: Vec::new(),
             effects: Vec::new(),
             thin: false,
+            doors: Vec::new(),
         };
         let old = Before { positions, uvs, groups, transparency: vec![2], footprint, min, max, decal, fixed };
         (new, old)
@@ -1499,6 +1509,7 @@ mod tests {
             tones: Vec::new(),
             effects: Vec::new(),
             thin: false,
+            doors: Vec::new(),
         };
         assert_eq!(
             serde_json::to_string(&flat).unwrap(),

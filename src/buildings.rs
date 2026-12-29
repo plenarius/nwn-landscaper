@@ -14,6 +14,7 @@
 //! triangles it has (another number is another model than the one this was made for: the building is refused, not drawn wrong), and
 //! the runs of them that are the building's (none: all).
 
+use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 use anyhow::{Context, Result};
@@ -112,6 +113,32 @@ pub fn flat(game: &GameData, id: &str) -> Result<Flat> {
     Ok(f)
 }
 
+/// Building `id`'s doors: each of its tiles' in its tileset's `.set` (`[TILE<n>DOOR<d>]`, the first tile there of that model), turned
+/// and moved as the tile is, `[x, y, z, bearing]` (the building's metres, radians). None from a tile whose tileset can't be read.
+/// Apart from [`flat`], which the list of buildings reads for each one: a tileset is 0.6 MB of text.
+pub fn doors(game: &GameData, id: &str) -> Vec<[f32; 4]> {
+    let Some(b) = all().iter().find(|b| b.id == id) else { return Vec::new() };
+    let mut sets: HashMap<&str, Option<mg_set::Tileset>> = HashMap::new();
+    let mut out = Vec::new();
+    for tile in &b.tiles {
+        // (a tile's model is named for its tileset: `tno01_v00_10` is the City Exterior's, `tno01`)
+        let name = tile.model.split('_').next().unwrap_or_default();
+        let set = sets.entry(name).or_insert_with(|| {
+            let resref = mg_core::ResRef::from_str(name).ok()?;
+            nwn_bake::area::tileset(game, resref).ok().map(|t| t.tileset)
+        });
+        let Some(t) = set.as_ref().and_then(|s| s.tiles.iter().find(|t| t.model.eq_ignore_ascii_case(&tile.model))) else { continue };
+        let turn = tile.turn.to_radians();
+        let (sin, cos) = turn.sin_cos();
+        for d in &t.doors {
+            let [x, y, z] = d.position;
+            let bearing = (d.orientation.to_radians() + turn).rem_euclid(std::f32::consts::TAU);
+            out.push([x * cos - y * sin + tile.at[0], x * sin + y * cos + tile.at[1], z + tile.at[2], bearing]);
+        }
+    }
+    out
+}
+
 fn read(game: &GameData, tile: &str) -> Result<Arc<mg_mdl::Model>> {
     let data = game.resman.get_named(tile, ResType::MDL).with_context(|| format!("the game has no tile {tile}"))?;
     Ok(Arc::new(mg_mdl::Model::read(&data).with_context(|| format!("reading {tile}"))?))
@@ -153,6 +180,27 @@ mod tests {
                 assert!((0..2).all(|k| p[k] > f.min[k] - 0.3 && p[k] < f.max[k] + 0.3), "{}: {p:?}", b.id);
             }
         }
+    }
+
+    #[test]
+    fn a_buildings_doors_are_where_its_tiles_tileset_puts_them() {
+        let Ok(game) = crate::models::game() else { return };
+        if list(game).next().is_none() {
+            return;
+        }
+        // The Thatched Cottage: one City Exterior tile, whose one door stands at (0.97, 2.27, 5) facing 90 degrees on it.
+        let d = doors(game, "thatch1");
+        assert_eq!(d.len(), 1, "{d:?}");
+        let [x, y, z, bearing] = d[0];
+        assert!((x - 1.157).abs() < 0.01 && (y - 2.19).abs() < 0.01 && (z + 0.02).abs() < 0.01, "{d:?}");
+        assert!((bearing - std::f32::consts::FRAC_PI_2).abs() < 1e-4, "{d:?}");
+        // A tile turned turns its door: the hovel's door tile is the one not turned, its hill's are.
+        assert!(doors(game, "hovel5").iter().all(|d| d.iter().all(|v| v.is_finite())));
+        // Most buildings have a door at their ground, a step up at most: what the editor levels the ground to (38 of the 66 in the
+        // base game; fences, fountains and tents have none).
+        let at_ground = all().iter().filter(|b| doors(game, &b.id).iter().any(|d| d[2].abs() < 0.6)).count();
+        assert!(at_ground >= 35, "{at_ground} of {} buildings", all().len());
+        assert!(doors(game, "nosuch").is_empty());
     }
 
     #[test]
