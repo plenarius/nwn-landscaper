@@ -758,9 +758,17 @@ pub struct Heightmap {
     pub serial: u64,
     /// Each sample's normal ([`Heightmap::sample_normal`]), the halo's included, made on first use.
     pub(crate) normals: std::sync::OnceLock<Vec<[f32; 3]>>,
-    /// Its export settings' [`deep_water`](crate::export_settings::Settings::deep_water) and [`Heightmap::wade_to`], read on
-    /// first use.
-    pub(crate) walk_deep: std::sync::OnceLock<(DeepWater, Option<f32>)>,
+    /// Its export settings' [`deep_water`](crate::export_settings::Settings::deep_water) and [`Heightmap::wade_to`], and its
+    /// diving floor ([`Heightmap::dive_floor`]), read on first use.
+    pub(crate) walk_deep: WalkDeep,
+}
+
+/// How an area's deep water is walked, worked out on first use.
+#[derive(Default)]
+pub(crate) struct WalkDeep {
+    settings: std::sync::OnceLock<(DeepWater, Option<f32>)>,
+    /// Its diving floor, over the halo's samples too.
+    floor: std::sync::OnceLock<crate::dive::Floor>,
 }
 
 /// The most tiles a halo reaches beyond the area: the game client's scene covers 5 cells around an area, and edge scenery past
@@ -901,6 +909,10 @@ pub fn walks_deep_water() -> bool {
 /// down keeps the head and shoulders out of the water; on the bed, a swimmer is under it.
 pub const SWIM_DEPTH: f32 = 0.9;
 
+/// How near full swim depth a face must lie to take the deep-water surface at swim depth (m). A swim script switches on that
+/// surface, and a swimmer on the slope up to the shore, shallower than this, would stick out of the water or lie on it.
+pub const SWIM_SLACK: f32 = 0.1;
+
 /// Past the short swimmers' band, how fast the walkmesh rises back to [`SWIM_DEPTH`] as the bed falls (m a metre of bed): half as
 /// steep as the bed, so the band's edge is a slope, not a step.
 pub const SHORT_BAND_RISE: f32 = 0.5;
@@ -918,15 +930,28 @@ pub fn swim_z(bed: f32, level: f32, wade_to: Option<f32>) -> f32 {
     }
 }
 
-/// The loaded area's walk height at (x, y) when its deep water is walked at swimming depth ([`Heightmap::swim_at`]); None
-/// otherwise or with no terrain.
+/// The loaded area's walk height at (x, y) when its deep water is walked at swimming depth ([`Heightmap::swim_at`]) or on a diving
+/// floor ([`Heightmap::dive_at`]); None otherwise or with no terrain.
 pub fn swim_height(x: f32, y: f32) -> Option<f32> {
-    CURRENT
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .as_ref()
-        .filter(|h| !h.water.is_empty() && h.deep_water() == DeepWater::Swim)
-        .map(|h| h.swim_at(x, y))
+    {
+        let current = CURRENT.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let h = current.as_ref().filter(|h| !h.water.is_empty())?;
+        match h.deep_water() {
+            DeepWater::Swim => return Some(h.swim_at(x, y)),
+            DeepWater::Dive if h.walk_deep.floor.get().is_some() => return h.dive_at(x, y),
+            DeepWater::Dive => {}
+            DeepWater::Blocked | DeepWater::Walkable => return None,
+        }
+    }
+    // (the diving floor's first use reads the area's objects, which read the terrain themselves: not under the lock)
+    current()?.dive_at(x, y)
+}
+
+/// The height at (x, y) a walkable top must reach to be walked on, when the loaded area has a diving floor: a creature swims over
+/// one lower than swim depth, as at swim depth, and the floor has no hole for it. None otherwise.
+pub fn dive_over(x: f32, y: f32) -> Option<f32> {
+    let current = CURRENT.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+    current.as_ref().filter(|h| !h.water.is_empty() && h.deep_water() == DeepWater::Dive).map(|h| h.swim_at(x, y))
 }
 
 /// Reads the terrain `json_path` (see the module comment) and makes it the loaded one ([`current`]).
@@ -1792,6 +1817,64 @@ impl Heightmap {
         })
     }
 
+    /// The area's diving floor ([`crate::dive`]); None unless its deep water is dived in. A shore is ground creatures walk in from:
+    /// not where an object or a wall stands, nor past the area's edge (but over a canvas's cut).
+    pub fn dive_floor(&self) -> Option<&crate::dive::Floor> {
+        let g = self.grids();
+        if g.water.is_empty() || self.deep_water() != DeepWater::Dive {
+            return None;
+        }
+        if let Some(f) = self.walk_deep.floor.get() {
+            return Some(f);
+        }
+        let scene = current().filter(|h| h.serial == self.serial).and_then(|_| crate::objects::scene());
+        Some(self.walk_deep.floor.get_or_init(|| {
+            let ground = crate::dive::Ground {
+                width: g.width,
+                spacing: self.spacing,
+                bed: g.data,
+                water: g.water,
+                wade_to: self.wade_to(),
+                deep_from: self.export_settings().deep_from(),
+            };
+            let place = |k: usize| ((k % g.width) as i64 - g.n as i64, (k / g.width) as i64 - g.n as i64);
+            let beyond = |k: usize| {
+                let (i, j) = place(k);
+                [i < 0, i >= self.width as i64, j < 0, j >= self.height as i64]
+            };
+            let cuts = self.halo.as_ref().map_or([false; 4], |h| h.cuts);
+            let shut = |k: usize| {
+                let (i, j) = place(k);
+                let (x, y) = (i as f32 * self.spacing, j as f32 * self.spacing);
+                beyond(k).iter().zip(cuts).any(|(out, cut)| *out && !cut)
+                    || self.in_chasm(x, y)
+                    || (self.underground && self.roof_at(x, y).is_some_and(|r| self.at(x, y) >= r - VOID_BELOW))
+                    || scene.as_ref().is_some_and(|s| s.blocks(x, y))
+            };
+            ground.floor(&shut, &|k| !beyond(k).contains(&true))
+        }))
+    }
+
+    /// The walk height at area coordinates on the diving floor, bilinear between samples; None without one.
+    pub fn dive_at(&self, x: f32, y: f32) -> Option<f32> {
+        let floor = self.dive_floor()?;
+        Some(self.bilinear(&self.grids(), x, y, |k| floor.z[k]))
+    }
+
+    /// Whether the sample nearest (x, y) is open water with a diving floor ([`crate::dive::Floor::open`]).
+    pub fn dives(&self, x: f32, y: f32) -> bool {
+        self.dive_floor()
+            .is_some_and(|f| f.open[Self::index(&self.grids(), (x / self.spacing).round() as i64, (y / self.spacing).round() as i64)])
+    }
+
+    /// The area's water no creature can walk into, all of it at the diving floor's full depth: a point in each body and its size (m²).
+    pub fn shoreless(&self) -> Vec<([f32; 2], f32)> {
+        let g = self.grids();
+        let at = |k: usize| [k % g.width, k / g.width].map(|i| (i as f32 - g.n as f32) * self.spacing);
+        let bodies = self.dive_floor().map_or(&[][..], |f| &f.shoreless);
+        bodies.iter().map(|&(k, n)| (at(k), n as f32 * self.spacing * self.spacing)).collect()
+    }
+
     /// The water's surface height where the area walks deep water with a short swimmers' row and all its water lies at one level
     /// (crate::settings::WATER_Z_VAR); None with no such row, no water, or several levels, where no one height gives the depth.
     pub fn water_z(&self) -> Option<f32> {
@@ -1811,7 +1894,7 @@ impl Heightmap {
     }
 
     fn walk_settings(&self) -> (DeepWater, Option<f32>) {
-        *self.walk_deep.get_or_init(|| {
+        *self.walk_deep.settings.get_or_init(|| {
             let s = self.export_settings();
             (s.deep_water, s.wade_to())
         })

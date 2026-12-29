@@ -9,7 +9,7 @@
 //! ```
 //! Each key is optional; a missing one is the default: ground blended, the usual download, the scenery past the edge built, an
 //! import's untouched tiles kept as the original tileset's own, each baked tile's ground picture 512 px a side, trees as
-//! placeables, deep water closed (`walkable`: walked on its bed; `swim`: at swimming depth), and a cave's ceiling built
+//! placeables, deep water closed (`walkable`: walked on its bed; `swim`: at swimming depth; `dive`: on a diving floor), and a cave's ceiling built
 //! (generator/ceiling.rs) with [`CEILING_RELIEF`] of relief, in the walls' rock and rocks like it. An area saved before the dialog keeps its ground and download in `atmosphere` (`"ground": "blended"`,
 //! `"download": "smaller"`), read when `export` doesn't say. A canvas's `export` applies to every piece (crate::cut). The debugging
 //! switches LS_BLEND_GROUND, LS_RDO, LS_NO_EDGE, LS_REBUILD_ALL, LS_BAKE, LS_TREE_PLACEABLES and LS_WALK_DEEP_WATER override the area's choices; the
@@ -29,6 +29,8 @@ pub enum DeepWater {
     Walkable,
     /// Walked at swimming depth under the surface (crate::heightmap::SWIM_DEPTH), on the bed where that is higher.
     Swim,
+    /// As [`DeepWater::Swim`] by the shore, then on a smooth floor going down to the bed's depth, whatever the bed does (crate::dive).
+    Dive,
 }
 
 impl DeepWater {
@@ -38,6 +40,7 @@ impl DeepWater {
             DeepWater::Blocked => "blocked",
             DeepWater::Walkable => "walkable",
             DeepWater::Swim => "swim",
+            DeepWater::Dive => "dive",
         }
     }
 }
@@ -89,7 +92,7 @@ pub struct Settings {
     /// The area's trees (crate::objects::is_tree) written as placeables, the game drawing their models, rather than copied into
     /// every tile they stand over; they still cast the baked shadows and block walking.
     pub tree_placeables: bool,
-    /// How deep water is walked: not at all, on its bed, or at swimming depth.
+    /// How deep water is walked: not at all, on its bed, at swimming depth, or on a diving floor.
     pub deep_water: DeepWater,
     /// The surfacemat.2da row walked deep water's walkmesh faces take: deep water's own (17) unless the area chooses another, as a
     /// module whose row 17 also marks chasms or lava makes a row of its own walkable instead.
@@ -123,6 +126,12 @@ impl Settings {
     /// swim depth (crate::heightmap::swim_z). None: down to swim depth only.
     pub fn wade_to(&self) -> Option<f32> {
         self.deep_water_short_surface.map(|_| self.short_swim_depths[1]).filter(|to| *to > crate::heightmap::SWIM_DEPTH)
+    }
+
+    /// The bed depth (m) from which water takes the deep-water row, where the area has a short swimmers' row; None: it goes by the
+    /// walkmesh's depth alone.
+    pub fn deep_from(&self) -> Option<f32> {
+        self.deep_water_short_surface.map(|_| self.short_swim_depths[1])
     }
 
     /// What the export's report says of them.
@@ -183,17 +192,19 @@ fn choose(export: Option<&Json>, atmosphere: Option<&Json>, env: &dyn Fn(&str) -
     let smaller_download = flag("LS_RDO").unwrap_or_else(|| word(export, atmosphere, "download", true) == Some("smaller"));
     let tree_placeables = flag("LS_TREE_PLACEABLES").unwrap_or_else(|| word(export, atmosphere, "trees", false) != Some("baked"));
     let deep_water = match env("LS_WALK_DEEP_WATER").as_deref() {
-        Some(v @ ("1" | "0" | "swim")) => {
+        Some(v @ ("1" | "0" | "swim" | "dive")) => {
             switched.push("LS_WALK_DEEP_WATER");
             match v {
                 "1" => DeepWater::Walkable,
                 "0" => DeepWater::Blocked,
+                "dive" => DeepWater::Dive,
                 _ => DeepWater::Swim,
             }
         }
         _ => match word(export, atmosphere, "deep_water", false) {
             Some("walkable") => DeepWater::Walkable,
             Some("swim") => DeepWater::Swim,
+            Some("dive") => DeepWater::Dive,
             _ => DeepWater::Blocked,
         },
     };
@@ -335,6 +346,10 @@ mod tests {
         assert_eq!(s.report()["deep_water"], "walkable");
         let s = choose(Some(&json!({ "deep_water": "swim" })), None, &none);
         assert_eq!((s.deep_water, s.report()["deep_water"].as_str()), (DeepWater::Swim, Some("swim")));
+        let s = choose(Some(&json!({ "deep_water": "dive" })), None, &none);
+        assert_eq!((s.deep_water, s.report()["deep_water"].as_str()), (DeepWater::Dive, Some("dive")));
+        let switch = |k: &str| (k == "LS_WALK_DEEP_WATER").then(|| "dive".to_string());
+        assert_eq!(choose(None, None, &switch).deep_water, DeepWater::Dive);
         assert_eq!(choose(Some(&json!({ "deep_water": true })), None, &none).deep_water, DeepWater::Blocked);
         // Walked deep water's surface: a whole number from 0 to 255, else deep water's own row.
         let row = |v: Json| choose(Some(&json!({ "deep_water_surface": v })), None, &none).deep_water_surface;

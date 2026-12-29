@@ -14,6 +14,7 @@ use super::{
     tile_name, tiles_x, tiles_y, tileset_name, transition, trimesh, trimesh_full, trimesh_with,
 };
 use super::{ceiling, mdl, object_shade, overhang, simplify};
+use crate::export_settings::DeepWater;
 use crate::{ambience, heightmap, objects, paint, shared, triplanar};
 
 /// How high a tile's two main lights hang over its highest ground (m), as the stock tiles' do over theirs.
@@ -891,16 +892,22 @@ pub(super) fn surfaced(w: &Walk, tx: usize, ty: usize, painter: Option<&Painter>
 
 /// Where the area walks a short swimmers' band at swim depth, `w` with its faces split where the row would change: on a bed of
 /// even slope the walkmesh follows down the band as one plane, and a face reaching from the shore into it would wade by its
-/// shallow end ([`bed_depth`]) where short creatures should swim. None without such a band.
+/// shallow end ([`bed_depth`]) where short creatures should swim. Over a diving floor, split where open water starts too. None
+/// without such a band or floor.
 fn split_by_band(w: &Walk, tx: usize, ty: usize) -> Option<Walk> {
     let hm = heightmap::current()?;
-    if hm.deep_water() != crate::export_settings::DeepWater::Swim || hm.wade_to().is_none() {
+    let dive = hm.dive_floor().is_some();
+    if !dive && (hm.deep_water() != DeepWater::Swim || hm.wade_to().is_none()) {
         return None;
     }
+    let band = hm.wade_to().is_some();
     let depths = hm.export_settings().short_swim_depths;
     let lies_on = |x: f32, y: f32| {
-        hm.water_at(x, y).map(|l| match band_row(l - hm.at(x, y), depths, 1, 2) {
-            2 if l - hm.swim_at(x, y) > heightmap::SWIM_DEPTH + SWIM_SURFACE_SLACK => 1,
+        if dive && hm.dives(x, y) {
+            return Some(2);
+        }
+        hm.water_at(x, y).filter(|_| band).map(|l| match band_row(l - hm.at(x, y), depths, 1, 2) {
+            2 if l - hm.swim_at(x, y) > heightmap::SWIM_DEPTH + heightmap::SWIM_SLACK => 1,
             r => r,
         })
     };
@@ -923,6 +930,7 @@ pub(super) fn split_by_surface(w: &Walk, tx: usize, ty: usize) -> Walk {
             super::terrain::top_surface(x, y),
             hm.as_ref().is_some_and(|h| h.water_at(x, y).is_some()),
             heightmap::deep_water(x, y, SHALLOW),
+            hm.as_ref().is_some_and(|h| h.dives(x, y)),
             band.as_ref().and_then(|(h, d)| h.water_at(x, y).map(|l| band_row(l - h.at(x, y), *d, 1, 2))),
             painted.as_ref().map(|(h, s)| s[h.material((x / h.spacing).round() as i64, (y / h.spacing).round() as i64) as usize]),
         )
@@ -951,7 +959,9 @@ pub(super) fn surfaced_with(w: &Walk, tx: usize, ty: usize, ground: impl Fn(f32,
         let s = h.export_settings();
         s.deep_water_short_surface.map(|row| (row, s.short_swim_depths))
     });
-    let swim = hm.as_ref().is_some_and(|h| h.deep_water() == crate::export_settings::DeepWater::Swim);
+    // (by the shore, a diving floor's faces take the rows they take at swim depth)
+    let dive = hm.as_ref().filter(|h| h.dive_floor().is_some());
+    let swim = hm.as_ref().is_some_and(|h| matches!(h.deep_water(), DeepWater::Swim | DeepWater::Dive));
     let wade_to = hm.as_ref().filter(|_| swim).and_then(|h| h.wade_to());
     let base = tile_level(tx, ty) as f32 * transition();
     let mut out = w.clone();
@@ -963,6 +973,16 @@ pub(super) fn surfaced_with(w: &Walk, tx: usize, ty: usize, ground: impl Fn(f32,
             *m = if *m == MAT_NONWALK { MAT_NONWALK } else { top };
             continue;
         }
+        let c = match dive {
+            Some(h) if *m != MAT_NONWALK => {
+                if h.dives(x, y) && c.iter().all(|v| h.dives(v[0] + ox, v[1] + oy)) {
+                    *m = walked_row;
+                    continue;
+                }
+                c.map(|v| [v[0], v[1], h.swim_at(v[0] + ox, v[1] + oy) - base])
+            }
+            _ => c,
+        };
         let wet = hm.as_ref().is_some_and(|h| h.water_at(x, y).is_some());
         *m = match (*m == MAT_NONWALK, wet) {
             (true, true) => MAT_DEEP_WATER,
@@ -987,22 +1007,18 @@ pub(super) fn surfaced_with(w: &Walk, tx: usize, ty: usize, ground: impl Fn(f32,
     out
 }
 
-/// How near full swim depth a face must lie to take the deep-water surface at swim depth (m). A swim script switches on that
-/// surface, and a swimmer on the slope up to the shore, shallower than this, would stick out of the water or lie on it.
-const SWIM_SURFACE_SLACK: f32 = 0.1;
-
 /// Whether a walkmesh face (corners `c` over the tile's `base`, middle at area (x, y)) lies at swim depth: its highest corner at
-/// least [`heightmap::SWIM_DEPTH`] less [`SWIM_SURFACE_SLACK`] under the water.
+/// least [`heightmap::SWIM_DEPTH`] less [`heightmap::SWIM_SLACK`] under the water.
 fn swum(hm: Option<&heightmap::Heightmap>, c: &[[f32; 3]; 3], x: f32, y: f32, base: f32) -> bool {
     let top = c.iter().map(|v| v[2]).fold(f32::MIN, f32::max) + base;
-    hm.and_then(|h| h.water_at(x, y)).is_some_and(|l| l - top >= heightmap::SWIM_DEPTH - SWIM_SURFACE_SLACK - 1e-3)
+    hm.and_then(|h| h.water_at(x, y)).is_some_and(|l| l - top >= heightmap::SWIM_DEPTH - heightmap::SWIM_SLACK - 1e-3)
 }
 
 /// Whether a walkmesh face (as [`swum`]) dips deeper than swim depth: its lowest corner more than [`heightmap::SWIM_DEPTH`] and
-/// [`SWIM_SURFACE_SLACK`] under the water, where a swimmer's head would be under.
+/// [`heightmap::SWIM_SLACK`] under the water, where a swimmer's head would be under.
 fn under_swim_depth(hm: &heightmap::Heightmap, c: &[[f32; 3]; 3], x: f32, y: f32, base: f32) -> bool {
     let low = c.iter().map(|v| v[2]).fold(f32::MAX, f32::min) + base;
-    hm.water_at(x, y).is_some_and(|l| l - low > heightmap::SWIM_DEPTH + SWIM_SURFACE_SLACK + 1e-3)
+    hm.water_at(x, y).is_some_and(|l| l - low > heightmap::SWIM_DEPTH + heightmap::SWIM_SLACK + 1e-3)
 }
 
 /// The surface row of walked water over a bed `depth` m deep when the area has a short swimmers' row `short` for beds `depths`

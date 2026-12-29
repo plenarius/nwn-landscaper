@@ -4,7 +4,7 @@
 //! Walkable deep water exported against a real game install: closed (the default, or said), the export is the same to the byte;
 //! walkable, the deep water keeps the deep-water surface but is walked ground in the walkmesh, its tiles' path nodes cross it, the
 //! path check routes across it where the game's surfacemat.2da walks its row (and says so where it doesn't), and nothing but the walkmeshes, tile models and tileset changes. At swim depth, the walkmesh
-//! over it lies [`SWIM_DEPTH`] under the surface, on the bed where that is higher, with no step between. Ignored by default, because
+//! over it lies [`SWIM_DEPTH`] under the surface, on the bed where that is higher, with no step between; on a diving floor it goes down from there with no hole. Ignored by default, because
 //! it needs the game's files: `NWN_ROOT=<the game> cargo test --test deep_water -- --ignored`. It works in scratch folders.
 
 use std::collections::BTreeMap;
@@ -373,6 +373,125 @@ fn a_wider_short_swimmers_band_walks_the_bed_to_its_deep_end_with_no_step() {
     let deep = rows[&24];
     assert!(deep.0 > 0.8 - 1e-3 && deep.1 < 1.0 + 1e-3, "row 24 only at swim depth: {deep:?}");
     assert_eq!(water_z(&e), Some(2.9));
+}
+
+#[test]
+#[ignore = "needs the game's files: NWN_ROOT=<the game> cargo test --test deep_water -- --ignored"]
+fn a_diving_floor_goes_down_from_the_shore_with_no_hole_and_meets_at_the_tiles_borders() {
+    // An 80 m lake to 12 m deep, its bed rough and with a cliff across it; a pillar under the water and a rock out of it.
+    const TILES: usize = 9;
+    const SURFACE: f32 = 15.0;
+    let bed = |x: f32, y: f32| {
+        let near = |px: f32, py: f32, r: f32| (x - px).hypot(y - py) < r;
+        if near(45.0, 25.0, 2.0) {
+            return SURFACE - 0.4;
+        }
+        if near(45.0, 65.0, 3.0) {
+            return SURFACE + 2.0;
+        }
+        let shore = 40.0 - (x - 45.0).hypot(y - 45.0);
+        let rough = ((x * 1.6) as i32 * 7 + (y * 1.6) as i32 * 5) % 3;
+        let deep = if x > 50.0 { 12.0 } else { 6.0 + rough as f32 };
+        SURFACE - (shore / 2.0).min(deep).max(-1.0)
+    };
+    let n = TILES * 16 + 1;
+    let export = |run: &Run, export: serde_json::Value| {
+        let dir = run.root.join("areas");
+        let heights = (0..n * n).flat_map(|k| bed((k % n) as f32 * 0.625, (k / n) as f32 * 0.625).to_le_bytes());
+        std::fs::write(dir.join("dwl.f32"), heights.collect::<Vec<u8>>()).unwrap();
+        let header = serde_json::json!({
+            "name": "dwl", "tiles": TILES, "spacing": 0.625, "width": n, "height": n, "data": "dwl.f32",
+            "water": [{ "i": 72, "j": 72, "level": SURFACE }], "export": export,
+        });
+        let area = dir.join("dwl.json");
+        std::fs::write(&area, header.to_string()).unwrap();
+        (run.export(&area), area)
+    };
+    let rows = |deep: &str| serde_json::json!({ "deep_water": deep, "deep_water_surface": 24, "deep_water_short_surface": 25 });
+    let (swim, dive) = (Run::new("dive-swim"), Run::new("dive"));
+    let ((s, _), (d, area)) = (export(&swim, rows("swim")), export(&dive, rows("dive")));
+    assert_eq!(water_z(&d), Some(SURFACE));
+    // Each tile's faces in the area, by row (heights over the tile's base in its .are's Tile_Height, 5 m a step).
+    let faces = |files: &BTreeMap<String, Vec<u8>>| {
+        let are = area_gff(files, ".are");
+        let tiles = are.root.list("Tile_List").unwrap().to_vec();
+        let mut out = Vec::new();
+        for (t, tile) in tiles.iter().enumerate() {
+            let (tx, ty) = (t % TILES, t / TILES);
+            let base = tile.integer("Tile_Height").unwrap() as f32 * 5.0;
+            let (verts, tris) = wok(&files[&format!("dwl_{tx:02}{ty:02}.wok")]);
+            let place = |v: usize| [verts[v][0] + tx as f32 * 10.0 + 5.0, verts[v][1] + ty as f32 * 10.0 + 5.0, verts[v][2] + base];
+            out.extend(tris.into_iter().map(|(f, m)| ((tx, ty), f.map(place), m)));
+        }
+        out
+    };
+    let (swum, dived) = (faces(&s), faces(&d));
+    let middle = |c: &[[f32; 3]; 3]| [0, 1].map(|k| c.iter().map(|v| v[k]).sum::<f32>() / 3.0);
+    let out = |p: [f32; 2]| (p[0] - 45.0).hypot(p[1] - 45.0);
+    let rock = |p: [f32; 2]| (p[0] - 45.0).hypot(p[1] - 65.0);
+    // No hole: past the shallows, away from the rock, every face is the deep row's, and reaches the full depth.
+    let open: Vec<_> = dived.iter().filter(|(_, c, _)| out(middle(c)) < 34.0 && rock(middle(c)) > 5.0).collect();
+    assert!(open.len() > 100);
+    for (_, c, m) in &open {
+        assert_eq!(*m, 24, "at {:?}", middle(c));
+    }
+    let lowest = open.iter().flat_map(|(_, c, _)| c.map(|v| v[2])).fold(f32::MAX, f32::min);
+    assert!((lowest - (SURFACE - 12.0)).abs() < 0.3, "the floor goes to {lowest} m");
+    // (the rock is as closed as at swim depth)
+    assert!(dived.iter().any(|(_, c, m)| *m != 24 && (2.0..5.0).contains(&rock(middle(c)))));
+    // The shore: the shallow rows cover as much ground as at swim depth, their edges at most half a sample apart.
+    let area_of = |list: &[((usize, usize), [[f32; 3]; 3], u32)], row: u32| {
+        let on = list.iter().filter(|(_, c, m)| *m == row && out(middle(c)) > 30.0);
+        on.map(|(_, [a, b, c], _)| ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs() / 2.0).sum::<f32>()
+    };
+    for row in [WATER, 25] {
+        let (a, b) = (area_of(&swum, row), area_of(&dived, row));
+        assert!(a > 10.0 && (a - b).abs() < 0.31 * 240.0, "row {row} covers {a} m2 by the shore at swim depth, {b} diving");
+    }
+    // The tiles meet: each border's line, as each side has it, at the same height.
+    let mut borders: BTreeMap<(i32, i32, bool), Vec<Vec<[f32; 2]>>> = BTreeMap::new();
+    for t in 0..TILES * TILES {
+        let (tx, ty) = (t % TILES, t / TILES);
+        for (east, line, along) in [(true, tx, ty), (true, tx + 1, ty), (false, ty, tx), (false, ty + 1, tx)] {
+            let k = usize::from(!east);
+            let on = dived.iter().filter(|(at, _, m)| *at == (tx, ty) && *m != 7).flat_map(|(_, c, _)| c);
+            let mut side: Vec<[f32; 2]> = on.filter(|v| (v[k] - line as f32 * 10.0).abs() < 1e-3).map(|v| [v[1 - k], v[2]]).collect();
+            side.sort_by(|a, b| a[0].total_cmp(&b[0]));
+            side.dedup_by(|a, b| (a[0] - b[0]).abs() < 1e-3);
+            borders.entry((line as i32, along as i32, east)).or_default().push(side);
+        }
+    }
+    let height = |side: &[[f32; 2]], p: f32| {
+        side.windows(2).find(|w| (w[0][0]..=w[1][0]).contains(&p)).map(|w| {
+            let t = (p - w[0][0]) / (w[1][0] - w[0][0]).max(1e-6);
+            w[0][1] + (w[1][1] - w[0][1]) * t
+        })
+    };
+    let mut checked = 0;
+    for sides in borders.values().filter(|s| s.len() == 2) {
+        for (a, b) in [(&sides[0], &sides[1]), (&sides[1], &sides[0])] {
+            // (as near as the simplified walkmesh keeps to the plan's, 2 cm, whatever the setting)
+            for [p, z] in a.iter().filter(|v| v[1] <= SURFACE - SWIM_DEPTH) {
+                let other = height(b, *p).unwrap_or(f32::NAN);
+                assert!((other - z).abs() < 0.025, "a gap at a tile's border: {z} and {other} at {p}");
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 300);
+    // The path check: a lake with a shore; on a row the game walks, a route crosses it over the pillar and the cliff.
+    let check = |area: &Path| -> serde_json::Value {
+        serde_json::from_slice(&dive.output(&["check", "--json", area.to_str().unwrap()], &[]).stdout).unwrap()
+    };
+    let shoreless = |r: &serde_json::Value| r["warnings"].as_array().unwrap().iter().filter(|w| w["kind"] == "water_without_shore").count();
+    let report = check(&area);
+    assert_eq!((report["export_settings"]["deep_water"].as_str(), shoreless(&report)), (Some("dive"), 0));
+    let walked = Run::new("dive-walked");
+    let (_, area) = export(&walked, serde_json::json!({ "deep_water": "dive", "deep_water_surface": WATER }));
+    let report = check(&area);
+    assert_eq!(report["routes"]["ok"], report["routes"]["total"], "{}", report["warnings"]);
+    let said = walked.landscaper(&["sim", "22", "25", "68", "25"], &[("LS_HEIGHTMAP", &area)]);
+    assert!(said.contains("end: (68") || said.contains("end: (67.9"), "{said}");
 }
 
 /// Checks tile (1, 1)'s walkmesh `wok` over the channel under water at `level` with the short swimmers' band to `wade_to`: each

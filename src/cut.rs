@@ -172,6 +172,10 @@ pub struct Ground {
     pub deep_water: DeepWater,
     /// At swim depth, how deep the bed is walked ([`crate::heightmap::Heightmap::wade_to`]).
     pub wade_to: Option<f32>,
+    /// [`crate::export_settings::Settings::deep_from`].
+    pub deep_from: Option<f32>,
+    /// Its diving floor ([`crate::dive`]), worked out on first use.
+    floor: std::sync::OnceLock<crate::dive::Floor>,
 }
 
 impl Ground {
@@ -219,6 +223,7 @@ impl Ground {
         let s = crate::export_settings::Settings::of(header.json.get("export"), None);
         g.deep_water = s.deep_water;
         g.wade_to = s.wade_to();
+        g.deep_from = s.deep_from();
         Ok(g)
     }
 
@@ -249,6 +254,8 @@ impl Ground {
             levels,
             deep_water: DeepWater::Blocked,
             wade_to: None,
+            deep_from: None,
+            floor: Default::default(),
         })
     }
 
@@ -274,10 +281,26 @@ impl Ground {
         if self.deep_water == DeepWater::Blocked && !l.is_nan() && l - self.heights[k] > SHALLOW {
             return false;
         }
-        // (a swimmer's slope is the swim surface's: crate::heightmap::Heightmap::swim_at)
+        // (a swimmer's slope is the swim surface's or the diving floor's: crate::heightmap::Heightmap::swim_at, dive_at)
+        let floor = (self.deep_water == DeepWater::Dive && !self.water.is_empty()).then(|| {
+            self.floor.get_or_init(|| {
+                let ground = crate::dive::Ground {
+                    width: self.w,
+                    spacing: SPACING,
+                    bed: &self.heights,
+                    water: &self.water,
+                    wade_to: self.wade_to,
+                    deep_from: self.deep_from,
+                };
+                ground.floor(&|k| self.chasm[k], &|_| true)
+            })
+        });
         let swim = self.deep_water == DeepWater::Swim;
         let h = |di: isize, dj: isize| {
             let k = self.at(i + di, j + dj);
+            if let Some(f) = floor {
+                return f.z[k];
+            }
             let l = self.water_at(k);
             if swim && !l.is_nan() { crate::heightmap::swim_z(self.heights[k], l, self.wade_to) } else { self.heights[k] }
         };
@@ -1376,6 +1399,9 @@ mod tests {
         bed.deep_water = DeepWater::Swim;
         let (swum, _) = crossings("rivl", &h, &bed, &list);
         assert!(swum.iter().any(|c| over(&c)), "one at swimming depth");
+        bed.deep_water = DeepWater::Dive;
+        let (dived, _) = crossings("rivl", &h, &bed, &list);
+        assert!(dived.iter().any(|c| over(&c)), "one over the diving floor");
         j["crossingsOff"] = json!([c.key]);
         let (fewer, _) = crossings("rivl", &header(j), &g, &list);
         assert_eq!(fewer.len(), all.len() - 2);

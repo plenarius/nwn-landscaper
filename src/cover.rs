@@ -209,7 +209,7 @@ pub fn sheet() -> Rgba {
     for (k, p) in img.data.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let (x, y) = (k as u32 % img.width, k as u32 / img.width);
         let s = (x + COLUMN / 2) / COLUMN % SLOTS;
-        let own = (s % 2 == 0 && s >= 2).then(|| ADDED.get(((s - 2) / 2) as usize)).flatten();
+        let own = (s.is_multiple_of(2) && s >= 2).then(|| ADDED.get(((s - 2) / 2) as usize)).flatten();
         let [a, b, c] = *own.unwrap_or(&COLUMNS[((s + 2 * 16 - 1) / 2 % 16) as usize]);
         let t = 2.0 * (y as f32 + 0.5) / HIGH as f32;
         let (from, to, t) = if t < 1.0 { (a, b, t) } else { (b, c, t - 1.0) };

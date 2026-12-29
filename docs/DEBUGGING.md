@@ -49,7 +49,7 @@ A switch is on when it is set to anything (`LS_TIMING=1`); one that takes a valu
 | `LS_BLEND_GROUND` | `1` or `0`: every area's ground where textures meet blended in the game's shader, or baked, whatever the area chose (its Export dialog's ground setting) | *differs* |
 | `LS_OLD_FOOT_PAINT` | `1`: a steep face's paint smoothed onto the walkable ground at its foot, as before 2026-12-04 | *differs* |
 | `LS_TREE_PLACEABLES` | `1` or `0`: every area's trees (objects over 4 m tall) written as placeables, or baked, whatever the area chose (its Export dialog's trees as placeables) | *differs* |
-| `LS_WALK_DEEP_WATER` | `1`, `swim` or `0`: every area's deep water walked ground on its bed or at swimming depth (still the deep-water surface), or closed, whatever the area chose (its Export dialog's deep water) | *differs* |
+| `LS_WALK_DEEP_WATER` | `1`, `swim`, `dive` or `0`: every area's deep water walked ground on its bed, at swimming depth or on a diving floor (still the deep-water surface), or closed, whatever the area chose (its Export dialog's deep water) | *differs* |
 | `LS_RDO` | `1` or `0`: every area's baked pictures encoded for a smaller download, or not, whatever the area chose (its Export dialog's smaller download) | *differs* |
 | `LS_BLEND_MAP` | Pixels a side of each blended tile's score map (default 64) | *differs* |
 | `LS_SCORE_TGA32` | Every score map a 32-bit TGA (the old way), not 24-bit where it holds three paints or fewer | *differs* |

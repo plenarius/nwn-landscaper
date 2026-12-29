@@ -35,6 +35,7 @@ mod demostock;
 mod devpack;
 mod devtrial;
 mod dialog;
+mod dive;
 mod editor_area;
 mod export_id;
 mod export_settings;

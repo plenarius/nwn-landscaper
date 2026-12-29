@@ -882,6 +882,16 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
         }
     }
     warnings.splice(0..0, unwalked_warnings(&hm, &unwalked, &stopped));
+    // (not of a puddle)
+    for (at, size) in hm.shoreless().into_iter().filter(|w| w.1 >= 10.0) {
+        warnings.push(serde_json::json!({
+            "kind": "water_without_shore", "at": at, "area": size,
+            "why": format!(
+                "about {size:.0} m² of water to dive in has no shore a creature can walk in from, so its diving floor lies at full \
+                 depth everywhere: slope a bank down into it, or bring players in by a door or a script"
+            ),
+        }));
+    }
     lap("long routes");
     // Each bridge walked end to end, from 3 m before one end to 3 m past the other: on its deck layer where it has stacked tiles
     // (stack.rs), else on the area's own walkmesh, its deck pressed into it.
