@@ -1600,7 +1600,7 @@ pub(super) fn walkmesh_on(
 }
 
 /// [`walkmesh_on`] of a tile whose level is `base`, every face `masonry` says a wall touches blocked, its corners walkable or not.
-fn walkmesh_walled(
+pub(super) fn walkmesh_walled(
     tx: usize,
     ty: usize,
     point: &(dyn Fn(f32, f32, f32) -> (f32, bool) + Sync),

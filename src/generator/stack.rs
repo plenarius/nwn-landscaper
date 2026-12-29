@@ -68,12 +68,12 @@ pub(super) fn deck_tiles() -> Arc<Vec<bool>> {
 }
 
 /// Whether area point (x, y) is ground straight past a deck's end, within its width and a tile of it, and less than [`HEADROOM`]
-/// under that end: what a creature steps onto off the deck.
-fn ahead(bridges: &[Bridge], x: f32, y: f32) -> bool {
+/// under that end (`ground` its height): what a creature steps onto off the deck.
+fn ahead(bridges: &[Bridge], ground: f32, x: f32, y: f32) -> bool {
     bridges.iter().any(|b| {
         let (along, across) = b.frame(x, y);
         let past = if along < 0.0 { Some((-along, b.z[0])) } else { (along > b.length()).then(|| (along - b.length(), b.z[1])) };
-        past.is_some_and(|(by, end)| by <= TILE && across.abs() <= b.width / 2.0 && end - walk_ground(x, y) < HEADROOM)
+        past.is_some_and(|(by, end)| by <= TILE && across.abs() <= b.width / 2.0 && end - ground < HEADROOM)
     })
 }
 
@@ -222,7 +222,7 @@ pub(super) fn deck_view(kept: &[Option<(Walk, char, u8)>]) -> Option<DeckView> {
     let mut both = kept.to_vec();
     for i in (0..stacked.len()).filter(|&i| stacked[i] && kept[i].is_none()) {
         let floor = walkmesh_on(i % w, i / w, &|x, y, step| pressed.point(x, y, step), &|x, y| pressed.on_deck(x, y));
-        both[i] = Some((placed(&floor, &on_deck(i), i % w, i / w), 'A', 0));
+        both[i] = Some((placed(&floor, &on_deck(i), Meet::Planned, i % w, i / w), 'A', 0));
     }
     let mut walks: Vec<Walk> = (0..stacked.len()).map(|i| both[i].as_ref().map_or_else(|| on_deck(i), |k| k.0.clone())).collect();
     let nodes = plan_rounds_with(&mut walks, &both);
@@ -238,7 +238,7 @@ pub(super) fn deck_view(kept: &[Option<(Walk, char, u8)>]) -> Option<DeckView> {
             // the floor layer, which has them too, and the deck layer goes on.
             let rests = |walk: &Walk, f: [u32; 3]| {
                 let ([x, y, _], b) = deck_of(bridges, walk, f, i % w, i / w);
-                if b.is_some() { pressed.over(x, y).is_none() } else { ahead(bridges, x, y) }
+                if b.is_some() { pressed.over(x, y).is_none() } else { ahead(bridges, walk_ground(x, y), x, y) }
             };
             held[i].as_ref().map_or_else(|| on_deck(i).shut_below(split[i], rests), |k| k.0.clone())
         })
@@ -400,8 +400,18 @@ fn unwalked() -> std::collections::HashSet<u32> {
 /// faces on the deck where the floor layer has none walkable, first (the client takes the first walkable face under a point);
 /// then the floor layer's, but for its non-walkable faces in a creature's way on the deck (a cliff under its end); welded where
 /// they meet, the client following shared edges only. The floor layer tile keeps those faces: the server walks the layer tiles.
-pub(super) fn placed(floor: &Walk, deck: &Walk, tx: usize, ty: usize) -> Walk {
-    placed_on(&bridges(), tile_level(tx, ty) as f32 * transition(), &unwalked(), floor, deck, tx, ty)
+pub(super) fn placed(floor: &Walk, deck: &Walk, meet: Meet, tx: usize, ty: usize) -> Walk {
+    placed_on(&bridges(), tile_level(tx, ty) as f32 * transition(), &unwalked(), floor, deck, meet, tx, ty)
+}
+
+/// How a placed tile's two layers are cut where they meet ([`shares`]).
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Meet {
+    /// As the plan has them, which needs only what is walkable on the tile's edges: each floor face whole where its middle is near the
+    /// deck. A finer cut here changes the path nodes of tiles whose walkmesh it doesn't.
+    Planned,
+    /// As clients click on them: one floor, joined edge to edge.
+    Joined,
 }
 
 /// [`placed`], of these bridges, the tile's base `base` and the surfaces `unwalked` the game doesn't walk.
@@ -411,36 +421,46 @@ fn placed_on(
     unwalked: &std::collections::HashSet<u32>,
     floor: &Walk,
     deck: &Walk,
+    meet: Meet,
     tx: usize,
     ty: usize,
 ) -> Walk {
     let walks = |m: u32| !unwalked.contains(&m);
     let corners = |w: &Walk, f: [u32; 3]| f.map(|v| w.verts[v as usize]);
-    // Where the deck rests on a bank the floor layer has it too: the deck layer's faces there only where the floor's leave off,
-    // cut along them. (A simplified deck face can reach from the bank far over the water: kept or left out whole, it covered the
+    // Where the deck rests on a bank the floor layer has it too: each patch of floor is one layer's ([`shares`]), cut along the
+    // other's faces. (A simplified deck face can reach from the bank far over the water: kept or left out whole, it covered the
     // floor's twice or left a hole.) Deep water at the deck's height is no deck.
-    let cover: Vec<[[f32; 3]; 3]> = floor.faces.iter().filter(|(_, m)| walks(*m)).map(|(f, _)| corners(floor, *f)).collect();
+    let (ox, oy) = (tx as f32 * TILE + TILE / 2.0, ty as f32 * TILE + TILE / 2.0);
+    let deck_corner = |p: [f32; 3]| bridges.iter().any(|b| b.deck_at(p[0] + ox, p[1] + oy).is_some_and(|d| (d - base - p[2]).abs() < SAME));
+    // The deck's faces, and the walkable ones down from its side to ground beside it, which a creature on it walks too.
+    let decks: Vec<([[f32; 3]; 3], u32)> = deck
+        .faces
+        .iter()
+        .map(|(f, m)| (*f, corners(deck, *f), *m))
+        .filter(|(f, t, m)| {
+            deck_over(bridges, base, deck, *f, tx, ty).1.is_some()
+                || (meet == Meet::Joined && walks(*m) && t.iter().any(|p| deck_corner(*p)))
+        })
+        .map(|(_, t, m)| (t, m))
+        .collect();
+    let cover: Vec<([[f32; 3]; 3], u32)> = floor.faces.iter().filter(|(_, m)| walks(*m)).map(|(f, m)| (corners(floor, *f), *m)).collect();
     let mut top: Vec<([[f32; 3]; 3], u32)> = Vec::new();
-    for (f, m) in &deck.faces {
-        if deck_over(bridges, base, deck, *f, tx, ty).1.is_none() {
-            continue;
-        }
-        let t = corners(deck, *f);
-        let mut pieces = vec![t.map(|p| [p[0], p[1]]).to_vec()];
-        for c in cover.iter().filter(|c| overlap(&t, c)) {
-            let mid = [0, 1].map(|i| (c[0][i] + c[1][i] + c[2][i]) / 3.0);
-            if (plane_z(&t, mid[0], mid[1]) - (c[0][2] + c[1][2] + c[2][2]) / 3.0).abs() < 0.25 {
-                pieces = pieces.iter().flat_map(|p| minus(p, c)).collect();
-            }
-        }
-        for p in pieces {
-            for k in 1..p.len() - 1 {
-                let tri = [p[0], p[k], p[k + 1]].map(|q| [q[0], q[1], plane_z(&t, q[0], q[1])]);
-                if area(&tri) > 1e-6 {
-                    top.push((tri, *m));
-                }
-            }
-        }
+    for (t, m) in &decks {
+        let lost: Vec<Vec<[f32; 2]>> = cover
+            .iter()
+            .flat_map(|(c, _)| {
+                let [floors, decks] = shares(t, c, meet);
+                // (A non-walkable deck face covers no floor.)
+                [Some(floors), (!walks(*m)).then_some(decks)]
+            })
+            .flatten()
+            .collect();
+        top.extend(without(t, &lost).into_iter().map(|t| (t, *m)));
+    }
+    let mut ground: Vec<([[f32; 3]; 3], u32)> = Vec::new();
+    for (t, m) in &cover {
+        let lost: Vec<Vec<[f32; 2]>> = decks.iter().filter(|(_, m)| walks(*m)).map(|(d, _)| shares(d, t, meet)[1].clone()).collect();
+        ground.extend(without(t, &lost).into_iter().map(|t| (t, *m)));
     }
     let walked: Vec<[[f32; 3]; 3]> = top.iter().filter(|(_, m)| walks(*m)).map(|(t, _)| *t).collect();
     let in_way = |t: [[f32; 3]; 3]| {
@@ -450,19 +470,10 @@ fn placed_on(
             hi > dlo - CLEAR_BELOW && lo < dhi + CLEAR_ABOVE && overlap(d, &t)
         })
     };
-    let low = floor.faces.iter().filter(|(f, m)| walks(*m) || !in_way(corners(floor, *f)));
-    // One vertex a point, so the deck and the ground share theirs where they meet.
-    let (mut verts, mut at) = (Vec::new(), std::collections::HashMap::new());
-    let mut index = |p: [f32; 3]| {
-        *at.entry(p.map(|c| (c * 1000.0).round() as i64)).or_insert_with(|| {
-            verts.push(p);
-            verts.len() as u32 - 1
-        })
-    };
-    let whole = |(f, _): &([u32; 3], u32)| f[0] != f[1] && f[1] != f[2] && f[2] != f[0];
-    let mut faces: Vec<([u32; 3], u32)> = top.iter().map(|(t, m)| (t.map(&mut index), *m)).filter(whole).collect();
-    faces.extend(low.map(|(f, m)| (f.map(|v| index(floor.verts[v as usize])), *m)).filter(whole));
-    let faces = weld(&verts, faces, &walks);
+    let blocked = floor.faces.iter().map(|(f, m)| (corners(floor, *f), *m)).filter(|(t, m)| !walks(*m) && !in_way(*t));
+    let step = if meet == Meet::Joined { JOIN } else { 1e-3 };
+    let (verts, faces) = joined(top, ground, blocked, step, &walks);
+    let faces = weld(&verts, faces, step, &walks);
     let used: std::collections::HashSet<u32> = faces.iter().flat_map(|(f, _)| *f).collect();
     // (No vertex left only to a dropped face.)
     let keep: Vec<u32> = (0..verts.len() as u32).filter(|v| used.contains(v)).collect();
@@ -471,6 +482,117 @@ fn placed_on(
         new[v as usize] = k as u32;
     }
     Walk::new(keep.iter().map(|&v| verts[v as usize]).collect(), faces.into_iter().map(|(f, m)| (f.map(|v| new[v as usize]), m)).collect())
+}
+
+/// Where a deck face and a floor face are this near (m) all over what they share, they are the same floor. (More than twice
+/// [`super::simplify::WALK_HEIGHT`]: each layer is simplified on its own.)
+const SAME: f32 = 0.1;
+/// Where one layer's floor leaves off and the other's goes on, a step up to this (m) between them is closed: they share the edge.
+const JOIN: f32 = 0.25;
+/// Points nearer than this (m) seen from above are one.
+const POINT: f32 = 2e-3;
+
+/// What deck face `d` and floor face `c`, both walkable, share seen from above: the parts (convex, or empty) the floor's face
+/// keeps and the deck's. The whole is the floor's where they are the [`SAME`], the deck's where the floor falls away under it, and
+/// cut where they cross. Ground [`OVER`] under the deck is a floor of its own: neither's. (But see [`Meet::Planned`].)
+fn shares(d: &[[f32; 3]; 3], c: &[[f32; 3]; 3], meet: Meet) -> [Vec<[f32; 2]>; 2] {
+    if !overlap(d, c) {
+        return [Vec::new(), Vec::new()];
+    }
+    let turn = turn(c);
+    let both = (0..3).fold(d.map(|p| [p[0], p[1]]).to_vec(), |p, k| cut(&p, |q| side(c[k], c[(k + 1) % 3], q) * turn));
+    let gap = |q: [f32; 2]| plane_z(d, q[0], q[1]) - plane_z(c, q[0], q[1]);
+    if meet == Meet::Planned {
+        let middle = [0, 1].map(|i| (c[0][i] + c[1][i] + c[2][i]) / 3.0);
+        return [if gap(middle).abs() < 0.25 { both } else { Vec::new() }, Vec::new()];
+    }
+    let (lo, hi) = both.iter().map(|q| gap(*q)).fold((f32::MAX, f32::MIN), |(lo, hi), g| (lo.min(g), hi.max(g)));
+    let near = cut(&cut(&both, |q| OVER - gap(q)), |q| OVER + gap(q));
+    if hi <= SAME {
+        [near, Vec::new()]
+    } else if lo >= -SAME {
+        [Vec::new(), near]
+    } else {
+        [cut(&near, |q| -gap(q)), cut(&near, gap)]
+    }
+}
+
+/// Triangle `t` less the convex polygons `lost`, in triangles on its plane.
+fn without(t: &[[f32; 3]; 3], lost: &[Vec<[f32; 2]>]) -> Vec<[[f32; 3]; 3]> {
+    let mut pieces = vec![t.map(|p| [p[0], p[1]]).to_vec()];
+    let mut whole = true;
+    for c in lost.iter().filter(|c| c.len() >= 3) {
+        pieces = pieces.iter().flat_map(|p| minus(p, c)).collect();
+        whole = false;
+    }
+    if whole {
+        return vec![*t];
+    }
+    let fan = |p: &Vec<[f32; 2]>| {
+        (1..p.len() - 1).map(|k| [p[0], p[k], p[k + 1]].map(|q| [q[0], q[1], plane_z(t, q[0], q[1])])).collect::<Vec<_>>()
+    };
+    pieces.iter().flat_map(fan).filter(|t| area(t) > 1e-6).collect()
+}
+
+/// The faces of the deck `top`, the walkable `ground` and the `blocked` ground, in that order, on shared vertices: one a point, the
+/// ground's where the deck meets it at most `step` (m) over or under.
+fn joined(
+    top: Vec<([[f32; 3]; 3], u32)>,
+    ground: Vec<([[f32; 3]; 3], u32)>,
+    blocked: impl Iterator<Item = ([[f32; 3]; 3], u32)>,
+    step: f32,
+    walks: &dyn Fn(u32) -> bool,
+) -> (Vec<[f32; 3]>, Vec<([u32; 3], u32)>) {
+    let mut verts: Vec<[f32; 3]> = Vec::new();
+    // The vertex at `p`, at most `off` from its height: the nearest there is, else a new one at `new`'s height.
+    let mut index = |p: [f32; 3], off: f32, new: &dyn Fn([f32; 3]) -> f32| {
+        let near = |v: &[f32; 3]| (v[0] - p[0]).hypot(v[1] - p[1]) < POINT && (v[2] - p[2]).abs() <= off;
+        let found = (0..verts.len()).filter(|&k| near(&verts[k])).min_by(|&a, &b| {
+            let to = |k: usize| (verts[k][2] - p[2]).abs();
+            to(a).total_cmp(&to(b))
+        });
+        found.unwrap_or_else(|| {
+            verts.push([p[0], p[1], new(p)]);
+            verts.len() - 1
+        }) as u32
+    };
+    let own = |p: [f32; 3]| p[2];
+    let low: Vec<_> = ground.iter().map(|(t, m)| (t.map(|p| index(p, POINT, &own)), *m)).collect();
+    // (Along the ground's edges the deck's vertices lie on them.)
+    let on_ground = |p: [f32; 3]| {
+        let at = |(a, b): ([f32; 3], [f32; 3])| along(a, b, p).map(|t| a[2] + (b[2] - a[2]) * t).filter(|z| (z - p[2]).abs() <= step);
+        let edges = ground.iter().flat_map(|(t, _)| (0..3).map(|k| (t[k], t[(k + 1) % 3])));
+        edges.filter_map(at).min_by(|a, b| (a - p[2]).abs().total_cmp(&(b - p[2]).abs())).unwrap_or(p[2])
+    };
+    let whole = |(f, _): &([u32; 3], u32)| f[0] != f[1] && f[1] != f[2] && f[2] != f[0];
+    let mut faces: Vec<_> = top
+        .iter()
+        .map(|(t, m)| if walks(*m) { (t.map(|p| index(p, step, &on_ground)), *m) } else { (t.map(|p| index(p, POINT, &own)), *m) })
+        .collect();
+    faces.extend(low);
+    faces.extend(blocked.map(|(t, m)| (t.map(|p| index(p, 5e-4, &own)), m)));
+    faces.retain(whole);
+    (verts, faces)
+}
+
+/// How far along the edge from `a` to `b` (0 to 1) point `p` lies, seen from above; None when not on it, or at an end.
+fn along(a: [f32; 3], b: [f32; 3], p: [f32; 3]) -> Option<f32> {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let len = dx.hypot(dy);
+    let t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (len * len);
+    let off = side(a, b, [p[0], p[1]]).abs() / len;
+    (len > 0.0 && off < POINT && t * len > POINT && (1.0 - t) * len > POINT).then_some(t)
+}
+
+/// Which side of the line from `a` to `b` point `q` is, seen from above: over 0 to its left.
+fn side(a: [f32; 3], b: [f32; 3], q: [f32; 2]) -> f32 {
+    (b[0] - a[0]) * (q[1] - a[1]) - (b[1] - a[1]) * (q[0] - a[0])
+}
+
+/// 1 for a triangle counter-clockwise seen from above, -1 for a clockwise one, 0 for an upright one.
+fn turn(t: &[[f32; 3]; 3]) -> f32 {
+    let s = side(t[0], t[1], [t[2][0], t[2][1]]);
+    if s.abs() < 1e-9 { 0.0 } else { s.signum() }
 }
 
 /// Triangle `t`'s plane's height at (x, y), past its edges too.
@@ -490,22 +612,23 @@ fn area(t: &[[f32; 3]; 3]) -> f32 {
     ((t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[2][0] - t[0][0]) * (t[1][1] - t[0][1])).abs() / 2.0
 }
 
-/// Convex polygon `p` (seen from above) less triangle `c`: the convex pieces of it outside each of `c`'s edges in turn.
-fn minus(p: &[[f32; 2]], c: &[[f32; 3]; 3]) -> Vec<Vec<[f32; 2]>> {
-    let turn = (c[1][0] - c[0][0]) * (c[2][1] - c[0][1]) - (c[2][0] - c[0][0]) * (c[1][1] - c[0][1]);
-    if turn.abs() < 1e-9 {
+/// Convex polygon `p` (seen from above) less convex polygon `c`: the convex pieces of it outside each of `c`'s edges in turn.
+fn minus(p: &[[f32; 2]], c: &[[f32; 2]]) -> Vec<Vec<[f32; 2]>> {
+    let flat = |q: [f32; 2]| [q[0], q[1], 0.0];
+    let turned: f32 = (1..c.len() - 1).map(|k| side(flat(c[0]), flat(c[k]), c[k + 1])).sum();
+    if turned.abs() < 1e-6 {
         return vec![p.to_vec()];
     }
+    // > 0 inside `c`, whichever way round it is.
+    let inner = |k: usize, q: [f32; 2]| side(flat(c[k]), flat(c[(k + 1) % c.len()]), q) * turned.signum();
+    let edges = (0..c.len()).filter(|&k| (c[k][0] - c[(k + 1) % c.len()][0]).hypot(c[k][1] - c[(k + 1) % c.len()][1]) > 1e-5);
     let (mut rest, mut out) = (p.to_vec(), Vec::new());
-    for k in 0..3 {
-        let (a, b) = (c[k], c[(k + 1) % 3]);
-        // > 0 inside the triangle, whichever way round it is.
-        let side = |q: [f32; 2]| ((b[0] - a[0]) * (q[1] - a[1]) - (b[1] - a[1]) * (q[0] - a[0])) * turn.signum();
-        let outside = cut(&rest, |q| -side(q));
+    for k in edges {
+        let outside = cut(&rest, |q| -inner(k, q));
         if outside.len() >= 3 {
             out.push(outside);
         }
-        rest = cut(&rest, side);
+        rest = cut(&rest, |q| inner(k, q));
         if rest.len() < 3 {
             break;
         }
@@ -531,25 +654,26 @@ fn cut(p: &[[f32; 2]], side: impl Fn([f32; 2]) -> f32) -> Vec<[f32; 2]> {
 }
 
 /// `faces` (the deck's first, then the ground's) split where a walkable vertex lies inside an edge, so they meet
-/// edge to edge: the deck and the ground, and the deck's pieces cut along the ground's.
-fn weld(verts: &[[f32; 3]], mut faces: Vec<([u32; 3], u32)>, walks: &dyn Fn(u32) -> bool) -> Vec<([u32; 3], u32)> {
+/// edge to edge: the deck and the ground, and the deck's pieces cut along the ground's. A walkable edge at most `step` (m) over or
+/// under the vertex goes to it; a wall stays where it is.
+fn weld(verts: &[[f32; 3]], mut faces: Vec<([u32; 3], u32)>, step: f32, walks: &dyn Fn(u32) -> bool) -> Vec<([u32; 3], u32)> {
     // (In order, so an export is the same each time.)
     let walked: std::collections::BTreeSet<u32> = faces.iter().filter(|(_, m)| walks(*m)).flat_map(|(f, _)| *f).collect();
-    let inside = |a: [f32; 3], b: [f32; 3], p: [f32; 3]| {
-        let d: [f32; 3] = std::array::from_fn(|i| b[i] - a[i]);
-        let len2 = d.iter().map(|c| c * c).sum::<f32>();
-        let t = (0..3).map(|i| (p[i] - a[i]) * d[i]).sum::<f32>() / len2;
-        let off = (0..3).map(|i| (a[i] + d[i] * t - p[i]).powi(2)).sum::<f32>().sqrt();
-        len2 > 0.0 && t * len2.sqrt() > 1e-3 && (1.0 - t) * len2.sqrt() > 1e-3 && off < 1e-3
-    };
+    let inside =
+        |a: [f32; 3], b: [f32; 3], p: [f32; 3], off: f32| along(a, b, p).is_some_and(|t| (a[2] + (b[2] - a[2]) * t - p[2]).abs() <= off);
     let mut k = 0;
     while k < faces.len() {
         let (f, m) = faces[k];
+        let off = if walks(m) { step } else { 1e-3 };
         let split = (0..3).find_map(|e| {
-            let (a, b) = (f[e], f[(e + 1) % 3]);
-            walked.iter().find(|&&v| inside(verts[a as usize], verts[b as usize], verts[v as usize])).map(|&v| (e, v))
+            let (a, b) = (verts[f[e] as usize], verts[f[(e + 1) % 3] as usize]);
+            walked.iter().find(|&&v| inside(a, b, verts[v as usize], off)).map(|&v| (e, v))
         });
         match split {
+            // A sliver: the faces past its long edge are split at the same vertex, and close over it.
+            Some((e, v)) if v == f[(e + 2) % 3] => {
+                faces.remove(k);
+            }
             Some((e, v)) => {
                 let (a, b, c) = (f[e], f[(e + 1) % 3], f[(e + 2) % 3]);
                 faces[k] = ([a, v, c], m);
@@ -695,7 +819,7 @@ mod tests {
     fn a_deck_edge_passing_a_ground_vertex_is_split_there() {
         // Deck face 0 has its edge (0,0)-(2,0); ground face 1 meets it at (1,0) only.
         let verts = [[0.0, 0.0, 1.0], [2.0, 0.0, 1.0], [1.0, 1.0, 1.0], [1.0, 0.0, 1.0], [1.0, -1.0, 1.0], [0.0, 0.0, 1.0]];
-        let faces = weld(&verts, vec![([0, 1, 2], 5), ([5, 4, 3], 3)], &|m| m != MAT_NONWALK);
+        let faces = weld(&verts, vec![([0, 1, 2], 5), ([5, 4, 3], 3)], JOIN, &|m| m != MAT_NONWALK);
         assert_eq!(faces, [([0, 3, 2], 5), ([3, 1, 2], 5), ([5, 4, 3], 3)]);
     }
 
@@ -726,7 +850,7 @@ mod tests {
         }
         let floor = Walk::new(verts, faces);
         let unwalked = [MAT_NONWALK, 17].into_iter().collect();
-        let w = placed_on(&[b], 0.0, &unwalked, &floor, &deck, 0, 0);
+        let w = placed_on(&[b], 0.0, &unwalked, &floor, &deck, Meet::Joined, 0, 0);
         let on_deck: Vec<usize> = (0..w.faces.len())
             .filter(|&k| !unwalked.contains(&w.faces[k].1) && w.faces[k].0.iter().all(|&v| (w.verts[v as usize][2] - 1.0).abs() < 1e-3))
             .collect();
@@ -773,6 +897,195 @@ mod tests {
         let s = |a: [f32; 3], b: [f32; 3]| (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]);
         let (d1, d2, d3) = (s(t[0], t[1]), s(t[1], t[2]), s(t[2], t[0]));
         (d1 >= 0.0 && d2 >= 0.0 && d3 >= 0.0) || (d1 <= 0.0 && d2 <= 0.0 && d3 <= 0.0)
+    }
+
+    /// A dock out over a sloping bank, across several tiles: its bridge, and the ground's height at an area point.
+    struct Dock {
+        bridge: Bridge,
+        ground: fn(f32, f32) -> f32,
+    }
+
+    /// Its area's tiles a side.
+    const DOCK_TILES: usize = 4;
+
+    impl Dock {
+        fn new(from: [f32; 2], to: [f32; 2], width: f32, z: [f32; 2], ground: fn(f32, f32) -> f32) -> Dock {
+            Dock { bridge: Bridge { from, to, line: heightmap::Line::of(from, &[], to), width, z, ..bridge() }, ground }
+        }
+
+        /// The deck where it is over walkable ground, as [`Pressed::over_ground`] has it.
+        fn over(&self, x: f32, y: f32) -> Option<f32> {
+            self.bridge.deck_at(x, y).filter(|d| d - (self.ground)(x, y) > OVER)
+        }
+
+        /// Tile (tx, ty)'s floor and deck layers as an export writes them, and whether it is stacked.
+        fn layers(&self, tx: usize, ty: usize) -> (Walk, Walk, bool) {
+            let deck_at = |x: f32, y: f32| self.bridge.deck_at(x, y);
+            let mesh = |point: &(dyn Fn(f32, f32, f32) -> (f32, bool) + Sync), deck: &(dyn Fn(f32, f32) -> bool + Sync)| {
+                super::super::plan::walkmesh_walled(tx, ty, point, deck, &|_| false, 0.0)
+            };
+            let rests = |x: f32, y: f32| deck_at(x, y).filter(|_| self.over(x, y).is_none());
+            let floor = mesh(&|x, y, _| (rests(x, y).unwrap_or_else(|| (self.ground)(x, y)), false), &|x, y| rests(x, y).is_some());
+            let deck = mesh(&|x, y, _| (deck_at(x, y).unwrap_or_else(|| (self.ground)(x, y)), false), &|x, y| deck_at(x, y).is_some());
+            let (mut low, mut high) = (f32::MIN, f32::MAX);
+            for (x, y) in points(tx, ty) {
+                if let Some(d) = self.over(x, y) {
+                    (low, high) = (low.max((self.ground)(x, y)), high.min(d));
+                }
+            }
+            let bridges = [self.bridge.clone()];
+            let deck = deck.shut_below((low + high) / 2.0, |w, f| {
+                let ([x, y, _], b) = deck_over(&bridges, 0.0, w, f, tx, ty);
+                if b.is_some() { self.over(x, y).is_none() } else { ahead(&bridges, (self.ground)(x, y), x, y) }
+            });
+            (floor.simplified(), deck.simplified(), low > f32::MIN)
+        }
+
+        /// Every tile: (its placed walkmesh, its deck layer if stacked).
+        fn placed(&self) -> Vec<(Walk, Option<Walk>)> {
+            let unwalked = [MAT_NONWALK, 17].into_iter().collect();
+            (0..DOCK_TILES * DOCK_TILES)
+                .map(|i| {
+                    let (tx, ty) = (i % DOCK_TILES, i / DOCK_TILES);
+                    let (floor, deck, stacked) = self.layers(tx, ty);
+                    if !stacked {
+                        return (floor, None);
+                    }
+                    (placed_on(std::slice::from_ref(&self.bridge), 0.0, &unwalked, &floor, &deck, Meet::Joined, tx, ty), Some(deck))
+                })
+                .collect()
+        }
+    }
+
+    /// Docks over banks: straight and slanting over the tiles, level and sloped, over banks steep and gentle, along and across them.
+    fn docks() -> &'static [(Dock, Vec<(Walk, Option<Walk>)>)] {
+        static DOCKS: std::sync::LazyLock<Vec<(Dock, Vec<(Walk, Option<Walk>)>)>> = std::sync::LazyLock::new(|| {
+            let docks = banks();
+            let placed = crate::generator::plan::in_parallel_on(docks.len(), &docks.iter().collect::<Vec<_>>(), Dock::placed);
+            docks.into_iter().zip(placed).collect()
+        });
+        &DOCKS
+    }
+
+    fn banks() -> Vec<Dock> {
+        let bank = |x: f32, y: f32| 4.0 - 0.3 * (x - 9.0 - 0.35 * (y - 15.0)).clamp(0.0, 20.0);
+        let rough = |x: f32, y: f32| 4.0 - 0.22 * (x - 7.0).clamp(0.0, 24.0) + 0.25 * (x * 0.9).sin() * (y * 0.7).cos();
+        let side = |x: f32, y: f32| 4.0 - 0.25 * (y - 10.0).clamp(0.0, 14.0) - 0.05 * (x - 6.0).max(0.0);
+        vec![
+            Dock::new([6.0, 15.0], [36.0, 15.0], 4.0, [4.0, 3.2], bank),
+            Dock::new([6.3, 13.1], [35.0, 18.9], 3.4, [4.1, 3.4], bank),
+            Dock::new([5.0, 22.2], [33.0, 12.4], 5.0, [4.0, 4.0], rough),
+            Dock::new([4.0, 11.6], [36.0, 14.7], 4.4, [4.0, 3.3], side),
+        ]
+    }
+
+    /// The walkable corners of `w`'s faces.
+    fn walkable(w: &Walk) -> Vec<[[f32; 3]; 3]> {
+        w.faces.iter().filter(|(_, m)| *m != MAT_NONWALK).map(|(f, _)| f.map(|v| w.verts[v as usize])).collect()
+    }
+
+    /// The heights of the triangles `t` over (x, y).
+    fn heights(t: &[[[f32; 3]; 3]], x: f32, y: f32) -> Vec<f32> {
+        t.iter().filter(|t| inside(t, x, y)).map(|t| plane_z(t, x, y)).collect()
+    }
+
+    /// Points 0.25 m apart on a stacked tile's deck, and those with no walkable face of the placed tile within 0.3 m of its height.
+    fn holes((d, tiles): &(Dock, Vec<(Walk, Option<Walk>)>)) -> (usize, usize) {
+        let (mut all, mut holes) = (0, 0);
+        for (i, (placed, deck)) in tiles.iter().enumerate() {
+            let Some(deck) = deck else { continue };
+            let (placed, deck) = (walkable(placed), walkable(deck));
+            for k in 0..40 * 40 {
+                let (x, y) = ((k % 40) as f32 * 0.25 - 4.873, (k / 40) as f32 * 0.25 - 4.871);
+                let area = ((i % DOCK_TILES) as f32 * TILE + x + TILE / 2.0, (i / DOCK_TILES) as f32 * TILE + y + TILE / 2.0);
+                let Some(z) = d.bridge.deck_at(area.0, area.1) else { continue };
+                if heights(&deck, x, y).iter().any(|h| (h - z).abs() < 0.1) {
+                    all += 1;
+                    holes += usize::from(!heights(&placed, x, y).iter().any(|h| (h - z).abs() < 0.3));
+                }
+            }
+        }
+        (all, holes)
+    }
+
+    /// The tiles `walks`, for the client's straight-line test.
+    fn area_of(walks: &[&Walk]) -> crate::sim::Area {
+        let tile = |w: &&Walk| crate::sim::TileInput {
+            verts: w.verts.clone(),
+            faces: w.faces.iter().map(|(f, m)| (*f, *m != MAT_NONWALK)).collect(),
+            letter: 'A',
+            pn_orient: 0,
+            orient: 0,
+            level: 0,
+        };
+        crate::sim::Area::new(DOCK_TILES as i32, DOCK_TILES as i32, walks.iter().map(tile).collect(), 5.0)
+    }
+
+    /// Straight lines between points of the bank past the dock's end and of its deck, both ways: those a creature on the deck layer
+    /// walks, and those of them the client passes on the placed tiles.
+    fn clicks((d, tiles): &(Dock, Vec<(Walk, Option<Walk>)>)) -> (usize, usize) {
+        let placed = area_of(&tiles.iter().map(|(w, _)| w).collect::<Vec<_>>());
+        let deck = area_of(&tiles.iter().map(|(w, deck)| deck.as_ref().unwrap_or(w)).collect::<Vec<_>>());
+        let passes = |area: &crate::sim::Area, p: (f32, f32), q: (f32, f32)| {
+            let query = crate::sim::Query::player(p, q);
+            crate::sim::area::Planner::new(area, &query, false).test_direct_line(p.0, p.1, q.0, q.1, query.rad, query.hgt) == 1
+        };
+        let (b, t) = (&d.bridge, d.bridge.line.tangent(0.0));
+        let at = |along: f32, across: f32| (b.from[0] + t[0] * along - t[1] * across, b.from[1] + t[1] * along + t[0] * across);
+        let across = |k: usize| (k % 4) as f32 * 0.7 - 1.06;
+        let (mut walked, mut passed) = (0, 0);
+        for bank in 0..12 {
+            let from = at(-0.4 - 0.31 * (bank / 4) as f32, across(bank));
+            for deck_at in 0..60 {
+                let to = at(1.0 + (b.length() - 2.0) * (deck_at / 4) as f32 / 14.0, across(deck_at));
+                for (p, q) in [(from, to), (to, from)] {
+                    if passes(&deck, p, q) {
+                        walked += 1;
+                        passed += usize::from(passes(&placed, p, q));
+                    }
+                }
+            }
+        }
+        (walked, passed)
+    }
+
+    #[test]
+    fn a_dock_over_a_sloping_bank_has_no_holes_in_its_deck() {
+        let found: Vec<_> = docks().iter().map(holes).collect();
+        assert!(found.iter().all(|(all, holes)| *all > 500 && *holes == 0), "(points, holes) by dock: {found:?}");
+    }
+
+    #[test]
+    fn a_straight_click_from_the_bank_reaches_a_docks_deck() {
+        let found: Vec<_> = docks().iter().map(clicks).collect();
+        assert!(
+            found.iter().all(|(walked, passed)| *walked > 1000 && walked == passed),
+            "(clicks a creature walks, passed) by dock: {found:?}"
+        );
+    }
+
+    /// No edge of three walkable faces (the client keeps one pair of them), no two walkable faces less than [`OVER`] apart over
+    /// each other, no walkable vertex inside another's edge.
+    #[test]
+    fn a_docks_placed_walkmesh_is_one_floor_at_each_height() {
+        for (k, (_, tiles)) in docks().iter().enumerate() {
+            for (i, (w, _)) in tiles.iter().enumerate().filter(|(_, (_, deck))| deck.is_some()) {
+                let mut edges = std::collections::HashMap::new();
+                for (f, _) in w.faces.iter().filter(|(_, m)| *m != MAT_NONWALK) {
+                    for e in 0..3 {
+                        *edges.entry((f[e].min(f[(e + 1) % 3]), f[e].max(f[(e + 1) % 3]))).or_insert(0) += 1;
+                    }
+                }
+                assert!(edges.values().all(|&n| n <= 2), "dock {k}, tile {i}: an edge of three walkable faces");
+                let walk = walkable(w);
+                for p in 0..80 * 80 {
+                    let (x, y) = ((p % 80) as f32 * 0.125 - 4.937, (p / 80) as f32 * 0.125 - 4.933);
+                    let mut z = heights(&walk, x, y);
+                    z.sort_by(f32::total_cmp);
+                    assert!(z.windows(2).all(|z| z[1] - z[0] > OVER - 0.05), "dock {k}, tile {i}: walkable at ({x}, {y}) {z:?}");
+                }
+            }
+        }
     }
 
     #[test]
