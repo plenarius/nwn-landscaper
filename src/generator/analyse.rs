@@ -653,7 +653,7 @@ impl Work {
         std::fs::create_dir_all(&root)?;
         loop {
             let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let dir = root.join(format!("{stem}-{}-{n}", std::process::id()));
+            let dir = root.join(format!("{stem}-{}-{n}", crate::pid()));
             // (create_dir fails on one that is there: a folder left by an earlier process with this id isn't shared)
             match std::fs::create_dir(&dir) {
                 Ok(()) => return Ok(Work { dir, remove: crate::workspace::nwn_user_dir().is_some() }),
