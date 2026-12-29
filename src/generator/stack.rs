@@ -495,29 +495,31 @@ const POINT: f32 = 2e-3;
 /// What deck face `d` and floor face `c`, both walkable, share seen from above: the parts (convex, or empty) the floor's face
 /// keeps and the deck's. The whole is the floor's where they are the [`SAME`], the deck's where the floor falls away under it, and
 /// cut where they cross. Ground [`OVER`] under the deck is a floor of its own: neither's. (But see [`Meet::Planned`].)
+#[inline(never)]
 fn shares(d: &[[f32; 3]; 3], c: &[[f32; 3]; 3], meet: Meet) -> [Vec<[f32; 2]>; 2] {
     if !overlap(d, c) {
         return [Vec::new(), Vec::new()];
     }
     let turn = turn(c);
-    let both = (0..3).fold(d.map(|p| [p[0], p[1]]).to_vec(), |p, k| cut(&p, |q| side(c[k], c[(k + 1) % 3], q) * turn));
+    let both = (0..3).fold(d.map(|p| [p[0], p[1]]).to_vec(), |p, k| cut(&p, &|q| side(c[k], c[(k + 1) % 3], q) * turn));
     let gap = |q: [f32; 2]| plane_z(d, q[0], q[1]) - plane_z(c, q[0], q[1]);
     if meet == Meet::Planned {
         let middle = [0, 1].map(|i| (c[0][i] + c[1][i] + c[2][i]) / 3.0);
         return [if gap(middle).abs() < 0.25 { both } else { Vec::new() }, Vec::new()];
     }
     let (lo, hi) = both.iter().map(|q| gap(*q)).fold((f32::MAX, f32::MIN), |(lo, hi), g| (lo.min(g), hi.max(g)));
-    let near = cut(&cut(&both, |q| OVER - gap(q)), |q| OVER + gap(q));
+    let near = cut(&cut(&both, &|q| OVER - gap(q)), &|q| OVER + gap(q));
     if hi <= SAME {
         [near, Vec::new()]
     } else if lo >= -SAME {
         [Vec::new(), near]
     } else {
-        [cut(&near, |q| -gap(q)), cut(&near, gap)]
+        [cut(&near, &|q| -gap(q)), cut(&near, &gap)]
     }
 }
 
 /// Triangle `t` less the convex polygons `lost`, in triangles on its plane.
+#[inline(never)]
 fn without(t: &[[f32; 3]; 3], lost: &[Vec<[f32; 2]>]) -> Vec<[[f32; 3]; 3]> {
     let mut pieces = vec![t.map(|p| [p[0], p[1]]).to_vec()];
     let mut whole = true;
@@ -576,6 +578,7 @@ fn joined(
 }
 
 /// How far along the edge from `a` to `b` (0 to 1) point `p` lies, seen from above; None when not on it, or at an end.
+#[inline(never)]
 fn along(a: [f32; 3], b: [f32; 3], p: [f32; 3]) -> Option<f32> {
     let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
     let len = dx.hypot(dy);
@@ -596,6 +599,7 @@ fn turn(t: &[[f32; 3]; 3]) -> f32 {
 }
 
 /// Triangle `t`'s plane's height at (x, y), past its edges too.
+#[inline(never)]
 fn plane_z(t: &[[f32; 3]; 3], x: f32, y: f32) -> f32 {
     let [a, b, c] = t;
     let d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
@@ -624,11 +628,11 @@ fn minus(p: &[[f32; 2]], c: &[[f32; 2]]) -> Vec<Vec<[f32; 2]>> {
     let edges = (0..c.len()).filter(|&k| (c[k][0] - c[(k + 1) % c.len()][0]).hypot(c[k][1] - c[(k + 1) % c.len()][1]) > 1e-5);
     let (mut rest, mut out) = (p.to_vec(), Vec::new());
     for k in edges {
-        let outside = cut(&rest, |q| -inner(k, q));
+        let outside = cut(&rest, &|q| -inner(k, q));
         if outside.len() >= 3 {
             out.push(outside);
         }
-        rest = cut(&rest, |q| inner(k, q));
+        rest = cut(&rest, &|q| inner(k, q));
         if rest.len() < 3 {
             break;
         }
@@ -636,8 +640,10 @@ fn minus(p: &[[f32; 2]], c: &[[f32; 2]]) -> Vec<Vec<[f32; 2]>> {
     out
 }
 
-/// Convex polygon `p` where `side` isn't negative (Sutherland-Hodgman).
-fn cut(p: &[[f32; 2]], side: impl Fn([f32; 2]) -> f32) -> Vec<[f32; 2]> {
+/// Convex polygon `p` where `side` isn't negative (Sutherland-Hodgman). (`dyn`, and one copy of it and of the others marked so:
+/// a copy for each caller took the browser build over its size limit.)
+#[inline(never)]
+fn cut(p: &[[f32; 2]], side: &dyn Fn([f32; 2]) -> f32) -> Vec<[f32; 2]> {
     let mut out = Vec::new();
     for k in 0..p.len() {
         let (a, b) = (p[k], p[(k + 1) % p.len()]);
@@ -686,6 +692,7 @@ fn weld(verts: &[[f32; 3]], mut faces: Vec<([u32; 3], u32)>, step: f32, walks: &
 }
 
 /// Whether triangles `a` and `b` overlap seen from above, more than touching (separating axes).
+#[inline(never)]
 fn overlap(a: &[[f32; 3]; 3], b: &[[f32; 3]; 3]) -> bool {
     let axes = (0..3).flat_map(|k| [(a, k), (b, k)]).map(|(t, k)| {
         let (p, q) = (t[k], t[(k + 1) % 3]);

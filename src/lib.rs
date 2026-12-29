@@ -106,7 +106,7 @@ pub(crate) fn pid() -> u32 {
 /// The command line (cli.rs): a mistake there exits with 2 and the usage, a failed command with 1 and what went wrong. With no
 /// arguments at all, as a double-click starts it: the editor on this machine (`quick_start`).
 pub fn main() -> std::process::ExitCode {
-    if std::env::args_os().len() <= 1 {
+    if !cfg!(target_family = "wasm") && std::env::args_os().len() <= 1 {
         return quick_start();
     }
     // The browser build: one API request, its answer (`serve::wasi_request`). Not a clap command: it is the page's, not a builder's.
@@ -334,6 +334,10 @@ fn run(cli: cli::Cli) -> Result<()> {
         heightmap::load(std::path::Path::new(&p))?;
     }
     match cli.command {
+        C::Textures(t) => textures::run(t)?,
+        C::Skies(s) => skies::run(s)?,
+        // The browser's page runs only those two (and `wasi-request`, above): the other commands' code is left out of its download.
+        _ if cfg!(target_family = "wasm") => anyhow::bail!("the browser build has no such command"),
         C::Serve(s) => serve_command(s)?,
         #[cfg(not(target_family = "wasm"))]
         C::Import { from: Some(cli::ImportFrom::Glb { model, name, dir, tiles, exaggerate, smooth }), .. } => {
@@ -368,8 +372,6 @@ fn run(cli: cli::Cli) -> Result<()> {
                 print_check(&report);
             }
         }
-        C::Textures(t) => textures::run(t)?,
-        C::Skies(s) => skies::run(s)?,
         C::DevPack { base, workspace, hak_dir, area, waypoint, out_dir, entry_area } => {
             let report = devpack::pack(&base, &workspace, &hak_dir, &area, &waypoint, entry_area.as_deref(), &out_dir)?;
             println!("{}", serde_json::to_string_pretty(&report)?);
