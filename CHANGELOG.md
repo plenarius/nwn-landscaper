@@ -6,6 +6,17 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.32.5
+
+- **The page in the browser:** exporting an area works again: the engine stopped every time it made the export's build folder.
+- The browser's engine is 4.6% smaller to download: it no longer holds the commands the page never runs.
+- **Export:** a stacked bridge's or dock's deck and the bank it leaves share their edges in the walkmesh players click on, and the deck
+  reaches its sides there: a straight click from the bank onto the deck often failed, and strips of the deck had the sloping bank in place
+  of their floor. It no longer has the ground less than 0.5 m under a deck. Export an area again to get it.
+- Export: an imported area's own objects follow the ground reshaped since the import, as the editor shows them, instead of keeping
+  the height they had in the original area, buried where the ground was raised and floating where it was lowered. A moved one
+  stands as high over the ground as it stood over the ground it was imported on.
+
 ## 0.32.4
 
 - **A script can dim the mist.** Water mist and ground fog keep their own light when the area goes dark. A script can now turn it
