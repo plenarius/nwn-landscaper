@@ -1,2 +1,0 @@
-- **The page in the browser:** exporting an area works again: the engine stopped every time it made the export's build folder.
-- The browser's engine is 4.6% smaller to download: it no longer holds the commands the page never runs.
