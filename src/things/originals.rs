@@ -75,6 +75,32 @@ pub fn raise_original(list: &str, s: &mut Struct, raise: f32) {
     mark_raise(s, raise);
 }
 
+/// Original `s` of GIT list `list` raised by how far the ground under it has risen (`risen`, at an area point), so it stands as
+/// high over the ground now as it stood over the ground it was imported on. A trigger or an encounter by its outline's points
+/// (relative to it, their heights absolute: Aurora stands the object itself at 0), an encounter's spawn points (absolute) too.
+pub fn follow_ground(list: &str, s: &mut Struct, risen: &dyn Fn(f32, f32) -> f32) {
+    let Some(([x, y, _], _)) = position_of(list, s) else { return };
+    let up = |s: &mut Struct, label: &str, by: f32| {
+        if let Some(z) = s.float(label) {
+            s.set(label, Value::Float(z + by));
+        }
+    };
+    let labels = if list == "TriggerList" { ["PointX", "PointY", "PointZ"] } else { ["X", "Y", "Z"] };
+    for p in s.list_mut("Geometry").into_iter().flatten() {
+        let (px, py) = (p.float(labels[0]).unwrap_or(0.0), p.float(labels[1]).unwrap_or(0.0));
+        up(p, labels[2], risen(x + px, y + py));
+    }
+    for p in s.list_mut("SpawnPointList").into_iter().flatten() {
+        let (px, py) = (p.float("X").unwrap_or(0.0), p.float("Y").unwrap_or(0.0));
+        up(p, "Z", risen(px, py));
+    }
+    match list {
+        "TriggerList" | "Encounter List" => {}
+        "Placeable List" | "Door List" => up(s, "Z", risen(x, y)),
+        _ => up(s, "ZPosition", risen(x, y)),
+    }
+}
+
 /// `"<list>:<index>:<tag>"`. The tag is there so that an edit can't land on another object if the original's
 /// lists shift (an object added or taken out of the module's area): the key then matches nothing.
 pub fn orig_key(list: &str, index: usize, tag: &str) -> String {
@@ -673,6 +699,49 @@ mod tests {
         apply_move("Placeable List", &mut s, &serde_json::json!({ "x": 30.0, "y": 8.0, "bearing": 1.0 }), &ground);
         assert_eq!((s.float("X"), s.float("Y"), s.float("Bearing")), (Some(30.0), Some(8.0), Some(1.0)));
         assert_eq!(s.float("Z"), Some(5.0)); // 2 m above its ground, as it was (3 - 1)
+    }
+
+    #[test]
+    fn an_original_follows_the_ground_risen_under_it_since_the_import() {
+        // The ground has risen 1 m for every 10 m east since the import.
+        let risen = |x: f32, _y: f32| x / 10.0;
+        let mut s = placeable(20.0, 5.0, 3.0);
+        follow_ground("Placeable List", &mut s, &risen);
+        assert_eq!(s.float("Z"), Some(5.0));
+        let mut c = Struct::new(0);
+        for (l, v) in [("XPosition", 10.0), ("YPosition", 1.0), ("ZPosition", 0.5)] {
+            c.set(l, Value::Float(v));
+        }
+        follow_ground("Creature List", &mut c, &risen);
+        assert_eq!(c.float("ZPosition"), Some(1.5));
+        // A trigger by its points, each by the ground under it; the trigger itself stays at its height.
+        let mut t = trigger();
+        follow_ground("TriggerList", &mut t, &risen);
+        assert_eq!(t.float("ZPosition"), Some(1.0));
+        let z: Vec<_> = t.list("Geometry").unwrap().iter().map(|p| p.float("PointZ").unwrap()).collect();
+        assert_eq!(z, vec![2.2, 2.6, 2.6]);
+        // An encounter's spawn points are where they are, not about it.
+        let mut e = Struct::new(0);
+        for (l, v) in [("XPosition", 10.0), ("YPosition", 0.0), ("ZPosition", 0.0)] {
+            e.set(l, Value::Float(v));
+        }
+        let mut p = Struct::new(0);
+        for (l, v) in [("X", 30.0), ("Y", 0.0), ("Z", 1.0)] {
+            p.set(l, Value::Float(v));
+        }
+        e.set("SpawnPointList", Value::List(vec![p]));
+        follow_ground("Encounter List", &mut e, &risen);
+        assert_eq!((e.float("ZPosition"), e.list("SpawnPointList").unwrap()[0].float("Z")), (Some(0.0), Some(4.0)));
+    }
+
+    #[test]
+    fn a_moved_original_stands_as_high_over_the_ground_as_over_the_ground_it_was_imported_on() {
+        // Imported flat at 0, 2 m over it; the ground now rises 1 m for every 10 m east.
+        let now = |x: f32, _y: f32| x / 10.0;
+        let mut s = placeable(10.0, 5.0, 2.0);
+        follow_ground("Placeable List", &mut s, &now);
+        apply_move("Placeable List", &mut s, &serde_json::json!({ "x": 30.0, "y": 5.0 }), &now);
+        assert_eq!(s.float("Z"), Some(5.0));
     }
 
     #[test]

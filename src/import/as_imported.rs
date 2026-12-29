@@ -71,6 +71,11 @@ impl AsImported {
         }
     }
 
+    /// The ground at area point (x, y) as imported.
+    pub fn at(&self, x: f32, y: f32) -> f32 {
+        super::ground_at(&self.heights, self.width, x, y)
+    }
+
     /// Writes it into import folder `dir` ([`FILE`]).
     pub fn write(&self, dir: &Path) -> Result<()> {
         let bytes: Vec<u8> = self.heights.iter().flat_map(|h| h.to_le_bytes()).collect();

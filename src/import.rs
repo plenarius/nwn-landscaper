@@ -41,7 +41,7 @@ use mg_rules::GameData;
 pub use self::as_imported::{FixedGround, as_imported, tri_key};
 pub use self::doorways::{Sills, doorways};
 pub use self::files::{ground_surfaces, pick_at};
-pub use self::original::{KEPT, adopt, legacy_tiles, original, production_name, recorded, remove_imports_of};
+pub use self::original::{KEPT, adopt, legacy_tiles, original, production_name, recorded, remove_imports_of, risen_since};
 use self::picture::{fill_gaps, fill_holes, inpaint, load_texture, patch, pick_blocks, raster, sample};
 pub use self::source::{Source, import_to, reimport_to, run, sources};
 pub use self::swap::{Choice, fits, game_for, refresh_keep, swap};
@@ -185,15 +185,18 @@ pub struct Pick {
 /// across, [`SPACING`] apart, rows from the south; between them as the editor's): what a fixed part keeps of the ground as
 /// imported, so an export can tell where it has been raised over it since.
 fn footprint_ground(heights: &[f32], nw: usize, at: [f32; 2], footprint: &[[[f32; 2]; 3]]) -> Vec<[f32; 3]> {
+    footprint.iter().map(|t| t.map(|q| ground_at(heights, nw, at[0] + q[0], at[1] + q[1]))).collect()
+}
+
+/// The ground at area point (x, y) in heights `heights` (`nw` samples across, [`SPACING`] apart, rows from the south; between
+/// them as the editor's, clamped to the edge).
+pub(crate) fn ground_at(heights: &[f32], nw: usize, x: f32, y: f32) -> f32 {
     let nh = heights.len() / nw;
-    let ground = |x: f32, y: f32| {
-        let (fx, fy) = ((x / SPACING).clamp(0.0, (nw - 1) as f32), (y / SPACING).clamp(0.0, (nh - 1) as f32));
-        let (i, j) = ((fx as usize).min(nw - 2), (fy as usize).min(nh - 2));
-        let (u, v) = (fx - i as f32, fy - j as f32);
-        let h = |i: usize, j: usize| heights[j * nw + i];
-        (h(i, j) * (1.0 - u) + h(i + 1, j) * u) * (1.0 - v) + (h(i, j + 1) * (1.0 - u) + h(i + 1, j + 1) * u) * v
-    };
-    footprint.iter().map(|t| t.map(|q| ground(at[0] + q[0], at[1] + q[1]))).collect()
+    let (fx, fy) = ((x / SPACING).clamp(0.0, (nw - 1) as f32), (y / SPACING).clamp(0.0, (nh - 1) as f32));
+    let (i, j) = ((fx as usize).min(nw - 2), (fy as usize).min(nh - 2));
+    let (u, v) = (fx - i as f32, fy - j as f32);
+    let h = |i: usize, j: usize| heights[j * nw + i];
+    (h(i, j) * (1.0 - u) + h(i + 1, j) * u) * (1.0 - v) + (h(i, j + 1) * (1.0 - u) + h(i + 1, j + 1) * u) * v
 }
 
 /// An area's ground, imported.
