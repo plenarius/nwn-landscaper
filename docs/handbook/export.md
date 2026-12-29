@@ -185,7 +185,8 @@ Which to pick:
   over deep water but shallower than that, keeps the wading surface (row 6), so a swim script never swims a creature that
   would stick out of the water. Creatures walk both.
 - **Diving**: for a module that scripts diving, drawing a swimmer anywhere between the surface and the bed by lifting their body
-  from the walkmesh. By the shore the walkmesh and its rows are as at Swim depth, so creatures walk in and out the same way. From where they swim, it becomes a
+  from the walkmesh. By the shore the walkmesh and its rows are as at Swim depth, so creatures walk in and out
+  the same way. From where they swim, it becomes a
   smooth floor going down to the depth of the bed over the next 24 m, measured over the water from the nearest place a creature
   can walk in; cliffs and walls are no such place. The floor has one full depth for each body of water, that of all but the
   deepest twentieth of its bed, and at least 1.4 m under the surface. It doesn't follow the bed: it may lie over or under it,
