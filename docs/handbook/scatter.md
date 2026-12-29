@@ -60,6 +60,8 @@ a cellar. Each is a placed creature, as [Things](things.md) places one, not part
   ticked it on in the toolset.
 
 - **Walkable top** (baked only): creatures walk on the model's top instead of round it. See [Walkable tops](#walkable-tops).
+- **Level the ground under it:** lays the ground flat under it, so a building's door meets the ground. See
+  [Level the ground under it](#level-the-ground-under-it).
 
 ### Buildings
 
@@ -71,7 +73,8 @@ tiles of the game you have, so there is nothing to download, and no module needs
   sails), and its lights, smoke and sounds stay behind: add them with [Things](things.md).
 - A door is part of the picture. For one that opens or leads inside, put a door or an area transition from Things in front of it.
 - Creatures walk round a building, with **Blocks walking** on, along its walls.
-- A building stands on the lowest ground under it: level the ground first, or raise it with `H`.
+- A building stands on the lowest ground under it, so on a slope its door can be buried or in the air. Tick
+  [Level the ground under it](#level-the-ground-under-it) to make the ground meet it, or raise it with `H`.
 - One is left out when a hak of yours replaces a tile it is cut from with another.
 
 The halfling hovels (**Halfling Hovel in a Hill** and **in a Ridge**) are dug into a grass hill 5 m high, cut with it from the
@@ -82,6 +85,26 @@ The list has fence pieces from the Rural tiles too: **Fence, Rails** (straight, 
 and corner). Each piece ends in a post and runs along its own east–west line, so pieces set end to end, post on post, make one
 fence: a rail piece is 2.47 m from post to post, a log piece 7.08 m, the rail gateway 9.2 m. Turn a piece with `R` or `Q` and
 `E`. For a fence of any length that follows a line, draw one with [Wall](draw.md#walls) instead.
+
+### Level the ground under it
+
+**Level the ground under it**, in Place, lays the ground flat under the next model you put down, or the one selected, and
+stands the model on it. Use it for a building on a slope, so its door is flush with the ground. It works on anything from Place
+or Scatter with a base: a building, a well, a statue. Select a scattered one with Place to tick it. Off at first.
+
+- **Height:** a building with a door at ground level is levelled at the height of the ground at that door, so you walk
+  straight in. Anything else, or a building whose doors are all upstairs, is levelled at the average height of the ground
+  under it, so as much is dug out as filled in.
+- **The edge:** past its walls the ground banks back to the slope, no steeper than about 1 in 2 where it can (steeper only on
+  ground that is steeper itself), rounded where it meets the slope. It reaches at most 16 m out. No cliff.
+- **How level:** at 100% the ground under it is flat; at 50% it goes half way there from the slope. The ground in front
+  of the door is always laid at the door's height, so the door stays flush.
+- **Moved, turned, sized, raised or removed:** the ground where it stood comes back, and it levels the ground where it is now.
+  Untick it and the ground comes back too. A change you made yourself to that ground since (a road, a brush) stays.
+- Undo and redo take it back and make it again. The area keeps it when saved, and the others in a live session see it.
+- Other models on the ground it changes go up or down with it.
+- Things (placeables and doors placed with [Things](things.md)) can't level the ground: put a model from Place under them, or
+  use **Flatten** (`4`).
 
 ### Age and growth
 

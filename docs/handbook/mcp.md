@@ -104,6 +104,7 @@ part it changed, the objects added).
 | `fill_ambience`, `place_ambience`, `clear_ambience` | Particles where the area calls for them (mist, fireflies, light shafts), or one kind at points; birds. Its pictures sketch them as dots |
 | `place_objects`, `scatter`, `remove_objects` | Objects one by one, or scattered along a stroke from a seed; `scatter` with `creatures` strews placed creatures instead (at most 20 a call) |
 | `age_objects` | Wears baked objects, grows moss and ivy on them, or ruins, abandons or burns them (`place_objects` takes the same as `age`) |
+| `level_objects` | Levels the ground under placed objects, as Place's **Level the ground under it**, so a building's door meets the ground; `level_pct` from 0 to 100, or null to turn it off (`place_objects` takes `level_pct` too) |
 | `paint_lights` | The tiles' own lights, as the Light tool gives them: a look or two colours, on some tiles or all |
 | `add_things`, `edit_thing`, `remove_things` | Creatures, waypoints, triggers, doors and the rest |
 | `list_looks`, `set_look` | The area's look by name: light, sky, fog, water, moving grass, weather, music and ambient sound, all in one undo step |
