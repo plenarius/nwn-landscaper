@@ -132,6 +132,10 @@ What the 10 MB holds: 7.4 MB of code, 1.6 MB of function names (gone when stripp
 it). By crate, the Landscaper's own 1.7 MB, generic code in `core` and `alloc` 1.9 MB, C and C++ 0.4 MB, the network stack (rustls,
 ring, ureq) 0.6 MB (useless here), `serde_json` 0.3 MB, Moonglow about 0.6 MB, nwn-bake 0.15 MB (`research/wasm-demo/wasm-crates.py`).
 
+Since then (December 2026) the engine reached the limit of 3 MB with brotli that `scripts/wasm-size.mjs` holds it to: 3,001,946 bytes.
+The page runs three commands: `wasi-request`, `textures init` and `skies get`. The browser build now refuses the others
+(`run` in `src/lib.rs`), so their code is left out: 2,865,291 bytes. A command the page starts to use goes above that line there.
+
 The editor's own files are 3.8 MB, 1.1 MB with gzip. A first visit downloads about 3.1 MB with brotli; at 20 Mbit/s that's about
 1.5 s, at 5 Mbit/s about 5 s, before the 0.2 s start.
 
