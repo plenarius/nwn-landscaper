@@ -25,6 +25,7 @@ mod hops;
 mod install;
 mod mdl;
 mod object_shade;
+mod open_water;
 mod overhang;
 mod painter;
 mod plan;
