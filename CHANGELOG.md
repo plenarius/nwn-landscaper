@@ -6,6 +6,14 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.32.8
+
+- **Deep water: Diving:** no more invisible walls in open water. Where the game's path nodes have no way through, under a cliff whose
+  top is on the same tile or in a narrow channel, the export closed the water; now a swimmer steered by keyboard crosses it, though a
+  click on the far side may find no way. Export an area again to get it ([Export](docs/handbook/export.md#walkable-deep-water)).
+- **Export:** an area whose two largest pieces of walkable ground are the same size gets the same start point every time: it was on
+  either piece, at random, from one export to the next.
+
 ## 0.32.7
 
 - **Deep water: Diving** in the Export settings, for modules that script diving: by the shore the walkmesh is as at Swim depth,
