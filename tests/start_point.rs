@@ -42,7 +42,8 @@ fn start(report: &serde_json::Value) -> (f64, f64, bool) {
 
 #[test]
 fn players_start_on_open_ground_not_on_a_sliver_nor_a_rock_s_top() {
-    // (a ridge a sample wide across the middle, steep both sides)
+    // (a ridge a sample wide across the middle, steep both sides; the ground each side is as large, so the south's, first in tile
+    // order, is taken every time)
     let (x, y, on) = start(&check("ridge", |_, y| {
         if (y - 20.0).abs() < 0.4 {
             9.0
@@ -52,7 +53,7 @@ fn players_start_on_open_ground_not_on_a_sliver_nor_a_rock_s_top() {
             5.0
         }
     }));
-    assert!(on && (y - 20.0).abs() > 1.0, "({x}, {y})");
+    assert!(on && y < 19.0, "({x}, {y})");
     // (a flat rock 8 m across in the middle, nothing leading up it)
     let (x, y, on) = start(&check("rock", |x, y| if (x - 20.0).hypot(y - 20.0) < 4.0 { 12.0 } else { 5.0 }));
     assert!(on && (x - 20.0).hypot(y - 20.0) > 4.0, "({x}, {y})");

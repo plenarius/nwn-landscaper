@@ -208,11 +208,16 @@ impl Connectivity {
             }
             i
         }
+        // A piece's number is its first face's, in tile order: the joins below run in a HashMap's order, which changes from run
+        // to run, and callers settle ties between pieces by their numbers.
+        fn join(p: &mut [usize], i: usize, j: usize) {
+            let (a, b) = (find(p, i), find(p, j));
+            p[a.max(b)] = a.min(b);
+        }
         for (ti, m) in tiles.iter().enumerate() {
             for piece in pieces(m) {
                 for w in piece.windows(2) {
-                    let (a, b) = (find(&mut parent, offsets[ti] + w[0]), find(&mut parent, offsets[ti] + w[1]));
-                    parent[a] = b;
+                    join(&mut parent, offsets[ti] + w[0], offsets[ti] + w[1]);
                 }
             }
         }
@@ -226,8 +231,7 @@ impl Connectivity {
         }
         for sides in by_segment.values() {
             if sides.len() == 2 {
-                let (a, b) = (find(&mut parent, sides[0]), find(&mut parent, sides[1]));
-                parent[a] = b;
+                join(&mut parent, sides[0], sides[1]);
             }
         }
         if loose.iter().any(|l| *l) {
@@ -250,8 +254,7 @@ impl Connectivity {
                             break;
                         }
                         if ta != tb && (loose.get(ta).copied().unwrap_or(false) || loose.get(tb).copied().unwrap_or(false)) {
-                            let (a, b) = (find(&mut parent, offsets[ta] + fa), find(&mut parent, offsets[tb] + fb));
-                            parent[a] = b;
+                            join(&mut parent, offsets[ta] + fa, offsets[tb] + fb);
                         }
                     }
                 }
@@ -290,7 +293,7 @@ impl Connectivity {
 
     /// The component of the first tile (in tile order) whose square holds (x, y) and has a walkable face under it. A tile
     /// whose origin is within half a tile of the point has its origin in the point's square or one beside it, so only the 3
-    /// by 3 squares around it are looked at.
+    /// by 3 squares around it are looked at. The same tiles give the same numbers every time, the first tile's piece the lowest.
     pub fn component(&self, x: f32, y: f32) -> Option<usize> {
         let (cx, cy) = Connectivity::cell(x, y, self.tile);
         // (The tile and its component; a later tile is only looked at when no earlier one has been found.)
@@ -363,6 +366,28 @@ mod tests {
         let joined = Connectivity::with_loose(&tiles, 10.0, &[false, true]);
         assert_eq!(joined.component(2.0, 5.0), joined.component(18.0, 5.0));
         assert!(joined.component(2.0, 5.0).is_some());
+    }
+
+    #[test]
+    fn pieces_are_numbered_by_their_first_face_every_time() {
+        // 4 by 3 tiles of two triangles, the middle row not walkable: two pieces of the same size, whose borders join in a
+        // different order each time.
+        let tiles: Vec<TileMesh> = (0..12)
+            .map(|i| TileMesh {
+                locked: Vec::new(),
+                origin: ((i % 4) as f32 * 10.0 + 5.0, (i / 4) as f32 * 10.0 + 5.0),
+                verts: vec![[-5.0, -5.0, 0.0], [5.0, -5.0, 0.0], [5.0, 5.0, 0.0], [-5.0, 5.0, 0.0]],
+                faces: vec![([0, 1, 2], i / 4 != 1), ([0, 2, 3], i / 4 != 1)],
+            })
+            .collect();
+        for loose in [false, true] {
+            for _ in 0..20 {
+                let conn = Connectivity::with_loose(&tiles, 10.0, &[loose; 12]);
+                for x in [2.0, 18.0, 38.0] {
+                    assert_eq!((conn.component(x, 5.0), conn.component(x, 25.0)), (Some(0), Some(16)), "x = {x}");
+                }
+            }
+        }
     }
 
     #[test]
