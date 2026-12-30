@@ -83,7 +83,7 @@ fn area(m: &TileMesh, fi: usize) -> f32 {
 }
 
 /// Border segments of a tile: (segment key in area coordinates) -> face.
-fn border_faces(m: &TileMesh, tile: f32) -> HashMap<((i64, i64), (i64, i64)), usize> {
+pub(crate) fn border_faces(m: &TileMesh, tile: f32) -> HashMap<((i64, i64), (i64, i64)), usize> {
     let mut out = HashMap::new();
     let on_border = |v: [f32; 3]| v[0].abs() >= tile / 2.0 - 1e-3 || v[1].abs() >= tile / 2.0 - 1e-3;
     for (fi, (f, _)) in m.faces.iter().enumerate() {

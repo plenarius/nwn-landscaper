@@ -80,7 +80,8 @@ pub(crate) fn walkmesh(tx: usize, ty: usize) -> Walk {
 /// 3. layouts chosen (pathnode.rs);
 /// 4. walkable regions touching a tile edge that no layout node owns are
 ///    made non-walkable (the engine has no node for them, so a crossing
-///    landing there fails), then back to 2, until nothing changes.
+///    landing there fails), then back to 2, until nothing changes;
+/// 5. on a diving floor, the water step 4 shut opened again (open_water.rs).
 pub(crate) fn area_plan() -> std::sync::Arc<(Vec<Walk>, Vec<(char, u8)>)> {
     use std::sync::atomic::Ordering::Relaxed;
     type Plan = std::sync::Arc<(Vec<Walk>, Vec<(char, u8)>)>;
@@ -119,6 +120,7 @@ pub(crate) fn area_plan() -> std::sync::Arc<(Vec<Walk>, Vec<(char, u8)>)> {
         if std::env::var_os("LS_OLD_SEAMS").is_none() && std::env::var_os("LS_UNTANGLE").is_some() {
             nodes = untangle(&mut walks, nodes);
         }
+        super::open_water::open(&mut walks, &nodes);
         if let Ok(spec) = std::env::var("LS_DEBUG_SEAM") {
             // "a,b": tiles a and b; print each one's faces touching their shared edge.
             let ts: Vec<usize> = spec.split(',').filter_map(|v| v.parse().ok()).collect();

@@ -193,7 +193,9 @@ Which to pick:
   and shoals, rocks and cliffs under the water leave no holes in it. Rocks and land that come out of the water stay closed, and so
   does a solid object. All of it takes the surface row, however deep. A walkable object lower than swim depth is swum through.
   Water more than about 17 m deep gets a longer ramp, as creatures can't walk a steeper one. At a step between two water levels
-  the floor is a slope; more than about 0.75 m apart, a wall, each side a body of water of its own. Water with no shore to walk in
+  the floor is a slope; more than about 0.75 m apart, a wall, each side a body of water of its own. A swimmer steered by keyboard
+  can cross from tile to tile wherever there is room, also where the game's path nodes have no way through (under a cliff whose
+  top is on the same tile, in a narrow channel): there a click on the far side may find no way. Water with no shore to walk in
   from lies at full depth everywhere, and **Check paths** and the export's report say so.
 
 **Short swimmers' row** (beside the surface row, empty unless you set one): a second `surfacemat.2da` row for the water

@@ -422,6 +422,83 @@ fn serve(layouts: &[Layout], r: &mut Regions, fit: &[usize], found: std::collect
     true
 }
 
+/// The layout planned for a tile, and the region each of its nodes stands for.
+pub struct Planned<'a> {
+    layout: &'a Layout,
+    owned: Vec<usize>,
+}
+
+impl Regions {
+    /// Layout `l` as planned for this tile. None where its nodes stand for no region of their own (a tile no layout fits).
+    pub fn planned<'a>(&self, l: &'a Layout) -> Option<Planned<'a>> {
+        if self.allows(l) {
+            return l.nodes.iter().map(|n| self.region(n[0])).collect::<Option<Vec<_>>>().map(|owned| Planned { layout: l, owned });
+        }
+        // (served through crossings alone: serve_lone_regions)
+        let [node] = &l.nodes[..] else { return None };
+        let mut met = node.iter().flat_map(|&p| crossing_candidates(l, p)).filter_map(|c| self.region_at(inset(c, 0.3)));
+        let first = met.next()?;
+        met.all(|r| r == first).then(|| Planned { layout: l, owned: vec![first] })
+    }
+
+    /// The walkable faces under a point (tile coordinates), those it is on the edge of too.
+    pub fn faces_at(&self, p: Pt) -> impl Iterator<Item = usize> + '_ {
+        self.faces.iter().enumerate().filter(move |(_, (f, w))| *w && contains(&self.verts, f, p)).map(|(i, _)| i)
+    }
+}
+
+impl Planned<'_> {
+    /// Every exit of the layout.
+    pub fn exits(&self) -> impl Iterator<Item = Pt> + '_ {
+        self.layout.nodes.iter().flatten().copied()
+    }
+
+    /// Whether the nodes still stand for regions apart, each lying on its own, on `after`: the same tile with more of its faces
+    /// walkable. The server crashes in FindClosestRegion otherwise.
+    pub fn apart(&self, after: &Regions) -> bool {
+        // (a region's number is one of its faces)
+        let mut now: Vec<_> = self.owned.iter().map(|&r| after.face_region(r)).collect();
+        if now.len() > 1 && self.layout.positions.iter().zip(&now).any(|(&p, &r)| after.region_at(p) != r) {
+            return false;
+        }
+        now.sort_unstable();
+        now.windows(2).all(|w| w[0] != w[1])
+    }
+
+    /// The region (of the tile as planned) the node with exit `p` stands for.
+    fn region_of(&self, p: Pt) -> Option<usize> {
+        self.layout.nodes.iter().position(|n| n.iter().any(|&q| key(q) == key(p))).map(|k| self.owned[k])
+    }
+
+    /// The crossings a route leaving through exit `p` can take into the tile beside (planned as `other`) that fail with more faces
+    /// walkable and didn't before ([`crossing_breaks`]): each one's point 0.3 m inside this tile, and inside the other. `here` and
+    /// `there` are the two tiles before and after.
+    pub fn misled(&self, p: Pt, here: (&Regions, &Regions), other: &Planned<'_>, there: (&Regions, &Regions)) -> Vec<(Pt, Pt)> {
+        let (Some(own), Some(own_there)) = (self.region_of(p), other.region_of(across(p))) else { return Vec::new() };
+        let fails = |a: &Regions, b: &Regions, at: (Pt, Pt)| {
+            let r = a.region_at(at.0);
+            r.is_some() && (r != a.face_region(own) || b.region_at(at.1) != b.face_region(own_there))
+        };
+        crossing_candidates(self.layout, p)
+            .into_iter()
+            .map(|c| (inset(c, 0.3), inset(across(c), 0.3)))
+            .filter(|&at| fails(here.1, there.1, at) && !fails(here.0, there.0, at))
+            .collect()
+    }
+}
+
+/// The tile beside tile `t` across the edge point `p` lies on, in an area `width` by `height`; None past the area's edge.
+pub fn beside(t: usize, p: Pt, width: usize, height: usize) -> Option<usize> {
+    let (x, y) = (t % width, t / width);
+    match side(p)? {
+        0 if y > 0 => Some(t - width),
+        1 if x + 1 < width => Some(t + 1),
+        2 if y + 1 < height => Some(t + width),
+        3 if x > 0 => Some(t - 1),
+        _ => None,
+    }
+}
+
 impl Regions {
     /// The walkable area of `region`, square metres.
     fn area(&self, region: usize) -> f32 {
