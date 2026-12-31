@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use mg_image::Rgba;
+pub use mg_image::Rgba;
 
 pub use crate::dds::{dds, half};
 use crate::triplanar;

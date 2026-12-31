@@ -218,7 +218,7 @@ pub(super) fn open(file: AreaFile, target: &str, replace: bool) -> Result<Value>
         match plan {
             Plan::Have => {}
             Plan::Import(r) => {
-                super::import::import_request(Some(r.clone()), None, to.clone(), None)
+                super::import::import_request(Some(r.clone()), None, to.clone(), None, None)
                     .with_context(|| format!("importing {r} as {to} again, which the area's ground and objects come from"))?;
                 crate::audit::log("import", Some(r), true, &format!("as {to}, for an area file"));
                 imported.push(format!("{r} as {to}"));

@@ -6,10 +6,12 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use sha1::Digest;
 
 /// The version this program reads and writes.
 const VERSION: u64 = 1;
@@ -157,14 +159,95 @@ impl World {
         serde_json::from_value(v).context("the world file can't be read")
     }
 
-    /// The world file at `path`; None when there is none.
-    pub fn open(path: &Path) -> Result<Option<World>> {
-        match crate::atomic::read_to_string(path) {
-            Ok(text) => World::parse(&text).with_context(|| path.display().to_string()).map(Some),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
-        }
+    /// The world file at `path` and its version, which a save names ([`World::save`]); none and an empty version when there is none.
+    pub fn open(path: &Path) -> Result<(Option<World>, String)> {
+        let Some(text) = read(path)? else { return Ok((None, String::new())) };
+        Ok((Some(World::parse(&text).with_context(|| path.display().to_string())?), version_of(&text)))
     }
+
+    /// Writes the file at `path`, whose version was `base` when it was read; the file before it is kept as `.bak`. [`Stale`] when it
+    /// has changed since.
+    pub fn save(&self, path: &Path, base: &str) -> Result<()> {
+        static ONE: Mutex<()> = Mutex::new(());
+        let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+        self.check()?;
+        let old = read(path)?;
+        if old.as_deref().map_or_default(version_of) != base {
+            return Err(Stale.into());
+        }
+        let text = self.text()?;
+        if let Some(old) = old {
+            // (Read back first: a file this program can't read is never written over.)
+            World::parse(&old)?;
+            if old == text {
+                return Ok(());
+            }
+            crate::atomic::write(&path.with_extension("json.bak"), old.as_bytes())?;
+        }
+        crate::atomic::write(path, text.as_bytes())
+    }
+
+    /// Refuses names that can't be an area's or a place's: they reach paths and other programs.
+    fn check(&self) -> Result<()> {
+        let plain = |s: &str| {
+            !s.is_empty() && s.len() <= 40 && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+        };
+        for k in self.areas.keys().chain(self.places.keys()) {
+            anyhow::ensure!(plain(k), "{k:?} can't be an area or a place: lower case letters, digits, _ and - only");
+        }
+        Ok(())
+    }
+
+    /// The file's text: an area, a place, a way or a finding a line, always in the same order, so one change is a difference of one line.
+    fn text(&self) -> Result<String> {
+        const FIRST: [&str; 10] = ["format", "version", "name", "planet", "map", "regions", "places", "areas", "ways", "meant"];
+        let Value::Object(all) = serde_json::to_value(self)? else { anyhow::bail!("a world file is an object") };
+        let mut keys: Vec<&String> = all.keys().collect();
+        keys.sort_by_key(|k| (FIRST.iter().position(|f| f == k).unwrap_or(FIRST.len()), *k));
+        let mut out = Vec::new();
+        for k in keys {
+            let lines: Vec<String> = match &all[k] {
+                Value::Object(o) if ["regions", "places", "areas"].contains(&k.as_str()) => {
+                    o.iter().map(|(name, v)| format!("    {}: {v}", Value::from(name.as_str()))).collect()
+                }
+                Value::Array(l) => l.iter().map(|v| format!("    {v}")).collect(),
+                v => {
+                    out.push(format!("  {}: {v}", Value::from(k.as_str())));
+                    continue;
+                }
+            };
+            let (open, close) = if all[k].is_array() { ('[', ']') } else { ('{', '}') };
+            let inside = if lines.is_empty() { String::new() } else { format!("\n{}\n  ", lines.join(",\n")) };
+            out.push(format!("  {}: {open}{inside}{close}", Value::from(k.as_str())));
+        }
+        Ok(format!("{{\n{}\n}}\n", out.join(",\n")))
+    }
+}
+
+/// The world file changed after it was read.
+#[derive(Debug)]
+pub struct Stale;
+
+impl std::fmt::Display for Stale {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the world file was changed since this page read it")
+    }
+}
+
+impl std::error::Error for Stale {}
+
+/// The text at `path`; None when there is none.
+fn read(path: &Path) -> Result<Option<String>> {
+    match crate::atomic::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
+    }
+}
+
+/// A file's version: a digest of its text.
+fn version_of(text: &str) -> String {
+    sha1::Sha1::digest(text).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 #[cfg(test)]
@@ -201,6 +284,39 @@ mod tests {
 
     #[test]
     fn no_file_is_no_world() {
-        assert!(World::open(Path::new("/nowhere/world.json")).unwrap().is_none());
+        let (w, version) = World::open(Path::new("/nowhere/world.json")).unwrap();
+        assert!(w.is_none() && version.is_empty());
+    }
+
+    #[test]
+    fn a_save_keeps_the_file_before_it_and_refuses_an_older_one() {
+        let dir = std::env::temp_dir().join(format!("ls-world-save-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("isles.json");
+        let mut w = World::default();
+        w.areas.insert("harbour".into(), Spot { place: Some("coast".into()), at: Some([0.0, 160.0]), ..Spot::default() });
+        w.rest.insert("x-tool".into(), 7.into());
+        w.save(&path, "").unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\n    \"harbour\": {\"place\":\"coast\",\"at\":[0.0,160.0]}\n"), "{text}");
+        assert!(text.ends_with("  \"x-tool\": 7\n}\n"), "{text}");
+        let (read, version) = World::open(&path).unwrap();
+        assert_eq!(serde_json::to_value(read.unwrap()).unwrap(), serde_json::to_value(&w).unwrap());
+        w.areas.clear();
+        // From before the first save, and from another version: refused, and the file is as it was.
+        for old in ["", "0123"] {
+            assert!(w.save(&path, old).unwrap_err().is::<Stale>());
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        w.save(&path, &version).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("isles.json.bak")).unwrap(), text);
+        // A name that would leave the folder, and a file this program can't read, which is never written over.
+        w.areas.insert("../up".into(), Spot::default());
+        let (_, version) = World::open(&path).unwrap();
+        assert!(w.save(&path, &version).is_err());
+        std::fs::write(&path, r#"{ "format": "nwn-world", "version": 9 }"#).unwrap();
+        assert!(World::open(&path).is_err());
+        assert!(World::default().save(&path, &version_of(r#"{ "format": "nwn-world", "version": 9 }"#)).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
