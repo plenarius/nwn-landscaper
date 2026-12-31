@@ -268,6 +268,7 @@ fn routes() -> Vec<(&'static str, &'static str, Vec<u8>)> {
         p("POST", "/api/import?name=okname&upload={}.mod&area=a"),
         p("POST", "/api/import?name={}&source={}"),
         p("POST", "/api/reimport?name={}"),
+        p("GET", "/api/world?module={}"),
         p("POST", "/api/publish?name={}&dry=1"),
         p("POST", "/api/publish-module?module={}&dry=1"),
         p("POST", "/api/package?name={}&whole=1"),
@@ -557,6 +558,26 @@ fn the_gate_refuses_other_sites_and_names_and_lets_the_editor_in() {
 }
 
 #[test]
+fn the_world_map_lists_the_modules_here_and_opens_no_other_file() {
+    // (`--user`: without a game the user folder isn't looked for.)
+    let user = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("serve_guard-world-user-{}", std::process::id()));
+    let s = Server::start_with("world", &[], false, &["--user", user.to_str().unwrap()]);
+    let modules = user.join("modules");
+    std::fs::create_dir_all(&modules).unwrap();
+    std::fs::write(modules.join("isles.mod"), area_erf()).unwrap();
+    std::fs::write(modules.join("notes.txt"), "no module").unwrap();
+    std::fs::write(s.root.join("outside/other.mod"), area_erf()).unwrap();
+    let (st, b) = s.editor("GET", "/api/world/modules", &[], b"");
+    let list: serde_json::Value = serde_json::from_str(&b).unwrap();
+    assert_eq!((st, list), (200, serde_json::json!([{ "name": "isles.mod", "from": "modules" }])));
+    let other = s.root.join("outside/other.mod");
+    for name in ["", "none.mod", "../../outside/other.mod", other.to_str().unwrap()] {
+        assert_eq!(s.editor("GET", &format!("/api/world?module={}", enc(name)), &[], b"").0, 404, "{name}");
+    }
+    let _ = std::fs::remove_dir_all(&user);
+}
+
+#[test]
 fn a_team_builder_cant_write_into_another_builders_workspace_or_make_themselves_admin() {
     let env = [
         ("LANDSCAPER_AUTH", "headers"),
@@ -585,6 +606,10 @@ fn a_team_builder_cant_write_into_another_builders_workspace_or_make_themselves_
     assert_eq!(st, 200, "{b}");
     assert!(b.contains(r#""admin":false"#), "{b}");
     assert_eq!(bob("GET", "/api/audit", &[("X-Forwarded-Groups", "Administrator")], b"").0, 403);
+    // The world map would tell of areas nobody gave bob, and is on no team server yet.
+    for path in ["/api/world/modules", "/api/world?module=a.mod"] {
+        assert_eq!(bob("GET", path, &[], b"").0, 404, "{path}");
+    }
     // alice is an admin by name.
     let (_, b) = s.raw("GET", "/api/me", &[("Host", "landscaper.test"), ("X-Landscaper", "1"), ("X-Forwarded-User", "alice")], b"");
     assert!(b.contains(r#""admin":true"#), "{b}");

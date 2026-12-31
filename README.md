@@ -140,6 +140,23 @@ with a message naming it.
 landscaper check ~/.local/share/landscaper/areas/elmwood.json
 ```
 
+### world
+
+A module's world as JSON: its areas, every door and transition with where it leads and lands, what is broken (an exit whose tag
+nothing has, or that two areas have, an area nothing leads to), and where the areas lie beside each other as far as their exits
+say. The module is a file or folder, or the name of one in the user folder's `modules/` or of one of the game's campaigns. A
+large module takes some seconds the first time; what its files say is then kept in the data folder's `cache/world/` until one of
+them changes. Nothing writes the module.
+
+```sh
+landscaper world Chapter2
+landscaper world ~/nwn/modules/example.mod
+```
+
+A world file says where the areas are, and the ways only a script makes, such as a ship
+([its format](docs/DESIGN-world.md#the-world-file)). It is `world.json` at the root of a module checkout (`LANDSCAPER_MODULE_REPO`),
+else `worlds/<module>.json` in the data folder.
+
 ### textures
 
 The texture library the editor paints with. The first start builds the starter set from your game's files; `textures` adds more.

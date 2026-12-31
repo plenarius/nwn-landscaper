@@ -35,6 +35,7 @@ mod skies;
 mod team;
 mod texture;
 mod underlay;
+mod world;
 pub(crate) use underlay::{PICTURES_MAX, picture_ok};
 
 use std::path::Path;
@@ -857,7 +858,7 @@ struct Ask<'a> {
 
 /// The API's areas, asked in turn: each answers the requests that are its own and returns `None` for the rest. No two
 /// match the same request; anything left is a file of the editor (GET) or refused with 405.
-const ROUTES: [fn(&mut Ask<'_>) -> Option<Answer>; 21] = [
+const ROUTES: [fn(&mut Ask<'_>) -> Option<Answer>; 22] = [
     team::route,
     invites::route,
     handover::route,
@@ -875,6 +876,7 @@ const ROUTES: [fn(&mut Ask<'_>) -> Option<Answer>; 21] = [
     export::route,
     glb::route,
     import::route,
+    world::route,
     blueprints::route,
     scripts::route,
     dialogs::route,

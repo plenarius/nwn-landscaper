@@ -129,6 +129,11 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Print a module's world as JSON: its areas, the ways between them, what is broken and where the areas lie
+    World {
+        /// The module: a file or folder, or the name of one in the user folder's modules/ or of a campaign (`Chapter2`)
+        module: String,
+    },
     /// Fill the texture library
     #[command(subcommand)]
     Textures(Textures),
