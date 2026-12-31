@@ -216,7 +216,13 @@ are (the checkout, those in the user folder's `modules/`, and the game's own cam
 - `layout` has each group of areas that lie beside each other. A group's first `kept` areas are the world file's; the rest are
   worked out. `unplaced` says why an outdoor area has no spot, and `adrift` names the interiors no door leads to from outdoors.
 - `note` marks a finding that is often meant, and `meant` one the world file says is.
-- From step 2 an area also has `copy`, the builder's own working copy of it, when there is one. The page marks the area as changed.
+- `copies` has the builder's own working copy of each area that has one, as resref and name, and `version` the world file's version.
+- `PUT /api/world?module=<module>&base=<version>` keeps a world file and answers the world as it is then; 409 when the file is no
+  longer that version.
+- `GET /api/world/pictures?module=<module>&size=<small, medium or large>&areas=<a>,<b>` answers a picture of each area from above, cut
+  to its edges: null for one still being drawn. They are drawn a few at a time, the last asked for first, and kept until the area, its
+  haks or nwn-bake's drawing changes.
+- `POST /api/import?module=<module>&area=<area>&name=<name>` imports an area of any module listed, and notes which.
 
 | Finding | When |
 |---|---|

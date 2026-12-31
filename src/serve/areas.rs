@@ -601,7 +601,7 @@ fn origin(name: &str, made: &serde_json::Value) -> serde_json::Value {
             return serde_json::json!({ "kind": "upload", "file": text(&n["upload"]["file"]), "area": text(&n["upload"]["area"]) });
         }
         if let Some(area) = text(&n["area"]) {
-            return serde_json::json!({ "kind": "import", "area": area, "module": crate::config::project() });
+            return serde_json::json!({ "kind": "import", "area": area, "module": text(&n["module"]).unwrap_or_else(crate::config::project) });
         }
     }
     match made["kind"].as_str() {

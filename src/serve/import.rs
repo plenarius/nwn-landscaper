@@ -111,7 +111,7 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
             }
             let res = {
                 let _job = super::job_as("an import");
-                import_request(query.get("area"), query.get("source"), query.text("name"), query.get("upload"))
+                import_request(query.get("area"), query.get("source"), query.text("name"), query.get("upload"), query.get("module"))
             };
             crate::quota::forget();
             match res {
@@ -328,6 +328,7 @@ pub(super) fn import_request(
     source: Option<String>,
     name: String,
     upload: Option<String>,
+    module: Option<String>,
 ) -> Result<serde_json::Value> {
     anyhow::ensure!(area_name_ok(&name), "the name must be 1-9 letters, digits or _ (it prefixes every resref)");
     let free = || -> Result<()> {
@@ -338,7 +339,11 @@ pub(super) fn import_request(
         Ok(())
     };
     let admin = crate::workspace::acting_admin();
-    let mut src = match source_of(area.as_deref(), source.as_deref(), upload.as_deref(), admin) {
+    let source = match &module {
+        Some(m) => of_module(m, area.as_deref()),
+        None => source_of(area.as_deref(), source.as_deref(), upload.as_deref(), admin),
+    };
+    let mut src = match source {
         Ok(s) => s,
         Err(e) => {
             free()?;
@@ -381,6 +386,15 @@ pub(super) fn import_request(
         }
     }
     Ok(r)
+}
+
+/// Area `area` of the module the world map calls `module`: on your own machine only, where every module is yours.
+fn of_module(module: &str, area: Option<&str>) -> Result<crate::import::Source> {
+    anyhow::ensure!(!crate::workspace::team(), "a team server has no world map");
+    let m = crate::world::modules().into_iter().find(|m| m.name == module).context("there is no such module")?;
+    let mut src = crate::import::Source::module(&m.path, area.context("which area of the module?")?)?;
+    src.module = Some(m.name);
+    Ok(src)
 }
 
 /// What is said of a canvas's piece whose canvas isn't here (never whose it is).

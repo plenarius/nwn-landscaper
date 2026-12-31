@@ -25,6 +25,8 @@ pub struct Source {
     pub git: Option<Vec<u8>>,
     /// Its module's haks, in the module's order.
     pub haks: Vec<String>,
+    /// The module it is from, by its file's name, when it is known.
+    pub module: Option<String>,
     /// Its module's custom talk table.
     pub tlk: Option<String>,
     /// Where it came from, in words for the report (`module:<area>`, `<file>:<area>`).
@@ -58,6 +60,7 @@ impl Source {
         let companion = crate::roundtrip::find(Path::new(m.label()), &files.resref);
         Ok(Source {
             companion,
+            module: None,
             area: files.resref,
             are: files.are.to_bytes()?,
             git: files.git.map(|g| g.to_bytes()).transpose()?,
@@ -80,6 +83,7 @@ impl Source {
             tlk: f.tlk.clone(),
             label: format!("module:{area}"),
             area,
+            module: None,
             companion: f.source,
         })
     }
@@ -95,14 +99,22 @@ impl Source {
             haks: std::fs::read(dir.join("haks.json")).ok().and_then(|d| serde_json::from_slice(&d).ok()).unwrap_or_default(),
             tlk: std::fs::read_to_string(dir.join("tlk.txt")).ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()),
             label: format!("{name}'s original"),
+            module: module_of(name),
             companion: None,
         })
     }
 
     /// Area `area` of the module file `path` (a plain ERF of areas has no module.ifo: no haks, no talk table).
     pub fn module(path: &Path, area: &str) -> Result<Source> {
-        Source::of(&nwn_bake::module::ModuleSource::open(path)?, area, format!("{}:{area}", path.display()))
+        let src = Source::of(&nwn_bake::module::ModuleSource::open(path)?, area, format!("{}:{area}", path.display()))?;
+        Ok(Source { module: path.file_name().map(|n| n.to_string_lossy().into_owned()), ..src })
     }
+}
+
+/// The module the import `name` is from, by its file's name, when its note says so.
+pub fn module_of(name: &str) -> Option<String> {
+    let note = crate::atomic::read(&paint::import_dir(name).join("source.json")).ok()?;
+    serde_json::from_slice::<serde_json::Value>(&note).ok()?["module"].as_str().map(str::to_string)
 }
 
 /// The module's own hak list: from the review service on a team server, else the module checkout's module.ifo.json.
@@ -179,12 +191,11 @@ pub fn import_to(src: &Source, name: &str, dir: &Path) -> Result<serde_json::Val
     }
     std::fs::write(keep.join("haks.json"), serde_json::to_vec(&src.haks)?)?;
     // Where it came from, who imported it and when (what assignments, re-import and export are checked against).
-    std::fs::write(
-        keep.join("source.json"),
-        serde_json::to_vec(
-            &serde_json::json!({ "area": src.area, "by": crate::workspace::acting_user(), "at": crate::assignments::now() }),
-        )?,
-    )?;
+    let mut note = serde_json::json!({ "area": src.area, "by": crate::workspace::acting_user(), "at": crate::assignments::now() });
+    if let Some(m) = &src.module {
+        note["module"] = m.as_str().into();
+    }
+    std::fs::write(keep.join("source.json"), serde_json::to_vec(&note)?)?;
     match &src.tlk {
         Some(t) => std::fs::write(keep.join("tlk.txt"), t)?,
         None => {
@@ -459,7 +470,7 @@ mod tests {
     }
 
     fn source(are: Vec<u8>) -> Source {
-        Source { area: "forest1".into(), are, git: None, haks: Vec::new(), tlk: None, label: "test".into(), companion: None }
+        Source { area: "forest1".into(), are, git: None, haks: Vec::new(), tlk: None, label: "test".into(), companion: None, module: None }
     }
 
     #[test]

@@ -4,6 +4,7 @@
 //! The modules there are, what their files say (kept on disk: a large module takes 15 to 20 seconds to read), and the answer of
 //! `/api/world` and `landscaper world`.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::SystemTime;
@@ -48,8 +49,12 @@ pub struct Answer {
     /// What was worked out.
     #[serde(flatten)]
     pub graph: Graph,
+    /// The builder's working copies: the area of the module, and the name the copy has in the editor.
+    pub copies: BTreeMap<String, String>,
     /// The world file as it is kept.
     pub world: Option<World>,
+    /// The world file's version, which a save names; empty when there is none.
+    pub version: String,
 }
 
 /// The modules on this machine: the checkout, those of the user folder's `modules/`, and the game's own campaigns.
@@ -100,9 +105,36 @@ pub fn module_file(m: &Module) -> PathBuf {
 /// The world of `m`, as it is now.
 pub fn answer(m: &Module) -> Result<Answer> {
     let info = info(&m.path)?;
-    let world = World::open(&module_file(m))?;
+    let (world, version) = World::open(&module_file(m))?;
     let graph = solve(&info, world.as_ref().unwrap_or(&World::default()));
-    Ok(Answer { module: m.name.clone(), graph, world })
+    let copies = copies(m).into_iter().filter(|(area, _)| graph.areas.contains_key(area)).collect();
+    Ok(Answer { module: m.name.clone(), graph, copies, world, version })
+}
+
+/// The builder's working copies of `m`'s areas, by area: the imports whose note names the module. One imported from the checkout by
+/// File > Import names none, as there is only the one checkout.
+fn copies(m: &Module) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let mut names: Vec<String> = std::fs::read_dir(crate::workspace::exports_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str()?.strip_suffix(".import").map(str::to_string))
+        // (An import the editor hasn't saved yet is only among the exports.)
+        .filter(|n| [crate::workspace::areas_dir(), crate::workspace::exports_dir()].iter().any(|d| d.join(format!("{n}.json")).is_file()))
+        .collect();
+    names.sort();
+    for name in names {
+        let note = crate::atomic::read(&crate::paint::import_dir(&name).join("source.json")).ok();
+        let Some(note) = note.and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()) else { continue };
+        let from = note["module"].as_str();
+        if (from == Some(m.name.as_str()) || (from.is_none() && m.from == "checkout"))
+            && let Some(area) = note["area"].as_str().filter(|a| !a.is_empty())
+        {
+            out.entry(area.to_string()).or_insert(name);
+        }
+    }
+    out
 }
 
 /// One read at a time: a second page asking for the same module waits and finds it kept.
@@ -113,9 +145,7 @@ fn info(path: &Path) -> Result<Info> {
     let path = std::fs::canonicalize(path).with_context(|| path.display().to_string())?;
     let _one = READING.lock().unwrap_or_else(PoisonError::into_inner);
     let stamp = stamp(&path);
-    let digest = sha1::Sha1::digest(path.as_os_str().as_encoded_bytes());
-    let name: String = digest.iter().map(|b| format!("{b:02x}")).collect();
-    let file = crate::paint::data_dir().join("cache").join("world").join(format!("{name}.json"));
+    let file = folder(&path).join("module.json");
     let kept = crate::atomic::read(&file).ok().and_then(|b| serde_json::from_slice::<Kept>(&b).ok());
     if let Some(k) = kept.filter(|k| k.stamp == stamp) {
         return Ok(k.info);
@@ -125,16 +155,25 @@ fn info(path: &Path) -> Result<Info> {
     let game = crate::models::open_game(Haks::List(source.haks().to_vec()), tlk)?;
     let kept = Kept { stamp, info: module_info::info(&path, &source, &game) };
     // (Not kept only means it is read again next time.)
-    let _ = std::fs::create_dir_all(file.parent().unwrap_or(&file));
     if let Err(e) = serde_json::to_vec(&kept).map_err(Into::into).and_then(|b| crate::atomic::write(&file, &b)) {
         progress!("the world of {} was not kept: {e:#}", path.display());
     }
     Ok(kept.info)
 }
 
-/// A digest of the size and time of everything [`info`] reads: the module's files, and the folders its haks and talk table are in
-/// (a hak that comes or goes changes its folder's time).
-fn stamp(path: &Path) -> String {
+/// The folder what was read and drawn of the module at `path` is kept in.
+pub(super) fn folder(path: &Path) -> PathBuf {
+    let name = hex(&sha1::Sha1::digest(path.as_os_str().as_encoded_bytes()));
+    crate::paint::data_dir().join("cache").join("world").join(name)
+}
+
+/// `bytes` in hexadecimal.
+pub(super) fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A digest of the size and time of everything [`info`] reads: the module's files, and what [`game_stamp`] covers.
+pub(super) fn stamp(path: &Path) -> String {
     let mut files = vec![path.to_path_buf()];
     let mut folders: Vec<PathBuf> = path.is_dir().then(|| path.to_path_buf()).into_iter().collect();
     while let Some(d) = folders.pop() {
@@ -151,6 +190,13 @@ fn stamp(path: &Path) -> String {
         }
     }
     files.sort();
+    format!("{}-{}-{SOURCE}", times(&files), game_stamp())
+}
+
+/// A digest of the size and time of the folders a module's haks are in (one that comes or goes changes its folder's time) and
+/// the talk tables.
+pub(super) fn game_stamp() -> String {
+    let mut files = Vec::new();
     let (root, user) = crate::models::game_folders();
     files.extend(root);
     files.extend(user);
@@ -163,17 +209,21 @@ fn stamp(path: &Path) -> String {
         }
         files.push(folder);
     }
+    times(&files)
+}
+
+/// A digest of each of `files`' path, size and time.
+fn times(files: &[PathBuf]) -> String {
     let mut h = sha1::Sha1::new();
-    h.update(SOURCE);
     for f in files {
         h.update(f.as_os_str().as_encoded_bytes());
-        if let Ok(m) = std::fs::metadata(&f) {
+        if let Ok(m) = std::fs::metadata(f) {
             let at = m.modified().ok().and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()).unwrap_or_default();
             h.update(m.len().to_le_bytes());
             h.update(at.as_nanos().to_le_bytes());
         }
     }
-    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    hex(&h.finalize())
 }
 
 /// `landscaper world <module>`: `module` is a file or folder, or the name of one of [`modules`].
