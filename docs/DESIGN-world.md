@@ -252,7 +252,7 @@ A trial on 2026-12-30 with five chapters of the game's own campaigns:
 | Module | Areas | Outdoor | Exits to another area | With an interior at either end | Outdoor areas placed |
 |---|---|---|---|---|---|
 | `Chapter1.nwm` | 113 | 11 | 243 | 225 | 6 |
-| `Chapter2.nwm` | 79 | 16 | 168 | 141 | 11 |
+| `Chapter2.nwm` | 79 | 16 | 169 | 142 | 11 |
 | `Chapter3.nwm` | 46 | 14 | 96 | 76 | 10 |
 | `XP1-Chapter 1.nwm` | 39 | 7 | 76 | 66 | 4 |
 | `XP2_Chapter2.nwm` | 53 | 14 | 84 | 78 | 0 |
