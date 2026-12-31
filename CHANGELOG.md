@@ -6,6 +6,11 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.32.9
+
+- **Age and growth: Ruined:** no scraps of roof left floating over a ruin's broken walls, and the beams that came down lie inside
+  its walls, not out over the ground. A ruin is broken down further: none of it keeps most of its roof. Export an area again to get it.
+
 ## 0.32.8
 
 - **Deep water: Diving:** no more invisible walls in open water. Where the game's path nodes have no way through, under a cliff whose
