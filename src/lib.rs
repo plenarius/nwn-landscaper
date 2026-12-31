@@ -92,6 +92,7 @@ mod validate;
 mod version;
 mod wall;
 mod workspace;
+mod world;
 
 use anyhow::{Context, Result};
 use mg_core::ResType;
@@ -373,6 +374,7 @@ fn run(cli: cli::Cli) -> Result<()> {
                 print_check(&report);
             }
         }
+        C::World { module } => world::run(&module)?,
         C::DevPack { base, workspace, hak_dir, area, waypoint, out_dir, entry_area } => {
             let report = devpack::pack(&base, &workspace, &hak_dir, &area, &waypoint, entry_area.as_deref(), &out_dir)?;
             println!("{}", serde_json::to_string_pretty(&report)?);
