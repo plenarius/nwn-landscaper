@@ -131,6 +131,7 @@ nav:
       - Debugging switches: DEBUGGING.md
   - Internals:
       - Areas that look alive: DESIGN-ambience.md
+      - The world file and the World page: DESIGN-world.md
       - Cut into pieces: DESIGN-canvas-cut.md
       - A canvas's piece back from the toolset: DESIGN-canvas-roundtrip.md
       - A desktop app: DESIGN-desktop-app.md
