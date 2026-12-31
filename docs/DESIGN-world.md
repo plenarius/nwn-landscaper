@@ -220,7 +220,7 @@ are (the checkout, those in the user folder's `modules/`, and the game's own cam
 - `PUT /api/world?module=<module>&base=<version>` keeps a world file and answers the world as it is then; 409 when the file is no
   longer that version.
 - `GET /api/world/pictures?module=<module>&size=<small, medium or large>&areas=<a>,<b>` answers a picture of each area from above, cut
-  to its edges: null for one still being drawn. They are drawn one at a time, the last asked for first, and kept until the area, its
+  to its edges: null for one still being drawn. They are drawn a few at a time, the last asked for first, and kept until the area, its
   haks or nwn-bake's drawing changes.
 - `POST /api/import?module=<module>&area=<area>&name=<name>` imports an area of any module listed, and notes which.
 

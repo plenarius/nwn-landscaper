@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The world map's pictures of the areas: each from straight above, cut to the area's edges, in three sizes, as a large module has
-//! hundreds in view at once. They are drawn when they are first asked for, one at a time on a thread of their own, the last asked
-//! for first: that is what the map shows now. Each is kept in the data folder's `cache/world/` by what it is drawn from, so a
+//! hundreds in view at once. They are drawn when they are first asked for, a few at a time on threads of their own (one takes 1 to 2
+//! seconds), the last asked for first: that is what the map shows now. Each is kept in the data folder's `cache/world/` by what it is drawn from, so a
 //! change to one area of a module draws that one again.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -32,6 +32,8 @@ const SIZES: [(&str, u32); 3] = [("large", 1), ("medium", 2), ("small", 8)];
 const IDLE: Duration = Duration::from_mins(1);
 /// The most pictures waiting: more than any map shows. The oldest go, and a page still showing them asks again.
 const WAITING: usize = 2000;
+/// The most areas drawn at once: each holds its scene, about 100 MB for a large one.
+const AT_ONCE: usize = 6;
 
 /// A picture asked for.
 #[derive(Clone, PartialEq)]
@@ -46,7 +48,11 @@ struct Want {
 struct Queue {
     /// The last is drawn next.
     wanted: Vec<Want>,
-    running: bool,
+    drawing: Vec<Want>,
+    /// The threads there are.
+    threads: usize,
+    /// The module they draw from.
+    open: Option<Arc<Open>>,
     /// What came of each: its files' digest, or None when it can't be drawn; by module and area, with the module's stamp.
     done: HashMap<(PathBuf, String), (String, Option<String>)>,
 }
@@ -80,8 +86,9 @@ pub fn pictures(path: &Path, areas: &[String], size: &str) -> Result<Option<Valu
                 .map_or(Value::Null, |b| Value::from(base64::engine::general_purpose::STANDARD.encode(b))),
             None => Value::Null,
         };
-        if v.is_null() {
-            missing.push(Want { module: module.clone(), stamp: stamp.clone(), area: a.clone() });
+        let want = Want { module: module.clone(), stamp: stamp.clone(), area: a.clone() };
+        if v.is_null() && !q.drawing.contains(&want) {
+            missing.push(want);
         }
         out.insert(a.clone(), v);
     }
@@ -90,11 +97,11 @@ pub fn pictures(path: &Path, areas: &[String], size: &str) -> Result<Option<Valu
         q.wanted.extend(missing.into_iter().rev());
         let over = q.wanted.len().saturating_sub(WAITING);
         q.wanted.drain(..over);
-        if !q.running {
+        while q.threads < crate::config::threads().min(AT_ONCE).min(q.wanted.len()) {
             std::thread::Builder::new().name("world pictures".into()).spawn(work)?;
-            q.running = true;
+            q.threads += 1;
         }
-        ASKED.notify_one();
+        ASKED.notify_all();
     }
     Ok(Some(Value::Object(out)))
 }
@@ -109,49 +116,74 @@ struct Open {
     stamp: String,
     source: ModuleSource,
     /// Opened for the first picture that isn't kept.
-    game: Option<Game>,
+    game: Mutex<Option<Arc<Game>>>,
 }
 
 /// Draws what is wanted until nothing has been for [`IDLE`].
 fn work() {
-    let mut open: Option<Open> = None;
     loop {
         let want = {
             let mut q = queue();
             loop {
-                if let Some(w) = q.get_or_insert_default().wanted.pop() {
+                let state = q.get_or_insert_default();
+                if let Some(w) = state.wanted.pop() {
+                    state.drawing.push(w.clone());
                     break w;
                 }
                 let (back, waited) = ASKED.wait_timeout(q, IDLE).unwrap_or_else(PoisonError::into_inner);
                 q = back;
                 let state = q.get_or_insert_default();
                 if waited.timed_out() && state.wanted.is_empty() {
-                    state.running = false;
+                    state.threads -= 1;
+                    if state.threads == 0 {
+                        state.open = None;
+                    }
                     return;
                 }
             }
         };
         // (A model that panics nwn-bake costs its own picture, not every later one.)
-        let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| draw(&mut open, &want))).unwrap_or_else(|_| {
-            open = None;
-            Err(anyhow::anyhow!("drawing it failed"))
-        });
+        let made = std::panic::catch_unwind(|| draw(&want)).unwrap_or_else(|_| Err(anyhow::anyhow!("drawing it failed")));
         if let Err(e) = &made {
             progress!("the picture of {} was not drawn: {e:#}", want.area);
         }
-        queue().get_or_insert_default().done.insert((want.module, want.area), (want.stamp, made.ok()));
+        let mut q = queue();
+        let state = q.get_or_insert_default();
+        state.drawing.retain(|w| *w != want);
+        state.done.insert((want.module, want.area), (want.stamp, made.ok()));
+    }
+}
+
+/// The module `want` is of, opened once for all that is drawn from it.
+fn open(want: &Want) -> Result<Arc<Open>> {
+    let mut q = queue();
+    let state = q.get_or_insert_default();
+    if let Some(o) = state.open.as_ref().filter(|o| o.module == want.module && o.stamp == want.stamp) {
+        return Ok(Arc::clone(o));
+    }
+    let source = ModuleSource::open(&want.module)?;
+    let o = Arc::new(Open { module: want.module.clone(), stamp: want.stamp.clone(), source, game: Mutex::new(None) });
+    state.open = Some(Arc::clone(&o));
+    Ok(o)
+}
+
+impl Open {
+    fn game(&self) -> Result<Arc<Game>> {
+        let mut game = self.game.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(g) = game.as_ref() {
+            return Ok(Arc::clone(g));
+        }
+        let tlk = Tlk::given_or_module(None, self.source.tlk().map(str::to_string));
+        let g = Arc::new(crate::models::open_game(Haks::List(self.source.haks().to_vec()), tlk)?);
+        *game = Some(Arc::clone(&g));
+        Ok(g)
     }
 }
 
 /// Draws the picture `want` unless it is kept, and answers its digest.
-fn draw(open: &mut Option<Open>, want: &Want) -> Result<String> {
-    if open.as_ref().is_none_or(|o| o.module != want.module || o.stamp != want.stamp) {
-        *open = None;
-        let source = ModuleSource::open(&want.module)?;
-        *open = Some(Open { module: want.module.clone(), stamp: want.stamp.clone(), source, game: None });
-    }
-    let o = open.as_mut().context("no module")?;
-    let files = o.source.area(&want.area)?;
+fn draw(want: &Want) -> Result<String> {
+    let open = open(want)?;
+    let files = open.source.area(&want.area)?;
     let mut h = sha1::Sha1::new();
     h.update(format!("{} {LONG} {TILE_MOST} {}", nwn_bake::iso::PICTURES_VERSION, game_stamp()));
     h.update(files.are.to_bytes()?);
@@ -163,12 +195,9 @@ fn draw(open: &mut Option<Open>, want: &Want) -> Result<String> {
     if SIZES.iter().all(|(s, _)| file(&dir, &want.area, &digest, s).is_file()) {
         return Ok(digest);
     }
-    if o.game.is_none() {
-        let tlk = Tlk::given_or_module(None, o.source.tlk().map(str::to_string));
-        o.game = Some(crate::models::open_game(Haks::List(o.source.haks().to_vec()), tlk)?);
-    }
-    let game = o.game.as_ref().context("no game")?;
-    let scene = nwn_bake::area::scene(game, &files, &nwn_bake::area::SceneOptions { objects: true, threads: crate::config::threads() })?;
+    let game = open.game()?;
+    // (One thread each: the areas themselves are drawn side by side.)
+    let scene = nwn_bake::area::scene(&game, &files, &nwn_bake::area::SceneOptions { objects: true, threads: 1 })?;
     let tiles = scene.size().map(|m| (m / 10.0).round().max(1.0) as usize);
     let tile = pixels_a_tile(tiles);
     let options = IsoOptions { views: vec![View::Top], scale: tile as f32 / 10.0, ..IsoOptions::default() };
