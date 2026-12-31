@@ -336,6 +336,7 @@ const FIELDS: &[(&str, &str, char)] = &[
     ("trigger", "Type", 'i'),
     ("trigger", "LinkedTo", 's'),
     ("trigger", "LinkedToFlags", 'b'),
+    ("trigger", "TransitionDestin", 'l'),
     ("trigger", "ScriptOnEnter", 'r'),
     ("trigger", "ScriptOnExit", 'r'),
     ("trigger", "ScriptHeartbeat", 'r'),

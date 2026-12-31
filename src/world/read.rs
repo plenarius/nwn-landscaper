@@ -12,12 +12,16 @@ use std::time::SystemTime;
 use anyhow::{Context, Result};
 use nwn_bake::game::{Haks, Tlk};
 use nwn_bake::module::ModuleSource;
-use nwn_bake::module_info::{self, Info};
+use nwn_bake::module_info::{self, End, Info};
 use serde::{Deserialize, Serialize};
 use sha1::Digest;
 
+use super::copy::{Book, Wanted, wanted};
+use super::exits::{Applied, Change, Waiting, apply};
 use super::file::World;
 use super::graph::{Graph, solve};
+use super::landing::{Ground, Lead, alone, tags};
+use super::spots::{self, Spot};
 
 /// A digest of this build's source: what another build kept may differ.
 const SOURCE: &str = env!("LANDSCAPER_SOURCE_DIGEST");
@@ -39,6 +43,8 @@ struct Kept {
     /// [`stamp`] when they were read.
     stamp: String,
     info: Info,
+    /// Each area's doors and waypoints, which `Info` leaves out of its JSON.
+    ends: Vec<Vec<End>>,
 }
 
 /// The answer of `/api/world`.
@@ -51,6 +57,10 @@ pub struct Answer {
     pub graph: Graph,
     /// The builder's working copies: the area of the module, and the name the copy has in the editor.
     pub copies: BTreeMap<String, String>,
+    /// The exits led elsewhere that the module doesn't have yet.
+    pub changes: Vec<Waiting>,
+    /// The areas whose working copy doesn't have those changes as they are now.
+    pub behind: Vec<String>,
     /// The world file as it is kept.
     pub world: Option<World>,
     /// The world file's version, which a save names; empty when there is none.
@@ -106,9 +116,76 @@ pub fn module_file(m: &Module) -> PathBuf {
 pub fn answer(m: &Module) -> Result<Answer> {
     let info = info(&m.path)?;
     let (world, version) = World::open(&module_file(m))?;
-    let graph = solve(&info, world.as_ref().unwrap_or(&World::default()));
-    let copies = copies(m).into_iter().filter(|(area, _)| graph.areas.contains_key(area)).collect();
-    Ok(Answer { module: m.name.clone(), graph, copies, world, version })
+    let file = world.clone().unwrap_or_default();
+    let changed = changed(m, &info, &file)?;
+    let mut graph = solve(&changed.info, &file);
+    changed.mark(&mut graph);
+    let copies: BTreeMap<String, String> = copies(m).into_iter().filter(|(area, _)| graph.areas.contains_key(area)).collect();
+    let behind = copies.iter().filter(|(area, name)| !Book::open(name).has(&wanted(area, &changed.waiting)));
+    let behind = behind.map(|(area, _)| area.clone()).collect();
+    Ok(Answer { module: m.name.clone(), graph, copies, changes: changed.waiting, behind, world, version })
+}
+
+/// The module `m`, which says `info`, with the exits its world file leads elsewhere.
+fn changed(m: &Module, info: &Info, world: &World) -> Result<Applied> {
+    apply(info, &world.exits, &|area| spots::of(&m.path, area))
+}
+
+/// The doors, waypoints and transitions of area `area` of `m`; None when it has no such area.
+pub fn spots(m: &Module, area: &str) -> Result<Option<Vec<Spot>>> {
+    let info = info(&m.path)?;
+    if !info.areas.iter().any(|a| a.resref == area) {
+        return Ok(None);
+    }
+    let (world, _) = World::open(&module_file(m))?;
+    let used = tags(&info, &world.unwrap_or_default().exits);
+    let mut all = spots::of(&m.path, area)?;
+    for s in &mut all {
+        s.own = alone(&used, &s.tag);
+    }
+    Ok(Some(all))
+}
+
+/// The world file's `exits` with one led where `ask` says, and the version of the file they were worked out from. Nothing is kept:
+/// the page saves them, so its undo takes back both sides at once.
+pub fn lead(m: &Module, ask: &Lead) -> Result<(Vec<Change>, String)> {
+    let info = info(&m.path)?;
+    let (world, version) = World::open(&module_file(m))?;
+    // (Those the module has by now go, and each is noted at its exit's place in the list now.)
+    let kept = changed(m, &info, &world.unwrap_or_default())?.waiting;
+    let kept: Vec<Change> = kept.into_iter().map(|w| Change { n: w.now, ..w.change }).collect();
+    // (Drawn while the other area is read: a new waypoint nearly always needs them.)
+    let floors: BTreeMap<&str, _> = [&ask.area, &ask.into].map(|r| (r.as_str(), move || super::pictures::floor(&m.path, r))).into();
+    let made = super::landing::lead(&info, &kept, ask, &|r| {
+        let floor = floors.get(r).context("one of the two areas")?;
+        Ok(Ground { spots: spots::of(&m.path, r)?, floor })
+    })?;
+    Ok((made, version))
+}
+
+/// The builder's working copy of area `area` of `m`, and what it should have of the changes waiting.
+pub struct Copy {
+    /// Its name in the editor.
+    pub name: String,
+    /// What it should have.
+    pub wanted: Wanted,
+    /// The area's exits, as the module has them.
+    pub spots: Vec<Spot>,
+    /// Every area's name.
+    pub names: BTreeMap<String, String>,
+}
+
+/// [`Copy`] of `area`; None when there is none.
+pub fn copy_of(m: &Module, area: &str) -> Result<Option<Copy>> {
+    let Some(name) = copies(m).remove(area) else { return Ok(None) };
+    let info = info(&m.path)?;
+    if !info.areas.iter().any(|a| a.resref == area) {
+        return Ok(None);
+    }
+    let (world, _) = World::open(&module_file(m))?;
+    let waiting = changed(m, &info, &world.unwrap_or_default())?.waiting;
+    let names = info.areas.into_iter().map(|a| (a.resref.clone(), a.name.unwrap_or(a.resref))).collect();
+    Ok(Some(Copy { name, wanted: wanted(area, &waiting), spots: spots::of(&m.path, area)?, names }))
 }
 
 /// The builder's working copies of `m`'s areas, by area: the imports whose note names the module. One imported from the checkout by
@@ -148,12 +225,17 @@ fn info(path: &Path) -> Result<Info> {
     let file = folder(&path).join("module.json");
     let kept = crate::atomic::read(&file).ok().and_then(|b| serde_json::from_slice::<Kept>(&b).ok());
     if let Some(k) = kept.filter(|k| k.stamp == stamp) {
-        return Ok(k.info);
+        let mut info = k.info;
+        for (a, ends) in info.areas.iter_mut().zip(k.ends) {
+            a.ends = ends;
+        }
+        return Ok(info);
     }
     let source = ModuleSource::open(&path)?;
     let tlk = Tlk::given_or_module(None, source.tlk().map(str::to_string));
     let game = crate::models::open_game(Haks::List(source.haks().to_vec()), tlk)?;
-    let kept = Kept { stamp, info: module_info::info(&path, &source, &game) };
+    let info = module_info::info(&path, &source, &game);
+    let kept = Kept { stamp, ends: info.areas.iter().map(|a| a.ends.clone()).collect(), info };
     // (Not kept only means it is read again next time.)
     if let Err(e) = serde_json::to_vec(&kept).map_err(Into::into).and_then(|b| crate::atomic::write(&file, &b)) {
         progress!("the world of {} was not kept: {e:#}", path.display());

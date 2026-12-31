@@ -4,7 +4,7 @@
 //! The world map's pictures of the areas: each from straight above, cut to the area's edges, in three sizes, as a large module has
 //! hundreds in view at once. They are drawn when they are first asked for, a few at a time on threads of their own (one takes 1 to 2
 //! seconds), the last asked for first: that is what the map shows now. Each is kept in the data folder's `cache/world/` by what it is drawn from, so a
-//! change to one area of a module draws that one again.
+//! change to one area of a module draws that one again. Its ground is kept with them ([`floor`]), for the exits led there.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use base64::Engine;
+use nwn_bake::area::FloorFile;
 use nwn_bake::game::{Game, Haks, Tlk};
 use nwn_bake::iso::{Format, IsoOptions, Picture, View};
 use nwn_bake::module::ModuleSource;
@@ -30,6 +31,8 @@ const TILE_MOST: usize = 128;
 const SIZES: [(&str, u32); 3] = [("large", 1), ("medium", 2), ("small", 8)];
 /// How long the game stays open for more pictures.
 const IDLE: Duration = Duration::from_mins(1);
+/// How long a landing waits for its ground.
+const PATIENCE: Duration = Duration::from_mins(2);
 /// The most pictures waiting: more than any map shows. The oldest go, and a page still showing them asks again.
 const WAITING: usize = 2000;
 /// The most areas drawn at once: each holds its scene, about 100 MB for a large one.
@@ -97,13 +100,57 @@ pub fn pictures(path: &Path, areas: &[String], size: &str) -> Result<Option<Valu
         q.wanted.extend(missing.into_iter().rev());
         let over = q.wanted.len().saturating_sub(WAITING);
         q.wanted.drain(..over);
-        while q.threads < crate::config::threads().min(AT_ONCE).min(q.wanted.len()) {
-            std::thread::Builder::new().name("world pictures".into()).spawn(work)?;
-            q.threads += 1;
-        }
-        ASKED.notify_all();
+        hands(q)?;
     }
     Ok(Some(Value::Object(out)))
+}
+
+/// Enough threads for what is wanted.
+fn hands(q: &mut Queue) -> Result<()> {
+    while q.threads < crate::config::threads().min(AT_ONCE).min(q.wanted.len()) {
+        std::thread::Builder::new().name("world pictures".into()).spawn(work)?;
+        q.threads += 1;
+    }
+    ASKED.notify_all();
+    Ok(())
+}
+
+/// The ground of `area` of the module at `path`: where one can walk, and how high it is. It waits until the area is drawn.
+pub(super) fn floor(path: &Path, area: &str) -> Result<FloorFile> {
+    let module = std::fs::canonicalize(path).with_context(|| path.display().to_string())?;
+    let want = Want { stamp: stamp(&module), module, area: area.to_string() };
+    let until = std::time::Instant::now() + PATIENCE;
+    let mut asked = false;
+    loop {
+        {
+            let mut q = queue();
+            let q = q.get_or_insert_default();
+            let done = q.done.get(&(want.module.clone(), want.area.clone())).filter(|(s, _)| *s == want.stamp);
+            match done.map(|(_, digest)| digest.clone()) {
+                Some(None) => anyhow::bail!("the ground of {area} can't be read"),
+                Some(Some(digest)) => {
+                    if let Ok(b) = std::fs::read(ground(&folder(&want.module), area, &digest)) {
+                        return FloorFile::read(&b);
+                    }
+                    anyhow::ensure!(!asked, "the ground of {area} was not kept");
+                    q.done.remove(&(want.module.clone(), want.area.clone()));
+                }
+                None => {}
+            }
+            if !q.drawing.contains(&want) && q.wanted.last() != Some(&want) {
+                q.wanted.retain(|w| *w != want);
+                q.wanted.push(want.clone());
+                hands(q)?;
+            }
+            asked = true;
+        }
+        anyhow::ensure!(std::time::Instant::now() < until, "reading the ground of {area} takes too long: try again in a moment");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn ground(dir: &Path, area: &str, digest: &str) -> PathBuf {
+    dir.join(format!("{area}.{digest}.floor"))
 }
 
 fn file(dir: &Path, area: &str, digest: &str, size: &str) -> PathBuf {
@@ -192,7 +239,7 @@ fn draw(want: &Want) -> Result<String> {
     }
     let digest = hex(&h.finalize())[..16].to_string();
     let dir = folder(&want.module);
-    if SIZES.iter().all(|(s, _)| file(&dir, &want.area, &digest, s).is_file()) {
+    if ground(&dir, &want.area, &digest).is_file() && SIZES.iter().all(|(s, _)| file(&dir, &want.area, &digest, s).is_file()) {
         return Ok(digest);
     }
     let game = open.game()?;
@@ -209,6 +256,7 @@ fn draw(want: &Want) -> Result<String> {
             let _ = std::fs::remove_file(e.path());
         }
     }
+    crate::atomic::write(&ground(&dir, &want.area, &digest), &scene.probe.floor_file())?;
     for (size, by) in SIZES {
         let i = crate::import::shrink(&whole, whole.width / by, whole.height / by);
         let p = Picture { width: i.width, height: i.height, rgba: i.data, ..drawn.clone() };

@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha1::Digest;
 
+use super::exits::Change;
+
 /// The version this program reads and writes.
 const VERSION: u64 = 1;
 
@@ -127,6 +129,9 @@ pub struct World {
     /// The ways only scripts make.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ways: Vec<Way>,
+    /// The exits led elsewhere that the module doesn't have yet.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exits: Vec<Change>,
     /// The findings left on purpose.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub meant: Vec<Meant>,
@@ -143,6 +148,7 @@ impl Default for World {
             places: BTreeMap::new(),
             areas: BTreeMap::new(),
             ways: Vec::new(),
+            exits: Vec::new(),
             meant: Vec::new(),
             rest: Map::new(),
         }
@@ -195,12 +201,17 @@ impl World {
         for k in self.areas.keys().chain(self.places.keys()) {
             anyhow::ensure!(plain(k), "{k:?} can't be an area or a place: lower case letters, digits, _ and - only");
         }
+        for c in &self.exits {
+            let tag = !c.to.is_empty() && c.to.len() <= 32 && !c.to.contains(char::is_whitespace);
+            let known = ["door", "trigger"].contains(&c.kind.as_str()) && ["door", "waypoint"].contains(&c.target.as_str());
+            anyhow::ensure!(tag && known, "the change to an exit of {:?} can't be kept: it leads to {:?}", c.area, c.to);
+        }
         Ok(())
     }
 
-    /// The file's text: an area, a place, a way or a finding a line, always in the same order, so one change is a difference of one line.
+    /// The file's text: an area, a place, a way, an exit or a finding a line, always in the same order, so one change is a difference of one line.
     fn text(&self) -> Result<String> {
-        const FIRST: [&str; 10] = ["format", "version", "name", "planet", "map", "regions", "places", "areas", "ways", "meant"];
+        const FIRST: [&str; 11] = ["format", "version", "name", "planet", "map", "regions", "places", "areas", "ways", "exits", "meant"];
         let Value::Object(all) = serde_json::to_value(self)? else { anyhow::bail!("a world file is an object") };
         let mut keys: Vec<&String> = all.keys().collect();
         keys.sort_by_key(|k| (FIRST.iter().position(|f| f == k).unwrap_or(FIRST.len()), *k));

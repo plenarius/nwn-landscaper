@@ -1,7 +1,7 @@
 # Design: the world file and the World page
 
-Status: design, 2026-12-31. A local prototype of steps 1 to 4 works, also on a module of 1,344 areas. Nothing of it is in the
-Landscaper or nwn-bake yet.
+Status: steps 1 to 3 are built (2026-12-31) and not in the menu yet. A local prototype of step 4 works, also on a module of 1,344
+areas.
 
 A builder opens one map of the whole module, sees which areas exist, how they join and where they lie, and clicks one to open it in
 the Landscaper. This is the first step from the Landscaper to an NWN World Builder.
@@ -216,12 +216,20 @@ are (the checkout, those in the user folder's `modules/`, and the game's own cam
 - `layout` has each group of areas that lie beside each other. A group's first `kept` areas are the world file's; the rest are
   worked out. `unplaced` says why an outdoor area has no spot, and `adrift` names the interiors no door leads to from outdoors.
 - `note` marks a finding that is often meant, and `meant` one the world file says is.
+- `changes` has the changes under `exits` that the module doesn't have yet: each with the tag it led to (`was`), the areas that tag is
+  in (`had`), and, when it no longer fits, why (`stale`). A way that one changes has `changed`. `behind` names the areas whose working
+  copy doesn't have them as they are now.
 - `copies` has the builder's own working copy of each area that has one, as resref and name, and `version` the world file's version.
 - `PUT /api/world?module=<module>&base=<version>` keeps a world file and answers the world as it is then; 409 when the file is no
   longer that version.
 - `GET /api/world/pictures?module=<module>&size=<small, medium or large>&areas=<a>,<b>` answers a picture of each area from above, cut
   to its edges: null for one still being drawn. They are drawn a few at a time, the last asked for first, and kept until the area, its
   haks or nwn-bake's drawing changes.
+- `GET /api/world/spots?module=<module>&area=<area>` answers an area's doors, waypoints and transitions: what an exit can start at or
+  lead to.
+- `POST /api/world/lead?module=<module>` takes an exit, the area it should lead to, where one arrives and the exit that should lead
+  back, and answers the world file's `exits` with both made. It keeps nothing: the page saves them, so one undo takes back both.
+- `POST /api/world/open?module=<module>&area=<area>` brings the builder's working copy up to the changes waiting.
 - `POST /api/import?module=<module>&area=<area>&name=<name>` imports an area of any module listed, and notes which.
 
 | Finding | When |
@@ -318,10 +326,11 @@ join changes two areas: the exit in one, the landing and usually the way back in
 - An exit is found again by its place in the list, or by tag and position if that moved. If neither fits, the change is reported as no
   longer fitting and does nothing. A change the module already has is left out.
 - A landing whose tag something else shares gets a new waypoint beside it, as the game finds a landing by its tag alone.
+- The way back lands at the exit it belongs to: at the door itself, at a waypoint within 12 m of the transition, or at a new one.
 - A new arrival point goes on walkable ground, with room around it and outside every transition; a spot without any is refused.
-- The changes reach the builder in two ways: a copy of the module to download (for a source folder, only the files that differ), and
-  the builder's Landscaper copies, which get them when they are opened from the map. In a copy with work in it only those exits and
-  their arrival points change.
+- The changes reach the builder in two ways: the download ([One download](#one-download)), and the builder's Landscaper copies, which
+  get them when they are opened from the map. In a copy only those exits and their arrival points change, as the editor's own edits. A
+  change put back on the map comes out of the copy again, unless the builder has set that exit to something else in the editor since.
 - An exit with a script of its own gets a warning: the script may send the player elsewhere.
 - Not covered yet: drawing a new transition. Only a door or transition that is there already can be led elsewhere.
 - Export and review name both areas, since one without the other leaves a broken exit.
