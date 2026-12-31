@@ -56,7 +56,7 @@ pub struct Way {
     /// The exit's own: None for one of the world file's.
     #[serde(flatten)]
     pub exit: Option<Exit>,
-    /// The world file's own keys, with `by`: `world`.
+    /// The world file's own keys, with `by`: `world`, `module` for a captain or portal of the module, `route` for a route waiting.
     #[serde(flatten)]
     pub rest: Map<String, Value>,
 }
@@ -328,7 +328,7 @@ pub fn solve(info: &Info, world: &World) -> Graph {
     let layout = layout::layout(&areas, &ways, world);
     ways.extend(known.into_iter().map(|w| {
         let mut rest = w.rest.clone();
-        rest.insert("by".into(), "world".into());
+        rest.entry("by").or_insert_with(|| "world".into());
         Way { from: w.from.clone(), to: Some(w.to.clone()), kind: w.kind.clone().unwrap_or_else(|| "script".into()), exit: None, rest }
     }));
     Graph {

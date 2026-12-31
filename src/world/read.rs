@@ -13,15 +13,20 @@ use anyhow::{Context, Result};
 use nwn_bake::game::{Haks, Tlk};
 use nwn_bake::module::ModuleSource;
 use nwn_bake::module_info::{self, End, Info};
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use sha1::Digest;
 
 use super::copy::{Book, Wanted, wanted};
 use super::exits::{Applied, Change, Waiting, apply};
-use super::file::World;
+use super::file::{Person, Route, World};
+use super::folk::{self, Folk};
 use super::graph::{Graph, solve};
 use super::landing::{Ground, Lead, alone, tags};
+use super::routes::{self, Crew, Looks, Plan, Trip, ports};
 use super::spots::{self, Spot};
+use super::talk::Talks;
+use super::write;
 
 /// A digest of this build's source: what another build kept may differ.
 const SOURCE: &str = env!("LANDSCAPER_SOURCE_DIGEST");
@@ -45,6 +50,8 @@ struct Kept {
     info: Info,
     /// Each area's doors and waypoints, which `Info` leaves out of its JSON.
     ends: Vec<Vec<End>>,
+    /// Those who may be captains and portals.
+    folk: Vec<Folk>,
 }
 
 /// The answer of `/api/world`.
@@ -59,6 +66,8 @@ pub struct Answer {
     pub copies: BTreeMap<String, String>,
     /// The exits led elsewhere that the module doesn't have yet.
     pub changes: Vec<Waiting>,
+    /// The routes by ship and portal the module doesn't have yet.
+    pub routes: Vec<Trip>,
     /// The areas whose working copy doesn't have those changes as they are now.
     pub behind: Vec<String>,
     /// The world file as it is kept.
@@ -114,16 +123,27 @@ pub fn module_file(m: &Module) -> PathBuf {
 
 /// The world of `m`, as it is now.
 pub fn answer(m: &Module) -> Result<Answer> {
-    let info = info(&m.path)?;
+    let (info, folk) = info(&m.path)?;
     let (world, version) = World::open(&module_file(m))?;
     let file = world.clone().unwrap_or_default();
     let changed = changed(m, &info, &file)?;
-    let mut graph = solve(&changed.info, &file);
+    let plan = plan(m, &info, &folk, &file)?;
+    let mut graph = solve(&changed.info, &World { ways: plan.ways, ..file });
     changed.mark(&mut graph);
     let copies: BTreeMap<String, String> = copies(m).into_iter().filter(|(area, _)| graph.areas.contains_key(area)).collect();
-    let behind = copies.iter().filter(|(area, name)| !Book::open(name).has(&wanted(area, &changed.waiting)));
+    let behind = copies.iter().filter(|(area, name)| !Book::open(name).has(&wanted(area, &changed.waiting, &plan.waiting)));
     let behind = behind.map(|(area, _)| area.clone()).collect();
-    Ok(Answer { module: m.name.clone(), graph, copies, changes: changed.waiting, behind, world, version })
+    Ok(Answer { module: m.name.clone(), graph, copies, changes: changed.waiting, routes: plan.waiting, behind, world, version })
+}
+
+/// What the routes of `world` change in `m`. (Its conversations are only read when there are any.)
+fn plan(m: &Module, info: &Info, folk: &[Folk], world: &World) -> Result<Plan> {
+    if world.routes.is_empty() {
+        return routes::plan(info, folk, world, &|_| Ok(None));
+    }
+    let source = ModuleSource::open(&m.path)?;
+    let talks = Talks::of(&m.path, &source);
+    routes::plan(info, folk, world, &|name| talks.get(name))
 }
 
 /// The module `m`, which says `info`, with the exits its world file leads elsewhere.
@@ -133,15 +153,19 @@ fn changed(m: &Module, info: &Info, world: &World) -> Result<Applied> {
 
 /// The doors, waypoints and transitions of area `area` of `m`; None when it has no such area.
 pub fn spots(m: &Module, area: &str) -> Result<Option<Vec<Spot>>> {
-    let info = info(&m.path)?;
+    let (info, folk) = info(&m.path)?;
     if !info.areas.iter().any(|a| a.resref == area) {
         return Ok(None);
     }
-    let (world, _) = World::open(&module_file(m))?;
-    let used = tags(&info, &world.unwrap_or_default().exits);
+    let world = World::open(&module_file(m))?.0.unwrap_or_default();
+    let used = tags(&info, &world.made());
+    let ports = ports(&folk, &world.travel());
     let mut all = spots::of(&m.path, area)?;
     for s in &mut all {
         s.own = alone(&used, &s.tag);
+        if s.kind == "waypoint" {
+            s.ports = ports.get(s.tag.as_str()).map_or_default(|p| p.iter().copied().collect());
+        }
     }
     Ok(Some(all))
 }
@@ -149,18 +173,85 @@ pub fn spots(m: &Module, area: &str) -> Result<Option<Vec<Spot>>> {
 /// The world file's `exits` with one led where `ask` says, and the version of the file they were worked out from. Nothing is kept:
 /// the page saves them, so its undo takes back both sides at once.
 pub fn lead(m: &Module, ask: &Lead) -> Result<(Vec<Change>, String)> {
-    let info = info(&m.path)?;
+    let (info, _) = info(&m.path)?;
     let (world, version) = World::open(&module_file(m))?;
+    let mut world = world.unwrap_or_default();
     // (Those the module has by now go, and each is noted at its exit's place in the list now.)
-    let kept = changed(m, &info, &world.unwrap_or_default())?.waiting;
-    let kept: Vec<Change> = kept.into_iter().map(|w| Change { n: w.now, ..w.change }).collect();
-    // (Drawn while the other area is read: a new waypoint nearly always needs them.)
-    let floors: BTreeMap<&str, _> = [&ask.area, &ask.into].map(|r| (r.as_str(), move || super::pictures::floor(&m.path, r))).into();
-    let made = super::landing::lead(&info, &kept, ask, &|r| {
-        let floor = floors.get(r).context("one of the two areas")?;
-        Ok(Ground { spots: spots::of(&m.path, r)?, floor })
-    })?;
+    let kept = changed(m, &info, &world)?.waiting;
+    world.exits = kept.into_iter().map(|w| Change { n: w.now, ..w.change }).collect();
+    let made = super::landing::lead(&info, &world, ask, &|r| ground(m, r))?;
     Ok((made, version))
+}
+
+/// Area `r` of `m`, for where somebody arrives in it.
+fn ground(m: &Module, r: &str) -> Result<Ground> {
+    let (path, area) = (m.path.clone(), r.to_string());
+    Ok(Ground { spots: spots::of(&m.path, r)?, floor: Box::new(move || super::pictures::floor(&path, &area)) })
+}
+
+/// The world file's `routes` and `people` with the route `ask` makes, and the version of the file they were worked out from. Nothing
+/// is kept, as in [`lead`].
+pub fn route(m: &Module, ask: &routes::Ask) -> Result<(Vec<Route>, Vec<Person>, String)> {
+    let (info, folk) = info(&m.path)?;
+    let (world, version) = World::open(&module_file(m))?;
+    let mut world = world.unwrap_or_default();
+    // (Those the module has by now go.)
+    world.routes = plan(m, &info, &folk, &world)?.waiting.into_iter().map(|t| t.route).collect();
+    let known = |r: &str| info.areas.iter().any(|a| a.resref == r);
+    anyhow::ensure!(known(&ask.area) && known(&ask.into), "that area is not in the module");
+    let source = ModuleSource::open(&m.path)?;
+    let talks = Talks::of(&m.path, &source);
+    let module =
+        routes::Module { info: &info, folk: &folk, talk: &|name| talks.get(name), talks: &|name| talks.has(name), area: &|r| ground(m, r) };
+    let (routes, people) = routes::route(&module, &world, ask)?;
+    Ok((routes, people, version))
+}
+
+/// Those in area `area` of `m` who can take a player somewhere; None when it has no such area.
+pub fn crew(m: &Module, area: &str) -> Result<Option<Vec<Crew>>> {
+    let (info, folk) = info(&m.path)?;
+    if !info.areas.iter().any(|a| a.resref == area) {
+        return Ok(None);
+    }
+    let world = World::open(&module_file(m))?.0.unwrap_or_default();
+    let source = ModuleSource::open(&m.path)?;
+    let talks = Talks::of(&m.path, &source);
+    // (Opened only for a line that is a number of the talk table.)
+    let game = std::cell::OnceCell::new();
+    let strref = |n: mg_core::StrRef| {
+        let game = game.get_or_init(|| open_game(&source).ok());
+        game.as_ref()?.string(n)
+    };
+    routes::crew(&info, &folk, &world, area, &|name| talks.get(name), &strref).map(Some)
+}
+
+/// What a new `mode` (`ship` or `portal`) in area `area` of `m` can look like and cost.
+pub fn looks(m: &Module, mode: &str, area: &str) -> Result<Looks> {
+    let (_, folk) = info(&m.path)?;
+    let world = World::open(&module_file(m))?.0.unwrap_or_default();
+    Ok(routes::looks(&folk, &world.travel(), mode, area))
+}
+
+/// Writes a copy of the module file of `m` to `out`, with the exits and routes of its world file in it; the areas changed. The
+/// builder's Landscaper copies are not in it.
+pub fn write(m: &Module, out: &Path) -> Result<Vec<String>> {
+    let (info, folk) = info(&m.path)?;
+    let world = World::open(&module_file(m))?.0.unwrap_or_default();
+    let exits = changed(m, &info, &world)?.waiting;
+    let plan = plan(m, &info, &folk, &world)?;
+    let game = open_game(&ModuleSource::open(&m.path)?)?;
+    write::copy(&m.path, out, &write::Changes { exits: &exits, plan: &plan, folk: &folk, names: &names(&info), game: &game })
+}
+
+/// The game with the haks and the talk table of `source`.
+fn open_game(source: &ModuleSource) -> Result<nwn_bake::game::Game> {
+    let tlk = Tlk::given_or_module(None, source.tlk().map(str::to_string));
+    crate::models::open_game(Haks::List(source.haks().to_vec()), tlk)
+}
+
+/// Every area's name.
+fn names(info: &Info) -> BTreeMap<String, String> {
+    info.areas.iter().map(|a| (a.resref.clone(), a.name.clone().unwrap_or_else(|| a.resref.clone()))).collect()
 }
 
 /// The builder's working copy of area `area` of `m`, and what it should have of the changes waiting.
@@ -178,14 +269,14 @@ pub struct Copy {
 /// [`Copy`] of `area`; None when there is none.
 pub fn copy_of(m: &Module, area: &str) -> Result<Option<Copy>> {
     let Some(name) = copies(m).remove(area) else { return Ok(None) };
-    let info = info(&m.path)?;
+    let (info, folk) = info(&m.path)?;
     if !info.areas.iter().any(|a| a.resref == area) {
         return Ok(None);
     }
-    let (world, _) = World::open(&module_file(m))?;
-    let waiting = changed(m, &info, &world.unwrap_or_default())?.waiting;
-    let names = info.areas.into_iter().map(|a| (a.resref.clone(), a.name.unwrap_or(a.resref))).collect();
-    Ok(Some(Copy { name, wanted: wanted(area, &waiting), spots: spots::of(&m.path, area)?, names }))
+    let world = World::open(&module_file(m))?.0.unwrap_or_default();
+    let waiting = changed(m, &info, &world)?.waiting;
+    let trips = plan(m, &info, &folk, &world)?.waiting;
+    Ok(Some(Copy { name, wanted: wanted(area, &waiting, &trips), spots: spots::of(&m.path, area)?, names: names(&info) }))
 }
 
 /// The builder's working copies of `m`'s areas, by area: the imports whose note names the module. One imported from the checkout by
@@ -217,8 +308,9 @@ fn copies(m: &Module) -> BTreeMap<String, String> {
 /// One read at a time: a second page asking for the same module waits and finds it kept.
 static READING: Mutex<()> = Mutex::new(());
 
-/// What the module at `path` says: as it was kept while nothing it was read from has changed, else read again.
-fn info(path: &Path) -> Result<Info> {
+/// What the module at `path` says, and who may be its captains and portals: as it was kept while nothing it was read from has changed,
+/// else read again.
+fn info(path: &Path) -> Result<(Info, Vec<Folk>)> {
     let path = std::fs::canonicalize(path).with_context(|| path.display().to_string())?;
     let _one = READING.lock().unwrap_or_else(PoisonError::into_inner);
     let stamp = stamp(&path);
@@ -229,18 +321,20 @@ fn info(path: &Path) -> Result<Info> {
         for (a, ends) in info.areas.iter_mut().zip(k.ends) {
             a.ends = ends;
         }
-        return Ok(info);
+        return Ok((info, k.folk));
     }
     let source = ModuleSource::open(&path)?;
-    let tlk = Tlk::given_or_module(None, source.tlk().map(str::to_string));
-    let game = crate::models::open_game(Haks::List(source.haks().to_vec()), tlk)?;
+    let game = open_game(&source)?;
     let info = module_info::info(&path, &source, &game);
-    let kept = Kept { stamp, ends: info.areas.iter().map(|a| a.ends.clone()).collect(), info };
+    let words = |t: &mg_core::LocString| game.locstring(t);
+    let folk = info.areas.par_iter().filter_map(|a| Some(folk::read(&a.resref, &source.area(&a.resref).ok()?.git?.root, &words)));
+    let folk = folk.flatten_iter().collect();
+    let kept = Kept { stamp, ends: info.areas.iter().map(|a| a.ends.clone()).collect(), info, folk };
     // (Not kept only means it is read again next time.)
     if let Err(e) = serde_json::to_vec(&kept).map_err(Into::into).and_then(|b| crate::atomic::write(&file, &b)) {
         progress!("the world of {} was not kept: {e:#}", path.display());
     }
-    Ok(kept.info)
+    Ok((kept.info, kept.folk))
 }
 
 /// The folder what was read and drawn of the module at `path` is kept in.
@@ -308,9 +402,10 @@ fn times(files: &[PathBuf]) -> String {
     hex(&h.finalize())
 }
 
-/// `landscaper world <module>`: `module` is a file or folder, or the name of one of [`modules`].
+/// `landscaper world <module>`: `module` is a file or folder, or the name of one of [`modules`]. With `copy`, writes a copy of it with
+/// its changes there instead.
 #[expect(clippy::disallowed_macros, reason = "the command's output: the world as JSON")]
-pub fn run(module: &str) -> Result<()> {
+pub fn run(module: &str, copy: Option<&Path>) -> Result<()> {
     let path = PathBuf::from(module);
     let named = |m: &Module| m.name.eq_ignore_ascii_case(module) || m.path.file_stem().is_some_and(|s| s.eq_ignore_ascii_case(module));
     let known = modules();
@@ -323,6 +418,11 @@ pub fn run(module: &str) -> Result<()> {
             format!("{module}: no such file, and no module of that name in the user folder's modules/ or among the game's campaigns")
         })?
     };
+    if let Some(out) = copy {
+        let areas = write(&m, out)?;
+        println!("{}: {} areas changed: {}", out.display(), areas.len(), areas.join(", "));
+        return Ok(());
+    }
     println!("{}", serde_json::to_string_pretty(&answer(&m)?)?);
     Ok(())
 }

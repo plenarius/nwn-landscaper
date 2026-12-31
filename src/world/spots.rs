@@ -49,6 +49,9 @@ pub struct Spot {
     pub says: bool,
     /// Whether nothing else in the module has its tag, so an exit can lead to it.
     pub own: bool,
+    /// The ways of travel that lead to a waypoint: `ship`, `portal`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ports: Vec<&'static str>,
 }
 
 fn hundredth(v: f64) -> f64 {

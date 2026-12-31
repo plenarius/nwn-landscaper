@@ -87,7 +87,7 @@ pub struct Applied {
     pub waiting: Vec<Waiting>,
 }
 
-fn apart(a: [f64; 2], b: [f64; 2]) -> f64 {
+pub(super) fn apart(a: [f64; 2], b: [f64; 2]) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 

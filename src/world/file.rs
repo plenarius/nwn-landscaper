@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha1::Digest;
 
-use super::exits::Change;
+use super::exits::{Arrival, Change};
 
 /// The version this program reads and writes.
 const VERSION: u64 = 1;
@@ -98,6 +98,140 @@ pub struct Way {
     pub rest: Map<String, Value>,
 }
 
+/// How the module makes its ships and portals. The default is the ready-made scripts ([`super::write`]).
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(default)]
+pub struct Travel {
+    /// The variables of a captain or portal that name the waypoints it goes to: this and a number.
+    pub var: String,
+    /// The script a conversation's line runs to go there.
+    pub go: String,
+    /// The parameter of that script that has the number.
+    pub param: String,
+    /// The variable with the price in gold.
+    pub gold: String,
+    /// The variable with the tag of the item it takes.
+    pub item: String,
+    /// The items it can take: a name for each tag.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub tickets: BTreeMap<String, String>,
+    /// The variables a new one keeps of the one it looks like.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub keep: Vec<String>,
+    /// What this program doesn't know.
+    #[serde(flatten)]
+    pub rest: Map<String, Value>,
+}
+
+impl Default for Travel {
+    fn default() -> Travel {
+        Travel {
+            var: "wb_to_".into(),
+            go: "wb_travel".into(),
+            param: "n".into(),
+            gold: "wb_gold".into(),
+            item: "wb_item".into(),
+            tickets: BTreeMap::new(),
+            keep: Vec::new(),
+            rest: Map::new(),
+        }
+    }
+}
+
+/// A captain or a portal of the module: found again by its place in the list, or by its tag close to where it was.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Who {
+    /// `creature` or `placeable`.
+    pub kind: String,
+    /// Its place in the area's list of its kind.
+    pub n: usize,
+    /// Its tag.
+    #[serde(default)]
+    pub tag: String,
+    /// Where it is, in metres.
+    pub at: [f64; 2],
+    /// Its name.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+}
+
+/// A new route by ship or portal.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Route {
+    /// Its name in this file.
+    pub id: String,
+    /// The area it leaves.
+    pub area: String,
+    /// `ship` or `portal`.
+    pub mode: String,
+    /// The area it leads to.
+    pub into: String,
+    /// The tag of the waypoint one arrives at.
+    pub to: String,
+    /// Where that is, in metres.
+    pub lands: [f64; 2],
+    /// That waypoint, when it has to be added.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub new: Option<Arrival>,
+    /// The captain or portal of the module that offers it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub who: Option<Who>,
+    /// The new one that does: its id in `people`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub person: Option<String>,
+    /// What the player says to go there.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub says: String,
+    /// Whether it takes the place of the portal's only destination.
+    #[serde(default, rename = "move", skip_serializing_if = "std::ops::Not::not")]
+    pub moves: bool,
+    /// What this program doesn't know.
+    #[serde(flatten)]
+    pub rest: Map<String, Value>,
+}
+
+/// Whose look a new captain or portal has.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Like {
+    /// The area that one is in.
+    pub area: String,
+    /// That one.
+    #[serde(flatten)]
+    pub who: Who,
+}
+
+/// A new captain or portal. One without a route is left out of the module.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+pub struct Person {
+    /// Its name in this file.
+    pub id: String,
+    /// The area it stands in.
+    pub area: String,
+    /// `ship` or `portal`.
+    pub mode: String,
+    /// Its name.
+    pub name: String,
+    /// Its tag.
+    pub tag: String,
+    /// Its conversation.
+    pub talk: String,
+    /// Where it stands and the way it faces.
+    #[serde(flatten)]
+    pub stands: Arrival,
+    /// Its price in gold.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub gold: i64,
+    /// The tag of the item it takes.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub item: String,
+    /// Whose look it has; the game's own commoner or portal when there is none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub like: Option<Like>,
+    /// What this program doesn't know.
+    #[serde(flatten)]
+    pub rest: Map<String, Value>,
+}
+
 /// A finding somebody looked at and left on purpose.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 pub struct Meant {
@@ -132,6 +266,15 @@ pub struct World {
     /// The exits led elsewhere that the module doesn't have yet.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exits: Vec<Change>,
+    /// How the module makes its ships and portals; None for the ready-made scripts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub travel: Option<Travel>,
+    /// The routes by ship and portal that the module doesn't have yet.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub routes: Vec<Route>,
+    /// The captains and portals they need.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub people: Vec<Person>,
     /// The findings left on purpose.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub meant: Vec<Meant>,
@@ -149,6 +292,9 @@ impl Default for World {
             areas: BTreeMap::new(),
             ways: Vec::new(),
             exits: Vec::new(),
+            travel: None,
+            routes: Vec::new(),
+            people: Vec::new(),
             meant: Vec::new(),
             rest: Map::new(),
         }
@@ -156,6 +302,22 @@ impl Default for World {
 }
 
 impl World {
+    /// How the module makes its ships and portals.
+    pub fn travel(&self) -> Travel {
+        self.travel.clone().unwrap_or_default()
+    }
+
+    /// The waypoints that the changes waiting add: the area and the tag of each.
+    pub fn made(&self) -> Vec<(String, String)> {
+        let exits = self.exits.iter().filter(|c| c.new.is_some()).map(|c| (c.into.clone(), c.to.clone()));
+        exits.chain(self.routes.iter().filter(|r| r.new.is_some()).map(|r| (r.into.clone(), r.to.clone()))).collect()
+    }
+
+    /// Where the new captains and portals of area `r` stand.
+    pub fn people_in(&self, r: &str) -> impl Iterator<Item = [f64; 2]> {
+        self.people.iter().filter(move |p| p.area == r).map(|p| p.stands.at)
+    }
+
     /// Reads a world file's text. A file of another format or a newer version is refused, never guessed at.
     pub fn parse(text: &str) -> Result<World> {
         let v: Value = serde_json::from_str(text).context("the world file is not JSON")?;
@@ -206,12 +368,29 @@ impl World {
             let known = ["door", "trigger"].contains(&c.kind.as_str()) && ["door", "waypoint"].contains(&c.target.as_str());
             anyhow::ensure!(tag && known, "the change to an exit of {:?} can't be kept: it leads to {:?}", c.area, c.to);
         }
+        // (These become files and variables of the module.)
+        let resref = |s: &str| plain(s) && s.len() <= 16 && !s.contains('-');
+        let mode = |s: &str| ["ship", "portal"].contains(&s);
+        for r in &self.routes {
+            let tag = !r.to.is_empty() && r.to.len() <= 32 && !r.to.contains(char::is_whitespace);
+            anyhow::ensure!(tag && mode(&r.mode), "the route {:?} can't be kept: it leads to {:?}", r.id, r.to);
+            anyhow::ensure!(r.who.is_some() != r.person.is_some(), "the route {:?} has to be offered by one captain or portal", r.id);
+        }
+        for p in &self.people {
+            anyhow::ensure!(resref(&p.talk) && resref(&p.tag) && mode(&p.mode), "{:?} can't be kept: its tag is {:?}", p.name, p.tag);
+        }
+        if let Some(t) = &self.travel {
+            anyhow::ensure!(resref(&t.go) && !t.var.is_empty() && !t.param.is_empty(), "travel names no script, variable or parameter");
+        }
         Ok(())
     }
 
-    /// The file's text: an area, a place, a way, an exit or a finding a line, always in the same order, so one change is a difference of one line.
+    /// The file's text: an area, a place, a way, an exit, a route or a finding a line, always in the same order, so one change is a difference of one line.
     fn text(&self) -> Result<String> {
-        const FIRST: [&str; 11] = ["format", "version", "name", "planet", "map", "regions", "places", "areas", "ways", "exits", "meant"];
+        const FIRST: [&str; 14] = [
+            "format", "version", "name", "planet", "map", "regions", "places", "areas", "ways", "exits", "people", "routes", "travel",
+            "meant",
+        ];
         let Value::Object(all) = serde_json::to_value(self)? else { anyhow::bail!("a world file is an object") };
         let mut keys: Vec<&String> = all.keys().collect();
         keys.sort_by_key(|k| (FIRST.iter().position(|f| f == k).unwrap_or(FIRST.len()), *k));
