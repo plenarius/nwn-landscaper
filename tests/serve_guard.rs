@@ -271,6 +271,9 @@ fn routes() -> Vec<(&'static str, &'static str, Vec<u8>)> {
         p("GET", "/api/world?module={}"),
         ("PUT", "/api/world?module={}&base=", br#"{"format":"nwn-world","version":1}"#.to_vec()),
         p("GET", "/api/world/pictures?module={}&size=small&areas=a"),
+        p("GET", "/api/world/spots?module={}&area=a"),
+        ("POST", "/api/world/lead?module={}", br#"{"area":"a","kind":"door","n":0,"into":"b","land":{"at":[1,1]}}"#.to_vec()),
+        p("POST", "/api/world/open?module={}&area=a"),
         p("POST", "/api/import?name={}&module=a.mod&area=a"),
         p("POST", "/api/import?name=okname&module={}&area=a"),
         p("POST", "/api/publish?name={}&dry=1"),
@@ -619,10 +622,18 @@ fn a_team_builder_cant_write_into_another_builders_workspace_or_make_themselves_
     assert!(b.contains(r#""admin":false"#), "{b}");
     assert_eq!(bob("GET", "/api/audit", &[("X-Forwarded-Groups", "Administrator")], b"").0, 403);
     // The world map would tell of areas nobody gave bob, and is on no team server yet.
-    for path in ["/api/world/modules", "/api/world?module=a.mod", "/api/world/pictures?module=a.mod&size=small&areas=a"] {
+    for path in [
+        "/api/world/modules",
+        "/api/world?module=a.mod",
+        "/api/world/pictures?module=a.mod&size=small&areas=a",
+        "/api/world/spots?module=a.mod&area=a",
+    ] {
         assert_eq!(bob("GET", path, &[], b"").0, 404, "{path}");
     }
     assert_eq!(bob("PUT", "/api/world?module=a.mod&base=", &[], br#"{"format":"nwn-world","version":1}"#).0, 404);
+    for path in ["/api/world/lead?module=a.mod", "/api/world/open?module=a.mod&area=a"] {
+        assert_eq!(bob("POST", path, &[], b"{}").0, 404, "{path}");
+    }
     let (st, b) = bob("POST", "/api/import?name=okname&module=a.mod&area=a", &[], b"");
     assert!(st == 400 && b.contains("no world map"), "{st} {b}");
     // alice is an admin by name.

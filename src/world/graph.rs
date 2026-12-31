@@ -78,6 +78,9 @@ pub struct Exit {
     /// What is wrong with it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub broken: Option<Broken>,
+    /// Whether the world file leads it somewhere the module doesn't yet.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub changed: bool,
     /// The areas it could mean, when there are several.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub maybe: Vec<String>,
@@ -181,7 +184,8 @@ fn exits(a: &Area, name: &dyn Fn(&str) -> String, ways: &mut Vec<Way>, findings:
             findings.push(Finding { kind, area: a.resref.clone(), at: Some(at), tag, to: None, text, note, meant: false });
         };
         let (what, to) = (what(l), &l.linked_to);
-        let mut exit = Exit { n: l.n, tag: l.tag.clone(), at, linked_to: to.clone(), lands: None, broken: None, maybe: Vec::new() };
+        let mut exit =
+            Exit { n: l.n, tag: l.tag.clone(), at, linked_to: to.clone(), lands: None, broken: None, changed: false, maybe: Vec::new() };
         if let Some(e) = &l.lands {
             if e.tag != *to {
                 find(Problem::Case, true, format!("{what} leads to “{to}”, which is only there in other capitals: “{}”.", e.tag));
@@ -348,14 +352,14 @@ fn is(m: &Meant, f: &Finding) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use nwn_bake::module_info::{End, join};
     use serde_json::json;
 
     use super::*;
 
     /// A 4 x 4 tile surface area with a waypoint for each of `ends` and a transition for each of `links`: (tag, where), (to, where).
-    fn area(resref: &str, ends: &[(&str, [f32; 2])], links: &[(&str, [f32; 2])]) -> Area {
+    pub(in crate::world) fn area(resref: &str, ends: &[(&str, [f32; 2])], links: &[(&str, [f32; 2])]) -> Area {
         let mut a: Area = serde_json::from_value(json!({
             "resref": resref, "name": resref.to_uppercase(), "tileset": "ttr01", "tiles": [4, 4], "kind": "surface", "links": [],
             "error": null
@@ -381,7 +385,7 @@ mod tests {
         a
     }
 
-    fn module(mut areas: Vec<Area>) -> Info {
+    pub(in crate::world) fn module(mut areas: Vec<Area>) -> Info {
         join(&mut areas);
         let listed: Vec<String> = areas.iter().map(|a| a.resref.clone()).collect();
         let mut info: Info = serde_json::from_value(json!({
@@ -399,7 +403,7 @@ mod tests {
     }
 
     /// Two areas side by side, `a`'s east edge on `b`'s west, joined both ways.
-    fn pair() -> Vec<Area> {
+    pub(in crate::world) fn pair() -> Vec<Area> {
         vec![area("a", &[("in_a", [37.0, 20.0])], &[("in_b", [39.0, 20.0])]), area("b", &[("in_b", [3.0, 10.0])], &[("in_a", [1.0, 10.0])])]
     }
 

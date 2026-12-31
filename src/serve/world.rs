@@ -9,13 +9,19 @@
 //!   of them, and its world file with its version.
 //! - `PUT /api/world?module=<name>&base=<version>` with a world file: keeps it, and answers as the `GET` does. 409 when the file is not
 //!   the version `base` any more.
+//! - `GET /api/world/spots?module=<name>&area=<area>`: `{ spots }`, the area's doors, waypoints and transitions.
+//! - `POST /api/world/lead?module=<name>` with an exit, the area it should lead to and where one arrives there: `{ exits, version }`,
+//!   the world file's `exits` with that made and the version they are for. The page keeps them with its next `PUT`.
+//! - `POST /api/world/open?module=<name>&area=<area>`: brings the builder's working copy of the area up to the changes waiting, and
+//!   answers `{ name, lost, others }`: its name, the exits it doesn't have any more, and the areas at the other end.
 //! - `GET /api/world/pictures?module=<name>&size=small|medium|large&areas=<a>,<b>`: a picture of each area from above, as base64 WebP;
 //!   null for one still being drawn (ask again), false for one that can't be.
 
+use anyhow::{Context, Result};
 use tiny_http::Method;
 
 use super::{Answer, Ask, fail, json_response, read_body, refuse};
-use crate::world::{Module, Stale, World, module_file};
+use crate::world::{Book, Module, Stale, World, module_file};
 
 /// Answers the world map's routes; `None` for any other request.
 pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
@@ -45,6 +51,42 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                     Ok(Some(v)) => json_response(200, &v),
                     Ok(None) => refuse(400, "size is small, medium or large"),
                     Err(e) => fail(500, &e),
+                }
+            }
+            Err(refused) => refused,
+        },
+        (Method::Get, "/api/world/spots") => match module(cx) {
+            Ok(m) => match crate::world::spots(&m, &cx.query.text("area")) {
+                Ok(Some(spots)) => json_response(200, &serde_json::json!({ "spots": spots })),
+                Ok(None) => refuse(404, "that area is not in the module"),
+                Err(e) => fail(500, &e),
+            },
+            Err(refused) => refused,
+        },
+        (Method::Post, "/api/world/lead") => match module(cx) {
+            Ok(m) => {
+                let body = match read_body(cx.req, super::body_max::AREA) {
+                    Ok(b) => b,
+                    Err(refused) => return Some(refused),
+                };
+                let ask = serde_json::from_slice(&body).context("which exit, and where to?");
+                match ask.and_then(|a| crate::world::lead(&m, &a)) {
+                    Ok((exits, version)) => json_response(200, &serde_json::json!({ "exits": exits, "version": version })),
+                    Err(e) => fail(400, &e),
+                }
+            }
+            Err(refused) => refused,
+        },
+        (Method::Post, "/api/world/open") => match module(cx) {
+            Ok(m) => {
+                let area = cx.query.text("area");
+                match open(&m, &area) {
+                    Ok(Some(v)) => json_response(200, &v),
+                    Ok(None) => refuse(404, "you have no copy of that area"),
+                    Err(e) => {
+                        crate::audit::log("world_open", Some(&area), false, &format!("{e:#}"));
+                        fail(409, &e)
+                    }
                 }
             }
             Err(refused) => refused,
@@ -87,4 +129,33 @@ fn save(cx: &mut Ask<'_>, m: &Module) -> Answer {
         Err(e) if e.is::<Stale>() => fail(409, &e),
         Err(e) => fail(400, &e),
     }
+}
+
+/// Brings the builder's working copy of `area` up to the changes waiting; None when there is none.
+fn open(m: &Module, area: &str) -> Result<Option<serde_json::Value>> {
+    let Some(copy) = crate::world::copy_of(m, area)? else { return Ok(None) };
+    let name = copy.name.as_str();
+    let mut book = Book::open(name);
+    let mut lost = Vec::new();
+    // (Written only when something differs: an editor may have it open, and would find it changed.)
+    if !book.has(&copy.wanted) {
+        anyhow::ensure!(!super::session::busy(name), "{name} is open in a live session: end it, then open it from here again");
+        let (saved, version) = super::areas::load_area(name)?;
+        let unsaved = version == super::areas::NO_COPY;
+        // (One the editor hasn't saved yet is its import: the header, with the ground in files beside it.)
+        let header = crate::workspace::exports_dir().join(format!("{name}.json"));
+        let text = if unsaved { crate::atomic::read(&header)? } else { saved };
+        let mut ours: serde_json::Value = serde_json::from_slice(&text).context("the working copy isn't JSON")?;
+        let called = |r: &str| copy.names.get(r).cloned().unwrap_or_else(|| r.to_string());
+        lost = crate::world::fit(&mut ours, &mut book, &copy.wanted, &crate::world::original(name), &copy.spots, &called)?;
+        let bytes = serde_json::to_vec(&ours)?;
+        if unsaved {
+            crate::atomic::write(&header, &bytes)?;
+        } else {
+            super::areas::save_area(name, &bytes, false, false, Some(&version))?;
+        }
+        book.save(name)?;
+        crate::audit::log("world_open", Some(name), true, area);
+    }
+    Ok(Some(serde_json::json!({ "name": name, "lost": lost, "others": copy.wanted.others })))
 }
