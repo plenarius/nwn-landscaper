@@ -191,22 +191,32 @@ of areas, so the Landscaper can put a builder's working copies in place of the m
 
 ### In the Landscaper
 
-`GET /api/world?module=<module>` adds the world file, the working copies and the findings:
+`GET /api/world?module=<module>` adds the world file, the findings and the layout; `GET /api/world/modules` lists the modules there
+are (the checkout, those in the user folder's `modules/`, and the game's own campaigns):
 
 ```json
 {
   "module": "example.mod",
-  "areas": [{ "resref": "harbour", "name": "Harbour", "tiles": [16, 16], "tileset": "ttr01", "kind": "surface", "copy": "harbour" }],
-  "ways": [{ "from": "harbour", "to": "coastroad", "kind": "trigger", "tag": "to_road", "at": [158.0, 80.0], "lands": [3.0, 80.0] }],
-  "findings": [{ "kind": "unresolved", "area": "harbour", "tag": "old_gate", "at": [20.0, 4.0], "text": "..." }],
-  "world": { "format": "nwn-world", "version": 1 },
-  "suggested": { "coastroad": { "with": "harbour", "at": [160, 0] } }
+  "start": "harbour",
+  "areas": { "harbour": { "name": "Harbour", "tiles": [16, 16], "size": [160, 160], "tileset": "ttr01", "kind": "surface" } },
+  "ways": [{ "from": "harbour", "to": "coastroad", "kind": "trigger", "n": 0, "tag": "to_road", "linked_to": "from_harbour",
+             "at": [158.0, 80.0], "lands": [3.0, 80.0] }],
+  "findings": [{ "kind": "unresolved", "area": "harbour", "tag": "old_gate", "at": [20.0, 4.0], "text": "...", "note": false,
+                 "meant": false }],
+  "layout": {
+    "at": { "harbour": [0, 0], "coastroad": [160, 0] },
+    "groups": [{ "areas": ["harbour", "coastroad"], "kept": 0 }],
+    "inside": { "tavern": "harbour" }, "unplaced": {}, "adrift": []
+  },
+  "world": { "format": "nwn-world", "version": 1 }
 }
 ```
 
-- `copy` is the builder's own working copy of the area, when there is one. The page marks the area as changed.
-- `world` is the world file as it is kept, or null.
-- `suggested` holds the worked-out spots. They are never mixed with the kept ones.
+- `world` is the world file as it is kept, or null. The world file's own `ways` come after the module's, with `by`: `world`.
+- `layout` has each group of areas that lie beside each other. A group's first `kept` areas are the world file's; the rest are
+  worked out. `unplaced` says why an outdoor area has no spot, and `adrift` names the interiors no door leads to from outdoors.
+- `note` marks a finding that is often meant, and `meant` one the world file says is.
+- From step 2 an area also has `copy`, the builder's own working copy of it, when there is one. The page marks the area as changed.
 
 | Finding | When |
 |---|---|
@@ -216,8 +226,10 @@ of areas, so the Landscaper can put a builder's working copies in place of the m
 | `case` | The tag matches only when upper and lower case are treated alike |
 | `one_way` | A way leads there and none leads back. A note, as many are meant |
 | `unreachable` | No way leads to the area from the module's starting area. A note: scripts may lead there |
+| `overlap` | The world file lays the area partly over another in the same place and level |
+| `unlisted` | The area has files, but the module's own list of areas leaves it out. A note: a script can load it |
 
-The graph is kept in memory and built again when a file it read has changed. Reading a module's scripts for destinations is left
+What the files say is read again when one of them has changed. Reading a module's scripts for destinations is left
 out: each module writes its own, and `ways` covers them.
 
 ### A large module
@@ -356,7 +368,7 @@ it:
 
 - **Admins** get the whole graph.
 - **A builder** gets their own areas and those assigned to them. A way to any other area arrives as "another area", without its
-  name, resref, size, spot or picture. Findings, `world` and `suggested` are cut the same way.
+  name, resref, size, spot or picture. Findings, `world` and `layout` are cut the same way.
 
 The server holds no copy of the module, so the graph comes from the review service: a new optional route, `GET /api/v1/world`, in
 [REVIEW-SERVICE.md](REVIEW-SERVICE.md). A service without it means no World page there. The service can add its own `ways`, so a
