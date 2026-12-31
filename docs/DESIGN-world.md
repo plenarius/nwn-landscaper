@@ -1,6 +1,7 @@
 # Design: the world file and the World page
 
-Status: design, 2026-12-31. A local prototype of steps 1 to 4 works, also on a module of 1,344 areas. Nothing of it is in the Landscaper or nwn-bake yet.
+Status: design, 2026-12-31. A local prototype of steps 1 to 4 works, also on a module of 1,344 areas. Nothing of it is in the
+Landscaper or nwn-bake yet.
 
 A builder opens one map of the whole module, sees which areas exist, how they join and where they lie, and clicks one to open it in
 the Landscaper. This is the first step from the Landscaper to an NWN World Builder.
