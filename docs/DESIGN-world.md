@@ -337,6 +337,8 @@ has one download, holding everything that differs from the module:
 - **An area changed only on the map** goes in as the module has it, with only those entries different.
 - **The haks and other files an export needs** come beside the module, as they do from an export today.
 - Before it is made, the page lists what goes in. An area whose export has an error is named and left out, never put in half done.
+- **Both sides of a join go in, or neither.** When an area is left out, so are the exits and routes changed together with it in other
+  areas: those keep what the module has. The page names them, and they stay waiting in the world file.
 - **A captain or portal can't be added to a copy with work in it yet.** The Landscaper keeps the placed objects it imported and can't
   change their variables. That has to be solved in this step, or such a route is lost from the download.
 
@@ -404,7 +406,8 @@ on your own machine; the page is offered in the menu only when they are all in.
    test opens `Chapter2.nwm`, joins two areas, reopens it, and lands in one in the Landscaper.
 3. **Where exits lead,** with both areas changed together.
 4. **Ship and portal routes.** Done when a captain and a portal made in a copy of a stock module have taken a player there in the game.
-5. **One download,** with the areas worked on in the Landscaper in it.
+5. **One download,** with the areas worked on in the Landscaper in it. Done when a test joins two areas, works on one in the Landscaper,
+   downloads, and finds both sides in the module read back; and when one area's export fails, finds neither side changed and both waiting.
 6. **Team servers.** The review service's route and the cut-down answer, with a test that a builder's answer contains no name of an area
    they weren't given. Until then a team server doesn't offer the page.
 
