@@ -342,12 +342,12 @@ impl<'a> Work<'a> {
             State::Abandoned => {
                 self.holes(0.20);
                 self.board(&windows);
-                self.rubble(if self.solid() { 0 } else { 16 }, false);
+                self.rubble(&self.feet(), if self.solid() { 0 } else { 16 }, false);
             }
             State::Burnt => {
                 self.holes(0.55);
                 self.soot(&windows);
-                self.rubble(if self.solid() { 0 } else { 10 }, false);
+                self.rubble(&self.feet(), if self.solid() { 0 } else { 10 }, false);
             }
         }
         if self.age.ivy > 0.0 {
@@ -595,12 +595,13 @@ impl<'a> Work<'a> {
 
     fn ruin(&mut self) {
         let (high, seed, size) = (self.high, self.seed, self.size);
-        let tall = 0.28 + 0.12 * self.id.and("tall").random();
-        // How far under the broken edge a place is.
+        let tall = 0.26 + 0.10 * self.id.and("tall").random();
+        // How far under the broken edge a place is: uneven, but nowhere near its top (from 0.55 of its height a ruin's end could
+        // keep most of its roof).
         let under = move |p: DVec3| {
             let wide = cloud(seed ^ 80, 5.0 * size, [p.x, p.y, 0.0]);
             let fine = cloud(seed ^ 81, 0.9 * size, p.to_array()) - 0.5;
-            high * (tall + 0.55 * (wide - 0.12)) + 1.5 * size * fine - p.z
+            high * (tall + 0.30 * (wide - 0.12)) + 1.5 * size * fine - p.z
         };
         let edge = 0.75 * size * self.coarse;
         self.refine(move |_, _, a, b| {
@@ -634,17 +635,22 @@ impl<'a> Work<'a> {
             self.close(&gone);
         }
         self.drop_loose();
-        self.rubble(if solid { 9 } else { 70 }, true);
+        // (Where its walls stand, before the stones lie about them: a beam laid from a stone's foot lay outside its walls.)
+        let feet = self.feet();
+        self.rubble(&feet, if solid { 9 } else { 70 }, true);
         if self.meshes.iter().any(|m| m.kind == Kind::Roof) && !solid {
-            self.beams(wood, 7);
+            self.beams(&feet, wood, 7);
         }
     }
 
-    /// Takes away the pieces that nothing holds up: none of the rest, down to the ground, comes near them.
+    /// Takes away the pieces that nothing holds up: none of the rest, down to the ground, comes near them. A scrap of roof is held
+    /// only by what it is joined to: one that only comes near a broken wall top was left floating over it.
     fn drop_loose(&mut self) {
         const NEAR: f64 = 0.12;
         let all: Vec<&Face> = self.faces.iter().collect();
         let part = joined(&all);
+        let roofs: std::collections::HashSet<usize> =
+            all.iter().zip(&part).filter(|(f, _)| self.meshes[f.mesh].kind == Kind::Roof).map(|(_, p)| *p).collect();
         let cell = |p: DVec3| (p / NEAR).floor().to_array().map(|v| v as i64);
         let mut cells: HashMap<[i64; 3], std::collections::BTreeSet<usize>> = HashMap::new();
         let mut held = std::collections::BTreeSet::new();
@@ -673,7 +679,7 @@ impl<'a> Work<'a> {
         }
         let mut next: Vec<usize> = held.iter().copied().collect();
         while let Some(a) = next.pop() {
-            next.extend(touch.get(&a).into_iter().flatten().copied().filter(|b| held.insert(*b)));
+            next.extend(touch.get(&a).into_iter().flatten().copied().filter(|b| !roofs.contains(b) && held.insert(*b)));
         }
         let mut keep = part.iter().map(|p| held.contains(p));
         self.faces.retain(|_| keep.next().unwrap_or(true));
@@ -946,12 +952,17 @@ impl<'a> Work<'a> {
         out
     }
 
-    /// Somewhere along those feet, by a number from 0 to 1.
+    /// Somewhere along those feet, by a number from 0 to 1, and the way out from its middle there (a face's edge alone doesn't
+    /// say which way is out: a beam laid inwards by it lay outside, over the ground falling away from a levelled pad).
     fn foot(feet: &[(DVec3, DVec3, f64)], r: f64) -> Option<(DVec3, DVec3)> {
+        let (lo, hi) = feet.iter().fold((DVec3::MAX, DVec3::MIN), |(lo, hi), (a, b, _)| (lo.min(a.min(*b)), hi.max(a.max(*b))));
+        let middle = (lo + hi) / 2.0;
         let mut left = r * feet.iter().map(|f| f.2).sum::<f64>();
         for (a, b, long) in feet {
             if left <= *long {
-                return Some((a.lerp(*b, left / long), (*b - *a).cross(DVec3::Z).normalize_or_zero()));
+                let at = a.lerp(*b, left / long);
+                let out = (*b - *a).cross(DVec3::Z).normalize_or_zero();
+                return Some((at, if out.dot(at - middle) < 0.0 { -out } else { out }));
             }
             left -= long;
         }
@@ -959,14 +970,13 @@ impl<'a> Work<'a> {
     }
 
     /// `n` stones off its walls, lying about their feet; `within`: inside them too.
-    fn rubble(&mut self, n: usize, within: bool) {
-        let feet = self.feet();
+    fn rubble(&mut self, feet: &[(DVec3, DVec3, f64)], n: usize, within: bool) {
         let mesh = self.stone();
         let size = self.size;
         let mut tris = Vec::new();
         for k in 0..n {
             let id = key!(self.id, "stone{k}|");
-            let Some((at, out)) = Self::foot(&feet, id.and("s").random()) else { return };
+            let Some((at, out)) = Self::foot(feet, id.and("s").random()) else { return };
             let side = if within && id.and("in").random() < 0.45 { -1.0 } else { 1.0 };
             let off = 0.12 + 1.5 * id.and("off").random().powi(2) + if side < 0.0 { 0.35 } else { 0.0 };
             let at = at + out * side * off * size;
@@ -990,16 +1000,35 @@ impl<'a> Work<'a> {
     }
 
     /// Roof beams that came down, one end on the ground within its walls.
-    fn beams(&mut self, wood: usize, n: usize) {
-        let feet = self.feet();
+    fn beams(&mut self, feet: &[(DVec3, DVec3, f64)], wood: usize, n: usize) {
+        // (Turned, one from near a corner ran out through the next wall: both ends within its walls.)
+        let (lo, hi) = feet.iter().fold((DVec3::MAX, DVec3::MIN), |(lo, hi), (a, b, _)| (lo.min(a.min(*b)), hi.max(a.max(*b))));
+        let inside = |v: f64, lo: f64, hi: f64| if hi - lo > 0.6 { v.clamp(lo + 0.3, hi - 0.3) } else { v };
+        let room = |o: f64, w: f64, lo: f64, hi: f64| {
+            if w > 1e-6 {
+                (hi - 0.3 - o) / w
+            } else if w < -1e-6 {
+                (lo + 0.3 - o) / w
+            } else {
+                f64::MAX
+            }
+        };
         let mut tris = Vec::new();
         for k in 0..n {
             let id = key!(self.id, "beam{k}|");
-            let Some((at, out)) = Self::foot(&feet, id.and("s").random()) else { return };
+            let Some((at, out)) = Self::foot(feet, id.and("s").random()) else { return };
             let long = (0.5 + 0.4 * id.and("long").random()) * self.half.min(5.0);
             let turn = id.and("turn").jitter(0.9);
             let way = glam::DQuat::from_rotation_z(turn) * -out;
             let from = at + way * 0.5 + DVec3::Z * (0.08 + 0.3 * id.and("up").random());
+            let from = dvec3(inside(from.x, lo.x, hi.x), inside(from.y, lo.y, hi.y), from.z);
+            // (Turned towards a wall close by, it lies the other way along it.)
+            let way = dvec3(
+                if room(from.x, way.x, lo.x, hi.x) < long / 2.0 { -way.x } else { way.x },
+                if room(from.y, way.y, lo.y, hi.y) < long / 2.0 { -way.y } else { way.y },
+                0.0,
+            );
+            let long = long.min(room(from.x, way.x, lo.x, hi.x)).min(room(from.y, way.y, lo.y, hi.y)).max(0.3);
             let to = dvec3(from.x + way.x * long, from.y + way.y * long, 0.05);
             let b = Beam {
                 ends: [from.to_array(), to.to_array()],
@@ -1385,6 +1414,37 @@ mod tests {
         }
         for t in [BRICKS, BOARD, RAFTER, crate::wall::MOSS] {
             assert!(crate::generator::shadeable(game, t), "{t}");
+        }
+    }
+
+    /// A roof lying on its walls but not joined to them (a building cut from tiles: each its own mesh) is held by nothing once its
+    /// walls are broken under it: no scrap of it is left floating over their tops.
+    #[test]
+    fn a_ruin_leaves_no_roof_floating_over_its_walls() {
+        let mut f = (*house()).clone();
+        let roof = f.mesh.groups.iter().find(|g| g.0 == "tno01_roof7").map(|g| (g.1, g.2)).unwrap();
+        for p in &mut f.mesh.positions[3 * roof.0..3 * (roof.0 + roof.1)] {
+            p[2] += 0.05;
+        }
+        let f = Arc::new(f);
+        for seed in 0..12 {
+            let made = Work::new(&f, of(&serde_json::json!({ "state": "ruined", "seed": seed }))).run(&f);
+            assert_eq!(count(&made, "tno01_roof7"), 0, "seed {seed}");
+        }
+    }
+
+    /// The beams that came down lie within its walls, not out over the ground beyond them.
+    #[test]
+    fn fallen_beams_lie_within_the_walls() {
+        let f = house();
+        for seed in 0..12 {
+            let made = Work::new(&f, of(&serde_json::json!({ "state": "ruined", "seed": seed }))).run(&f);
+            let g = made.mesh.groups.iter().find(|g| g.0 == RAFTER).unwrap();
+            for p in &made.mesh.positions[3 * g.1..3 * (g.1 + g.2)] {
+                if p[2] < 0.3 {
+                    assert!(p[0].abs() < 3.1 && p[1].abs() < 4.1, "seed {seed}: {p:?}");
+                }
+            }
         }
     }
 }
