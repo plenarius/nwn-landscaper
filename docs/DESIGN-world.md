@@ -1,6 +1,6 @@
 # Design: the world file and the World page
 
-Status: steps 1 to 5 are built (2026-12-31).
+Status: steps 1 to 5 are built and in the **File** menu since 0.33.0 ([the handbook](handbook/world.md)). Step 6, team servers, isn't.
 
 A builder opens one map of the whole module, sees which areas exist, how they join and where they lie, and clicks one to open it in
 the Landscaper. This is the first step from the Landscaper to an NWN World Builder.
