@@ -1,6 +1,6 @@
 # Design: the world file and the World page
 
-Status: steps 1 to 4 are built (2026-12-31) and not in the menu yet.
+Status: steps 1 to 5 are built (2026-12-31).
 
 A builder opens one map of the whole module, sees which areas exist, how they join and where they lie, and clicks one to open it in
 the Landscaper. This is the first step from the Landscaper to an NWN World Builder.
@@ -350,7 +350,7 @@ says so where the copy is opened: the Landscaper keeps the placed objects it imp
 - The ready-made scripts are `wb_travel` (takes the gold and the ticket, then the player there) and `wb_canpay`. A copy gets them only
   when it needs them and hasn't got them.
 - `landscaper world <module> --copy <file>` writes a copy of a module with the waiting exits and routes in it, without the areas
-  worked on in the Landscaper. The download of the next step is built on it.
+  worked on in the Landscaper.
 
 ### One download
 
@@ -359,12 +359,29 @@ has one download, holding everything that differs from the module:
 
 - **An area with work in the Landscaper** goes in as its export makes it, with the exits and arrival points changed on the map in it.
 - **An area changed only on the map** goes in as the module has it, with only those entries different.
-- **The haks and other files an export needs** come beside the module, as they do from an export today.
-- Before it is made, the page lists what goes in. An area whose export has an error is named and left out, never put in half done.
-- **Both sides of a join go in, or neither.** When an area is left out, so are the exits and routes changed together with it in other
-  areas: those keep what the module has. The page names them, and they stay waiting in the world file.
-- **A captain or portal can't be added to a copy with work in it yet.** The Landscaper keeps the placed objects it imported and can't
-  change their variables. That has to be solved in this step, or such a route is lost from the download.
+- Before it is made, the page lists what goes in, and an area worked on can be left out. An area whose export has an error is named and
+  left out, never put in half done.
+- **Both sides of a join go in, or neither.** When an area is left out, so are the exits and routes with an end in it: those keep what
+  the module has. The page names them, and they stay waiting in the world file.
+
+What is made is a module file of its own, `<module>_world.mod` in the modules folder, with the haks the exports need in the hak folder
+as any export puts them. The download is a zip of both, laid out as those folders are, for another machine. A file by that name that was
+not made here, or was changed since, is not written over.
+
+- The exports go into a copy of the module first, without what the map changed in them. The map's changes are then worked out against
+  that copy, so a door that was moved in the editor is found, and one taken out is named as no longer fitting.
+- Arrival points, new captains and portals, and the start of the module are put on the ground as it is now. Where nobody can stand any
+  more, the route or the join stays out and is named.
+- An exit that was led somewhere else in the editor keeps what the editor has.
+- A blueprint or script an export brings is added when the module has none by that name. Otherwise the module's stays, and the page
+  says so.
+- New captains and portals go in here, also in an area worked on, though a Landscaper copy can't show them.
+- An export of an area that hasn't changed since is used again.
+- The copy opens on the map arranged as the module is. What was left out waits for the module, not for the copy.
+- A module that is a folder of sources, not a file, can't be copied yet.
+
+The engine answers `GET /api/world/make?module=<module>` with what would go in, `POST` with `&areas=<a>,<b>` (the areas to take from the
+Landscaper) makes it as an export job, and `GET /api/world/download?module=<module>` answers the zip.
 
 ## A world that is running
 

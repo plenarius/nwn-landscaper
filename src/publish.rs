@@ -239,15 +239,17 @@ fn skies(areas: &[&Packed]) -> Result<Option<Arc<Pack>>> {
 
 /// Where `name`'s last export is: the module it installed, the area on its tileset, and what the area will be in
 /// nwn-module (its own name, or the production area it replaces).
-struct Exported {
-    module: Module,
-    res: mg_core::ResRef,
+pub(crate) struct Exported {
+    /// That module.
+    pub module: Module,
+    /// The area in it.
+    pub res: mg_core::ResRef,
     target: String,
     rework: bool,
     hak_dir: PathBuf,
 }
 
-fn exported(name: &str) -> Result<Exported> {
+pub(crate) fn exported(name: &str) -> Result<Exported> {
     let exports = crate::workspace::exports_dir();
     let header: Value = serde_json::from_slice(
         &crate::atomic::read(&exports.join(format!("{name}.json"))).with_context(|| format!("{name} hasn't been exported yet"))?,
@@ -281,6 +283,11 @@ fn exported(name: &str) -> Result<Exported> {
 
 /// What a reviewer would find wrong with `name`'s last export (see `validate`).
 pub fn findings(name: &str) -> Result<Vec<crate::validate::Finding>> {
+    findings_in(name, crate::review::refs().as_ref())
+}
+
+/// [`findings`] in a module that has `refs`.
+pub(crate) fn findings_in(name: &str, refs: Option<&crate::validate::Refs>) -> Result<Vec<crate::validate::Finding>> {
     let e = exported(name)?;
     let gff = |t: ResType| e.module.gff(&ResKey { resref: e.res, restype: t }).and_then(Result::ok);
     let are = gff(ResType::ARE).context("the exported area has no ARE")?;
@@ -311,7 +318,6 @@ pub fn findings(name: &str) -> Result<Vec<crate::validate::Finding>> {
             }
         }
     }
-    let refs = crate::review::refs();
     let game = crate::models::game().ok();
     let has = |n: &str, t: ResType| game.is_some_and(|g| g.resman.get_named(n, t).is_ok());
     let ctx = crate::validate::Ctx {
@@ -320,7 +326,7 @@ pub fn findings(name: &str) -> Result<Vec<crate::validate::Finding>> {
         local_waypoints: &waypoints,
         local_doors: &doors,
         local_links: &local_links,
-        refs: refs.as_ref(),
+        refs,
         game_script: &|n| has(n, ResType::NCS),
         game_dialog: &|n| has(n, ResType::DLG),
     };

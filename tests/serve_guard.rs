@@ -281,6 +281,9 @@ fn routes() -> Vec<(&'static str, &'static str, Vec<u8>)> {
             br#"{"area":"a","into":"b","mode":"ship","by":{"kind":"creature","n":0},"land":{"at":[1,1]},"says":"Go."}"#.to_vec(),
         ),
         p("POST", "/api/world/open?module={}&area=a"),
+        p("GET", "/api/world/make?module={}"),
+        p("POST", "/api/world/make?module={}&areas=a"),
+        p("GET", "/api/world/download?module={}"),
         p("POST", "/api/import?name={}&module=a.mod&area=a"),
         p("POST", "/api/import?name=okname&module={}&area=a"),
         p("POST", "/api/publish?name={}&dry=1"),
@@ -638,11 +641,13 @@ fn a_team_builder_cant_write_into_another_builders_workspace_or_make_themselves_
         "/api/world?module=a.mod",
         "/api/world/pictures?module=a.mod&size=small&areas=a",
         "/api/world/spots?module=a.mod&area=a",
+        "/api/world/make?module=a.mod",
+        "/api/world/download?module=a.mod",
     ] {
         assert_eq!(bob("GET", path, &[], b"").0, 404, "{path}");
     }
     assert_eq!(bob("PUT", "/api/world?module=a.mod&base=", &[], br#"{"format":"nwn-world","version":1}"#).0, 404);
-    for path in ["/api/world/lead?module=a.mod", "/api/world/open?module=a.mod&area=a"] {
+    for path in ["/api/world/lead?module=a.mod", "/api/world/open?module=a.mod&area=a", "/api/world/make?module=a.mod&areas=a"] {
         assert_eq!(bob("POST", path, &[], b"{}").0, 404, "{path}");
     }
     let (st, b) = bob("POST", "/api/import?name=okname&module=a.mod&area=a", &[], b"");

@@ -21,6 +21,9 @@
 //! - `POST /api/world/open?module=<name>&area=<area>`: brings the builder's working copy of the area up to the changes waiting, and
 //!   answers `{ name, lost, others, crew }`: its name, the exits it doesn't have any more, the areas at the other end, and the captains
 //!   and portals with a new route, which a copy can't have.
+//! - `GET /api/world/make?module=<name>`: what a copy of the module with everything in it that differs would have. `POST` with
+//!   `&areas=<a>,<b>` (the areas to take from the editor) makes it, as the builder's export job.
+//! - `GET /api/world/download?module=<name>`: the copy last made, with the haks it needs, as a zip.
 //! - `GET /api/world/pictures?module=<name>&size=small|medium|large&areas=<a>,<b>`: a picture of each area from above, as base64 WebP;
 //!   null for one still being drawn (ask again), false for one that can't be.
 
@@ -29,6 +32,9 @@ use tiny_http::Method;
 
 use super::{Answer, Ask, fail, json_response, read_body, refuse};
 use crate::world::{Book, Module, Stale, World, module_file};
+
+/// The most a download may hold, in bytes: what the page can save.
+const DOWNLOAD: u64 = super::body_max::SAVE as u64;
 
 /// Answers the world map's routes; `None` for any other request.
 pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
@@ -119,6 +125,30 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
             }
             Err(refused) => refused,
         },
+        (Method::Get, "/api/world/make") => match module(cx) {
+            Ok(m) => match crate::world::contents(&m) {
+                Ok(c) => json_response(200, &serde_json::json!(c)),
+                Err(e) => fail(500, &e),
+            },
+            Err(refused) => refused,
+        },
+        // (As the builder's export job: it makes exports, and `GET /api/export/job` follows it.)
+        (Method::Post, "/api/world/make") => match module(cx) {
+            Ok(m) => {
+                let chosen: Vec<String> = cx.query.text("areas").split(',').filter(|a| !a.is_empty()).map(str::to_string).collect();
+                super::export::start_job(cx, &m.name.clone(), move |turn| make(&m, &chosen, turn))
+            }
+            Err(refused) => refused,
+        },
+        (Method::Get, "/api/world/download") => match module(cx) {
+            Ok(m) => match crate::world::zip(&m, DOWNLOAD) {
+                Ok((zip, file)) => tiny_http::Response::from_data(zip)
+                    .with_header(super::response_header("Content-Type", "application/zip"))
+                    .with_header(super::response_header("Content-Disposition", format!("attachment; filename=\"{file}\""))),
+                Err(e) => fail(400, &e),
+            },
+            Err(refused) => refused,
+        },
         (Method::Post, "/api/world/open") => match module(cx) {
             Ok(m) => {
                 let area = cx.query.text("area");
@@ -170,6 +200,26 @@ fn save(cx: &mut Ask<'_>, m: &Module) -> Answer {
         Ok(()) => whole(m),
         Err(e) if e.is::<Stale>() => fail(409, &e),
         Err(e) => fail(400, &e),
+    }
+}
+
+/// Makes the copy of `m` with everything in it that differs, once the heavy jobs before it are done: its status and JSON.
+fn make(m: &Module, chosen: &[String], turn: &dyn Fn() -> bool) -> (u16, serde_json::Value) {
+    let _job = super::job_as(format!("the copy of {}", m.name));
+    let export = |_: &str, text: &str| {
+        let r = crate::editor_area::request(text)?;
+        super::export::export_request(&r.query, &r.body, false).map(|_| ())
+    };
+    let done = if turn() {
+        crate::world::make(m, chosen, &export, &super::session::busy, &super::export::job_label)
+    } else {
+        Err(crate::generator::Cancelled.into())
+    };
+    crate::quota::forget();
+    crate::audit::log("world_make", Some(&m.name), done.is_ok(), &done.as_ref().map_or_else(|e| format!("{e:#}"), |d| d.areas.join(", ")));
+    match done.and_then(|d| Ok(serde_json::to_value(d)?)) {
+        Ok(v) => (200, v),
+        Err(e) => (400, serde_json::json!({ "error": format!("{e:#}"), "cancelled": e.is::<crate::generator::Cancelled>() })),
     }
 }
 
