@@ -62,10 +62,11 @@ The dialog gives the ground's size both ways in the open area: the baked picture
 textures, and the ground past the edge too when its scenery is built. Measured again on the grassland showcase with the edge
 scenery built, its hak went from 52.6 MB baked to 26.6 MB blended.
 
-Either way looks alike from the play camera. Blended, the texture a tile shows least can look a little softer than the rest on
-ground seen at a slant, a few tiles off. A tile with an imported area's ground or a decal (a piece of that ground under a
-thing; they go once it is all painted over) stays baked, as does one of more than eight textures. The editor's 3D view draws mixed ground at full detail, as blended ground is, so it shows baked ground
-sharper up close than the game will. The export's report says which way it drew the ground and how big the hak came out.
+Either way looks alike from the play camera. Blended, the texture a tile shows least can look a little softer than the rest
+on ground seen at a slant, a few tiles off. A tile with an imported area's ground or a decal (a piece of that ground under a
+thing; they go once it is all painted over) stays baked, as does one of more than eight textures. The editor's 3D view draws
+mixed ground at full detail, as blended ground is, so it shows baked ground sharper up close than the game will. The export's
+report says which way it drew the ground and how big the hak came out.
 
 ### A smaller download
 
