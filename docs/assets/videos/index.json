@@ -54,5 +54,12 @@
         "length": "2:15",
         "text": "The area's light, fog and sky, by day and by night.",
         "page": "atmosphere.md"
+    },
+    {
+        "name": "09-water",
+        "title": "Water",
+        "length": "1:59",
+        "text": "A pond in the hollow: fill it, set its level, drain it, and put mist on it.",
+        "page": "terrain.md#water"
     }
 ]
