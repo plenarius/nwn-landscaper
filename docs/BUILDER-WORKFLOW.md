@@ -165,6 +165,8 @@ A transition needs both ends, and the existing end is a rework of an existing ar
 3. In the neighbour, place a transition leading to `bay_arrive`, and a waypoint for the way back.
 4. Export both, and publish or package **the whole module**, so one hand-over holds the new area and the changed neighbour.
 
+For a module on your own computer, the [World map](handbook/world.md) does both ends at once.
+
 ## Testing
 
 Open the exported module in the toolset or the game. With a review service that runs a dev server, **Try on dev** in the

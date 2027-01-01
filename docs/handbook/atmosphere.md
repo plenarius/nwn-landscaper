@@ -36,8 +36,9 @@ The panel lies over the tools' panels. Picking a tool closes it, and `L` opens i
 
 Each look picks its sky. Clear day and Dark night have [Layonara skies](../LAYONARA-SKIES.md), which the Landscaper fetches by
 itself the first time it starts; the other looks have the [Preset skies](../PRESET-SKIES.md) one made for them when that pack is
-installed, else the one in the table's last column. The panel names the pack that would give a look its own. **Sky**, in the
-same panel, shows a strip of the sky by day or by night and lists the installed Landscaper skies and the game's skies (the
+installed, else the one in the table's last column. The panel names the pack that would give a look its own.
+With no pack installed you still have every look's light and fog, and the game's own skies to pick from. **Sky**, in the same
+panel, shows a strip of the sky by day or by night and lists the installed Landscaper skies and the game's skies (the
 module's own rows of `skyboxes.2da`), to pick another. With **Show in the view** ticked, the 3D view draws the sky behind the
 terrain, as the game draws it around its camera; tilt the view towards the horizon to see it. Under ground there is no sky and
 no Sky row. The sample landscapes in *New area* take their look's sky.
