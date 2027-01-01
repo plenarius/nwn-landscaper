@@ -92,6 +92,7 @@ These choices stay in this browser and do not change your areas.
 | Frame the area | | `F` |
 | Brush size | Alt+wheel | `[` `]` |
 | Undo, redo | | Ctrl+Z, Ctrl+Y |
+| [History](history.md): every edit, to take any back | | `Y` |
 
 The view turns round, zooms toward and moves by the ground at its middle: point the middle of the view at what you want to
 work on, and the wheel takes you there. After **Focus**, it turns round and zooms toward what it focused on until you move the

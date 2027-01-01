@@ -583,6 +583,9 @@ fn reimport_request(name: &str) -> Result<serde_json::Value> {
     if saved.exists() {
         std::fs::rename(&saved, areas_dir().join(format!("{name}.json.bak")))?;
     }
+    // (It starts over: the steps made before have nothing to go back to.)
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    super::history::set_aside(&areas_dir(), name, now);
     Ok(r)
 }
 

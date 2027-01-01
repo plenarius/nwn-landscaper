@@ -163,6 +163,8 @@ fn reworked(data: &Path, user: &str, name: &str, from: &str) -> Vec<u8> {
     std::fs::write(ws.join(format!("areas/{name}.json")), area.to_string()).unwrap();
     std::fs::write(ws.join(format!("areas/{name}.json.bak")), area.to_string()).unwrap();
     std::fs::write(ws.join(format!("areas/{name}.underlay")), b"\x89PNG underlay").unwrap();
+    std::fs::create_dir_all(ws.join(format!("areas/{name}.history"))).unwrap();
+    std::fs::write(ws.join(format!("areas/{name}.history/steps.jsonl")), "{}\n").unwrap();
     std::fs::write(ws.join(format!("exports/{name}.json")), format!(r#"{{"name":"{name}","tiles":3,"module":"{name}"}}"#)).unwrap();
     std::fs::write(ws.join(format!("exports/{name}.f32")), [0u8; 64]).unwrap();
     std::fs::create_dir_all(ws.join(format!("exports/{name}.import/pics"))).unwrap();
@@ -227,6 +229,7 @@ fn the_owner_hands_an_area_over_and_the_new_owner_has_all_a_publish_reads() {
         "areas/bay.json",
         "areas/bay.json.bak",
         "areas/bay.underlay",
+        "areas/bay.history",
         "exports/bay.json",
         "exports/bay.f32",
         "exports/bay.import",
@@ -266,6 +269,7 @@ fn the_owner_hands_an_area_over_and_the_new_owner_has_all_a_publish_reads() {
     for f in [
         "areas/bay.json",
         "areas/bay.underlay",
+        "areas/bay.history/steps.jsonl",
         "exports/bay.import/source.json",
         "exports/bay.import/pics/0000.png",
         "exports/bay.import.view.png",

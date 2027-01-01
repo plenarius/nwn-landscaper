@@ -193,6 +193,7 @@ pub fn forget() {
 pub fn prune_replaced(dir: &Path, name: &str) {
     if crate::workspace::team() {
         prune(dir, &format!("{name}.json.replaced-"));
+        prune(dir, &format!("{name}.history.replaced-"));
     }
 }
 

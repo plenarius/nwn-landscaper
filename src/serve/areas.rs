@@ -396,6 +396,7 @@ fn save_checked(name: &str, body: &[u8], new: bool, replace: bool, base: Option<
         for id in super::underlay::pictures_in(&dir, name) {
             let _ = std::fs::remove_file(super::underlay::picture_path(&dir, name, &id));
         }
+        super::history::set_aside(&dir, name, now);
         if !keep_invites {
             super::invites::end_area(name);
         }
@@ -422,7 +423,7 @@ fn save_checked(name: &str, body: &[u8], new: bool, replace: bool, base: Option<
 ///
 /// What it has goes as follows; the area's name is free again at once, and it no longer counts as one of the workspace's areas
 /// ([`crate::quota`]):
-/// - its working copy (`areas/<name>.json`, and its underlay `areas/<name>.underlay`), its import (`exports/<name>.import/`
+/// - its working copy (`areas/<name>.json`, its underlay `areas/<name>.underlay` and its history `areas/<name>.history/`), its import (`exports/<name>.import/`
 ///   and its picture) and its record of hand-overs (a new area of that name is no one else's) are moved, as they are,
 ///   into a folder of their own in `deleted/` (`<name>-<Unix seconds>/`, see [`crate::workspace::deleted_dir`]), for an admin
 ///   to bring back. On a team server, the newest 3 deleted copies of each name stay, and they count towards its size limit.
@@ -466,7 +467,7 @@ fn delete_area(name: &str, base: Option<&str>) -> Result<String> {
         .with_context(|| format!("no folder for {name} in {}", deleted.display()))?;
     let pictures =
         super::underlay::pictures_in(&areas, name).into_iter().map(|id| (super::underlay::picture_path(&areas, name, &id), "areas"));
-    for (from, dir) in [(path.clone(), "areas")].into_iter().chain(pictures).chain([
+    for (from, dir) in [(path.clone(), "areas"), (super::history::folder(&areas, name), "areas")].into_iter().chain(pictures).chain([
         (import, "exports"),
         (exports.join(format!("{name}.import.view.png")), "exports"),
         (crate::publish::handover_record(name), "exports"),

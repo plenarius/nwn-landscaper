@@ -80,6 +80,7 @@ The stream's events, each one line of JSON:
 | `presence` | `{ participants: [{ pid, by, kind, base }], floor }` |
 | `chat` | `{ no, at, pid, by, kind, text }` |
 | `saved` | `{ seq, version, fingerprint }` |
+| `history` | the area's edit history grew: an editor showing it asks for the rest |
 | `resync` | `{ why }`: this editor differs from the save |
 | `reload` | `{ why }`, then the stream ends: the editor is too far behind, ahead of the log, or the session it knew is gone. With `replaced: true`, a new area took this one's place |
 | `removed` | `{ why }`, then the stream ends: an invitee's invite was revoked or ran out; they don't join again |
@@ -97,6 +98,15 @@ once a person in the chat has said yes). The engine keeps the old one beside it,
 log holds changes not saved yet (`{ unsaved: true }`: save a snapshot, then ask again). The session gets a new id and an empty log;
 its chat and the area's invites stay. Everyone in it is told `reload` with `replaced: true`, joins again and loads the new area:
 their unsent changes and their undo belonged to the old one, and go. An invitee can't replace the owner's area.
+
+## History
+
+Every edit to an area, shared or not, is kept in `areas/<name>.history/` until the builder folds it: the command, and what each
+cell, tile and thing it changed was before and after. That is what undo in a session already goes by, so taking a step back
+months later is the same `revert` command as an undo, and changes only what is still as the step left it. Each editor sends its own
+steps (`js/history.js`), 0.3 s after they are made, through `/api/history` (`src/serve/history.rs` documents the routes and
+files). Taking back, undo and redo are lines of their own, so the list is only ever added to. The log of the session stays what the
+area is made from: a lost history loses no ground.
 
 ## Chat
 
