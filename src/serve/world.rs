@@ -35,6 +35,10 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
     if cx.path != "/api/world" && !cx.path.starts_with("/api/world/") {
         return None;
     }
+    // (First, so the browser build leaves out the code behind it.)
+    if cfg!(target_family = "wasm") {
+        return Some(refuse(404, "the browser build has no world map"));
+    }
     if crate::workspace::team() {
         return Some(refuse(404, "a team server has no world map"));
     }

@@ -390,6 +390,7 @@ pub(super) fn import_request(
 
 /// Area `area` of the module the world map calls `module`: on your own machine only, where every module is yours.
 fn of_module(module: &str, area: Option<&str>) -> Result<crate::import::Source> {
+    anyhow::ensure!(!cfg!(target_family = "wasm"), "the browser build has no world map");
     anyhow::ensure!(!crate::workspace::team(), "a team server has no world map");
     let m = crate::world::modules().into_iter().find(|m| m.name == module).context("there is no such module")?;
     let mut src = crate::import::Source::module(&m.path, area.context("which area of the module?")?)?;
