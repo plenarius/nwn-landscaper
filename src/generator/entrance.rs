@@ -10,6 +10,8 @@
 //!
 //! An entrance's own frame: u into the slope along `dir`, v across it (to the left of u), from the middle of the mouth on the floor.
 
+use std::collections::HashMap;
+
 use super::{TILE, falls, heightmap, tiles_x, tiles_y};
 pub use crate::heightmap::{Entrance, Object};
 
@@ -281,8 +283,18 @@ fn side(e: &Entrance) -> f32 {
 const THICK: f32 = 0.7;
 /// How far out beside and behind the opening the ground is read for the roof.
 const READ_OUT: f32 = 1.2;
+/// How far out beside and behind the opening a cave cut into a cliff reads the ground ([`reach_of`]).
+const CLIFF_READ_OUT: f32 = 2.2;
 /// How far below the ground the roof's top ends past its rock's sides and back, so the ground covers it where it is not cut.
 const SINK: f32 = 0.08;
+/// Over a cliff: over the ground instead, out to its edge, so it covers the ground beside the notch (lit as sloping down into it),
+/// and higher over the cut (the ground's flat faces stood a few centimetres over the hill's curve at the cut's top edge).
+const ON_CLIFF: f32 = 0.03;
+const OVER_CUT: f32 = 0.08;
+/// How far out from a cliff's face its roof stands over it (m).
+const STAND_OUT: f32 = 0.25;
+/// The carve's rock walls beside the floor (m), as js/entrance.js `WALL`.
+const WALL: f32 = 1.2;
 
 /// How far past its rock's sides and back the roof's top runs: out over the carve's cut faces to where it reads the ground, so it
 /// ends on the hill. (Ending at the rock with the height read there, it stood the read's reach times the slope over a steep hill.)
@@ -290,8 +302,19 @@ const SINK: f32 = 0.08;
 fn reach(e: &Entrance) -> f32 {
     if matches!(e.kind, Kind::Sinkhole | Kind::Stairwell) { 0.0 } else { READ_OUT }
 }
+/// [`reach`] of entrance `e`, how far (0 to 1) `cliff` its hill is a cliff: a cave cut into a cliff's a metre further, over the
+/// ground beside the cut, which the ground draws lit as sloping down into the cut under the roof (a dark band round it)
+/// (js/entrance.js `reachOf`).
+fn reach_of(e: &Entrance, cliff: f32) -> f32 {
+    if e.kind != Kind::Waterfall && reach(e) > 0.0 && cliff > 0.0 { CLIFF_READ_OUT } else { reach(e) }
+}
 /// The height every cave mouth had before kinds: its arch's numbers are as they were at this height.
 const CAVE_HEIGHT: f32 = 2.9;
+/// How far either side of its middle a mouth's grid has a column (m): where its roof's two sides meet, too narrow to draw.
+const MIDDLE: f32 = 0.001;
+/// How far past the floor inside its mouth a cliff cave's roof reads its own place (m): clear of the floor's dark, which the
+/// shade's 1.25 m grid spreads about that far.
+const OWN_FROM: f32 = 1.4;
 
 fn seed(e: &Entrance) -> f32 {
     e.x * 0.37 + e.y * 0.61
@@ -302,8 +325,10 @@ pub fn lip(e: &Entrance, v: f32) -> f32 {
     if e.kind.square() {
         return FACE;
     }
-    let s = seed(e);
-    LIP + 0.22 * (2.3 * v + s).sin() + 0.13 * (5.1 * v + 2.0 * s).sin()
+    // (straight across from just inside its sides out: a lip slanting where it meets the face shows the rock's paint turned)
+    let (s, m) = (seed(e), (e.width / 2.0 - 0.4).max(0.0));
+    let w = v.clamp(-m, m);
+    LIP + 0.22 * (2.3 * w + s).sin() + 0.13 * (5.1 * w + 2.0 * s).sin()
 }
 
 /// The underside over the floor at (u, v). A cave's: walls to about a third of its height, an arch to its height in the middle
@@ -335,7 +360,7 @@ const SAMPLE: f32 = 0.625;
 
 /// The heights `j`'s `was` holds (base64 of 32-bit floats, five a sample: its column and row from the mouth's, its height, paint
 /// and softness), by sample; empty without one, or for one that can't be read. The mouth is at (`x`, `y`).
-pub fn was_heights(j: &serde_json::Value, x: f32, y: f32) -> std::collections::HashMap<(i64, i64), f32> {
+pub fn was_heights(j: &serde_json::Value, x: f32, y: f32) -> HashMap<(i64, i64), f32> {
     use base64::Engine;
     let bytes = j["was"].as_str().and_then(|s| base64::engine::general_purpose::STANDARD.decode(s).ok()).unwrap_or_default();
     // (rounded as the editor's Math.round)
@@ -369,9 +394,10 @@ fn cliff(e: &Entrance, height: &dyn Fn(f32, f32) -> f32) -> f32 {
 }
 
 /// The roof's top over the floor at (u, v), from the ground `height` (area metres to height) round the opening.
-/// Past the rock's sides and back (out to [`reach`]) it runs on to the ground, a little under it.
+/// Past the rock's sides and back (out to [`reach_of`]) it runs on to the ground, a little under it.
 pub fn top(e: &Entrance, u: f32, v: f32, height: &dyn Fn(f32, f32) -> f32) -> f32 {
-    let (vr, r) = (e.width / 2.0 + side(e), reach(e));
+    let k = cliff(e, height);
+    let (vr, r) = (e.width / 2.0 + side(e), reach_of(e, k));
     let vo = vr + r;
     let (u0, u1) = (if e.kind.square() { FACE } else { LIP }, e.depth + r);
     let s = ((u - u0) / (u1 - u0)).clamp(0.0, 1.0);
@@ -413,14 +439,150 @@ pub fn top(e: &Entrance, u: f32, v: f32, height: &dyn Fn(f32, f32) -> f32) -> f3
     let end = ground(if u > e.depth { u1 } else { u }, if v.abs() > vr { vo.copysign(v) } else { v });
     let cap = blended.min(ground(u, v).max(end));
     let roof = blended + (cap - blended) * w;
-    // (a cliff's own face and top: the blend bulged over the bed of a stream on it, and stood out of the face half way down)
-    let k = cliff(e, height);
     if k == 0.0 {
         return roof - SINK * w;
     }
-    let face = hill(e, u, v, height);
+    // (a cliff's own face and top: the blend bulged over the bed of a stream on it, and stood out of the face half way down)
+    // (or the face as the carve swelled it forward beside the notch, where that is higher, and over the notch the face swelled
+    // either side of it blended across: the roof sat back behind it, a step down each side)
+    // (beside the notch, read a little further in, so standing that much out from the face: a few centimetres over it, two grids'
+    // triangles crossed and the ground's came through in slivers. Back behind it at its edges; over the notch, where there is no
+    // face to stand out from, as it was: there it stood out past the lip, a crack behind. Nor at the lip, whose rock's front
+    // stands up to it: it stood as a flat panel over the face)
+    let (b, push, fall) = (e.width / 2.0 + WALL + 0.3, stand_out(e, u, v, out), e.kind == Kind::Waterfall);
+    let pushed = |u: f32, v: f32| ground(u + push, v);
+    let swelled = if fall {
+        f32::NEG_INFINITY
+    } else if v.abs() >= b {
+        pushed(u, v)
+    } else {
+        pushed(u, -b) + (pushed(u, b) - pushed(u, -b)) * smoothstep(-b, b, v)
+    };
+    // (not the ground itself across the notch's walls: where the swell overtook it, a crease ran up from the arch)
+    let face = hill(e, u + push, v, height).max(if fall || v.abs() >= b { pushed(u, v) } else { f32::NEG_INFINITY }).max(swelled);
     let own = face.max(rock) * (1.0 - w) + face * w;
-    roof + (own - roof) * k - SINK * w
+    // (behind a fall, under the ground at its edges as before: the water runs over its top)
+    if fall {
+        return roof + (own - roof) * k - SINK * w;
+    }
+    // (its last quarter out going under the ground, whose faces came through it in patches; there the two are painted and lit alike)
+    let lift = if out < 0.75 { OVER_CUT + (ON_CLIFF - OVER_CUT) * out / 0.75 } else { ON_CLIFF - (ON_CLIFF + SINK) * (out - 0.75) / 0.25 };
+    let z = roof + (own - roof) * k + k * lift - SINK * (1.0 - k) * w;
+    // (and past its rock's ends, whose front closes it, its front edge down under the ground: it hung over it, a line seen from
+    // below)
+    let l = lip(e, v);
+    let down = smoothstep(vr, vr + 0.4, v.abs()) * (1.0 - smoothstep(l, l + 0.6, u));
+    z + (ground(u, v) - SINK - z) * down
+}
+
+/// How far further in a cliff cave's roof at (u, v) reads the face, `out` (0 to 1) of the way to its edge: so standing that far
+/// out from it ([`top`]; js/entrance.js `standOut`).
+fn stand_out(e: &Entrance, u: f32, v: f32, out: f32) -> f32 {
+    if e.kind == Kind::Waterfall {
+        return 0.0;
+    }
+    let (hw, l) = (e.width / 2.0, lip(e, v));
+    STAND_OUT * (1.0 - 2.0 * smoothstep(0.5, 1.0, out)) * smoothstep(hw + 0.3, hw + 0.7, v.abs()) * smoothstep(l, l + 0.5, u)
+}
+
+/// Which side of entrance `e`'s axis (1 or -1) its roof at area point (x, y) reads its ground from: its own side, the two meeting at
+/// the grid's middle columns ([`MIDDLE`]) (js/entrance.js `roofSide`).
+pub fn roof_side(e: &Entrance, x: f32, y: f32) -> f32 {
+    if e.local(x, y).1 < 0.0 { -1.0 } else { 1.0 }
+}
+
+/// Where entrance `e`'s roof's top at area point (x, y) reads the ground it is drawn as, its paint and shade: a sinkhole's, the
+/// ground a metre behind its mouth; a cave's, the ground at its roof's edge on `sign`'s side ([`roof_side`]) as far in (past the
+/// notch, so lit and painted as the hill round it: over a cliff's face the face's rock, over its top the top's grass), inside the
+/// mouth's tile (js/entrance.js `roofGround`).
+pub fn roof_ground(e: &Entrance, x: f32, y: f32, sign: f32, height: &dyn Fn(f32, f32) -> f32) -> (f32, f32) {
+    let (u, v) = e.local(x, y);
+    if e.kind == Kind::Sinkhole {
+        return e.at(e.depth + 1.0, v);
+    }
+    let ((tx, ty), hw, k) = (e.tile(), e.width / 2.0, cliff(e, height));
+    let (lat, back) = (hw + OWN_FROM - v.abs(), e.depth + OWN_FROM - u);
+    // (a cliff's: its own place, but over the floor inside the mouth, whose paint and shade are the cave's inside, the ground just
+    // past it beside it: a column further out was another part of a brink that curves. Not the top behind it where that is nearer:
+    // a triangle reading one at a corner and the other at the next smeared the floor's dark across it)
+    let (bx, by) = if e.kind == Kind::Waterfall || k == 0.0 {
+        e.at(u, sign * (hw + side(e) + reach_of(e, k)))
+    } else if lat <= 0.0 || back <= 0.0 {
+        (x, y)
+    } else {
+        e.at(u, sign * (hw + OWN_FROM))
+    };
+    let inset = 0.2;
+    let (tx, ty) = (tx as f32 * TILE, ty as f32 * TILE);
+    (bx.clamp(tx + inset, tx + TILE - inset), by.clamp(ty + inset, ty + TILE - inset))
+}
+
+/// The normal of entrance `e`'s roof's top at area point (x, y), z up: a natural cave's is lit by its own shape, the hill as it
+/// was, not the ground it reads its paint at; towards its edge, where it lies on the ground, turning to the ground's own, `ground`
+/// (x, y) (its edge was a line where the two were lit apart) (js/entrance.js `roofNormal`).
+pub fn roof_normal(e: &Entrance, x: f32, y: f32, height: &dyn Fn(f32, f32) -> f32, ground: &dyn Fn(f32, f32) -> [f32; 3]) -> [f32; 3] {
+    let z = |x: f32, y: f32| {
+        let (u, v) = e.local(x, y);
+        top(e, u, v, height)
+    };
+    let d = 0.3;
+    let (gx, gy) = ((z(x + d, y) - z(x - d, y)) / (2.0 * d), (z(x, y + d) - z(x, y - d)) / (2.0 * d));
+    let l = (gx * gx + gy * gy + 1.0).sqrt();
+    let own = [-gx / l, -gy / l, 1.0 / l];
+    let (u, v) = e.local(x, y);
+    let (vr, k) = (e.width / 2.0 + side(e), cliff(e, height));
+    let r = reach_of(e, k);
+    let out = if r > 0.0 { ((u - e.depth).max(v.abs() - vr) / r).clamp(0.0, 1.0) } else { 0.0 };
+    // (and where it lies on the cliff as it was: the ground beside the notch is lit as that face too, [`hidden_cut`])
+    let on = if k > 0.0 {
+        k * (1.0 - smoothstep(0.15, 0.5, (top(e, u, v, height) - hill(e, u + stand_out(e, u, v, out), v, height)).abs()))
+    } else {
+        0.0
+    };
+    let t = smoothstep(0.5, 1.0, out).max(on);
+    if t <= 0.0 {
+        return own;
+    }
+    let g = ground(x, y);
+    let n: [f32; 3] = std::array::from_fn(|c| own[c] * (1.0 - t) + g[c] * t);
+    let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+    n.map(|c| c / l)
+}
+
+/// Where a natural cave's rock at area point (x, y) reads its ground: its lip's face as the roof's top ([`roof_ground`]), the face
+/// beside it; inside, its own (the mouth's dark, its cut rock's paint) (js/entrance.js `rockGround`).
+pub fn rock_ground(e: &Entrance, x: f32, y: f32, sign: f32, height: &dyn Fn(f32, f32) -> f32) -> (f32, f32) {
+    let (u, v) = e.local(x, y);
+    if (u - lip(e, v)).abs() < 0.02 { roof_ground(e, x, y, sign, height) } else { (x, y) }
+}
+
+/// The samples natural caves' carving lowered under their roofs, each (column, row) to the height it had: the ground's normals read
+/// them so, the face beside a notch lit as the face, not turned into the cut the roof hides (js/entrance.js `hiddenCut`). The
+/// area is `size` samples each way, `sample` its height at one, `height` its ground.
+pub fn hidden_cut(
+    entrances: &[Entrance],
+    size: [usize; 2],
+    sample: &dyn Fn(i64, i64) -> f32,
+    height: &dyn Fn(f32, f32) -> f32,
+) -> HashMap<(i64, i64), f32> {
+    let mut out = HashMap::new();
+    for e in entrances.iter().filter(|e| !e.kind.square() && !matches!(e.kind, Kind::Waterfall | Kind::Sinkhole) && !e.was.is_empty()) {
+        let k = cliff(e, height);
+        if k == 0.0 {
+            continue;
+        }
+        let (vr, r) = (e.width / 2.0 + side(e), reach_of(e, k));
+        for (&(i, j), &h) in e.was.iter() {
+            if i < 0 || j < 0 || i >= size[0] as i64 || j >= size[1] as i64 || sample(i, j) >= h - 1e-4 {
+                continue;
+            }
+            let (u, v) = e.local(i as f32 * SAMPLE, j as f32 * SAMPLE);
+            if v.abs() <= vr + r && u <= e.depth + r && u >= lip(e, v) {
+                out.insert((i, j), h);
+            }
+        }
+    }
+    out
 }
 
 /// The top of an entrance's hood at (x, y), the highest where hoods overlap, or None where none is: rock falling water runs over
@@ -430,7 +592,7 @@ pub fn hood_top(entrances: &[Entrance], x: f32, y: f32, height: &dyn Fn(f32, f32
         .iter()
         .filter_map(|e| {
             let (u, v) = e.local(x, y);
-            let (r, vr) = (reach(e), e.width / 2.0 + side(e));
+            let (r, vr) = (reach_of(e, cliff(e, height)), e.width / 2.0 + side(e));
             if u > e.depth + r || v.abs() > vr + r || u < lip(e, v) {
                 return None;
             }
@@ -748,41 +910,47 @@ pub fn scenery(e: &Entrance, height: &dyn Fn(f32, f32) -> f32) -> Scenery {
         let (x, y) = e.at(u, v);
         [x, y, e.floor + z]
     };
-    // The grid: v across, u from the ragged lip to the back.
+    // The grid: v across, u from the ragged lip to the back. Its columns across, with two a hair either side of its middle: a roof
+    // drawn as the ground reads each side's ground on its own side ([`roof_ground`]), so the two meet in a line there, not across a
+    // triangle's width.
+    let mut cols: Vec<f32> = (0..=nv).map(|j| -vr + j as f32 * 2.0 * vr / nv as f32).filter(|v| v.abs() > MIDDLE).collect();
+    let mid = cols.iter().position(|&v| v > 0.0).unwrap_or(cols.len());
+    cols.splice(mid..mid, [-MIDDLE, MIDDLE]);
+    let nc = cols.len() - 1;
     let uv_at = |i: usize, j: usize| {
-        let v = -vr + j as f32 * 2.0 * vr / nv as f32;
+        let v = cols[j];
         let l = lip(e, v);
         (l + i as f32 * (e.depth - l) / nu as f32, v)
     };
     let mut sc = Scenery { top: Vec::new(), rock: Vec::new(), back: Vec::new(), parts: Vec::new() };
     for i in 0..nu {
-        for j in 0..nv {
+        for j in 0..nc {
             let c = [uv_at(i, j), uv_at(i + 1, j), uv_at(i + 1, j + 1), uv_at(i, j + 1)];
             quad(&mut sc.rock, c.map(|(u, v)| world(u, v, under(e, u, v))), [0.0, 0.0, -1.0]);
         }
     }
-    // The top: the rock's grid, and rows and columns on past its sides and back out to the hill ([`reach`]).
-    let r = reach(e);
+    // The top: the rock's grid, and rows and columns on past its sides and back out to the hill ([`reach_of`]).
+    let r = reach_of(e, cliff(e, height));
     let nr = (r / 0.5).ceil() as usize;
     let top_at = |i: usize, j: usize| {
         let v = if j < nr {
             -vr - r + j as f32 * r / nr as f32
-        } else if j > nr + nv {
-            vr + (j - nr - nv) as f32 * r / nr as f32
+        } else if j > nr + nc {
+            vr + (j - nr - nc) as f32 * r / nr as f32
         } else {
-            -vr + (j - nr) as f32 * 2.0 * vr / nv as f32
+            cols[j - nr]
         };
         let l = lip(e, v);
         (if i <= nu { l + i as f32 * (e.depth - l) / nu as f32 } else { e.depth + (i - nu) as f32 * r / nr as f32 }, v)
     };
     for i in 0..nu + nr {
-        for j in 0..nv + 2 * nr {
+        for j in 0..nc + 2 * nr {
             let c = [top_at(i, j), top_at(i + 1, j), top_at(i + 1, j + 1), top_at(i, j + 1)];
             quad(&mut sc.top, c.map(|(u, v)| world(u, v, top(e, u, v, height))), [0.0, 0.0, 1.0]);
         }
     }
     // The lip: from the underside up to the top, facing out.
-    for j in 0..nv {
+    for j in 0..nc {
         let (u0, v0) = uv_at(0, j);
         let (u1, v1) = uv_at(0, j + 1);
         let q = [
@@ -792,6 +960,23 @@ pub fn scenery(e: &Entrance, height: &dyn Fn(f32, f32) -> f32) -> Scenery {
             world(u0, v0, top(e, u0, v0, height)),
         ];
         quad(&mut sc.rock, q, out);
+    }
+    // Its two ends, from its underside up to the top, facing out to the side: where its lip stands out past the face, the notch
+    // showed through as a crack seen from the side.
+    let (_, b) = e.axes();
+    for i in 0..nu {
+        for j in [0, nc] {
+            let ((u0, v0), (u1, v1)) = (uv_at(i, j), uv_at(i + 1, j));
+            let q = [
+                world(u0, v0, under(e, u0, v0)),
+                world(u1, v1, under(e, u1, v1)),
+                world(u1, v1, top(e, u1, v1, height)),
+                world(u0, v0, top(e, u0, v0, height)),
+            ];
+            // (the near end's quad taken from its other corner, so its diagonal runs as the editor's)
+            let (q, s) = if j == 0 { ([q[1], q[0], q[3], q[2]], -1.0) } else { (q, 1.0) };
+            quad(&mut sc.rock, q, [b[0] * s, b[1] * s, 0.0]);
+        }
     }
     // The dark back: the arch's shape, at the back wall.
     let ub = e.depth - 0.05;
@@ -1860,28 +2045,69 @@ mod tests {
         // js/entrance.js gives the same (tests/entrance.test.js): keep them in step.
         assert_eq!(
             signature(base(serde_json::json!({ "kind": "gate", "width": 4.4, "rise": 1.5 }))),
-            "face:228,lintel:20,pillars:60,steps:50 rock:252 sum:96770 | plc_l09@18.75,34.00,0.00 plc_l10@18.75,26.00,0.00"
+            "face:228,lintel:20,pillars:60,steps:50 rock:314 sum:107230 | plc_l09@18.75,34.00,0.00 plc_l10@18.75,26.00,0.00"
         );
         assert_eq!(
             signature(base(serde_json::json!({ "kind": "adit", "width": 3 }))),
-            "timbers:60,rails:130 rock:208 sum:63010 | plc_rock03@17.00,33.10,-0.10 plc_rock01@17.90,32.70,0.00 plc_rock03@17.60,27.20,0.00"
+            "timbers:60,rails:130 rock:270 sum:73180 | plc_rock03@17.00,33.10,-0.10 plc_rock01@17.90,32.70,0.00 plc_rock03@17.60,27.20,0.00"
         );
         assert_eq!(
             signature(base(serde_json::json!({ "kind": "stairwell", "width": 2.4, "depth": 2.5, "rise": 3 }))),
-            "steps:100,walls:156 rock:116 sum:56170 | "
+            "steps:100,walls:156 rock:160 sum:63180 | "
         );
         // (a stair as a new one is, its stock door taller than its roof: a stone head over it)
         assert_eq!(
             signature(base(serde_json::json!({ "kind": "stairwell", "width": 1.6, "depth": 1.5, "rise": 2.4 }))),
-            "steps:80,walls:150 rock:72 sum:45440 | "
+            "steps:80,walls:150 rock:116 sum:52370 | "
         );
-        assert_eq!(signature(base(serde_json::json!({ "kind": "choked", "closure": "vines" }))), "vines:76 rock:220 sum:47150 | ");
+        assert_eq!(signature(base(serde_json::json!({ "kind": "choked", "closure": "vines" }))), "vines:76 rock:282 sum:57140 | ");
         // (a waterfall's rock lip, a sinkhole's rope inside its rim)
-        assert_eq!(signature(base(serde_json::json!({ "kind": "waterfall" }))), " rock:340 sum:54400 | ");
+        assert_eq!(signature(base(serde_json::json!({ "kind": "waterfall" }))), " rock:402 sum:64390 | ");
         assert_eq!(
             signature(base(serde_json::json!({ "kind": "sinkhole", "width": 3, "depth": 1.5, "rise": 4, "dressing": ["rope"] }))),
-            " rock:96 sum:14910 | px2_d03@18.50,31.45,0.00"
+            " rock:128 sum:19900 | px2_d03@18.50,31.45,0.00"
         );
+    }
+
+    #[test]
+    fn a_caves_roof_in_a_cliff_stands_out_from_its_face_and_reads_the_ground_beside_it_as_the_editor_does() {
+        // A cliff rising 5 m a metre from x = 19.5 to 8 m, a box cut into it round the notch down to the floor, the cliff as it was
+        // kept in `was`. (js/entrance.js gives the same: keep them in step.)
+        let o = |x: f32| ((x - 19.5) * 5.0).clamp(0.0, 8.0);
+        let in_box = |x: f32, y: f32| (19.0..=25.2).contains(&x) && (y - 30.0).abs() <= 3.2;
+        let h = |x: f32, y: f32| if in_box(x, y) { 0.0 } else { o(x) };
+        let was = (0..80i64)
+            .flat_map(|j| (0..80i64).map(move |i| (i, j)))
+            .filter(|&(i, j)| in_box(i as f32 * SAMPLE, j as f32 * SAMPLE) && o(i as f32 * SAMPLE) > 0.0)
+            .map(|(i, j)| ((i, j), o(i as f32 * SAMPLE)))
+            .collect();
+        let e = Entrance {
+            was: std::sync::Arc::new(was),
+            ..read(serde_json::json!({ "x": 20, "y": 30, "dir": 0, "width": 4, "depth": 4, "floor": 0 }))
+        };
+        // (-0 as 0, as JavaScript prints it)
+        let f = |v: f32| format!("{:.4}", (v * 1e4).round() / 1e4 + 0.0);
+        let pins = [(-0.5, 0.0), (1.0, 0.0), (3.0, 1.5), (4.5, 0.0), (2.0, 2.6), (2.0, 3.5), (0.0, 4.2), (-0.3, 2.5)];
+        assert_eq!(pins.map(|(u, v)| f(top(&e, u, v, &h))).join(" "), "3.4451 7.5800 8.0800 8.0648 8.0709 8.0436 1.8451 1.7697");
+        let pts = [(19.6, 30.0), (21.0, 31.5), (22.0, 27.5), (24.9, 30.0), (20.5, 33.6)];
+        let read_at = pts.map(|(x, y)| {
+            let (bx, by) = roof_ground(&e, x, y, roof_side(&e, x, y), &h);
+            format!("{},{}", f(bx), f(by))
+        });
+        assert_eq!(read_at.join(" "), "20.2000,33.4000 21.0000,33.4000 22.0000,30.2000 24.9000,33.4000 20.5000,33.6000");
+        let normals = pts.map(|(x, y)| roof_normal(&e, x, y, &h, &|_, _| [0.0, 0.0, 1.0]).map(f).join(","));
+        assert_eq!(
+            normals.join(" "),
+            "-0.3212,-0.3191,0.8916 -0.9578,0.0000,0.2873 0.0000,0.0000,1.0000 0.0000,0.0000,1.0000 0.0000,0.0000,1.0000"
+        );
+        let sc = scenery(&e, &h);
+        let sum = |t: &[[[f32; 3]; 3]]| (t.iter().flatten().flatten().map(|v| f64::from(*v)).sum::<f64>() / 10.0).round() as i64 * 10;
+        assert_eq!(
+            format!("top:{} sum:{} rock:{} sum:{}", sc.top.len(), sum(&sc.top), sc.rock.len(), sum(&sc.rock)),
+            "top:630 sum:113190 rock:282 sum:45730"
+        );
+        let hidden = hidden_cut(std::slice::from_ref(&e), [81, 81], &|i, j| h(i as f32 * SAMPLE, j as f32 * SAMPLE), &h);
+        assert_eq!(hidden.len(), 99);
     }
 
     #[test]

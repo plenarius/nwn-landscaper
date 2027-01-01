@@ -430,7 +430,7 @@ pub(super) fn tile_model(
                 tris: (0..tris.len() as u32).map(|t| [3 * t, 3 * t + 1, 3 * t + 2]).collect(),
             };
             // (each texture at its own size a repeat, as the ground round it draws it)
-            let (hill, rock, hill_m, rock_m) = match painter {
+            let (hill, rock_tex, hill_m, rock_m) = match painter {
                 Some(p) => {
                     let (bx, by) = e.at(e.depth + 2.0, 0.0);
                     let h = p.nearest(bx, by);
@@ -451,57 +451,77 @@ pub(super) fn tile_model(
             };
             let top = grid(&sc.top);
             let hill = if hm.underground { ENTRANCE_DARK.to_string() } else { hill };
+            let rk = grid(&sc.rock);
+            // A sinkhole's roof, and a natural cave's roof and rock, are the ground they are cut in (js/view.js `groundRoof`): drawn by
+            // the ground's own material (the blend shader evens and varies its paints' brightness), painted and shaded as open ground
+            // beside or behind the mouth (`roof_ground`: under the roof the shadow map is the mouth's dark), so it is the ground round
+            // it, not a lighter slab or a grass block over a cliff's face.
+            let as_ground = shadow && !e.kind.square() && !hm.underground;
+            // (without a blend, a rock in its own texture as before)
+            let ground_text = |rock: bool| match (&blend, painter) {
+                (Some((_, text)), _) => text.clone(),
+                _ if rock => tile_mtr(&rock_tex, Some(&shadow_map), None),
+                (None, Some(p)) => {
+                    let (bx, by) = e.at(e.depth + 2.0, 0.0);
+                    tile_mtr(&hill, Some(&shadow_map), Some(p.repeat(p.nearest(bx, by))))
+                }
+                (None, None) => tile_mtr(&hill, Some(&shadow_map), None),
+            };
+            // (each vertex's normal: a sinkhole's the ground's, with the cut under a cave's roof as it was, as the editor's; a
+            // cave's top lit by its own shape turning to the ground's at its edge; its rock by its own faces where it reads its own
+            // ground, the ground's where it reads the roof's)
+            let uncut = |x: f32, y: f32| hm.uncut_normal(x, y);
+            let mut as_ground_mesh = |s: &mut String, node: String, g: &Grid, rock: bool, tex: &dyn Fn([f32; 3]) -> [f32; 2]| {
+                let mat = mtr_name(name, mtrs.len());
+                mtrs.push((mat.clone(), ground_text(rock)));
+                let verts: Vec<[f32; 3]> = g.verts.clone();
+                let (mut normals, mut uvs1) = (Vec::with_capacity(verts.len()), Vec::with_capacity(verts.len()));
+                for t in verts.as_chunks::<3>().0 {
+                    let f = face_normal(*t);
+                    let l = (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt().max(1e-12);
+                    for v in t {
+                        let (x, y) = (v[0] + ox, v[1] + oy);
+                        let side = entrance::roof_side(e, x, y);
+                        let (bx, by) = if rock {
+                            entrance::rock_ground(e, x, y, side, &height)
+                        } else {
+                            entrance::roof_ground(e, x, y, side, &height)
+                        };
+                        normals.push(if e.kind == entrance::Kind::Sinkhole {
+                            uncut(x, y)
+                        } else if !rock {
+                            entrance::roof_normal(e, x, y, &height, &uncut)
+                        } else if (bx, by) == (x, y) {
+                            f.map(|c| c / l)
+                        } else {
+                            uncut(bx, by)
+                        });
+                        uvs1.push(square([bx - ox, by - oy, 0.0]));
+                    }
+                }
+                let uvs: Vec<[f32; 2]> = verts.iter().map(|&v| tex(v)).collect();
+                let bitmap = if rock { &rock_tex } else { &hill };
+                let props = format!("  materialname {mat}\n");
+                mdl::trimesh_listed(s, &node, name, bitmap, &props, &verts, &uvs, Some(&normals), Some(&uvs1), None);
+            };
             if top.tris.is_empty() {
                 // (nothing of it in the void)
-            } else if shadow && e.kind == entrance::Kind::Sinkhole && !hm.underground {
-                // A sinkhole's roof is the ground over its mouth: shaded as the open ground a metre behind it (the shadow map under
-                // the roof is the mouth's dark), so it is the ground round it, not a lighter slab
-                let behind = |v: [f32; 3]| {
-                    let (_, w) = e.local(v[0] + ox, v[1] + oy);
-                    let (x, y) = e.at(e.depth + 1.0, w);
-                    square([x - ox, y - oy, 0.0])
-                };
-                // (and drawn by the ground's own material: the blend shader evens and varies its paints' brightness)
-                let text = match (&blend, painter) {
-                    (Some((_, text)), _) => text.clone(),
-                    (None, Some(p)) => {
-                        let (bx, by) = e.at(e.depth + 2.0, 0.0);
-                        tile_mtr(&hill, Some(&shadow_map), Some(p.repeat(p.nearest(bx, by))))
-                    }
-                    (None, None) => tile_mtr(&hill, Some(&shadow_map), None),
-                };
-                let mat = mtr_name(name, mtrs.len());
-                mtrs.push((mat.clone(), text));
-                let props = format!("  materialname {mat}\n");
-                // (with the ground's own normals, so its edges are lit as the ground beside them)
-                let verts: Vec<[f32; 3]> = top.verts.clone();
-                let uvs: Vec<[f32; 2]> = verts.iter().map(|&v| flat(v)).collect();
-                let normals: Vec<[f32; 3]> = verts.iter().map(|v| ground_normal(v[0] + ox, v[1] + oy)).collect();
-                let uvs1: Vec<[f32; 2]> = verts.iter().map(|&v| behind(v)).collect();
-                mdl::trimesh_listed(
-                    &mut s,
-                    &format!("{name}_e{k}top"),
-                    name,
-                    &hill,
-                    &props,
-                    &verts,
-                    &uvs,
-                    Some(&normals),
-                    Some(&uvs1),
-                    None,
-                );
+            } else if as_ground {
+                as_ground_mesh(&mut s, format!("{name}_e{k}top"), &top, false, &flat);
             } else {
                 trimesh_with(&mut s, &format!("{name}_e{k}top"), name, &hill, "", &top, &top.tris, flat);
             }
-            let rk = grid(&sc.rock);
-            if shadow {
+            if as_ground {
+                // (its triangles as scenery winds them, facing out and down: the game draws one side, and this is the seen one)
+                as_ground_mesh(&mut s, format!("{name}_e{k}rock"), &rk, true, &tilted);
+            } else if shadow {
                 let mat = mtr_name(name, mtrs.len());
-                mtrs.push((mat.clone(), tile_mtr(&rock, Some(&shadow_map), None)));
+                mtrs.push((mat.clone(), tile_mtr(&rock_tex, Some(&shadow_map), None)));
                 trimesh_full(
                     &mut s,
                     &format!("{name}_e{k}rock"),
                     name,
-                    &rock,
+                    &rock_tex,
                     &format!("  materialname {mat}\n"),
                     &rk,
                     &rk.tris,
@@ -509,7 +529,7 @@ pub(super) fn tile_model(
                     Some(&shadow_uv),
                 );
             } else {
-                trimesh_full(&mut s, &format!("{name}_e{k}rock"), name, &rock, "", &rk, &rk.tris, &tilted, None);
+                trimesh_full(&mut s, &format!("{name}_e{k}rock"), name, &rock_tex, "", &rk, &rk.tris, &tilted, None);
             }
             let back = grid(&sc.back);
             trimesh_with(&mut s, &format!("{name}_e{k}dark"), name, ENTRANCE_DARK, "", &back, &back.tris, |v| [v[0], v[1]]);
@@ -540,7 +560,7 @@ pub(super) fn tile_model(
             }
             // The built parts, each in its texture (the face's, the rock's), box mapped a texture to 2 m and shadowed as the rock.
             for (part, tris) in &sc.parts {
-                let bitmap = e.texture(part).unwrap_or_else(|| rock.clone());
+                let bitmap = e.texture(part).unwrap_or_else(|| rock_tex.clone());
                 let g = grid(tris);
                 // (each face mapped from the side it faces most: an upright one along its run, a flat one from above)
                 let mut by_side: [Vec<[u32; 3]>; 3] = Default::default();
