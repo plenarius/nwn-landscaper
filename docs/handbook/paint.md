@@ -135,6 +135,11 @@ them.
 
 To take cover off, pick **None** and paint over it. With **Cover only** ticked, None takes the plants and leaves the texture.
 
+The plants are too small to see from where you build, so while you paint cover, or take it off with **Cover only**, the ground is
+tinted where it grows: a colour for each kind, stronger where there is more, with a key to the colours at the foot of the view.
+**Ground cover, by colour** in the **Show** menu (`K`) shows it with any tool, or turns it off while you paint. The browser remembers
+both. It is in the view only.
+
 - Nothing grows on steep ground, under water, in a chasm, under walls or solid objects, or on a road, stream or other curve drawn
   over it. Move the road and the cover is there again. Cover painted onto a road after it was drawn does grow on it.
 - Cover at the area's edge goes on thinning out over the scenery past it.
