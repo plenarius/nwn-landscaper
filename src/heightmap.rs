@@ -114,6 +114,9 @@ pub struct Entrance {
     pub was: Arc<std::collections::HashMap<(i64, i64), f32>>,
 }
 
+/// An area no side of which is longer (m) has its bed told to diving scripts in cells of 1 m, a larger one of 2 m.
+const DIVE_FINE: f32 = 160.0;
+
 /// How a bridge is built (bridge.rs): what it is made of and what holds it up.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub enum BridgeStyle {
@@ -1887,6 +1890,48 @@ impl Heightmap {
         levels.all(|l| *l == first).then_some(first)
     }
 
+    /// The area variables its module's scripts read: the water's height ([`Self::water_z`]), and where deep water is dived in, the
+    /// surface and the bed ([`crate::settings::dive_vars`]).
+    pub fn script_vars(&self) -> Vec<mg_gff::Struct> {
+        let z = self.water_z().map(|z| serde_json::json!({ "name": crate::settings::WATER_Z_VAR, "type": "float", "value": z }));
+        let vars: Vec<_> = z.into_iter().chain(self.dive_vars()).collect();
+        match crate::settings::var_table(&vars) {
+            Some(mg_gff::Value::List(list)) => list,
+            _ => Vec::new(),
+        }
+    }
+
+    /// The scripts know one surface: with water at several levels, the one most of it lies at. Water at another is land to them, as
+    /// is what stands out of the water.
+    fn dive_vars(&self) -> Vec<serde_json::Value> {
+        if self.dive_floor().is_none() {
+            return Vec::new();
+        }
+        let mut levels: Vec<(f32, usize)> = Vec::new();
+        for l in self.water.iter().filter(|l| !l.is_nan()) {
+            match levels.iter_mut().find(|(z, _)| (z - l).abs() < 0.05) {
+                Some((_, n)) => *n += 1,
+                None => levels.push((*l, 1)),
+            }
+        }
+        let Some(&(z, _)) = levels.iter().max_by_key(|(_, n)| *n) else { return Vec::new() };
+        let [w, h] = self.size();
+        let cell = if w.max(h) > DIVE_FINE { 2.0 } else { 1.0 };
+        let (cols, rows) = ((w / cell).round() as usize, (h / cell).round() as usize);
+        let scene = current().filter(|h| h.serial == self.serial).and_then(|_| crate::objects::scene());
+        let bed: Vec<f32> = (0..cols * rows)
+            .map(|k| {
+                let (x, y) = (((k % cols) as f32 + 0.5) * cell, ((k / cols) as f32 + 0.5) * cell);
+                let wet = self.water_at(x, y).is_some_and(|l| (l - z).abs() < 0.05);
+                // (a top over the water is a bridge: swum under)
+                let top = scene.as_ref().and_then(|s| s.top_at(x, y)).map(|(t, _)| t).filter(|t| *t < z);
+                let bed = self.at(x, y).max(top.unwrap_or(f32::MIN));
+                if !wet || bed >= z || scene.as_ref().is_some_and(|s| s.blocks(x, y)) { f32::NAN } else { bed }
+            })
+            .collect();
+        crate::settings::dive_vars(z, cell, cols, &bed)
+    }
+
     /// How deep the bed is followed under its water at swim depth: the short swimmers' band's deepest bed when the area has that
     /// row and it is deeper than [`SWIM_DEPTH`]; None: the bed down to swim depth only.
     pub fn wade_to(&self) -> Option<f32> {
@@ -2368,6 +2413,29 @@ pub(crate) mod tests {
         let closed = Heightmap { water: vec![2.5; 4], export: Some(serde_json::json!({ "deep_water_short_surface": 25 })), ..plain() };
         assert_eq!(closed.water_z(), None, "deep water closed");
         assert_eq!(Heightmap { water: vec![nan; 4], ..one }.water_z(), None, "dry");
+    }
+
+    #[test]
+    fn an_area_to_dive_in_tells_its_scripts_the_surface_and_the_bed() {
+        // One tile: dry ground in its west, a bed 4 m under the water at 5 m in its east.
+        let n = 17;
+        let wet = |k: usize| k % n >= 8;
+        let vars = |deep: &str| {
+            let data = (0..n * n).map(|k| if wet(k) { 1.0 } else { 6.0 }).collect();
+            let water = (0..n * n).map(|k| if wet(k) { 5.0 } else { f32::NAN }).collect();
+            let export = Some(serde_json::json!({ "deep_water": deep }));
+            Heightmap { tiles: 1, tiles_y: 1, width: n, height: n, spacing: 0.625, data, water, export, ..plain() }.script_vars()
+        };
+        let (vars, swum) = (vars("dive"), vars("swim"));
+        let get = |name: &str| vars.iter().find(|v| v.string("Name") == Some(name.as_bytes())).unwrap_or_else(|| panic!("no {name}"));
+        assert_eq!(get("dive_area").integer("Value"), Some(1));
+        assert_eq!(get("dive_surface").float("Value"), Some(5.0));
+        assert_eq!((get("dive_cols").integer("Value"), get("dive_rows").integer("Value")), (Some(10), Some(10)));
+        assert_eq!(get("dive_cell").float("Value"), Some(1.0));
+        let row = String::from_utf8(get("dive_bed_9").string("Value").unwrap().to_vec()).unwrap();
+        assert_eq!(row, " 990 990 990 990 990  10  10  10  10  10");
+        assert!(!vars.iter().any(|v| v.string("Name") == Some(b"dive_bed_10")));
+        assert!(!swum.iter().any(|v| v.string("Name").unwrap().starts_with(b"dive_")), "swum in, not dived in");
     }
 
     #[test]

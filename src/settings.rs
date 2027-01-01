@@ -236,26 +236,60 @@ fn set_vars(git: &mut Struct, list: Vec<Struct>) {
     }
 }
 
-/// Sets the area's [`WATER_Z_VAR`] (in its GIT) to `z`, or takes it out when None.
-pub fn set_water_z(git: &mut Struct, z: Option<f32>) {
-    match z {
-        Some(z) => crate::things::add_var(git, WATER_Z_VAR, &serde_json::json!({ "type": "float", "value": z })),
-        None => {
-            if let Some(list) = git.list_mut("VarTable") {
-                list.retain(|e| e.string("Name") != Some(WATER_Z_VAR.as_bytes()));
-                if list.is_empty() {
-                    git.remove("VarTable");
-                }
-            }
-        }
-    }
+/// The area variables a diving script reads, written where deep water is dived in ([`crate::heightmap::Heightmap::script_vars`]):
+/// that it is an area to dive in, its surface's height, and its bed as a grid, a string a row from the south.
+const DIVE_VARS: [&str; 5] = ["dive_area", "dive_surface", "dive_cols", "dive_rows", "dive_cell"];
+const DIVE_BED: &str = "dive_bed_";
+/// Says those are the Landscaper's: without it they are the builder's own, and stay.
+const DIVE_MARK: &str = "ls_dive";
+
+/// Whether variable `v` is one the export wrote for a script; `dives`: its area's diving variables are the Landscaper's.
+fn for_scripts(v: &Struct, dives: bool) -> bool {
+    let name = String::from_utf8_lossy(v.string("Name").unwrap_or_default());
+    name == WATER_Z_VAR || name == DIVE_MARK || dives && (DIVE_VARS.contains(&&*name) || name.starts_with(DIVE_BED))
 }
 
-/// The area's [`WATER_Z_VAR`], if set (in its GIT, or its ARE as an older export left it).
-pub fn water_z(are: &Struct, git: &Struct) -> Option<f32> {
-    [git, are]
-        .into_iter()
-        .find_map(|s| s.list("VarTable")?.iter().find(|e| e.string("Name") == Some(WATER_Z_VAR.as_bytes()))?.float("Value"))
+fn marked(list: &[Struct]) -> bool {
+    list.iter().any(|v| v.string("Name") == Some(DIVE_MARK.as_bytes()))
+}
+
+/// The variables of an area to dive in: its water's surface `z`, and its bed in cells of `cell` metres, `cols` a row (NaN: land).
+pub fn dive_vars(z: f32, cell: f32, cols: usize, bed: &[f32]) -> Vec<Json> {
+    let var = |name: &str, ty: &str, value: Json| serde_json::json!({ "name": name, "type": ty, "value": value });
+    let mut out = vec![
+        var(DIVE_MARK, "int", 1.into()),
+        var("dive_area", "int", 1.into()),
+        var("dive_surface", "float", z.into()),
+        var("dive_cols", "int", cols.into()),
+        var("dive_rows", "int", (bed.len() / cols).into()),
+        var("dive_cell", "float", cell.into()),
+    ];
+    for (j, row) in bed.chunks(cols).enumerate() {
+        // (four characters a cell: tenths of a metre, 99 m for land)
+        let cell = |b: &f32| format!("{:4}", if b.is_nan() { 990 } else { (b * 10.0).round().clamp(-999.0, 990.0) as i32 });
+        out.push(var(&format!("{DIVE_BED}{j}"), "string", row.iter().map(cell).collect::<String>().into()));
+    }
+    out
+}
+
+/// Sets the variables the export writes for a module's scripts (in the area's GIT) to `vars`, in place of an earlier export's.
+pub fn set_script_vars(git: &mut Struct, vars: &[Struct]) {
+    let mut list = git.list("VarTable").map_or_default(<[_]>::to_vec);
+    let dives = marked(&list);
+    list.retain(|v| !for_scripts(v, dives) && !vars.iter().any(|n| n.string("Name") == v.string("Name")));
+    list.extend_from_slice(vars);
+    set_vars(git, list);
+}
+
+/// The variables an export wrote for a module's scripts (in the area's GIT, or its ARE as an older one left them).
+pub fn script_vars(are: &Struct, git: &Struct) -> Vec<Struct> {
+    let of = |s: &Struct| {
+        let list = s.list("VarTable").unwrap_or(&[]);
+        let dives = marked(list);
+        list.iter().filter(|v| for_scripts(v, dives)).cloned().collect::<Vec<_>>()
+    };
+    let own = of(git);
+    if own.is_empty() { of(are) } else { own }
 }
 
 /// Adds the names of `old`'s variables to `s`'s `gitVars`, so one taken out since `old` was exported goes from the area too.
@@ -364,7 +398,7 @@ pub fn read(are: &Struct, git: &Struct, name_text: Option<String>) -> Json {
     let s = |l: &str| are.string(l).map_or_default(|b| String::from_utf8_lossy(b).into_owned());
     let r = |l: &str| are.resref(l).map_or_default(|r| r.to_string());
     let p = |l: &str| git.child("AreaProperties").and_then(|p| p.integer(l)).unwrap_or(0);
-    // (The GIT's, then any an older export left in the ARE; the water height is the Landscaper's own, not the builder's.)
+    // (The GIT's, then any an older export left in the ARE; those the export writes for scripts aren't the builder's.)
     let table: Vec<&Struct> = {
         let mut t: Vec<&Struct> = git.list("VarTable").unwrap_or(&[]).iter().collect();
         for v in are.list("VarTable").unwrap_or(&[]) {
@@ -372,7 +406,8 @@ pub fn read(are: &Struct, git: &Struct, name_text: Option<String>) -> Json {
                 t.push(v);
             }
         }
-        t.retain(|v| v.string("Name") != Some(WATER_Z_VAR.as_bytes()));
+        let dives = t.iter().any(|v| v.string("Name") == Some(DIVE_MARK.as_bytes()));
+        t.retain(|v| !for_scripts(v, dives));
         t
     };
     let vars: Vec<Json> = table
@@ -538,8 +573,39 @@ mod tests {
         }
     }
 
+    fn names(vars: &[Struct]) -> Vec<String> {
+        vars.iter().map(|v| String::from_utf8_lossy(v.string("Name").unwrap()).into_owned()).collect()
+    }
+
     fn var_names(s: &Struct) -> Vec<String> {
-        s.list("VarTable").unwrap_or(&[]).iter().map(|v| String::from_utf8_lossy(v.string("Name").unwrap()).into_owned()).collect()
+        names(s.list("VarTable").unwrap_or(&[]))
+    }
+
+    fn structs(vars: &[Json]) -> Vec<Struct> {
+        let Some(Value::List(list)) = var_table(vars) else { panic!("no variables") };
+        list
+    }
+
+    fn water(z: f32) -> Struct {
+        structs(&[serde_json::json!({ "name": WATER_Z_VAR, "type": "float", "value": z })]).remove(0)
+    }
+
+    #[test]
+    fn diving_variables_go_when_diving_does_but_a_builders_own_stay() {
+        let mut git = Struct::new(0);
+        crate::things::add_var(&mut git, "dive_area", &serde_json::json!({ "type": "int", "value": 1 }));
+        crate::things::add_var(&mut git, "dive_max", &serde_json::json!({ "type": "int", "value": 6 }));
+        set_script_vars(&mut git, &[]);
+        assert_eq!(var_names(&git), ["dive_area", "dive_max"], "set by hand: not the Landscaper's to take out");
+        let dive = structs(&dive_vars(4.5, 1.0, 2, &[f32::NAN, -12.34, 1.0, 2.0]));
+        set_script_vars(&mut git, &dive);
+        set_script_vars(&mut git, &dive);
+        let all = ["ls_dive", "dive_area", "dive_surface", "dive_cols", "dive_rows", "dive_cell", "dive_bed_0", "dive_bed_1"];
+        assert_eq!(var_names(&git), [&["dive_max"], &all[..]].concat(), "once each, in place of the one set by hand");
+        assert_eq!(git.list("VarTable").unwrap()[7].string("Value"), Some(b" 990-123".as_slice()));
+        assert_eq!(read(&Struct::new(0), &git, None)["gitVars"], serde_json::json!(["dive_max"]), "the builder's list shows their own");
+        set_script_vars(&mut git, &[]);
+        assert_eq!(var_names(&git), ["dive_max"]);
     }
 
     #[test]
@@ -551,16 +617,16 @@ mod tests {
         crate::things::add_var(&mut are, WATER_Z_VAR, &serde_json::json!({ "type": "float", "value": 1.0 }));
         crate::things::add_var(&mut git, "zone", &serde_json::json!({ "type": "int", "value": 3 }));
         crate::things::add_var(&mut git, "both", &serde_json::json!({ "type": "int", "value": 2 }));
-        assert_eq!(water_z(&are, &git), Some(1.0), "an older export's");
+        assert_eq!(names(&script_vars(&are, &git)), [WATER_Z_VAR], "an older export's");
         let s = serde_json::json!({ "vars": [{ "name": "auto_explore", "type": "int", "value": 1 }] });
         apply(&mut are, &mut git, &s).unwrap();
-        set_water_z(&mut git, Some(2.5));
+        set_script_vars(&mut git, &[water(2.5)]);
         assert!(are.list("VarTable").is_none(), "nothing left in the ARE");
         assert_eq!(var_names(&git), ["zone", "both", "old", "auto_explore", WATER_Z_VAR], "merged, each once");
         assert_eq!(git.list("VarTable").unwrap()[1].integer("Value"), Some(2), "the GIT's wins");
-        assert_eq!(water_z(&are, &git), Some(2.5));
-        set_water_z(&mut git, None);
-        assert_eq!(water_z(&are, &git), None);
+        assert_eq!(script_vars(&are, &git)[0].float("Value"), Some(2.5));
+        set_script_vars(&mut git, &[]);
+        assert!(script_vars(&are, &git).is_empty());
         // The editor shows them all (not the water height) and gets back what it took out.
         let back = read(&are, &git, None);
         assert_eq!(back["gitVars"], serde_json::json!(["zone", "both", "old", "auto_explore"]));

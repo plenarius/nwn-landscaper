@@ -411,6 +411,19 @@ fn a_diving_floor_goes_down_from_the_shore_with_no_hole_and_meets_at_the_tiles_b
     let (swim, dive) = (Run::new("dive-swim"), Run::new("dive"));
     let ((s, _), (d, area)) = (export(&swim, rows("swim")), export(&dive, rows("dive")));
     assert_eq!(water_z(&d), Some(SURFACE));
+    let var = |files, name: &str| {
+        let git = area_gff(files, ".git");
+        git.root.list("VarTable").unwrap().iter().find(|v| v.string("Name") == Some(name.as_bytes())).cloned()
+    };
+    assert_eq!(var(&d, "dive_surface").and_then(|v| v.float("Value")), Some(SURFACE));
+    // (12 m deep at x = 60.5, the rock out of the water at 45, 65)
+    let bed = |x: usize, y: usize| {
+        let row = var(&d, &format!("dive_bed_{y}")).and_then(|v| v.string("Value").map(<[u8]>::to_vec)).unwrap();
+        String::from_utf8(row[x * 4..x * 4 + 4].to_vec()).unwrap().trim().parse::<i32>().unwrap()
+    };
+    assert!((25..=35).contains(&bed(60, 45)), "{}", bed(60, 45));
+    assert_eq!(bed(45, 65), 990);
+    assert!(var(&s, "dive_area").is_none(), "Swim depth says nothing of diving");
     // Each tile's faces in the area, by row (heights over the tile's base in its .are's Tile_Height, 5 m a step).
     let faces = |files: &BTreeMap<String, Vec<u8>>| {
         let are = area_gff(files, ".are");

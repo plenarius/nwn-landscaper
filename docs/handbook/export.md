@@ -198,6 +198,12 @@ Which to pick:
   top is on the same tile, in a narrow channel): there a click on the far side may find no way. Water with no shore to walk in
   from lies at full depth everywhere, and **Check paths** and the export's report say so.
 
+  The export also tells the area's scripts what they need to know of the water, as variables in its GIT: `dive_area` (1),
+  `dive_surface` (the water's height) and the drawn bed as a grid, `dive_cols` by `dive_rows` cells of `dive_cell` metres. Each
+  row is a string, `dive_bed_0` the southernmost: four characters a cell, the bed's height in tenths of a metre, or `990` for land.
+  Objects on the bed count as bed. Where water lies at several levels, they describe the level most of it is at. Each export writes
+  them anew, and one without Diving takes them out. Variables of these names you set yourself stay until a Diving export.
+
 **Short swimmers' row** (beside the surface row, empty unless you set one): a second `surfacemat.2da` row for the water
 only short creatures swim, so a module's swimming can let tall ones wade there. It goes by the depth of the bed under the
 water: under 0.6 m, the wading row (6); 0.6 to 1.2 m, the short swimmers' row; deeper, the surface row. A face goes by its
