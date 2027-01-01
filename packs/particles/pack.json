@@ -232,13 +232,13 @@
       "id": "leaves",
       "name": "Falling leaves",
       "model": "lsp_leaves",
-      "where": "under tree crowns, one a tree; they start 4 m up",
+      "where": "under tree crowns, one a tree; they start 6 m up, and a placement's lift puts them in its tree's crown",
       "shows": "always",
       "loops": false,
-      "budget": 4,
+      "budget": 9,
       "live": {
-        "day": 4.0,
-        "night": 4.0
+        "day": 9.0,
+        "night": 9.0
       },
       "stock": "fx_leaf: fxpa_leaf, a 4 by 4 sheet of leaves",
       "emitters": {
@@ -247,15 +247,15 @@
             "birthrate": 1.0,
             "colorStart": [1.0, 1.0, 1.0],
             "colorEnd": [1.0, 1.0, 1.0],
-            "alphaStart": 1.0,
-            "alphaEnd": 0.8
+            "alphaStart": 0.5,
+            "alphaEnd": 1.0
           },
           "night": {
             "birthrate": 1.0,
             "colorStart": [0.3, 0.32, 0.4],
             "colorEnd": [0.3, 0.32, 0.4],
-            "alphaStart": 1.0,
-            "alphaEnd": 0.8
+            "alphaStart": 0.5,
+            "alphaEnd": 1.0
           }
         }
       }

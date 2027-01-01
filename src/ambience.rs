@@ -4,7 +4,8 @@
 //! Baked ambience: the particle placements an area lists, written into the tiles that hold them.
 //!
 //! The area lists them as `"ambience": [{ "kind": "mist", "x": 22, "y": 20, "z": 10.3, "scale": 1, "seed": 7 }]` (area metres;
-//! `bearing`, radians anticlockwise from east, turns the kinds that blow or lean along their model's +x). Each kind comes from the
+//! `bearing`, radians anticlockwise from east, turns the kinds that blow or lean along their model's +x; `lift`, metres, stands
+//! its model that much over `z`: leaves start in their tree's crown). Each kind comes from the
 //! particle pack (`packs/particles`, built into the program: its `pack.json` and one ASCII model a kind; [`Pack`]; another
 //! with `LANDSCAPER_PARTICLES`). The export copies a kind's nodes
 //! into the tile under its point, in the tile's coordinates, as docs/DESIGN-ambience.md's spike 0 found the client needs them:
@@ -44,7 +45,7 @@ pub const PACK_ENV: &str = "LANDSCAPER_PARTICLES";
 pub struct Placement {
     /// The pack's kind id (lower case).
     pub kind: String,
-    /// Area metres; `z` is the height its model's root stands at.
+    /// Area metres; `z` is the height its model's root stands at (the list's `z` plus its `lift`).
     pub x: f32,
     pub y: f32,
     pub z: f32,
@@ -68,11 +69,13 @@ pub fn placements_of(list: &serde_json::Value) -> Result<Vec<Placement>> {
             let (Some(x), Some(y), Some(z)) = (num("x"), num("y"), num("z")) else {
                 bail!("ambience {} ({kind}): its x, y and z must be numbers", k + 1);
             };
+            let lift = num("lift").unwrap_or(0.0);
+            ensure!(lift.is_finite() && lift.abs() <= 60.0, "ambience {} ({kind}): its lift is a height in metres", k + 1);
             Ok(Placement {
                 kind: kind.to_ascii_lowercase(),
                 x,
                 y,
-                z,
+                z: z + lift,
                 scale: num("scale").unwrap_or(1.0),
                 bearing: num("bearing").unwrap_or(0.0),
                 seed: p["seed"].as_u64().unwrap_or(0),
@@ -881,11 +884,15 @@ mod tests {
     fn an_areas_list_reads_with_its_defaults_and_a_bad_entry_is_refused() {
         let list = serde_json::json!([
             { "kind": "Mist", "x": 22, "y": 20, "z": 10.3, "scale": 1, "seed": 7 },
-            { "kind": "motes", "x": 1.5, "y": 2, "z": 0, "bearing": 1.57 }
+            { "kind": "motes", "x": 1.5, "y": 2, "z": 0, "bearing": 1.57 },
+            { "kind": "leaves", "x": 3, "y": 4, "z": 5, "lift": 3.5 }
         ]);
         let got = placements_of(&list).unwrap();
         assert_eq!(got[0], Placement { kind: "mist".into(), x: 22.0, y: 20.0, z: 10.3, scale: 1.0, bearing: 0.0, seed: 7 });
         assert_eq!((got[1].scale, got[1].bearing, got[1].seed), (1.0, 1.57, 0));
+        // (a lift stands the model over its z: leaves start in their tree's crown)
+        assert_eq!(got[2].z, 8.5);
+        assert!(placements_of(&serde_json::json!([{ "kind": "leaves", "x": 1, "y": 2, "z": 0, "lift": 1e6 }])).is_err());
         assert!(placements_of(&serde_json::Value::Null).unwrap().is_empty());
         let err = placements_of(&serde_json::json!([{ "kind": "mist", "x": 1, "y": 2 }])).unwrap_err().to_string();
         assert!(err.contains("ambience 1 (mist): its x, y and z must be numbers"), "{err}");
