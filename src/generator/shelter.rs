@@ -358,6 +358,7 @@ mod tests {
             baked: false,
             placeable: true,
             halo: false,
+            own_shadow: false,
             what: "test".into(),
             model: [0; 20],
         }

@@ -780,8 +780,8 @@ fn blend_mtr_slots(
     ] {
         s += &format!("parameter float {name} {v:.4}\n");
     }
-    if let Some([w, h]) = fade {
-        s += &format!("parameter float lsAreaW {w:.1}\nparameter float lsAreaH {h:.1}\n");
+    if let Some(size) = fade {
+        s += &crate::shared::fade_params(size, edge_fade());
     }
     for (j, k) in relief {
         s += &format!("parameter float lsR{j} {}.0\n", k + 1);
@@ -919,6 +919,11 @@ fn soil(hm: &heightmap::Heightmap, i: i64, j: i64) -> Option<crate::wall::Soil<'
     crate::wall::Soil::near(&hm.walls, [x, y], [x + TILE, y + TILE])
 }
 
+/// Where the current area's edge scenery fades on each side (crate::export_settings::Settings::edge_fade).
+pub(super) fn edge_fade() -> [[f32; 2]; 4] {
+    heightmap::current().map_or([crate::shared::FADE; 4], |h| h.export_settings().edge_fade)
+}
+
 /// A tile's baked shadow map.
 pub(super) fn shadow_name(tx: usize, ty: usize) -> String {
     format!("{}l", tile_name(tx, ty))
@@ -998,6 +1003,10 @@ fn shadow_key(tx: i64, ty: i64, strength: f32) -> Option<[u8; 20]> {
     for v in [tx as u64, ty as u64, hm.width as u64, hm.height as u64, u64::from(hm.underground)] {
         h.update(v.to_le_bytes());
     }
+    // (Only when off above ground, so the maps cached before the setting still count.)
+    if !hm.sun() && !hm.underground {
+        h.update(b"sky only");
+    }
     h.update(strength.to_le_bytes());
     h.update(hm.spacing.to_le_bytes());
     // (The sun is towards +x +y: at most 80 m that way, cos and sin of its bearing under 0.75.)
@@ -1020,6 +1029,9 @@ fn shadow_key(tx: i64, ty: i64, strength: f32) -> Option<[u8; 20]> {
             h.update(o.what.as_bytes());
             h.update([0]);
             h.update(o.model);
+            if o.own_shadow {
+                h.update(b"own shadow");
+            }
             for (texture, ..) in &o.groups {
                 h.update(occluders.and_then(|c| c.stops_digest(texture)).unwrap_or_default());
             }
@@ -1169,7 +1181,7 @@ fn draw_shadow_map(tx: i64, ty: i64, size: u32, strength: f32) -> mg_image::Rgba
     let debug = std::env::var("LS_SHADOW_DEBUG").ok();
     let terrain = heightmap::current();
     let ground = |x: f32, y: f32| terrain.as_ref().map_or_else(|| height(x, y), |t| t.at(x, y));
-    let sun = !terrain.as_ref().is_some_and(|h| h.underground);
+    let sun = terrain.as_ref().is_none_or(|h| h.sun());
     // Baked objects shade it by their own triangles, when any are near enough: on a finer map, the terrain's shading (smooth) from
     // the coarse map's points, the sky the objects hide from a blurred coarser grid, their shadows texel by texel. Ground they shut
     // in (under an imported cliff's top) takes no rays: what is read near ground that is seen is worked out (a margin of points
@@ -1637,6 +1649,7 @@ mod tests {
             baked: true,
             placeable: false,
             halo: true,
+            own_shadow: false,
             what: "wall".into(),
             model: [0; 20],
         };

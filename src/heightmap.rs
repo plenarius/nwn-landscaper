@@ -1602,6 +1602,12 @@ impl Heightmap {
         crate::export_settings::Settings::of(self.export.as_ref(), self.atmosphere.as_ref())
     }
 
+    /// Whether its shade maps and baked objects take the sun's shadows, or only the sky's shade: none underground, nor where the
+    /// area turns them off ([`crate::export_settings::Settings::sun_shadows`]).
+    pub fn sun(&self) -> bool {
+        !self.underground && self.export_settings().sun_shadows
+    }
+
     /// How its tiles of several textures are drawn in the game ([`crate::atmosphere::Ground`]).
     pub fn ground(&self) -> crate::atmosphere::Ground {
         self.export_settings().ground
