@@ -90,8 +90,9 @@ and is never read as empty or written over: until it is fixed, every route that 
 
 - Default deny. Import, re-import, export and check are checked on the server for anything that is an existing area of the
   module; a new area may not reuse an existing area's resref or tag, unless it is that area's resref and the builder is
-  assigned that area (their own new area once it is published, or one they are replacing). Saving the editor's copy (`/api/save`) is not checked against
-  the assignment: the copy stays in the builder's own workspace, and nothing built from it leaves without an export.
+  assigned that area (their own new area once it is published, or one they are replacing). Saving the editor's copy
+  (`/api/save`) is not checked against the assignment: the copy stays in the builder's own workspace, and nothing built from
+  it leaves without an export.
 - Admins grant and revoke: `POST /api/assignments?user=&area=[&days=][&note=]`, `POST /api/assignments/revoke?user=&area=`,
   `GET /api/assignments` (admins see all, a builder their own). `days` is a whole number from 1 to 36,525 (100 years); without it,
   or 0, the grant has no end.
