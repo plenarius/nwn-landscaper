@@ -135,3 +135,18 @@
 .report-error {
     border-left-color: #e53935;
 }
+
+/* A how-to video (scripts/mkdocs_hooks.py). */
+.howto {
+    width: 100%;
+    max-width: none;
+}
+.howto video {
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    background: #000;
+}
+.howto figcaption {
+    max-width: none;
+}

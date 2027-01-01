@@ -4,6 +4,8 @@ Shape the ground with the sculpting tools, shape the band of ground round the ar
 
 ![A valley with a lake; the orange marks are the live path check](../assets/handbook/terrain.webp)
 
+<!-- video 01-new-area-terrain -->
+
 ## Shape the ground
 
 Pick a tool, set **Brush size** (0.5 to 50 m; `[` `]` or Alt+wheel) and **Strength**, and left-drag over the ground.

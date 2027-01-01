@@ -58,6 +58,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release download showcase --repo "$GITHUB_REPOSITORY" --pattern '*.mp4' --dir docs/assets/showcase/clips || echo "no showcase release"
+      # The how-to videos likewise, on the "videos" release.
+      - name: How-to videos
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download videos --repo "$GITHUB_REPOSITORY" --pattern '*.mp4' --dir docs/assets/videos/clips || echo "no videos release"
       - run: mkdocs build --strict
         env:
           NO_MKDOCS_2_WARNING: "1"

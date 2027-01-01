@@ -6,6 +6,8 @@ and costs the game no objects. Scatter can also strew [creatures](#creatures), w
 To see the ground under a forest while you sculpt or paint, untick **Show > Scenery (Place and Scatter)**: the view hides it,
 but Place, Scatter and Things still show it, and the area and its export keep it.
 
+<!-- video 04-scatter -->
+
 ## Scatter
 
 **Scatter** (`9`) paints models over the ground.
@@ -50,6 +52,8 @@ a cellar. Each is a placed creature, as [Things](things.md) places one, not part
 - To change one, select it with the Things tool: its tag, name, scripts and look are its own.
 
 ## Place
+
+<!-- video 05-place -->
 
 **Place** (`8`) puts one model down where you click; drag to turn it. Shift-click one to remove it. **Size**, **Random turn** and
 **Blocks walking** apply to the next one, and so does the mode:

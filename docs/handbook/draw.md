@@ -6,6 +6,8 @@ road, widen it, give it another texture or delete it, and the ground under it co
 [waterfalls](#waterfalls); **Megalith** places a [stone circle](#stone-circles), **Bridge** lays a [bridge](#bridges)
 from one bank to the other, and **Wall** builds a [stone wall, a fence or a hedge](#walls).
 
+<!-- video 03-draw -->
+
 ## Draw a road
 
 1. Pick **Draw** (`G`). The panel is Paint's: choose the road's texture or mix there, and at the top its **Width** in metres,

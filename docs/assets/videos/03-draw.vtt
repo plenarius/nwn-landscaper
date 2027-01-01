@@ -1,0 +1,79 @@
+WEBVTT
+
+00:00.100 --> 00:04.600 position:62% size:68%
+Video 02 painted "meadow". Now Draw: roads, streams and cliffs, along curves you can change later.
+
+00:04.600 --> 00:11.867 position:62% size:68%
+Pick Draw (G). Its panel is Paint's, with the kinds of curve at the top: Road, Stream, Cliff and more.
+
+00:11.867 --> 00:16.233 position:62% size:68%
+A road first. Its Width in metres, and a Soft edge that fades it into the grass beside it.
+
+00:16.233 --> 00:21.933 position:62% size:68%
+Its texture comes from the list below, as in Paint: here Cobblestones.
+
+00:21.933 --> 00:31.533 position:62% size:68%
+Click the ground where it starts, then at each point along it. The lines show where it will run.
+
+00:31.533 --> 00:35.067 position:62% size:68%
+Enter paints it, as one step: Ctrl+Z would take it back.
+
+00:35.067 --> 00:41.233 position:62% size:68%
+Click a road to open it: its points show again. Drag a point to move it.
+
+00:41.233 --> 00:43.867 position:62% size:68%
+Backspace takes out the point you last pressed (it is ringed).
+
+00:43.867 --> 00:46.400 position:62% size:68%
+Enter lays it where it now runs. The ground it left gets back what was under it.
+
+00:46.400 --> 00:52.533 position:62% size:68%
+Stream cuts a bed along a curve. Width is bank to bank; Depth, how deep along its line.
+
+00:52.533 --> 00:54.633 position:62% size:68%
+Water fills the bed. Down a slope the stream steps down by itself.
+
+00:54.633 --> 01:01.867 position:62% size:68%
+Paint its bed: Pebbles, from bank to bank, under the water.
+
+01:01.867 --> 01:14.633 position:62% size:68%
+From the side of the rise down into the hollow: click its points, then Enter.
+
+01:14.633 --> 01:18.700 position:62% size:68%
+Cliff raises the ground on one side of its line, the left as you walk it. The line is the top of the face.
+
+01:18.700 --> 01:35.833 position:62% size:68%
+Paint its face: Cliff rock. A long line keeps it full height: its ends ease down over twice its height.
+
+01:35.833 --> 01:39.333 position:62% size:68%
+Red marks ground too steep to walk (Walkable, on the top bar): here the cliff’s face, as meant.
+
+01:39.333 --> 01:44.600 position:62% size:68%
+W turns Walkable off, to see the face in Cliff rock.
+
+01:44.600 --> 01:52.267 position:62% size:68%
+Delete takes an open road away and puts back the ground under it, paint and heights.
+
+01:52.267 --> 01:54.700 position:62% size:68%
+Ctrl+Z brings it back, as every Draw step is one undo.
+
+01:54.700 --> 02:01.100 position:62% size:68%
+A look round: right-drag to turn the view.
+
+02:01.100 --> 02:07.300 position:62% size:68%
+A road, a stream into the hollow and a cliff, each still a curve to change.
+
+02:08.300 --> 02:18.300
+Now in the game: the stream steps down into the hollow in falls.
+
+02:18.300 --> 02:28.300
+The road, six metres of cobbles.
+
+02:28.300 --> 02:38.300
+Each curve can still be changed and exported again.
+
+02:38.300 --> 02:46.300
+The cliff: eight metres of Cliff rock along its face.
+
+02:46.300 --> 02:53.867
+Next: Scatter, for trees and rocks.

@@ -12,7 +12,7 @@ winget install Plenarius.NWNLandscaper
 
 Or by hand:
 
-1. Download `nwn-landscaper-0.7.0-windows-x86_64-setup.exe` from the
+1. Download `nwn-landscaper-X.Y.Z-windows-x86_64-setup.exe` from the
    [releases](https://github.com/plenarius/nwn-landscaper/releases).
 2. Run it. If SmartScreen says it protected your PC, click **More info**, then **Run anyway**.
 3. It installs into `%LOCALAPPDATA%\NWN Landscaper` and adds **NWN Landscaper** to the Start menu.

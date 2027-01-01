@@ -1,0 +1,61 @@
+WEBVTT
+
+00:00.100 --> 00:04.600 position:62% size:68%
+Video 05 placed a farmhouse, a ruined barn and a well. Now Things: what makes it a place to play.
+
+00:04.600 --> 00:09.333 position:62% size:68%
+Pick Things (T). Creatures, waypoints, transitions, sounds, chests: game objects with their settings, written into the area.
+
+00:09.333 --> 00:17.100 position:62% size:68%
+Pick a kind, then search its blueprints, the game’s own: a cow.
+
+00:17.100 --> 00:25.600 position:62% size:68%
+Click to place it, drag to turn it. Two cows by the barn.
+
+00:25.600 --> 00:36.133 position:62% size:68%
+A farmer at the farmhouse door: a stock commoner.
+
+00:36.133 --> 00:40.133 position:62% size:68%
+Placed, it’s selected: its properties open on the right. Grey is the blueprint’s own; type to change it.
+
+00:40.133 --> 00:47.267 position:62% size:68%
+A name for players to see, a tag for scripts to find her by.
+
+00:47.267 --> 00:51.467 position:62% size:68%
+Below: her scripts, what she carries and wears, and local variables.
+
+00:51.467 --> 01:02.600 position:62% size:68%
+Placeable: one with settings, unlike Place’s scenery. A chest by the door.
+
+01:02.600 --> 01:12.200 position:62% size:68%
+Open Contents and add an item to it: a torch.
+
+01:12.200 --> 01:26.767 position:62% size:68%
+Sounds: a campfire’s crackle, set by the campfire. Play lets you hear it here.
+
+01:26.767 --> 01:39.633 position:62% size:68%
+Waypoints mark places for scripts and transitions to use. One where the road comes in, with a tag.
+
+01:39.633 --> 01:50.433 position:62% size:68%
+A transition where the road leaves: click its corners, then Enter. Stepping in takes a player to another area.
+
+01:50.433 --> 01:54.667 position:62% size:68%
+Where it leads is a waypoint’s or door’s tag: fill it in once that area exists.
+
+01:54.667 --> 02:01.900 position:62% size:68%
+A look round: right-drag to turn the view.
+
+02:01.900 --> 02:08.100 position:62% size:68%
+Cows by the barn, a farmer and her chest, a campfire’s crackle, a way in and a way out.
+
+02:09.100 --> 02:20.100
+Now in the game: the two cows by the barn, the game’s own creatures.
+
+02:20.100 --> 02:26.100
+The campfire’s crackle plays here in the game (this clip has no sound).
+
+02:26.100 --> 02:37.100
+Meg at the farmhouse door, and her chest beside it with the torch inside.
+
+02:37.100 --> 02:56.933
+Next: Ambience.

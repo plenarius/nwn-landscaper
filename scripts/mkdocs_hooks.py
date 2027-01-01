@@ -7,6 +7,10 @@
 - With SITE_BEACON_TOKEN set (the published site's build), each page carries Cloudflare Web Analytics' beacon.
 - The showcase page's `<!-- showcase -->` marker becomes a gallery of cards drawn from docs/assets/showcase/index.json (the
   editor's File, Open a showcase reads the same list).
+- `<!-- video NAME -->` becomes the player of the how-to video NAME of docs/assets/videos/index.json, `<!-- videos -->` all of
+  them in order. Their captions are text tracks, on by default.
+  The list, stills (.webp) and captions (.vtt) are in that folder; the clips (NAME.mp4) are on the "videos" release, and the docs
+  workflow copies them into the site.
 - The report page's `<!-- report-form -->` marker becomes its form (REPORT_FORM; docs/javascripts/report.js sends it), as
   markdownlint allows no form in the Markdown.
 """
@@ -20,6 +24,8 @@ import urllib.parse
 LINK = re.compile(r"\]\((?!https?:|mailto:|#)([^)\s]+)\)")
 VIDEO = (".mp4", ".webm", ".mov")
 SHOWCASE = "assets/showcase"
+VIDEOS = "assets/videos"
+VIDEO_MARK = re.compile(r"<!-- video ([\w-]+) -->")
 
 # The report page's form (docs/report.md): docs/javascripts/report.js fills it from the editor's draft and sends it.
 REPORT_FORM = """
@@ -72,6 +78,13 @@ def on_page_markdown(markdown, page, config, files):
         with open(os.path.join(docs, SHOWCASE, "index.json"), encoding="utf-8") as f:
             entries = [site_paths(e) for e in json.load(f)]
         markdown = markdown.replace("<!-- showcase -->", gallery(entries, "../" * page.url.count("/")))
+    if "<!-- videos -->" in markdown or VIDEO_MARK.search(markdown):
+        with open(os.path.join(docs, VIDEOS, "index.json"), encoding="utf-8") as f:
+            videos = {v["name"]: v for v in json.load(f)}
+        up = "../" * page.url.count("/")
+        # (A name that isn't in the list stops the build: KeyError.)
+        markdown = VIDEO_MARK.sub(lambda m: "\n" + player(videos[m.group(1)], up) + "\n", markdown)
+        markdown = markdown.replace("<!-- videos -->", "\n\n".join(series(v, up) for v in videos.values()))
     markdown = markdown.replace("<!-- report-form -->", REPORT_FORM)
     return markdown
 
@@ -79,6 +92,24 @@ def on_page_markdown(markdown, page, config, files):
 def site_paths(e):
     """Entry `e` of the showcase's index.json with its paths (relative to that folder) as paths from the site's root."""
     return {k: f"{SHOWCASE}/{v}" if k in ("still", "clip", "area") and v and not re.match(r"[a-z]+:", v) else v for k, v in e.items()}
+
+
+def player(v, up):
+    """The player of how-to video `v` (an entry of docs/assets/videos/index.json), its captions on."""
+    base = html.escape(f"{up}{VIDEOS}/")
+    name, title = html.escape(v["name"]), html.escape(v["title"])
+    return (
+        f'<figure class="howto"><video controls preload="none" playsinline poster="{base}{name}.webp">'
+        f'<source src="{base}clips/{name}.mp4" type="video/mp4">'
+        f'<track kind="captions" src="{base}{name}.vtt" srclang="en" label="English" default>'
+        f"</video><figcaption>Video: {title} ({html.escape(v['length'])}), with captions and no sound</figcaption></figure>"
+    )
+
+
+def series(v, up):
+    """One video of the whole series: its heading, a line, its player, and the page that says more."""
+    number = int(v["name"].split("-")[0])
+    return f"## {number}. {v['title']}\n\n{v['text']} More in [the handbook]({v['page']}).\n\n{player(v, up)}"
 
 
 def gallery(entries, up):

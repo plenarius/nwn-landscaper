@@ -1,0 +1,85 @@
+WEBVTT
+
+00:00.100 --> 00:04.600 position:62% size:68%
+This is the NWN Landscaper. In this series we build one new area, one tool at a time.
+
+00:04.600 --> 00:08.900 position:62% size:68%
+Every area starts from File > New area (or press N).
+
+00:08.900 --> 00:13.100 position:62% size:68%
+Name: 1 to 9 letters, digits or _. It starts every resref the area exports.
+
+00:13.100 --> 00:16.833 position:62% size:68%
+Module: leave it empty, and the area goes into a module of its own.
+
+00:16.833 --> 00:20.567 position:62% size:68%
+Size is in tiles of 10 m: 8 by 8 tiles is an area 80 m across.
+
+00:20.567 --> 00:24.200 position:62% size:68%
+Start from: Flat is level ground, ready to shape by hand.
+
+00:24.200 --> 00:27.767 position:62% size:68%
+Start height: 5 m leaves room to dig down as well as build up.
+
+00:27.767 --> 00:31.767 position:62% size:68%
+Create, and the new area opens.
+
+00:31.767 --> 00:36.900 position:62% size:68%
+The grid is the area, a square for each tile. The ground past it is the band the game shows beyond its edge.
+
+00:36.900 --> 00:43.233 position:62% size:68%
+The sculpting tools: Raise (1), Lower (2), Smooth (3) and Flatten (4).
+
+00:43.233 --> 00:48.133 position:62% size:68%
+Pick Raise. Brush size sets how wide it works: 0.5 to 50 m, or [ and ] on the keyboard.
+
+00:48.133 --> 00:52.300 position:62% size:68%
+Strength sets how fast it works. Each tool remembers its own size and strength.
+
+00:52.300 --> 01:07.033 position:62% size:68%
+Left-drag over the ground. Slow strokes over the same spot build a broad rise.
+
+01:07.033 --> 01:12.300 position:62% size:68%
+Right-drag turns the view, to see the rise from the side.
+
+01:12.300 --> 01:21.467 position:62% size:68%
+A small brush at full strength builds a steep mound...
+
+01:21.467 --> 01:28.433 position:62% size:68%
+...and red ground is too steep to walk. The export uses the same rule: red is closed to creatures in the game.
+
+01:28.433 --> 01:48.400 position:62% size:68%
+Smooth (3) softens bumps and edges. Brush over the mound until the red is gone.
+
+01:48.400 --> 02:05.367 position:62% size:68%
+Lower (2) digs the ground down: here a hollow, for a pond later on.
+
+02:05.367 --> 02:16.867 position:62% size:68%
+Flatten (4) levels the ground to the height where you first click: start on the rise and drag across it.
+
+02:16.867 --> 02:20.200 position:62% size:68%
+Ctrl+Z takes back the last stroke: the top of the rise comes back.
+
+02:20.200 --> 02:24.700 position:62% size:68%
+Ctrl+Y puts it back. The Undo and Redo buttons at the top do the same.
+
+02:24.700 --> 02:41.967 position:62% size:68%
+The flat top has steep sides. Smooth round its edge, and creatures can walk up to it.
+
+02:41.967 --> 02:44.967 position:62% size:68%
+F frames the whole area again.
+
+02:44.967 --> 02:51.167 position:62% size:68%
+A rise, a hollow and gentle slopes: a start to build on.
+
+02:52.167 --> 03:04.167
+Now in the game: the meadow from this video, exported, with the base game only.
+
+03:04.167 --> 03:16.167
+The hollow, at a player's eye height.
+
+03:16.167 --> 03:24.167
+The rise and its flat top, with gentle slopes round it.
+
+03:24.167 --> 03:31.500
+Next: painting the ground.

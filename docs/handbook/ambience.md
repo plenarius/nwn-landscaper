@@ -7,6 +7,8 @@ one every 2.5 m of its width: you don't place that.
 
 ![The Ambience tool after Fill, each kind with how many it placed: mist on the lake, falling leaves among the trees](../assets/handbook/ambience.webp)
 
+<!-- video 07-ambience -->
+
 ## Fill the area
 
 1. Pick **Ambience** (`a`).

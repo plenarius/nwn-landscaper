@@ -1,0 +1,58 @@
+[
+    {
+        "name": "01-new-area-terrain",
+        "title": "New area and terrain",
+        "length": "3:31",
+        "text": "Make an area, then raise, lower, smooth and flatten its ground.",
+        "page": "terrain.md"
+    },
+    {
+        "name": "02-paint",
+        "title": "Paint",
+        "length": "3:13",
+        "text": "Grass, earth and rock, a mix of textures in one stroke, and soft edges.",
+        "page": "paint.md"
+    },
+    {
+        "name": "03-draw",
+        "title": "Draw",
+        "length": "2:54",
+        "text": "A road, a stream and a cliff along curves you can change later.",
+        "page": "draw.md"
+    },
+    {
+        "name": "04-scatter",
+        "title": "Scatter",
+        "length": "2:20",
+        "text": "A wood, rocks and bushes from the game's own models.",
+        "page": "scatter.md"
+    },
+    {
+        "name": "05-place",
+        "title": "Place",
+        "length": "2:58",
+        "text": "A farmhouse, a ruined barn and a well, one model at a time.",
+        "page": "scatter.md#place"
+    },
+    {
+        "name": "06-things",
+        "title": "Things",
+        "length": "2:57",
+        "text": "Creatures, doors, sounds and ways in and out.",
+        "page": "things.md"
+    },
+    {
+        "name": "07-ambience",
+        "title": "Ambience",
+        "length": "2:16",
+        "text": "Falling leaves, fireflies and mist, baked into the tiles.",
+        "page": "ambience.md"
+    },
+    {
+        "name": "08-sky",
+        "title": "Sky and fog",
+        "length": "2:15",
+        "text": "The area's light, fog and sky, by day and by night.",
+        "page": "atmosphere.md"
+    }
+]
