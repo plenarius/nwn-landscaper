@@ -37,7 +37,8 @@ saves.
 ## A name that is taken
 
 If you already have an area of that name, the box offers a free name. Pick it, or choose **Replace mine…**, which keeps a
-last copy of yours to bring back. An existing area of the module is never a name you can take (403).
+last copy of yours to bring back. An existing area of the module is a name you can take
+only when you are assigned that area, such as your own once it is published (else 403).
 
 ## Limits
 

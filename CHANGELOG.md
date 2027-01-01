@@ -6,6 +6,42 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.33.0
+
+- **Diving (Export, Deep water)** writes the water's surface and the shape of its bed into the area as variables (`dive_area`,
+  `dive_surface`, `dive_bed_…`), so a module's diving scripts work there with nothing added by hand
+  ([the handbook](docs/handbook/export.md#walkable-deep-water)).
+- **Edit history:** the engine keeps every edit made to an area in `areas/<name>.history/`, for the editor's new History panel
+  (`/api/history`). It moves with the area when it is deleted or handed over, and counts towards a workspace's size (#590,
+  [the handbook](docs/handbook/history.md)).
+- **Ambience:** falling leaves come out of the tree's crown and drift down at speeds of their own, instead of hanging in the air
+  under the trees. Fill ambience again for leaves that start in their trees' crowns.
+- **Team server:** a new area that was published into the module can be saved, exported and published again by a builder
+  assigned that area; before, its own name (now the module's area) refused every save and publish. A name that is another
+  area's tag is still refused.
+- **Ambience:** waterfall and rapids spray falls back to the water. Its pull was set where the game only uses it for particles drawn
+  towards a point.
+- **World map, one module with everything in it:** the engine makes a copy of a module with the areas worked on in the Landscaper and the
+  exits and routes that wait on the map (`POST /api/world/make`), and answers it with the haks it needs as a zip. When an area can't be
+  exported, nothing that leads to or from it is changed. The module itself is never changed ([Design](docs/DESIGN-world.md)).
+- **World map, where exits lead:** the engine works out both sides of a join: where one arrives on ground that can be walked on, a new
+  waypoint when the tag there isn't unique, and the way back (`POST /api/world/lead`). The change waits in the world file, and a copy in
+  the Landscaper gets it when it is opened from the map. The module is never changed ([Design](docs/DESIGN-world.md)).
+- **Transitions:** a trigger's destination name can be set, as a door's can.
+- **A module's world, on the command line:** `landscaper world <module>` prints every area of a module, every way between them and where
+  it lands, exits that lead nowhere or to a tag two areas have, areas nothing leads to, and where the areas lie beside each other as
+  far as their exits say ([README](README.md#world)). It is the first part of the world map ([Design](docs/DESIGN-world.md)).
+- **World map in the app:** it opens in a window of its own, and an area opened from it opens in the editor's window
+  ([the handbook](docs/handbook/world.md)).
+- **The world map's engine half:** the editor's server keeps a module's world file (`PUT /api/world`, refused when somebody else changed
+  it since), draws every area from above for the map (`GET /api/world/pictures`), and imports an area from any of your modules by name.
+  ([Design](docs/DESIGN-world.md)).
+- **World map, ship and portal routes:** the engine works out a new route by a captain or portal, one there already or a new one: ground to
+  stand and arrive on, the line in the conversation, the price, and the way back (`POST /api/world/route`). It waits in the world file;
+  the module is never changed ([Design](docs/DESIGN-world.md)).
+- **A copy of a module with the map's changes in it:** `landscaper world <module> --copy <file>` writes one, with the exits and routes
+  that wait in the world file ([README](README.md#world)).
+
 ## 0.32.9
 
 - **Age and growth: Ruined:** no scraps of roof left floating over a ruin's broken walls, and the beams that came down lie inside

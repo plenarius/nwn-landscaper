@@ -7,6 +7,8 @@ machine or on a team server.
 - **Objects:** places creatures, doors, triggers and the rest.
 - **Module and haks:** builds the module and the haks it needs.
 - **Import:** imports existing areas to rework.
+- **World map:** shows a module's areas and how they join, and makes a new module with its exits, ships and portals changed
+  ([the handbook](docs/handbook/world.md)).
 - **Blueprints:** edits creature and item blueprints, conversations and scripts, in the browser.
 
 Two programs: this repository is the engine (Rust; it reads your NWN install, builds the areas and serves the editor) and
