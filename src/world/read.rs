@@ -28,7 +28,7 @@ use super::talk::Talks;
 use super::write;
 
 /// A digest of this build's source: what another build kept may differ.
-const SOURCE: &str = env!("LANDSCAPER_SOURCE_DIGEST");
+pub(super) const SOURCE: &str = env!("LANDSCAPER_SOURCE_DIGEST");
 
 /// A module on this machine.
 #[derive(Clone, Debug, PartialEq)]
@@ -136,7 +136,7 @@ pub fn answer(m: &Module) -> Result<Answer> {
 }
 
 /// What the routes of `world` change in `m`. (Its conversations are only read when there are any.)
-fn plan(m: &Module, info: &Info, folk: &[Folk], world: &World) -> Result<Plan> {
+pub(super) fn plan(m: &Module, info: &Info, folk: &[Folk], world: &World) -> Result<Plan> {
     if world.routes.is_empty() {
         return routes::plan(info, folk, world, &|_| Ok(None));
     }
@@ -146,7 +146,7 @@ fn plan(m: &Module, info: &Info, folk: &[Folk], world: &World) -> Result<Plan> {
 }
 
 /// The module `m`, which says `info`, with the exits its world file leads elsewhere.
-fn changed(m: &Module, info: &Info, world: &World) -> Result<Applied> {
+pub(super) fn changed(m: &Module, info: &Info, world: &World) -> Result<Applied> {
     apply(info, &world.exits, &|area| spots::of(&m.path, area))
 }
 
@@ -183,7 +183,7 @@ pub fn lead(m: &Module, ask: &Lead) -> Result<(Vec<Change>, String)> {
 }
 
 /// Area `r` of `m`, for where somebody arrives in it.
-fn ground(m: &Module, r: &str) -> Result<Ground> {
+pub(super) fn ground(m: &Module, r: &str) -> Result<Ground> {
     let (path, area) = (m.path.clone(), r.to_string());
     Ok(Ground { spots: spots::of(&m.path, r)?, floor: Box::new(move || super::pictures::floor(&path, &area)) })
 }
@@ -243,13 +243,13 @@ pub fn write(m: &Module, out: &Path) -> Result<Vec<String>> {
 }
 
 /// The game with the haks and the talk table of `source`.
-fn open_game(source: &ModuleSource) -> Result<nwn_bake::game::Game> {
+pub(super) fn open_game(source: &ModuleSource) -> Result<nwn_bake::game::Game> {
     let tlk = Tlk::given_or_module(None, source.tlk().map(str::to_string));
     crate::models::open_game(Haks::List(source.haks().to_vec()), tlk)
 }
 
 /// Every area's name.
-fn names(info: &Info) -> BTreeMap<String, String> {
+pub(super) fn names(info: &Info) -> BTreeMap<String, String> {
     info.areas.iter().map(|a| (a.resref.clone(), a.name.clone().unwrap_or_else(|| a.resref.clone()))).collect()
 }
 
@@ -280,7 +280,7 @@ pub fn copy_of(m: &Module, area: &str) -> Result<Option<Copy>> {
 
 /// The builder's working copies of `m`'s areas, by area: the imports whose note names the module. One imported from the checkout by
 /// File > Import names none, as there is only the one checkout.
-fn copies(m: &Module) -> BTreeMap<String, String> {
+pub(super) fn copies(m: &Module) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     let mut names: Vec<String> = std::fs::read_dir(crate::workspace::exports_dir())
         .into_iter()
@@ -309,7 +309,7 @@ static READING: Mutex<()> = Mutex::new(());
 
 /// What the module at `path` says, and who may be its captains and portals: as it was kept while nothing it was read from has changed,
 /// else read again.
-fn info(path: &Path) -> Result<(Info, Vec<Folk>)> {
+pub(super) fn info(path: &Path) -> Result<(Info, Vec<Folk>)> {
     let path = std::fs::canonicalize(path).with_context(|| path.display().to_string())?;
     let _one = READING.lock().unwrap_or_else(PoisonError::into_inner);
     let stamp = stamp(&path);
@@ -389,7 +389,7 @@ pub(super) fn game_stamp() -> String {
 }
 
 /// A digest of each of `files`' path, size and time.
-fn times(files: &[PathBuf]) -> String {
+pub(super) fn times(files: &[PathBuf]) -> String {
     let mut h = sha1::Sha1::new();
     for f in files {
         h.update(f.as_os_str().as_encoded_bytes());
