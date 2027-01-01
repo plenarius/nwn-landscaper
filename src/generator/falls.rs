@@ -277,7 +277,8 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
     let at = |d: f32| [start[0] + dir[0] * d, start[1] + dir[1] * d];
     // The lowest the water may run at `d`, coming down from `z`: off the highest rock across its width, as the game draws it, but
     // never more than a stand-off over where it is or over its own water. Rock beside it standing higher is a wall it passes:
-    // taken as its floor, a bank beside a stream's step lifted the sheet metres up the bank.
+    // taken as its floor, a bank beside a stream's step lifted the sheet metres up the bank. Nor does rock beside it lift it above
+    // where it came from: over a narrow stream's brink it stood up in a hump.
     let side = [-dir[1], dir[0]];
     let floor = |d: f32, z: f32, thrown: bool| {
         let [x, y] = at(d);
@@ -288,7 +289,7 @@ pub fn march(t: &dyn Terrain, start: [f32; 2], dir: [f32; 2], top: f32, ends: En
         if thrown || ends == Ends::Water && t.lands(x, y, own) {
             return own;
         }
-        [-1.0, -0.5, 0.5, 1.0].iter().map(|&k| rock(k)).filter(|&f| f <= cap).fold(own, f32::max)
+        [-1.0, -0.5, 0.5, 1.0].iter().map(|&k| rock(k)).filter(|&f| f <= cap).map(|f| f.min(z)).fold(own, f32::max)
     };
     let mut line: Vec<[f32; 3]> = Vec::new();
     let mut dist: Vec<f32> = Vec::new();
@@ -1591,6 +1592,15 @@ mod tests {
         let top = c.points.iter().map(|p| p[2]).fold(f32::MIN, f32::max);
         assert!(top <= 7.2 + OFF_ROCK + BANK + 1e-4, "up to {top}");
         assert!(c.wet && (c.foot[2] - 0.7).abs() < 1e-4);
+    }
+
+    #[test]
+    fn low_banks_beside_a_narrow_streams_brink_dont_lift_its_water() {
+        // (banks 8 cm over the water, inside the sheet's width: it stood 20 cm over the stream before it fell; its sill is at 7.22)
+        let banked = |x: f32, y: f32| if y.abs() > 0.4 && (8.0..11.5).contains(&x) { 7.28 } else { cliff(x, y) };
+        let c = march(&T(banked, pools), [9.4, 0.0], [1.0, 0.0], 7.2, Ends::Water).expect("a fall");
+        let top = c.points.iter().map(|p| p[2]).fold(f32::MIN, f32::max);
+        assert!(top <= 7.22 + FILM + 1e-4, "up to {top}");
     }
 
     #[test]
