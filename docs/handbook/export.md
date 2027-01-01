@@ -306,7 +306,8 @@ wider or deeper than the area stops the export, with a message naming it. Move i
 
 The game draws scenery for 50 m past an area's edge. An outdoor area's export builds that scenery from
 [the band round the area](terrain.md#the-band-round-the-area): its ground, its paint and its water, as you shaped them, fading
-into the area's fog colour from 25 m out ([Fade](#scenery-past-the-edge) sets each side's). Trees standing past the edge are drawn there too: their own models within 25 m of
+into the area's fog colour from 25 m out ([Fade](#scenery-past-the-edge) sets each side's).
+Trees standing past the edge are drawn there too: their own models within 25 m of
 the edge, and farther out as cards, two crossed pictures of the tree ([Scatter and Place](scatter.md#past-the-edge) put them
 there). They cast their shade and block nothing. Nothing past the edge is walked, and the path check sends no route there. The
 report counts the objects on the band: scenery past the edge, not objects outside the area. In a cave the floor and water run on
