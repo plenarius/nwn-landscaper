@@ -1385,6 +1385,38 @@ fn the_read_only_view_refuses_every_write_whatever_sends_it() {
 }
 
 #[test]
+fn a_builders_own_area_published_into_the_module_stays_theirs_to_save() {
+    // mill went live from ivy's working copy (not an import of it); town has the tag MILLS.
+    let review = Review::start(r#"{"areas":[{"area":"mill","tag":"mill"},{"area":"town","tag":"mills"}]}"#, Duration::ZERO);
+    let env = [
+        ("LANDSCAPER_AUTH", "headers"),
+        ("LANDSCAPER_ALLOWED_GROUPS", "*"),
+        ("LANDSCAPER_ADMIN_USERS", "alice"),
+        ("LANDSCAPER_INSECURE", "1"),
+        ("LANDSCAPER_REVIEW_URL", review.url.as_str()),
+        ("LANDSCAPER_REVIEW_KEY", "k"),
+    ];
+    let s = Server::start("own-published", &env, true);
+    let alice = [("Host", "landscaper.test"), ("X-Landscaper", "1"), ("X-Forwarded-User", "alice")];
+    let ivy = [("Host", "landscaper.test"), ("X-Landscaper", "1"), ("X-Forwarded-User", "ivy")];
+    let save = |name: &str| s.raw("PUT", &format!("/api/save?name={name}&new=1&replace=1"), &ivy, &area_json(name, 1, None));
+    // Not assigned mill: refused, as any new area named like an existing one is.
+    let (st, b) = save("mill");
+    assert_eq!(st, 400, "{b}");
+    assert!(b.contains("mill is the name of an existing area"), "{b}");
+    // Assigned mill (or every area): the area it replaces is one ivy may change.
+    assert_eq!(s.raw("POST", "/api/assignments?user=ivy&area=*", &alice, b"").0, 200);
+    let (st, b) = save("mill");
+    assert_eq!(st, 200, "{b}");
+    let (st, b) = s.raw("POST", "/api/version?name=mill", &ivy, b"");
+    assert!(!b.contains("existing area"), "{st} {b}");
+    // Another area's tag is still refused: publishing it would give two areas one tag.
+    let (st, b) = save("mills");
+    assert_eq!(st, 400, "{b}");
+    assert!(b.contains("mills is the name of an existing area"), "{b}");
+}
+
+#[test]
 fn the_review_services_area_list_outlives_a_restart_while_it_is_down() {
     let review = Review::start(r#"{"areas":[{"area":"chess","tag":"CHESS"}]}"#, Duration::ZERO);
     let env = |url| {

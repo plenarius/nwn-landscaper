@@ -246,10 +246,19 @@ fn legacy_keys_go_in_tile_rows_then_by_number() {
 /// Whether `name` is an existing area's resref or tag (new areas can't take those names: they'd collide when published). An
 /// error when the area list isn't available, so the name is refused rather than let through unchecked.
 pub fn production_name(name: &str) -> anyhow::Result<bool> {
-    let n = name.to_ascii_lowercase();
-    Ok(sources()?.iter().any(|s| {
-        s["area"].as_str().is_some_and(|a| a.eq_ignore_ascii_case(&n)) || s["tag"].as_str().is_some_and(|t| t.eq_ignore_ascii_case(&n))
-    }))
+    Ok(!production_areas(name)?.is_empty())
+}
+
+/// The resrefs of the existing areas whose resref or tag `name` is (see [`production_name`]).
+pub fn production_areas(name: &str) -> anyhow::Result<Vec<String>> {
+    Ok(sources()?
+        .iter()
+        .filter(|s| {
+            s["area"].as_str().is_some_and(|a| a.eq_ignore_ascii_case(name))
+                || s["tag"].as_str().is_some_and(|t| t.eq_ignore_ascii_case(name))
+        })
+        .map(|s| s["area"].as_str().unwrap_or_default().to_string())
+        .collect())
 }
 
 /// The imports of the areas an ended assignment of `area` gave `user` (`*`: every area), and what was built from them,
