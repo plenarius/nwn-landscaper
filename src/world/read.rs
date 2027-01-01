@@ -13,7 +13,6 @@ use anyhow::{Context, Result};
 use nwn_bake::game::{Haks, Tlk};
 use nwn_bake::module::ModuleSource;
 use nwn_bake::module_info::{self, End, Info};
-use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use sha1::Digest;
 
@@ -327,8 +326,9 @@ fn info(path: &Path) -> Result<(Info, Vec<Folk>)> {
     let game = open_game(&source)?;
     let info = module_info::info(&path, &source, &game);
     let words = |t: &mg_core::LocString| game.locstring(t);
-    let folk = info.areas.par_iter().filter_map(|a| Some(folk::read(&a.resref, &source.area(&a.resref).ok()?.git?.root, &words)));
-    let folk = folk.flatten_iter().collect();
+    let of = |a: &module_info::Area| Some(folk::read(&a.resref, &source.area(&a.resref).ok()?.git?.root, &words));
+    let areas: Vec<_> = info.areas.iter().collect();
+    let folk = crate::generator::in_parallel(&areas, of).into_iter().flatten().flatten().collect();
     let kept = Kept { stamp, ends: info.areas.iter().map(|a| a.ends.clone()).collect(), info, folk };
     // (Not kept only means it is read again next time.)
     if let Err(e) = serde_json::to_vec(&kept).map_err(Into::into).and_then(|b| crate::atomic::write(&file, &b)) {
