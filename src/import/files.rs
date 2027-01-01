@@ -100,6 +100,8 @@ pub struct Ground {
     pub surface: Vec<u8>,
     /// Each tileset texture under the ground, with its surfacemat row and how many samples it covers, most first.
     pub textures: Vec<(String, u32, usize)>,
+    /// Which of `textures` is under each sample, counted from 1 (0: none), rows as `surface`'s.
+    pub texture: Vec<u8>,
 }
 
 /// The surfacemat row each ground sample (SPACING apart, rows south to north) of an import walks as, from its original tiles'
@@ -109,21 +111,30 @@ pub fn ground_surfaces(dir: &Path) -> Result<Ground> {
     let per = (TILE / pick.metres).round() as usize;
     let (nx, ny) = (pick.width / per * 16 + 1, pick.height / per * 16 + 1);
     let mut surface = vec![0u8; nx * ny];
+    let mut texture = vec![0u8; nx * ny];
     let mut count = std::collections::BTreeMap::<u8, usize>::new();
     for j in 0..ny {
         for i in 0..nx {
             if let Some(v) = pick.near(i as f32 * SPACING, j as f32 * SPACING) {
                 surface[j * nx + i] = pick.surface(v);
+                texture[j * nx + i] = v;
                 *count.entry(v).or_default() += 1;
             }
         }
     }
-    let mut textures: Vec<(String, u32, usize)> = count
-        .into_iter()
-        .filter_map(|(v, n)| Some((pick.head["names"][v as usize - 1].as_str()?.to_string(), u32::from(pick.surface(v)), n)))
-        .collect();
-    textures.sort_by_key(|a| std::cmp::Reverse(a.2));
-    Ok(Ground { nx, ny, surface, textures })
+    let mut listed: Vec<(u8, String, usize)> =
+        count.into_iter().filter_map(|(v, n)| Some((v, pick.head["names"][v as usize - 1].as_str()?.to_string(), n))).collect();
+    listed.sort_by_key(|a| std::cmp::Reverse(a.2));
+    // (at most 255 in a pick map, so a place in the list fits a byte)
+    let mut place = [0u8; 256];
+    for (k, (v, ..)) in listed.iter().enumerate() {
+        place[*v as usize] = (k + 1) as u8;
+    }
+    for t in &mut texture {
+        *t = place[*t as usize];
+    }
+    let textures = listed.into_iter().map(|(v, name, n)| (name, u32::from(pick.surface(v)), n)).collect();
+    Ok(Ground { nx, ny, surface, textures, texture })
 }
 
 /// Writes the import where the editor and export find it: the heights and a heightmap header in `dir` (as an export's), each tile's
@@ -277,6 +288,8 @@ mod tests {
         assert_eq!((g.nx, g.ny, g.surface.len()), (33, 17, 33 * 17));
         assert_eq!(g.surface[5 * g.nx + 3], 3);
         assert_eq!(g.surface[5 * g.nx + 20], 5);
+        let under = |k: usize| g.textures[g.texture[k] as usize - 1].0.as_str();
+        assert_eq!((under(5 * g.nx + 3), under(5 * g.nx + 20)), ("tcn01_grass01", "tcn01_wood01"));
         assert_eq!(g.textures.iter().map(|t| t.0.as_str()).collect::<Vec<_>>().len(), 2);
     }
 }

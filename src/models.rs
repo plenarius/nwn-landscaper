@@ -936,6 +936,52 @@ pub struct Decal {
     pub rect: [f32; 4],
 }
 
+/// Whether the game draws texture `name`'s surface over what is behind it (its material's `sample_framebuffer`): a shade or haze its
+/// shader works out from the screen. Drawn as a plain texture it is a solid block.
+pub(crate) fn reads_screen(game: &GameData, name: &str) -> bool {
+    game.resman.get_named(name, ResType::MTR).is_ok_and(|d| mg_image::mtr::Mtr::parse(&d).sample_framebuffer > 0)
+}
+
+/// `f` without the groups whose texture is `hidden`, and its box round what is left; as it was when none is, or all are.
+pub(crate) fn seen(f: &Arc<Flat>, hidden: impl Fn(&str) -> bool) -> Arc<Flat> {
+    let keep: Vec<bool> = f.groups.iter().map(|(t, ..)| !hidden(t)).collect();
+    if keep.iter().all(|k| *k) || !keep.contains(&true) {
+        return f.clone();
+    }
+    let mut out = Flat::clone(f);
+    let corners: Vec<usize> =
+        f.groups.iter().zip(&keep).filter(|(_, k)| **k).flat_map(|((_, first, count), _)| first * 3..(first + count) * 3).collect();
+    fn of<T: Copy>(v: &mut Vec<T>, corners: &[usize], all: usize) {
+        if v.len() == all {
+            *v = corners.iter().map(|c| v[*c]).collect();
+        }
+    }
+    let all = f.positions.len();
+    of(&mut out.normals, &corners, all);
+    of(&mut out.mesh.uvs, &corners, all);
+    of(&mut out.mesh.positions, &corners, all);
+    let mut first = 0;
+    for (g, _) in out.mesh.groups.iter_mut().zip(&keep).filter(|(_, k)| **k) {
+        g.1 = first;
+        first += g.2;
+    }
+    let kept = |k: &mut std::slice::Iter<'_, bool>| *k.next().unwrap_or(&true);
+    let mut k = keep.iter();
+    out.mesh.groups.retain(|_| kept(&mut k));
+    let mut k = keep.iter();
+    out.mesh.transparency.retain(|_| kept(&mut k));
+    let mut k = keep.iter();
+    out.glow.retain(|_| kept(&mut k));
+    (out.mesh.min, out.mesh.max) = ([f32::MAX; 3], [f32::MIN; 3]);
+    for p in &out.mesh.positions {
+        for a in 0..3 {
+            out.mesh.min[a] = out.mesh.min[a].min(p[a]);
+            out.mesh.max[a] = out.mesh.max[a].max(p[a]);
+        }
+    }
+    Arc::new(out)
+}
+
 /// The model `resref`, flattened (cached).
 pub fn flat(game: &GameData, resref: &str) -> Result<Arc<Flat>> {
     static CACHE: OnceLock<Mutex<HashMap<(usize, String), Arc<Flat>>>> = OnceLock::new();
@@ -1111,6 +1157,20 @@ pub fn door_appearances(game: &GameData) -> Result<Vec<serde_json::Value>> {
 mod tests {
     use super::{Decal, EditorHaks, Flat, STILL, effects_of, import_file, normals_of, surface_texture};
     use crate::config::Haks;
+
+    #[test]
+    fn a_surface_the_game_draws_from_the_screen_is_left_out_of_a_model() {
+        let mut f = Flat::default();
+        f.mesh.positions = (0..9).map(|k| [k as f32, 0.0, if k < 3 { 50.0 } else { 1.0 }]).collect();
+        f.mesh.uvs = vec![[0.0; 2]; 9];
+        f.mesh.groups = vec![("shade".into(), 0, 1), ("bark".into(), 1, 2)];
+        f.mesh.transparency = vec![0, 1];
+        let f = std::sync::Arc::new(f);
+        let s = super::seen(&f, |t| t == "shade");
+        assert_eq!((s.groups.clone(), s.transparency.clone()), (vec![("bark".into(), 0, 2)], vec![1]));
+        assert_eq!((s.positions.len(), s.positions[0][0], s.max[2]), (6, 3.0, 1.0));
+        assert_eq!(super::seen(&f, |_| false).groups.len(), 2);
+    }
 
     /// A hak replaced on disk as a deployment does (written beside it, then renamed over it) is opened again at the first look
     /// after the interval, not before; one that won't open keeps the game as it was and is tried again at the next look.
