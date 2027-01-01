@@ -204,10 +204,10 @@ pub fn update_installed(
     let generated = Module::open(fresh).with_context(|| format!("opening {}", fresh.display()))?;
     let gen_area = *generated.areas()?.first().context("the generated module has no area")?;
     let gen_are = generated.gff(&ResKey { resref: gen_area, restype: ResType::ARE }).context("generated area")??;
-    let water_z = generated
+    let script_vars = generated
         .gff(&ResKey { resref: gen_area, restype: ResType::GIT })
         .and_then(Result::ok)
-        .and_then(|g| crate::settings::water_z(&gen_are.root, &g.root));
+        .map_or_default(|g| crate::settings::script_vars(&gen_are.root, &g.root));
     // The entrances' doors as generated: placed where they now stand; the
     // installed ones keep everything else (their transition, scripts).
     let entrance_doors: Vec<Struct> = generated
@@ -301,7 +301,7 @@ pub fn update_installed(
         let mut git = m.gff(&git_key);
         if let Some(Ok(git)) = &mut git {
             crate::settings::area_vars_to_git(&mut are.root, &mut git.root);
-            crate::settings::set_water_z(&mut git.root, water_z);
+            crate::settings::set_script_vars(&mut git.root, &script_vars);
         }
         m.set_gff(are_key, &are)?;
         if let Some(Ok(mut git)) = git {
@@ -547,7 +547,7 @@ pub fn update_installed(
                     crate::settings::remember_vars(&mut sett, old);
                 }
                 crate::settings::apply(&mut are.root, &mut git.root, &sett)?;
-                crate::settings::set_water_z(&mut git.root, water_z);
+                crate::settings::set_script_vars(&mut git.root, &script_vars);
                 // (A Landscaper sky wins over the settings' sky box, as in the export.)
                 if has_sky(&generated)
                     && let Some(row) = gen_are.root.get("SkyBox")

@@ -833,7 +833,7 @@ fn build(out_dir: &std::path::Path, test: Option<&str>) -> Result<()> {
         let git_key = ResKey { resref: area, restype: ResType::GIT };
         let mut git = m.gff(&git_key).context("no GIT")??;
         settings::area_vars_to_git(&mut are.root, &mut git.root);
-        settings::set_water_z(&mut git.root, heightmap::current().and_then(|h| h.water_z()));
+        settings::set_script_vars(&mut git.root, &heightmap::current().map_or_default(|h| h.script_vars()));
         m.set_gff(git_key, &git)?;
     }
     // The game's own sky the area's light and fog picks (after the settings: the Sky & fog panel chooses the sky).
