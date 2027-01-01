@@ -12,8 +12,15 @@
 //! - `GET /api/world/spots?module=<name>&area=<area>`: `{ spots }`, the area's doors, waypoints and transitions.
 //! - `POST /api/world/lead?module=<name>` with an exit, the area it should lead to and where one arrives there: `{ exits, version }`,
 //!   the world file's `exits` with that made and the version they are for. The page keeps them with its next `PUT`.
+//! - `GET /api/world/crew?module=<name>&area=<area>`: `{ crew }`, the captains and portals there, what each offers, and whether a route
+//!   can be added.
+//! - `GET /api/world/looks?module=<name>&area=<area>&mode=ship|portal`: `{ looks, tickets, gold, item }`, what a new one can look like and
+//!   what they usually cost.
+//! - `POST /api/world/route?module=<name>` with who should offer a route, where to, and where one arrives: `{ routes, people, version }`,
+//!   as `lead` answers for an exit.
 //! - `POST /api/world/open?module=<name>&area=<area>`: brings the builder's working copy of the area up to the changes waiting, and
-//!   answers `{ name, lost, others }`: its name, the exits it doesn't have any more, and the areas at the other end.
+//!   answers `{ name, lost, others, crew }`: its name, the exits it doesn't have any more, the areas at the other end, and the captains
+//!   and portals with a new route, which a copy can't have.
 //! - `GET /api/world/pictures?module=<name>&size=small|medium|large&areas=<a>,<b>`: a picture of each area from above, as base64 WebP;
 //!   null for one still being drawn (ask again), false for one that can't be.
 
@@ -27,6 +34,10 @@ use crate::world::{Book, Module, Stale, World, module_file};
 pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
     if cx.path != "/api/world" && !cx.path.starts_with("/api/world/") {
         return None;
+    }
+    // (First, so the browser build leaves out the code behind it.)
+    if cfg!(target_family = "wasm") {
+        return Some(refuse(404, "the browser build has no world map"));
     }
     if crate::workspace::team() {
         return Some(refuse(404, "a team server has no world map"));
@@ -72,6 +83,37 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                 let ask = serde_json::from_slice(&body).context("which exit, and where to?");
                 match ask.and_then(|a| crate::world::lead(&m, &a)) {
                     Ok((exits, version)) => json_response(200, &serde_json::json!({ "exits": exits, "version": version })),
+                    Err(e) => fail(400, &e),
+                }
+            }
+            Err(refused) => refused,
+        },
+        (Method::Get, "/api/world/crew") => match module(cx) {
+            Ok(m) => match crate::world::crew(&m, &cx.query.text("area")) {
+                Ok(Some(crew)) => json_response(200, &serde_json::json!({ "crew": crew })),
+                Ok(None) => refuse(404, "that area is not in the module"),
+                Err(e) => fail(500, &e),
+            },
+            Err(refused) => refused,
+        },
+        (Method::Get, "/api/world/looks") => match module(cx) {
+            Ok(m) => match crate::world::looks(&m, &cx.query.text("mode"), &cx.query.text("area")) {
+                Ok(looks) => json_response(200, &serde_json::json!(looks)),
+                Err(e) => fail(500, &e),
+            },
+            Err(refused) => refused,
+        },
+        (Method::Post, "/api/world/route") => match module(cx) {
+            Ok(m) => {
+                let body = match read_body(cx.req, super::body_max::AREA) {
+                    Ok(b) => b,
+                    Err(refused) => return Some(refused),
+                };
+                let ask = serde_json::from_slice(&body).context("who, and where to?");
+                match ask.and_then(|a| crate::world::route(&m, &a)) {
+                    Ok((routes, people, version)) => {
+                        json_response(200, &serde_json::json!({ "routes": routes, "people": people, "version": version }))
+                    }
                     Err(e) => fail(400, &e),
                 }
             }
@@ -157,5 +199,5 @@ fn open(m: &Module, area: &str) -> Result<Option<serde_json::Value>> {
         book.save(name)?;
         crate::audit::log("world_open", Some(name), true, area);
     }
-    Ok(Some(serde_json::json!({ "name": name, "lost": lost, "others": copy.wanted.others })))
+    Ok(Some(serde_json::json!({ "name": name, "lost": lost, "others": copy.wanted.others, "crew": copy.wanted.crew })))
 }

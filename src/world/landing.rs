@@ -10,9 +10,10 @@ use anyhow::{Context, Result};
 use nwn_bake::area::FloorFile;
 use nwn_bake::area::floor::{FLOOR_UNIT, sample_metres};
 use nwn_bake::module_info::Info;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-use super::exits::{Arrival, Change};
+use super::exits::{Arrival, Change, apart};
+use super::file::World;
 use super::spots::Spot;
 
 /// The samples (0.625 m apart) a landing must be joined to: about 47 square metres, so nobody arrives in a sealed corner.
@@ -27,11 +28,13 @@ const FAR_BACK: f64 = 9.0;
 const BESIDE: f64 = 12.0;
 /// Within this of an area's edge one arrives facing away from it, in metres.
 const EDGE: f64 = 15.0;
+/// The room kept round a captain or portal, in metres.
+const ELBOWS: f64 = 2.2;
 /// The most letters of an area's name in a new tag: a tag has 32.
 const TAG: usize = 24;
 
 /// A door, waypoint or transition of an area, by its place in the list of its kind.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Named {
     /// `door`, `waypoint` or `trigger`.
     pub kind: String,
@@ -69,15 +72,15 @@ pub struct Lead {
 }
 
 /// An area, for [`lead`].
-pub struct Ground<'a> {
+pub struct Ground {
     /// Its doors, waypoints and transitions.
     pub spots: Vec<Spot>,
     /// Its ground. Read only when a new waypoint is needed: it can take some seconds.
-    pub floor: &'a dyn Fn() -> Result<FloorFile>,
+    pub floor: Box<dyn Fn() -> Result<FloorFile>>,
 }
 
-/// How often each tag is in the module (in lower case) with `changes` made.
-pub fn tags(info: &Info, changes: &[Change]) -> BTreeMap<String, usize> {
+/// How often each tag is in the module (in lower case), with the waypoints `made`: the area and the tag of each.
+pub fn tags(info: &Info, made: &[(String, String)]) -> BTreeMap<String, usize> {
     let mut out = BTreeMap::new();
     let mut have = HashSet::new();
     for a in &info.areas {
@@ -86,32 +89,33 @@ pub fn tags(info: &Info, changes: &[Change]) -> BTreeMap<String, usize> {
             have.insert((a.resref.as_str(), e.tag.as_str()));
         }
     }
-    for c in changes.iter().filter(|c| c.new.is_some()) {
-        if have.insert((&c.into, &c.to)) {
-            *out.entry(c.to.to_ascii_lowercase()).or_default() += 1;
+    for (area, tag) in made {
+        if have.insert((area, tag)) {
+            *out.entry(tag.to_ascii_lowercase()).or_default() += 1;
         }
     }
     out
 }
 
-/// `changes` with the exit `ask` names made to lead where it says, and the way back with it when it asks for one. `area` gives each of
-/// the two areas.
-pub fn lead<'a>(info: &Info, changes: &[Change], ask: &Lead, area: &dyn Fn(&str) -> Result<Ground<'a>>) -> Result<Vec<Change>> {
+/// `world`'s exits with the one `ask` names made to lead where it says, and the way back with it when it asks for one. `area` gives each
+/// of the two areas.
+pub fn lead(info: &Info, world: &World, ask: &Lead, area: &dyn Fn(&str) -> Result<Ground>) -> Result<Vec<Change>> {
     let size = |r: &str| {
         let a = info.areas.iter().find(|a| a.resref == r).context("that area is not in the module")?;
         Ok::<_, anyhow::Error>(a.tiles.map(|t| t as f64 * 10.0))
     };
     let (here, there) = (size(&ask.area)?, size(&ask.into)?);
     let (from, into) = (area(&ask.area)?, area(&ask.into)?);
-    let exit = |g: &Ground<'_>, e: &Named| {
+    let exit = |g: &Ground, e: &Named| {
         let found = g.spots.iter().find(|s| s.kind == e.kind && s.n == e.n && s.kind != "waypoint").cloned();
         found.context("that exit is not there any more")
     };
-    let mut out = changes.to_vec();
-    let mut add = |r: &str, s: &Spot, to: &str, land: &dyn Fn(&[Change]) -> Result<Landing>| {
-        out.retain(|c| !(c.area == r && c.kind == s.kind && c.n == s.n));
-        let l = land(&out)?;
-        out.push(Change {
+    let stand = |r: &str| world.people_in(r).collect::<Vec<_>>();
+    let mut world = world.clone();
+    let mut add = |r: &str, s: &Spot, to: &str, land: &dyn Fn(&BTreeMap<String, usize>) -> Result<Landing>| {
+        world.exits.retain(|c| !(c.area == r && c.kind == s.kind && c.n == s.n));
+        let l = land(&tags(info, &world.made()))?;
+        world.exits.push(Change {
             area: r.into(),
             kind: s.kind.into(),
             n: s.n,
@@ -127,13 +131,12 @@ pub fn lead<'a>(info: &Info, changes: &[Change], ask: &Lead, area: &dyn Fn(&str)
         anyhow::Ok(())
     };
     let src = exit(&from, &ask.exit)?;
-    add(&ask.area, &src, &ask.into, &|others| landing(&ask.into, there, &into, &ask.land, FAR, &tags(info, others)))?;
+    add(&ask.area, &src, &ask.into, &|used| landing(&ask.into, there, &into, &ask.land, FAR, used, &stand(&ask.into)))?;
     if let Some(back) = &ask.back {
         let s = exit(&into, back)?;
-        add(&ask.into, &s, &ask.area, &|others| {
-            let used = tags(info, others);
+        add(&ask.into, &s, &ask.area, &|used| {
             let away = |o: &Spot| (o.at[0] - src.at[0]).hypot(o.at[1] - src.at[1]);
-            let beside = from.spots.iter().filter(|o| o.kind == "waypoint" && alone(&used, &o.tag) && away(o) < BESIDE);
+            let beside = from.spots.iter().filter(|o| o.kind == "waypoint" && alone(used, &o.tag) && away(o) < BESIDE);
             let land = if src.kind == "door" {
                 Land::There(Named { kind: "door".into(), n: src.n })
             } else if let Some(w) = beside.min_by(|a, b| away(a).total_cmp(&away(b))) {
@@ -141,10 +144,10 @@ pub fn lead<'a>(info: &Info, changes: &[Change], ask: &Lead, area: &dyn Fn(&str)
             } else {
                 Land::Ground { at: src.at }
             };
-            landing(&ask.area, here, &from, &land, FAR_BACK, &used).context("the way back")
+            landing(&ask.area, here, &from, &land, FAR_BACK, used, &stand(&ask.area)).context("the way back")
         })?;
     }
-    Ok(out)
+    Ok(world.exits)
 }
 
 /// Whether one thing has the tag `tag`, and so an exit can lead to it.
@@ -152,30 +155,92 @@ pub fn alone(used: &BTreeMap<String, usize>, tag: &str) -> bool {
     !tag.is_empty() && used.get(&tag.to_ascii_lowercase()) == Some(&1)
 }
 
-struct Landing {
-    to: String,
-    target: &'static str,
-    lands: [f64; 2],
-    new: Option<Arrival>,
+/// Where one arrives.
+pub struct Landing {
+    /// The tag it has.
+    pub to: String,
+    /// What has it: `door` or `waypoint`.
+    pub target: &'static str,
+    /// Where, in metres.
+    pub lands: [f64; 2],
+    /// The waypoint to add, when there is none that will do.
+    pub new: Option<Arrival>,
 }
 
-/// Where one arrives in area `r`: at the door or waypoint `land` names when its tag is its own, else at a new waypoint there.
-fn landing(r: &str, size: [f64; 2], g: &Ground<'_>, land: &Land, far: f64, used: &BTreeMap<String, usize>) -> Result<Landing> {
-    let (at, door) = match land {
+/// Where one arrives in area `r`: at the door or waypoint `land` names when its tag is its own, else at a new waypoint there, off
+/// everything `beside`.
+fn landing(
+    r: &str,
+    size: [f64; 2],
+    g: &Ground,
+    land: &Land,
+    far: f64,
+    used: &BTreeMap<String, usize>,
+    beside: &[[f64; 2]],
+) -> Result<Landing> {
+    let (at, door) = match named(g, land)? {
+        Ok(s) if alone(used, &s.tag) => return Ok(Landing { to: s.tag.clone(), target: s.kind, lands: s.at, new: None }),
+        Ok(s) => (s.at, Some(s).filter(|s| s.kind == "door")),
+        Err(at) => (at, None),
+    };
+    fresh(r, size, g, at, door, far, used, beside)
+}
+
+/// [`landing`] for a script, which sends people to a waypoint: in front of a door, a new one. It keeps clear of everything `beside`.
+pub fn waypoint(
+    r: &str,
+    size: [f64; 2],
+    g: &Ground,
+    land: &Land,
+    far: f64,
+    used: &BTreeMap<String, usize>,
+    beside: &[[f64; 2]],
+) -> Result<Landing> {
+    let (at, door) = match named(g, land)? {
+        Ok(s) if s.kind == "waypoint" && alone(used, &s.tag) => {
+            return Ok(Landing { to: s.tag.clone(), target: s.kind, lands: s.at, new: None });
+        }
+        Ok(s) => (s.at, Some(s).filter(|s| s.kind == "door")),
+        Err(at) => (at, None),
+    };
+    fresh(r, size, g, at, door, far, used, beside)
+}
+
+/// The door or waypoint `land` names, or the spot it is.
+fn named<'a>(g: &'a Ground, land: &Land) -> Result<Result<&'a Spot, [f64; 2]>> {
+    match land {
         Land::There(e) => {
             let s = g.spots.iter().find(|s| s.kind == e.kind && s.n == e.n && s.kind != "trigger");
-            let s = s.context("that door or waypoint is not there any more")?;
-            if alone(used, &s.tag) {
-                return Ok(Landing { to: s.tag.clone(), target: s.kind, lands: s.at, new: None });
-            }
-            (s.at, Some(s).filter(|s| s.kind == "door"))
+            Ok(Ok(s.context("that door or waypoint is not there any more")?))
         }
-        Land::Ground { at } => (*at, None),
-    };
+        Land::Ground { at } => Ok(Err(*at)),
+    }
+}
+
+/// A new waypoint at `at`, or in front of `door`.
+#[expect(clippy::too_many_arguments, reason = "what landing and waypoint have in common")]
+fn fresh(
+    r: &str,
+    size: [f64; 2],
+    g: &Ground,
+    at: [f64; 2],
+    door: Option<&Spot>,
+    far: f64,
+    used: &BTreeMap<String, usize>,
+    beside: &[[f64; 2]],
+) -> Result<Landing> {
+    let new = arrive(size, g, at, door, far, beside)?;
+    let start: String = format!("WP_{r}").chars().take(TAG).collect();
+    let tag = (1..).map(|i| format!("{start}_{i}")).find(|t| !used.contains_key(&t.to_ascii_lowercase())).context("no free tag")?;
+    Ok(Landing { to: tag, target: "waypoint", lands: new.at, new: Some(new) })
+}
+
+/// Where somebody can stand at `at`, or in front of `door`, and which way they face there: into the area.
+pub fn arrive(size: [f64; 2], g: &Ground, at: [f64; 2], door: Option<&Spot>, far: f64, beside: &[[f64; 2]]) -> Result<Arrival> {
     anyhow::ensure!((0..2).all(|i| (0.0..=size[i]).contains(&at[i])), "that is outside the area");
     let floor = (g.floor)()?;
     let shapes: Vec<&[[f64; 2]]> = g.spots.iter().filter(|s| s.shape.len() > 2).map(|s| &s.shape[..]).collect();
-    let clear = |p: [f64; 2]| shapes.iter().all(|s| off(s, p) >= CLEAR);
+    let clear = |p: [f64; 2]| shapes.iter().all(|s| off(s, p) >= CLEAR) && beside.iter().all(|q| apart(p, *q) >= ELBOWS);
     let near = |p: [f64; 2], far: f64| stand(&floor, p, far, &clear);
     let found = match door {
         // In front of it, on the side towards the middle of the area when both have ground.
@@ -187,14 +252,11 @@ fn landing(r: &str, size: [f64; 2], g: &Ground<'_>, land: &Land, far: f64, used:
         None => near(at, far),
     };
     let (at, z) = found.context("nobody can stand there: choose ground that can be walked on, away from walls and transitions")?;
-    let start: String = format!("WP_{r}").chars().take(TAG).collect();
-    let tag = (1..).map(|i| format!("{start}_{i}")).find(|t| !used.contains_key(&t.to_ascii_lowercase())).context("no free tag")?;
     // (From an edge into the area, else towards its middle.)
     let edges = [(at[0], 0.0), (size[0] - at[0], 180.0), (at[1], 90.0), (size[1] - at[1], 270.0)];
     let (off, inward) = edges.into_iter().min_by(|a, b| a.0.total_cmp(&b.0)).context("an area has edges")?;
     let middle = (size[1] / 2.0 - at[1]).atan2(size[0] / 2.0 - at[0]).to_degrees().round().rem_euclid(360.0);
-    let face = if off <= EDGE { inward } else { middle };
-    Ok(Landing { to: tag, target: "waypoint", lands: at, new: Some(Arrival { at, z, face }) })
+    Ok(Arrival { at, z, face: if off <= EDGE { inward } else { middle } })
 }
 
 /// The closest spot to `p`, at most `far` metres off, that somebody can stand on and walk away from: where, and its height.
@@ -281,8 +343,11 @@ mod tests {
     fn run(ask: &Lead, of_a: Vec<Spot>, of_c: Vec<Spot>, shut: &dyn Fn(usize, usize) -> bool) -> Result<Vec<Change>> {
         let mut areas = pair();
         areas.push(area("c", &[("in_c", [30.0, 30.0]), ("twice", [10.0, 10.0]), ("twice", [12.0, 10.0])], &[]));
-        let floor = || Ok(floor(shut));
-        lead(&module(areas), &[], ask, &|r| Ok(Ground { spots: if r == "a" { of_a.clone() } else { of_c.clone() }, floor: &floor }))
+        let floor = floor(shut);
+        lead(&module(areas), &World::default(), ask, &|r| {
+            let floor = floor.clone();
+            Ok(Ground { spots: if r == "a" { of_a.clone() } else { of_c.clone() }, floor: Box::new(move || Ok(floor.clone())) })
+        })
     }
 
     fn waypoint(n: usize, tag: &str, at: [f64; 2]) -> Spot {

@@ -1,7 +1,6 @@
 # Design: the world file and the World page
 
-Status: steps 1 to 3 are built (2026-12-31) and not in the menu yet. A local prototype of step 4 works, also on a module of 1,344
-areas.
+Status: steps 1 to 4 are built (2026-12-31) and not in the menu yet.
 
 A builder opens one map of the whole module, sees which areas exist, how they join and where they lie, and clicks one to open it in
 the Landscaper. This is the first step from the Landscaper to an NWN World Builder.
@@ -149,7 +148,7 @@ one-line diff.
 | `areas.<resref>.pin` | The area's own spot on the world map, over its place's |
 | `map` | A picture of the world to put the pins on: `image`, and the `north`, `south`, `west` and `east` its edges are at |
 | `exits` | Changes to where an exit leads that the module doesn't have yet, see [Changing how areas join](#changing-how-areas-join) |
-| `travel` | How the module makes its ships and portals: which variable on the captain or portal names a destination, which script the conversation runs and with which parameter, the price variables and the tickets. Left out, the ready-made scripts are used |
+| `travel` | How the module makes its ships and portals: which variable on the captain or portal names a destination, which script the conversation runs and with which parameter, the price variables, the tickets, and in `keep` the variables a new one has from the one it looks like. Left out, the ready-made scripts are used |
 | `routes` | New ship and portal routes the module doesn't have yet: who offers it (somebody placed, or one of `people`), what the player says, the waypoint they arrive at |
 | `people` | New captains and portals: where they stand, name, price, whose look they copy. One without a route is dropped |
 | `meant` | Findings somebody has looked at and left on purpose: `kind`, `area`, and its `tag` or `to` |
@@ -340,8 +339,18 @@ join changes two areas: the exit in one, the landing and usually the way back in
 A route is one variable on the captain or portal and one line in their conversation. Everybody who shares that conversation gets
 both; if somebody in another area shares it, the route is refused. A portal with a single destination is moved instead. New
 captains and portals get a conversation of their own. Like exits, routes wait in the world file and reach the module only in the
-downloaded copy; once they are found in the module they stop counting as changes. A Landscaper copy that has been worked on
-can't take them, and opening it says so.
+downloaded copy; once they are found in the module they stop counting as changes. A Landscaper copy can't take them, and the page
+says so where the copy is opened: the Landscaper keeps the placed objects it imported as they are. It does get the new arrival points.
+
+- An entry of `routes` has an `id`, a `mode` (`ship` or `portal`), the area it leaves (`area`), the area it leads to (`into`), the tag
+  and the spot it lands at (`to`, `lands`), what the player says (`says`), and either `who` (somebody placed: `kind`, `n`, `tag`, `at`,
+  found again as an exit is) or `person` (an `id` of `people`). A new arrival point is in `new`, as with exits.
+- The price belongs to the captain or portal, so a new route by one that is there already costs what the others cost.
+- A new captain or portal stands on walkable ground, 2.2 m or more from where anybody arrives.
+- The ready-made scripts are `wb_travel` (takes the gold and the ticket, then the player there) and `wb_canpay`. A copy gets them only
+  when it needs them and hasn't got them.
+- `landscaper world <module> --copy <file>` writes a copy of a module with the waiting exits and routes in it, without the areas
+  worked on in the Landscaper. The download of the next step is built on it.
 
 ### One download
 
@@ -420,7 +429,7 @@ on your own machine; the page is offered in the menu only when they are all in.
 2. **The World page: map, find, open and arrange.** Pictures, details, findings, import, and saving the world file. Done when a browser
    test opens `Chapter2.nwm`, joins two areas, reopens it, and lands in one in the Landscaper.
 3. **Where exits lead,** with both areas changed together.
-4. **Ship and portal routes.** Done when a captain and a portal made in a copy of a stock module have taken a player there in the game.
+4. **Ship and portal routes.** Done: a captain and a portal made in a copy of a stock module took a player there in the game.
 5. **One download,** with the areas worked on in the Landscaper in it. Done when a test joins two areas, works on one in the Landscaper,
    downloads, and finds both sides in the module read back; and when one area's export fails, finds neither side changed and both waiting.
 6. **Team servers.** The review service's route and the cut-down answer, with a test that a builder's answer contains no name of an area

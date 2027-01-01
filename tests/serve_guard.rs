@@ -273,6 +273,13 @@ fn routes() -> Vec<(&'static str, &'static str, Vec<u8>)> {
         p("GET", "/api/world/pictures?module={}&size=small&areas=a"),
         p("GET", "/api/world/spots?module={}&area=a"),
         ("POST", "/api/world/lead?module={}", br#"{"area":"a","kind":"door","n":0,"into":"b","land":{"at":[1,1]}}"#.to_vec()),
+        p("GET", "/api/world/crew?module={}&area=a"),
+        p("GET", "/api/world/looks?module={}&area=a&mode=ship"),
+        (
+            "POST",
+            "/api/world/route?module={}",
+            br#"{"area":"a","into":"b","mode":"ship","by":{"kind":"creature","n":0},"land":{"at":[1,1]},"says":"Go."}"#.to_vec(),
+        ),
         p("POST", "/api/world/open?module={}&area=a"),
         p("POST", "/api/import?name={}&module=a.mod&area=a"),
         p("POST", "/api/import?name=okname&module={}&area=a"),

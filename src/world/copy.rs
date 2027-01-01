@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use super::exits::{Arrival, NEAR, Waiting};
+use super::routes::Trip;
 use super::spots::{self, LISTS, Spot};
 
 /// The note's file, in the copy's import folder.
@@ -56,10 +57,12 @@ pub struct Wanted {
     new: BTreeMap<String, (Arrival, String)>,
     /// The areas at the other end of them.
     pub others: Vec<String>,
+    /// The captains and portals of the area that a route changes or adds. A copy can't have them.
+    pub crew: Vec<String>,
 }
 
-/// What `waiting` changes in `area`.
-pub fn wanted(area: &str, waiting: &[Waiting]) -> Wanted {
+/// What `waiting` and the routes `trips` change in `area`.
+pub fn wanted(area: &str, waiting: &[Waiting], trips: &[Trip]) -> Wanted {
     let mut out = Wanted::default();
     for w in waiting.iter().filter(|w| w.stale.is_none()) {
         let c = &w.change;
@@ -82,6 +85,17 @@ pub fn wanted(area: &str, waiting: &[Waiting]) -> Wanted {
             out.others.push(c.area.clone());
         }
     }
+    for t in trips.iter().filter(|t| t.stale.is_none()) {
+        let r = &t.route;
+        if r.area == area {
+            out.crew.push(t.name.clone());
+        }
+        if let Some(new) = r.new.filter(|_| t.made && r.into == area) {
+            out.new.insert(r.to.clone(), (new, r.area.clone()));
+        }
+    }
+    out.crew.sort();
+    out.crew.dedup();
     out.others.sort();
     out.others.dedup();
     out.others.retain(|r| r != area);
@@ -301,7 +315,7 @@ mod tests {
     fn a_change_goes_into_a_copy_as_an_edit_and_comes_out_again() {
         let before = json!({ "name": "mine", "originals": { "removed": [], "moved": {}, "edited": { KEY: { "tag": "gate" } } } });
         let (mut copy, mut book, original) = (before.clone(), Book::default(), gate("in_b"));
-        let a = wanted("a", &[waiting("in_c", false)]);
+        let a = wanted("a", &[waiting("in_c", false)], &[]);
         assert!(!book.has(&a) && a.others == ["c"]);
         assert!(fit(&mut copy, &mut book, &a, &original, &gate("in_b"), &name).unwrap().is_empty());
         assert_eq!(
@@ -315,7 +329,7 @@ mod tests {
 
     #[test]
     fn what_the_builder_set_since_stays_and_so_does_what_the_module_has_by_now() {
-        let (original, a) = (gate("in_b"), wanted("a", &[waiting("in_c", false)]));
+        let (original, a) = (gate("in_b"), wanted("a", &[waiting("in_c", false)], &[]));
         let made = || {
             let (mut copy, mut book) = (json!({}), Book::default());
             fit(&mut copy, &mut book, &a, &original, &gate("in_b"), &name).unwrap();
@@ -334,7 +348,7 @@ mod tests {
     fn a_new_arrival_point_is_placed_once_and_taken_out_with_its_change() {
         let mut copy = json!({ "things": [{ "id": 4, "kind": "waypoint", "tag": "mine" }], "nextThingId": 5 });
         let (mut book, before) = (Book::default(), copy["things"].clone());
-        let c = wanted("c", &[waiting("WP_c_1", true)]);
+        let c = wanted("c", &[waiting("WP_c_1", true)], &[]);
         for _ in 0..2 {
             fit(&mut copy, &mut book, &c, &[], &[], &name).unwrap();
         }
@@ -348,7 +362,7 @@ mod tests {
 
     #[test]
     fn an_exit_placed_in_the_editor_is_changed_there_and_one_taken_out_is_told() {
-        let a = wanted("a", &[waiting("in_c", false)]);
+        let a = wanted("a", &[waiting("in_c", false)], &[]);
         let mut copy = json!({ "things": [{ "id": 1, "kind": "trigger", "tag": "gate", "x": 0, "y": 0,
             "outline": [[38, 19], [40, 19], [40, 21], [38, 21]] }] });
         fit(&mut copy, &mut Book::default(), &a, &[], &[], &name).unwrap();

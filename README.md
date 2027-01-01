@@ -151,7 +151,12 @@ them changes. Nothing writes the module.
 ```sh
 landscaper world Chapter2
 landscaper world ~/nwn/modules/example.mod
+landscaper world example --copy ~/nwn/modules/example2.mod
 ```
+
+`--copy` writes a copy of a module file with the changes that wait in its world file: exits led elsewhere, and new ship and portal
+routes with their captains, portals and conversations. Everything else in it is as it was. Areas you work on in the Landscaper are not
+in it.
 
 A world file says where the areas are, and the ways only a script makes, such as a ship
 ([its format](docs/DESIGN-world.md#the-world-file)). It is `world.json` at the root of a module checkout (`LANDSCAPER_MODULE_REPO`),

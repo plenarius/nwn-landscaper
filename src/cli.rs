@@ -133,6 +133,10 @@ pub enum Command {
     World {
         /// The module: a file or folder, or the name of one in the user folder's modules/ or of a campaign (`Chapter2`)
         module: String,
+        /// Write a copy of the module file here instead, with the exits and routes changed on the world map in it (not the areas
+        /// worked on in the editor)
+        #[arg(long)]
+        copy: Option<PathBuf>,
     },
     /// Fill the texture library
     #[command(subcommand)]
