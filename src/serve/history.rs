@@ -170,7 +170,8 @@ fn open(dir: &Path) -> Result<(std::fs::File, Top, HashSet<String>)> {
     if let Some(end) = tail.iter().rposition(|b| *b == b'\n')
         && end + 1 < tail.len()
     {
-        f.set_len(from + end as u64 + 1)?;
+        // (Windows cuts no file open to append)
+        std::fs::OpenOptions::new().write(true).open(dir.join(STEPS))?.set_len(from + end as u64 + 1)?;
         tail.truncate(end + 1);
     }
     #[derive(serde::Deserialize)]
