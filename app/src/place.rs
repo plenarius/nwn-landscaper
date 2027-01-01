@@ -43,6 +43,11 @@ pub fn stays_inside(url: &Url, port: u16) -> bool {
     }
 }
 
+/// Whether `url` is the engine's World map.
+pub fn is_world(url: &Url, port: u16) -> bool {
+    url.scheme() == "http" && url.host_str() == Some("127.0.0.1") && url.port() == Some(port) && url.path() == "/world.html"
+}
+
 /// Where a download goes: the Downloads folder, under the name the page gave it (the webview's suggestion), else the address's
 /// last part, numbered when a file of that name is there already. (An editor older than the app's Save dialog downloads.)
 pub fn download_path(dir: &Path, suggested: &Path, url: &Url) -> PathBuf {
@@ -137,6 +142,9 @@ mod tests {
         assert!(!stays_inside(&url("https://github.com/plenarius/nwn-landscaper/releases"), 8766));
         assert!(!stays_inside(&url("http://localhost:8766/"), 8766), "the engine's Host check wants 127.0.0.1");
         assert!(!stays_inside(&url("mailto:someone@example.com"), 8766));
+        assert!(is_world(&url("http://127.0.0.1:8766/world.html?app#m.mod"), 8766));
+        assert!(!is_world(&url("http://127.0.0.1:8766/?app&area=lake"), 8766));
+        assert!(!is_world(&url("https://example.com/world.html"), 8766));
     }
 
     #[test]

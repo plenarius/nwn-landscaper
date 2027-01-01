@@ -110,6 +110,7 @@ nav:
       - Export: handbook/export.md
       - Publish and teams: handbook/publish.md
       - Canvases: handbook/canvases.md
+      - World map: handbook/world.md
       - Geomorphs: handbook/geomorphs.md
       - History: handbook/history.md
       - Area files: handbook/area-files.md
