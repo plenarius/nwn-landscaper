@@ -61,5 +61,12 @@
         "length": "1:59",
         "text": "A pond in the hollow: fill it, set its level, drain it, and put mist on it.",
         "page": "terrain.md#water"
+    },
+    {
+        "name": "10-light",
+        "title": "Light",
+        "length": "1:55",
+        "text": "Warm light over a farmyard at night, and lamp posts that glow.",
+        "page": "light.md#paint-the-tiles-lights"
     }
 ]

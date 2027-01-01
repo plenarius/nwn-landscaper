@@ -34,6 +34,8 @@ ground below it, so it reads as rock in shade rather than black. For a sunlit cl
 
 ## Paint the tiles' lights
 
+<!-- video 10-light -->
+
 ![The Light tool: Torchlight on every tile of a cave](../assets/handbook/light-tool.webp)
 
 Each tile has two lights, over its middle, reaching 14 m. A tile is 10 m, so this is a broad wash of colour, not a lamp: for a
