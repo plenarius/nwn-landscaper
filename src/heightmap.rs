@@ -759,8 +759,8 @@ pub struct Heightmap {
     pub tag_prefix: String,
     /// Bumped on every load, so caches keyed on the terrain notice.
     pub serial: u64,
-    /// Each sample's normal ([`Heightmap::sample_normal`]), the halo's included, made on first use.
-    pub(crate) normals: std::sync::OnceLock<Vec<[f32; 3]>>,
+    /// Each sample's normal ([`Heightmap::normal`]), the halo's included, made on first use.
+    pub(crate) normals: std::sync::OnceLock<Normals>,
     /// Its export settings' [`deep_water`](crate::export_settings::Settings::deep_water) and [`Heightmap::wade_to`], and its
     /// diving floor ([`Heightmap::dive_floor`]), read on first use.
     pub(crate) walk_deep: WalkDeep,
@@ -870,6 +870,16 @@ fn cut_out<T: Copy>(full: &[T], n: usize, width: usize, height: usize) -> Vec<T>
     }
     let fw = width + 2 * n;
     (0..height).flat_map(|j| full[(j + n) * fw + n..(j + n) * fw + n + width].iter().copied()).collect()
+}
+
+/// The ground's normals ([`Heightmap::normal`]), made on first use.
+#[derive(Default)]
+pub(crate) struct Normals {
+    /// Each sample's, on the grid the heights are (the halo's included).
+    each: Vec<[f32; 3]>,
+    /// By grid index, those near the samples natural caves cut under their roofs
+    /// ([`hidden_cut`](crate::generator::entrance::hidden_cut)), the cut filled back as it was ([`Heightmap::uncut_normal`]).
+    uncut: std::collections::HashMap<usize, [f32; 3]>,
 }
 
 static CURRENT: RwLock<Option<Arc<Heightmap>>> = RwLock::new(None);
@@ -1982,17 +1992,34 @@ impl Heightmap {
     }
 
     /// The ground's unit normal at area coordinates (x east, y north, z up), smooth across the whole area: each sample's
-    /// ([`Self::sample_normal`]), blended bilinearly between samples. The editor's view gives gentle ground the same normals
+    /// ([`Self::normals`]), blended bilinearly between samples. The editor's view gives gentle ground the same normals
     /// (js/view.js, `updateNormals`), so slopes are textured alike in both ([`crate::triplanar`]); on steep ground they differ.
-    /// With a halo, the samples on the area's edge take their slope across it, as the uncut ground has it.
+    /// With a halo, the samples on the area's edge take their slope across it, as the uncut ground has it. Beside a natural cave's
+    /// notch, as if the cut under its roof were not there (js/view.js `updateNormals`), so the face beside it is lit as the face;
+    /// not at a cut sample all of whose neighbours are cut too: the cut's edge rows are the notch's walls, seen beside the roof
+    /// nearly edge on, and lit as the cut they showed as a dark line up from the arch.
     pub fn normal(&self, x: f32, y: f32) -> [f32; 3] {
         let g = self.grids();
-        let (ix, iy, tx, ty) = self.cell(&g, x, y);
+        let each = &self.normals(&g).each;
+        self.blended(&g, x, y, &|k| each[k])
+    }
+
+    /// [`Self::normal`] as the ground was before natural caves were cut under their roofs, there included: the ground their roofs
+    /// are drawn as (js/view.js `groundRoof`).
+    pub fn uncut_normal(&self, x: f32, y: f32) -> [f32; 3] {
+        let g = self.grids();
+        let n = self.normals(&g);
+        self.blended(&g, x, y, &|k| n.uncut.get(&k).copied().unwrap_or(n.each[k]))
+    }
+
+    /// The samples' normals `at` (by grid index) round (x, y), blended bilinearly.
+    fn blended(&self, g: &Grids<'_>, x: f32, y: f32, at: &dyn Fn(usize) -> [f32; 3]) -> [f32; 3] {
+        let (ix, iy, tx, ty) = self.cell(g, x, y);
         let mut n = [0.0; 3];
         for (i, j, w) in
             [(ix, iy, (1.0 - tx) * (1.0 - ty)), (ix + 1, iy, tx * (1.0 - ty)), (ix, iy + 1, (1.0 - tx) * ty), (ix + 1, iy + 1, tx * ty)]
         {
-            let s = self.sample_normal(&g, i, j);
+            let s = at(j * g.width + i);
             for k in 0..3 {
                 n[k] += s[k] * w;
             }
@@ -2001,37 +2028,68 @@ impl Heightmap {
         n.map(|c| c / len)
     }
 
-    /// Sample (i, j)'s unit normal, on the grid of `g`. On gentle ground, its slope between its neighbours. Where a steep face runs
+    /// Each sample's unit normal, on the grid of `g`. On gentle ground, its slope between its neighbours. Where a steep face runs
     /// across the samples' grid at a slant (a river's bank), that slope swings from one sample to the next with how the face crosses
     /// them, and the game's sun drew it as dark blotches along the face. Steep ground takes the slope over [`WIDE`] samples each way
-    /// instead, blended in between [`GENTLE_NZ`] and [`STEEP_NZ`] of that wide slope's tilt. Made once for every sample, on first use.
-    fn sample_normal(&self, g: &Grids<'_>, i: usize, j: usize) -> [f32; 3] {
-        let normals = self.normals.get_or_init(|| {
-            (0..g.height)
-                .flat_map(|j| (0..g.width).map(move |i| (i, j)))
-                .map(|(i, j)| {
-                    let (near, wide) = (self.slope_normal(g, i, j, 0), self.slope_normal(g, i, j, WIDE));
-                    let t = ((wide[2] - GENTLE_NZ) / (STEEP_NZ - GENTLE_NZ)).clamp(0.0, 1.0);
-                    let t = t * t * (3.0 - 2.0 * t);
-                    let n: [f32; 3] = std::array::from_fn(|k| near[k] + (wide[k] - near[k]) * t);
-                    let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-                    n.map(|c| c / len)
-                })
-                .collect()
-        });
-        normals[j * g.width + i]
+    /// instead, blended in between [`GENTLE_NZ`] and [`STEEP_NZ`] of that wide slope's tilt. Made once for every sample, on first
+    /// use; those near a cave's hidden cut again with it filled (hidden samples are few).
+    fn normals(&self, g: &Grids<'_>) -> &Normals {
+        self.normals.get_or_init(|| {
+            let mut each: Vec<[f32; 3]> =
+                (0..g.height).flat_map(|j| (0..g.width).map(move |i| (i, j))).map(|(i, j)| self.sample_normal(g, g.data, i, j)).collect();
+            let hidden = crate::generator::entrance::hidden_cut(
+                &self.entrances,
+                [self.width, self.height],
+                &|i, j| self.sample_height(i, j),
+                &|x, y| self.at(x, y),
+            );
+            let mut uncut = std::collections::HashMap::new();
+            if hidden.is_empty() {
+                return Normals { each, uncut };
+            }
+            let mut data = g.data.to_vec();
+            for (&(i, j), &h) in &hidden {
+                data[Self::index(g, i, j)] = h;
+            }
+            let (n, reach) = (g.n as i64, WIDE as i64 + 1);
+            let near: std::collections::BTreeSet<(i64, i64)> = hidden
+                .keys()
+                .flat_map(|&(i, j)| (-reach..=reach).flat_map(move |dj| (-reach..=reach).map(move |di| (i + di, j + dj))))
+                .filter(|&(i, j)| (0..g.width as i64).contains(&(i + n)) && (0..g.height as i64).contains(&(j + n)))
+                .collect();
+            for (i, j) in near {
+                let k = Self::index(g, i, j);
+                let filled = self.sample_normal(g, &data, (i + n) as usize, (j + n) as usize);
+                uncut.insert(k, filled);
+                let inside = (-1..=1).all(|dj| (-1..=1).all(|di| hidden.contains_key(&(i + di, j + dj))));
+                if !inside {
+                    each[k] = filled;
+                }
+            }
+            Normals { each, uncut }
+        })
+    }
+
+    /// Sample (i, j)'s unit normal on the grid of `g`, of the heights `data` on it ([`Self::normals`]).
+    fn sample_normal(&self, g: &Grids<'_>, data: &[f32], i: usize, j: usize) -> [f32; 3] {
+        let (near, wide) = (self.slope_normal(g, data, i, j, 0), self.slope_normal(g, data, i, j, WIDE));
+        let t = ((wide[2] - GENTLE_NZ) / (STEEP_NZ - GENTLE_NZ)).clamp(0.0, 1.0);
+        let t = t * t * (3.0 - 2.0 * t);
+        let n: [f32; 3] = std::array::from_fn(|k| near[k] + (wide[k] - near[k]) * t);
+        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        n.map(|c| c / len)
     }
 
     /// Sample (i, j)'s unit normal from its rise per metre east and north between its neighbours, of the heights averaged over
     /// `r` samples each way (0: the heights themselves). Near the grid's edge the average takes fewer, as many on each side, so a
     /// plane's normal stays the plane's.
-    fn slope_normal(&self, g: &Grids<'_>, i: usize, j: usize, r: usize) -> [f32; 3] {
+    fn slope_normal(&self, g: &Grids<'_>, data: &[f32], i: usize, j: usize, r: usize) -> [f32; 3] {
         let (width, height) = (g.width, g.height);
         let mean = |i: usize, j: usize| {
             let (ri, rj) = (r.min(i).min(width - 1 - i), r.min(j).min(height - 1 - j));
             let mut sum = 0.0;
             for y in j - rj..=j + rj {
-                sum += g.data[y * width + i - ri..=y * width + i + ri].iter().sum::<f32>();
+                sum += data[y * width + i - ri..=y * width + i + ri].iter().sum::<f32>();
             }
             sum / ((2 * ri + 1) * (2 * rj + 1)) as f32
         };
@@ -2514,7 +2572,7 @@ pub(crate) mod tests {
             for (i, j, w) in
                 [(i, j, (1.0 - tx) * (1.0 - ty)), (i + 1, j, tx * (1.0 - ty)), (i, j + 1, (1.0 - tx) * ty), (i + 1, j + 1, tx * ty)]
             {
-                let s = hm.slope_normal(&hm.grids(), i, j, 0);
+                let s = hm.slope_normal(&hm.grids(), &hm.data, i, j, 0);
                 for k in 0..3 {
                     v[k] += s[k] * w;
                 }
@@ -2784,6 +2842,36 @@ pub(crate) mod tests {
         assert_eq!(east.len(), 48, "over the cliff into the sea");
         assert_eq!(west.len(), 48, "out past the edge into the halo's water");
         assert!(west.iter().all(|c| c.wet && c.foot[0] < 0.0 && (c.foot[2] - 5.5).abs() < 1e-4), "{:?}", west[0].foot);
+    }
+
+    #[test]
+    fn the_ground_beside_a_caves_notch_is_lit_as_the_cliff_it_was_cut_from() {
+        // A cliff rising 5 m a metre from x = 19.5 to 8 m, and a cave's notch cut into it down to its floor (the cliff as it was
+        // kept in its `was`).
+        let (sp, n) = (0.625, 65);
+        let o = |i: i64| ((i as f32 * sp - 19.5) * 5.0).clamp(0.0, 8.0);
+        let cut = |i: i64, j: i64| (19.0..=25.2).contains(&(i as f32 * sp)) && (j as f32 * sp - 30.0).abs() <= 3.2 && o(i) > 0.0;
+        let data = (0..n * n).map(|k| (k % n, k / n)).map(|(i, j)| if cut(i, j) { 0.0 } else { o(i) }).collect();
+        let was = (0..n).flat_map(|j| (0..n).map(move |i| (i, j))).filter(|&(i, j)| cut(i, j)).map(|(i, j)| ((i, j), o(i))).collect();
+        let e = Entrance {
+            x: 20.0,
+            y: 30.0,
+            width: 4.0,
+            depth: 4.0,
+            floor: 0.0,
+            was: Arc::new(was),
+            ..Entrance::options(&serde_json::json!({}))
+        };
+        let hm = Heightmap { spacing: sp, width: n as usize, height: n as usize, data, entrances: vec![e], ..plain() };
+        let same = |a: [f32; 3], b: [f32; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-5);
+        // (the notch's side wall, y 33.125: a cut sample with uncut ones beside it, lit as the cliff's face)
+        let wall = [21.25, 33.125];
+        assert!(same(hm.normal(wall[0], wall[1]), hm.uncut_normal(wall[0], wall[1])) && hm.normal(wall[0], wall[1])[0] < -0.5);
+        // (deep in the cut, its floor, lit as itself; the roof over it is drawn as the cliff)
+        let floor = [22.5, 30.0];
+        assert!(hm.normal(floor[0], floor[1])[2] > 0.999 && hm.uncut_normal(floor[0], floor[1])[2] < 0.999);
+        // (far from it, as before)
+        assert!(same(hm.normal(5.0, 5.0), hm.uncut_normal(5.0, 5.0)));
     }
 
     #[test]
