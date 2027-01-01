@@ -35,7 +35,7 @@ kind stays within the design's budget and under 60 a placement.
 | `rapids` | `lsp_rapids` | always | 6 | 6 | 6 | `plc_j02`'s small fountain | `fxpa_splash` |
 | `fireflies` | `lsp_fireflies` | night only | 0 | 18 | 18 | `c_fairy`'s fairy dust | `lspt_firefly` |
 | `motes` | `lsp_motes` | day only | 30 | 0 | 30 | `c_drgfaerie`'s fairy dust, slowed | `lspt_motes` |
-| `leaves` | `lsp_leaves` | always | 4 | 4 | 4 a tree | `fx_leaf` | `fxpa_leaf` |
+| `leaves` | `lsp_leaves` | always | 9 | 9 | 9 a tree | `fx_leaf`, falling as `fx_snow` does | `fxpa_leaf` |
 | `snow` | `lsp_snowgust` | always | 56 | 56 | 60 | `fx_snow`, blown sideways | `fxpa_dot01` |
 | `sand` | `lsp_sandblow` | always | 18 | 18 | 18 | `fx_step_dust`'s tinted smoke | `lspt_sandstrk` |
 | `embers` | `lsp_embers` | always | 15 | 15 | 15 | `c_fire`'s sparks | `fxpa_flare` |
@@ -48,7 +48,9 @@ The models are written from scratch: no stock model is copied. *Derived from* na
 - **Direction:** snow and sand blow along the model's +x, and the light shafts lean towards it. A placement's bearing turns them
   downwind, or away from the sun.
 - **Mist and spray** float at the placement's height: place them on the water's surface.
-- **Leaves** fall from 4 m, under a tree's crown: started higher, they spent their life inside it. **Embers** start 0.6 m up, over
+- **Leaves** start 6 m up, or where a placement's `lift` puts them: the editor lifts each into its tree's crown, 1.5 m over
+  its lowest leaves. They sink at steady speeds of their own, as `fx_snow` falls: pulled down by `mass`, they fell together, one
+  band a second. **Embers** start 0.6 m up, over
   a fire's flames. **Ground fog** lies flat 1 m up: lower, rolling ground hid most of each 10 m sprite.
 - **Sand** is small (half a metre to a metre), starts 0.6 m up and is drawn with motion blur, stretched along its travel, so
   it streams downwind in streaks. Drawn as a camera-facing puff a metre or two across, half of it sunk in the ground, each

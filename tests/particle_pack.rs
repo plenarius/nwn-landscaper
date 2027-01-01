@@ -95,7 +95,7 @@ fn every_kind_matches_its_model() {
             let tex = e.texture.as_deref().unwrap_or("");
             assert!(own.contains(&tex) || stock.contains(&tex), "{id}: {node}'s texture {tex} is neither the pack's nor listed as stock");
             // Particles fall (or rise) by `mass`, as the stock models' do; `grav` only pulls a point-to-point emitter's towards
-            // its target. The leaves had theirs in `grav` and hung 4 m up.
+            // its target. The leaves had theirs in `grav` and hung in the air.
             if e.flags & 0x1 == 0 {
                 assert_eq!(value(&m, node, "grav"), [0.0], "{id}: {node} isn't point-to-point, so its grav does nothing: use mass");
             }

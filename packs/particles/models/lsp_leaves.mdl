@@ -9,7 +9,8 @@ node dummy lsp_leaves
 endnode
 node emitter leaves
   parent lsp_leaves
-  position 0 0 4
+  position 0 0 6
+  orientation 0 1 0 3.14159
   update Fountain
   render Normal
   blend Normal
@@ -35,20 +36,20 @@ node emitter leaves
   splat 0
   inherit_part 0
   birthrate 1
-  lifeExp 4
+  lifeExp 9
   colorStart 1 1 1
   colorEnd 1 1 1
-  alphaStart 1
-  alphaEnd 0.8
+  alphaStart 0.5
+  alphaEnd 1
   sizeStart 0.8
   sizeEnd 0.8
-  velocity 0.1
-  randvel 0.3
-  spread 3.14
+  velocity 1.2
+  randvel 0.6
+  spread 0.8
   grav 0
   drag 0
-  particleRot 0.4
-  mass 1
+  particleRot 0.6
+  mass 0
   fps 0
   frameStart 0
   frameEnd 15
