@@ -15,7 +15,7 @@ one every 2.5 m of its width: you don't place that.
    - mist on water, more where the water is wide;
    - spray where water drops;
    - leaves under trees: one near the trunk of a small tree, and over a big crown one for each 4 by 4 m of it, so the
-     leaves fall all round the tree, each starting in its tree's crown, just over its lowest leaves;
+     leaves fall all round the tree, each starting in its tree's crown, 1.5 m over its lowest leaves;
    - fireflies on grass within 10 m of water;
    - motes and light shafts in gaps in the trees and at cave mouths;
    - sand on dune crests, snow on ridges, ground fog in hollows.
