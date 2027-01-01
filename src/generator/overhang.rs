@@ -152,6 +152,8 @@ pub(super) struct Overhang {
     trees: HashMap<(usize, usize), Vec<usize>>,
     /// The fade material of each texture the halo's tree models use.
     materials: BTreeMap<String, String>,
+    /// The textures of those models that are left out: see [`crate::models::reads_screen`].
+    unseen: HashSet<String>,
     /// Those of walls with moss or soil on, or brighter or darker than their texture (by how much, percent).
     mossy: BTreeMap<(String, i16), String>,
     /// The atlases of the models drawn as cards, and each one's number.
@@ -224,7 +226,7 @@ impl Overhang {
         }
         let (mut trees, mut materials, mut atlases): (HashMap<_, Vec<usize>>, BTreeMap<_, _>, BTreeMap<String, (Arc<Atlas>, usize)>) =
             Default::default();
-        let mut mossy = BTreeMap::new();
+        let (mut mossy, mut unseen) = (BTreeMap::new(), HashSet::new());
         if let Some(scene) = objects::scene() {
             // (each with what it costs its tile: its triangles, a card tree's as few as its cards)
             let mut drawn: Vec<(usize, f32, f32, usize)> = Vec::new();
@@ -271,6 +273,11 @@ impl Overhang {
                     }
                 }
                 for (texture, _, _, _) in &o.groups {
+                    // (the fade's material would draw what its shader reads off the screen as a solid block)
+                    if crate::models::game().is_ok_and(|g| crate::models::reads_screen(g, texture)) {
+                        unseen.insert(texture.to_ascii_lowercase());
+                        continue;
+                    }
                     let n = materials.len();
                     materials.entry(texture.to_ascii_lowercase()).or_insert_with(|| format!("{}_f{n}", tileset_name()));
                 }
@@ -288,7 +295,7 @@ impl Overhang {
                 .and_then(|p| p.ceiling_paints().first().map(|c| (c.bitmap.clone(), c.repeat.metres)))
                 .unwrap_or_else(|| ("ttr01_rock00".to_string(), paint::TEXTURE_METRES))
         });
-        Ok(Some(Overhang { hm, k, fine, trees, materials, mossy, atlases, ceiling, counts: Counts::default() }))
+        Ok(Some(Overhang { hm, k, fine, trees, materials, unseen, mossy, atlases, ceiling, counts: Counts::default() }))
     }
 
     /// Whether coarse cell (ci, cj) is drawn fine: a shore runs through it (wet and dry samples in it), or the coarse grid misses its
@@ -707,7 +714,7 @@ impl Overhang {
             self.counts.model_trees.fetch_add(1, Ordering::Relaxed);
             let smooth = !o.normals.is_empty();
             for (k, (texture, first, count, hint)) in o.groups.iter().enumerate() {
-                if *count == 0 {
+                if *count == 0 || self.unseen.contains(&texture.to_ascii_lowercase()) {
                     continue;
                 }
                 let b = models.get(i, k, mdl::Look::new(texture, *hint, false, o.glow.get(k), smooth));

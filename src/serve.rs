@@ -30,6 +30,7 @@ mod packs;
 mod previews;
 mod query;
 mod scripts;
+mod seasons;
 mod service;
 mod session;
 mod skies;

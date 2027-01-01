@@ -187,7 +187,7 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
             }
         }
         // What each ground sample of an imported area walked as in its original tiles (surfacemat rows, one byte a sample, base64),
-        // its tileset and its textures by share: the AI's rules keep off a dock's planks, and a rebuild keeps the area's look. Read only.
+        // its tileset, its textures by share and which of them each sample shows: the AI's rules keep off a dock's planks, and a rebuild keeps the area's look. Read only.
         (Method::Get, "/api/import-ground") => {
             let name = query.text("name");
             if !area_name_ok(&name) {
@@ -196,7 +196,8 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                 match guard_assignment(&name, &[]).and_then(|()| crate::import::ground_surfaces(&crate::paint::import_dir(&name))) {
                     Ok(g) => {
                         use base64::Engine as _;
-                        let surface = base64::engine::general_purpose::STANDARD.encode(&g.surface);
+                        let b64 = base64::engine::general_purpose::STANDARD;
+                        let (surface, texture) = (b64.encode(&g.surface), b64.encode(&g.texture));
                         let textures: Vec<_> = g
                             .textures
                             .iter()
@@ -209,7 +210,9 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
                             .and_then(|v| v["tileset"].as_str().map(str::to_string));
                         json_response(
                             200,
-                            &serde_json::json!({ "nx": g.nx, "ny": g.ny, "surface": surface, "textures": textures, "tileset": tileset }),
+                            &serde_json::json!({
+                                "nx": g.nx, "ny": g.ny, "surface": surface, "texture": texture, "textures": textures, "tileset": tileset,
+                            }),
                         )
                         .with_header(response_header("Cache-Control", "no-store"))
                     }

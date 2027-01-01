@@ -83,6 +83,9 @@ impl Painter {
         let mut images: HashMap<PathBuf, (std::sync::Arc<mg_image::Rgba>, [u8; 20])> = HashMap::new();
         for o in hm.objects.iter().filter(|o| o.model.starts_with(paint::IMPORT)) {
             let Some(name) = o.model.strip_prefix(paint::IMPORT).and_then(|r| r.split(':').next()) else { continue };
+            if painted_over(&hm, name) {
+                continue;
+            }
             let Ok(flat) = models::flat(models::game()?, &o.model) else { continue };
             let Some(d) = &flat.decal else { continue };
             let path = paint::import_dir(name).join(&d.file);
@@ -817,6 +820,14 @@ fn near(tx: usize, ty: usize) -> impl Iterator<Item = (usize, usize)> {
     (tx.saturating_sub(1)..=tx + 1).flat_map(move |x| (ty.saturating_sub(1)..=ty + 1).map(move |y| (x, y)))
 }
 
+/// Whether import `name`'s ground was the area's and has all been painted over. Its ground patches are pieces of that ground, so
+/// they go with it.
+fn painted_over(hm: &heightmap::Heightmap, name: &str) -> bool {
+    let ground = |id: &String| id.strip_prefix(paint::IMPORT) == Some(name);
+    let Some(m) = hm.palette.iter().position(ground).map(|m| m as u8) else { return false };
+    !hm.materials.contains(&m) && !hm.blend.iter().any(|b| b[0] == m && b[1] > 0)
+}
+
 /// What soft.rs needs of palette entry `id`'s texture.
 fn look(id: &str, t: &paint::Texture) -> soft::Look {
     let mean = soft::luminance(t.mean);
@@ -1512,6 +1523,23 @@ mod tests {
             }));
         });
         assert!(imported.baked(1, 0) && imported.blend_paints(1, 0).is_none());
+    }
+
+    #[test]
+    fn an_import_s_ground_patches_go_when_its_ground_is_all_painted_over() {
+        let hm = |change: &dyn Fn(&mut heightmap::Heightmap)| {
+            painter(|hm, _| {
+                hm.palette.push("@import:bay".into());
+                change(hm);
+            })
+            .hm
+        };
+        assert!(painted_over(&hm(&|_| {}), "bay"), "none of its ground is left");
+        assert!(!painted_over(&hm(&|hm| hm.materials[3] = 2), "bay"), "some is left");
+        let under = |weight| hm(&|hm| hm.blend = vec![[2, weight]; hm.materials.len()]);
+        assert!(!painted_over(&under(9), "bay"), "some shows through a soft edge");
+        assert!(painted_over(&under(0), "bay"), "no weight: no second texture");
+        assert!(!painted_over(&hm(&|_| {}), "town"), "a thing brought from another import keeps its patch");
     }
 
     #[test]

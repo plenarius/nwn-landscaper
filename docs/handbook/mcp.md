@@ -100,6 +100,7 @@ part it changed, the objects added).
 | `room`, `ramp`, `water_add`, `water_level`, `water_drain` | Rooms in a cave, ramps, and water |
 | `draw_descent` | A cave's way down of several floors: halls side by side, each lower than the last, joined by walkable ramps; it says where each hall is and how deep |
 | `edit_by_rule` | Paint, raise, lower, scatter or replace one texture with another wherever the ground meets conditions (slope, height, distance from water, cliffs, objects or a texture), broken into patches by noise (below) |
+| `modernise_brief`, `modernise` | Give an imported area new trees and ground in one go, its layout kept (below) |
 | `rebuild_brief`, `clear_for_rebuild`, `move_originals`, `remove_originals`, `refill_band`, `check_paths` | Rebuild an imported area on a clean slate in its spirit, its transitions kept and joined (below) |
 | `fill_ambience`, `place_ambience`, `clear_ambience` | Particles where the area calls for them (mist, fireflies, light shafts), or one kind at points; birds. Its pictures sketch them as dots |
 | `place_objects`, `scatter`, `remove_objects` | Objects one by one, or scattered along a stroke from a seed; `scatter` with `creatures` strews placed creatures instead (at most 20 a call) |
@@ -118,6 +119,20 @@ part it changed, the objects added).
 | `review_area` | The area reviewed as a player would find it before the work is called done: eye-level pictures at each transition and entrance, past each edge (in a cave, of its halls), of its walls and along the roads, and checks for streaks past the edge, floating or sunk objects, bare steep faces, empty ground and the paths; and what the game will make of it that no picture shows: its sky as the module's `skyboxes.2da` gives it, where each door and transition leads (on a server with the review service), and models the engine can't load; the area's looks to match come after its pictures, to judge them against |
 | `look_in_game` | The area as the game draws it (below) |
 | `export_area` | Builds the area into its module, once a person in the chat has asked for it or said yes: it reads the chat itself, and asks there when nobody has. A yes covers the areas it was asked for or names, for half an hour. It never publishes |
+
+## Modernise an imported area
+
+An old area keeps its layout, paths, buildings and transitions, and gets new trees and ground. The AI chooses the trees and
+textures; the tool puts them where the old ones were.
+
+- **`modernise_brief`** reads the area and changes nothing: its trees by kind and height, its forest walls, the trees it has as
+  placeables, and its ground textures by share and colour.
+- **`modernise`** takes each old tree out, found by its trunk, and plants one of the chosen models on the same spot, of its kind
+  and near its height. It paints one meadow over the ground picture, with the paths, fields and paving the AI names where they
+  were, and grows and plants the scenery past the edge. The tiles' rocks and cliff feet stay as they are.
+- **Ways through are checked** before and after. A narrow strip only the old tiles let a player along is widened, and anything
+  that can't be reached any more is told.
+- **Trees players harvest stay:** a tree placeable with a script, or that can be used, is told as in use.
 
 ## Rebuild an imported area
 
@@ -155,6 +170,8 @@ seconds), each one after takes a fraction of a second. Without a GPU it draws in
   Without one it says so; the other tools work as before.
 - **It only reads:** the hidden page asks the engine for textures, models and the import's objects, and saves nothing.
 - **What it can't draw it names:** creatures need a team server, which has their looks.
+- **Seasons:** `seasons` shows each picture in spring, summer, autumn or winter: season trees in their materials' colours, the grass
+  turned, snow on what faces up. It is a sketch: in the game the trees' own shaders draw the seasons. `review_area` has it too.
 - **Torches burn in it:** the flames and smoke of doors, placeables and objects not baked into the ground are drawn, held at one
   moment, so the same area gives the same picture. The light they throw on the ground isn't drawn, nor is the weather.
 - **It is the editor's drawing,** not the game's: for that, `look_in_game`.
