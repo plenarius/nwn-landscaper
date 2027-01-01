@@ -325,7 +325,7 @@ pub fn lip(e: &Entrance, v: f32) -> f32 {
     if e.kind.square() {
         return FACE;
     }
-    // (straight across from just inside its sides out: a lip slanting where it meets the face shows the rock's paint turned)
+    // (straight across from 0.4 m inside its sides out: a lip slanting where it meets the face shows the rock's paint turned)
     let (s, m) = (seed(e), (e.width / 2.0 - 0.4).max(0.0));
     let w = v.clamp(-m, m);
     LIP + 0.22 * (2.3 * w + s).sin() + 0.13 * (5.1 * w + 2.0 * s).sin()
@@ -502,7 +502,7 @@ pub fn roof_ground(e: &Entrance, x: f32, y: f32, sign: f32, height: &dyn Fn(f32,
     }
     let ((tx, ty), hw, k) = (e.tile(), e.width / 2.0, cliff(e, height));
     let (lat, back) = (hw + OWN_FROM - v.abs(), e.depth + OWN_FROM - u);
-    // (a cliff's: its own place, but over the floor inside the mouth, whose paint and shade are the cave's inside, the ground just
+    // (a cliff's: its own place, but over the floor inside the mouth, whose paint and shade are the cave's inside, the ground 1.4 m
     // past it beside it: a column further out was another part of a brink that curves. Not the top behind it where that is nearer:
     // a triangle reading one at a corner and the other at the next smeared the floor's dark across it)
     let (bx, by) = if e.kind == Kind::Waterfall || k == 0.0 {
