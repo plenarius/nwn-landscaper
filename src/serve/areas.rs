@@ -179,18 +179,22 @@ pub(super) fn guard_assignment(name: &str, referenced: &[String]) -> Result<()> 
     Ok(())
 }
 
-/// A new (not imported) area can't take an existing area's name or tag. Refused, too, when the module's area list isn't
-/// available (a review service that has never answered): the name can't be checked.
+/// A new (not imported) area can't take an existing area's name or tag, unless it is that area's resref (and no other's tag)
+/// and the builder is assigned that area, whose publish it replaces: as a canvas's piece may. Their own new area stays theirs to
+/// change once it is published. Refused, too, when the module's area list isn't available (a review service that has never
+/// answered): the name can't be checked.
 pub(super) fn guard_new_name(name: &str) -> Result<()> {
     // (An invitee only ever saves the owner's existing area, through its live session.)
-    if !crate::workspace::acting_admin()
-        && crate::workspace::guest_of().is_none()
-        && crate::import::recorded(name)?.is_none()
-        && crate::import::production_name(name)?
-    {
-        return Err(Denied::ProductionName(name.to_string()).into());
+    if crate::workspace::acting_admin() || crate::workspace::guest_of().is_some() || crate::import::recorded(name)?.is_some() {
+        return Ok(());
     }
-    Ok(())
+    let taken = crate::import::production_areas(name)?;
+    if taken.is_empty()
+        || (taken.iter().all(|a| a.eq_ignore_ascii_case(name)) && crate::assignments::allows(&crate::workspace::acting_user(), name)?)
+    {
+        return Ok(());
+    }
+    Err(Denied::ProductionName(name.to_string()).into())
 }
 
 /// The imports an area refers to (`@import:<name>` in its paint or objects).

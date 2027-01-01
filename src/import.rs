@@ -41,7 +41,9 @@ use mg_rules::GameData;
 pub use self::as_imported::{FixedGround, as_imported, tri_key};
 pub use self::doorways::{Sills, doorways};
 pub use self::files::{ground_surfaces, pick_at, shrink};
-pub use self::original::{KEPT, adopt, legacy_tiles, original, production_name, recorded, remove_imports_of, risen_since};
+pub use self::original::{
+    KEPT, adopt, legacy_tiles, original, production_areas, production_name, recorded, remove_imports_of, risen_since,
+};
 use self::picture::{fill_gaps, fill_holes, inpaint, load_texture, patch, pick_blocks, raster, sample};
 pub use self::source::{Source, import_to, reimport_to, run, sources};
 pub use self::swap::{Choice, fits, game_for, refresh_keep, swap};
