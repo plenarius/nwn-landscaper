@@ -39,16 +39,16 @@ node emitter leaves
   colorStart 1 1 1
   colorEnd 1 1 1
   alphaStart 1
-  alphaEnd 0.6
+  alphaEnd 0.8
   sizeStart 0.8
   sizeEnd 0.8
-  velocity 0.2
+  velocity 0.1
   randvel 0.3
   spread 3.14
-  grav 0.75
+  grav 0
   drag 0
   particleRot 0.4
-  mass 0
+  mass 1
   fps 0
   frameStart 0
   frameEnd 15
