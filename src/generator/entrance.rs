@@ -279,6 +279,19 @@ const SIDE: f32 = 0.3;
 fn side(e: &Entrance) -> f32 {
     if e.kind == Kind::Barrow { 1.2 } else { SIDE }
 }
+/// How far past the opening's sides a cliff cave's rock reaches, down to its floor (m): past the last sample the editor's carve
+/// cuts.
+const JAMB: f32 = 1.25;
+/// Whether entrance `e`, how far (0 to 1) `cliff` its hill is a cliff, has jambs: a cave cut into a cliff's rock reaches [`JAMB`]
+/// past its opening, its sides down to its floor ([`scenery`]), over the ground's walls up from its floor, which the height grid
+/// leaves up to a sample past the opening, slanting (js/entrance.js `jambs`).
+fn jambs(e: &Entrance, cliff: f32) -> bool {
+    !e.kind.square() && !matches!(e.kind, Kind::Sinkhole | Kind::Waterfall) && cliff > 0.0
+}
+/// [`side`] of entrance `e`, `cliff` as [`jambs`]' (js/entrance.js `sideAt`).
+fn side_at(e: &Entrance, cliff: f32) -> f32 {
+    if jambs(e, cliff) { JAMB } else { side(e) }
+}
 /// The roof's least thickness.
 const THICK: f32 = 0.7;
 /// How far out beside and behind the opening the ground is read for the roof.
@@ -397,7 +410,7 @@ fn cliff(e: &Entrance, height: &dyn Fn(f32, f32) -> f32) -> f32 {
 /// Past the rock's sides and back (out to [`reach_of`]) it runs on to the ground, a little under it.
 pub fn top(e: &Entrance, u: f32, v: f32, height: &dyn Fn(f32, f32) -> f32) -> f32 {
     let k = cliff(e, height);
-    let (vr, r) = (e.width / 2.0 + side(e), reach_of(e, k));
+    let (vr, r) = (e.width / 2.0 + side_at(e, k), reach_of(e, k));
     let vo = vr + r;
     let (u0, u1) = (if e.kind.square() { FACE } else { LIP }, e.depth + r);
     let s = ((u - u0) / (u1 - u0)).clamp(0.0, 1.0);
@@ -530,8 +543,8 @@ pub fn roof_normal(e: &Entrance, x: f32, y: f32, height: &dyn Fn(f32, f32) -> f3
     let l = (gx * gx + gy * gy + 1.0).sqrt();
     let own = [-gx / l, -gy / l, 1.0 / l];
     let (u, v) = e.local(x, y);
-    let (vr, k) = (e.width / 2.0 + side(e), cliff(e, height));
-    let r = reach_of(e, k);
+    let k = cliff(e, height);
+    let (vr, r) = (e.width / 2.0 + side_at(e, k), reach_of(e, k));
     let out = if r > 0.0 { ((u - e.depth).max(v.abs() - vr) / r).clamp(0.0, 1.0) } else { 0.0 };
     // (and where it lies on the cliff as it was: the ground beside the notch is lit as that face too, [`hidden_cut`])
     let on = if k > 0.0 {
@@ -571,7 +584,7 @@ pub fn hidden_cut(
         if k == 0.0 {
             continue;
         }
-        let (vr, r) = (e.width / 2.0 + side(e), reach_of(e, k));
+        let (vr, r) = (e.width / 2.0 + side_at(e, k), reach_of(e, k));
         for (&(i, j), &h) in e.was.iter() {
             if i < 0 || j < 0 || i >= size[0] as i64 || j >= size[1] as i64 || sample(i, j) >= h - 1e-4 {
                 continue;
@@ -592,7 +605,8 @@ pub fn hood_top(entrances: &[Entrance], x: f32, y: f32, height: &dyn Fn(f32, f32
         .iter()
         .filter_map(|e| {
             let (u, v) = e.local(x, y);
-            let (r, vr) = (reach_of(e, cliff(e, height)), e.width / 2.0 + side(e));
+            let k = cliff(e, height);
+            let (r, vr) = (reach_of(e, k), e.width / 2.0 + side_at(e, k));
             if u > e.depth + r || v.abs() > vr + r || u < lip(e, v) {
                 return None;
             }
@@ -902,8 +916,9 @@ fn quad(out: &mut Vec<[[f32; 3]; 3]>, q: [[f32; 3]; 4], facing: [f32; 3]) {
 
 /// The scenery of entrance `e` on the ground `height` gives: the roof follows the slope it cuts into.
 pub fn scenery(e: &Entrance, height: &dyn Fn(f32, f32) -> f32) -> Scenery {
-    let (nu, nv) = (((e.depth - LIP) / 0.5).ceil() as usize, ((e.width + 2.0 * side(e)) / 0.5).ceil() as usize);
-    let vr = e.width / 2.0 + side(e);
+    let k = cliff(e, height);
+    let (nu, nv) = (((e.depth - LIP) / 0.5).ceil() as usize, ((e.width + 2.0 * side_at(e, k)) / 0.5).ceil() as usize);
+    let (vr, hw) = (e.width / 2.0 + side_at(e, k), e.width / 2.0);
     let (a, _) = e.axes();
     let out = [-a[0], -a[1], 0.0];
     let world = |u: f32, v: f32, z: f32| {
@@ -916,6 +931,17 @@ pub fn scenery(e: &Entrance, height: &dyn Fn(f32, f32) -> f32) -> Scenery {
     let mut cols: Vec<f32> = (0..=nv).map(|j| -vr + j as f32 * 2.0 * vr / nv as f32).filter(|v| v.abs() > MIDDLE).collect();
     let mid = cols.iter().position(|&v| v > 0.0).unwrap_or(cols.len());
     cols.splice(mid..mid, [-MIDDLE, MIDDLE]);
+    // (a cliff cave's sides, JAMB past its opening, down to its floor: columns at the opening's edges, the jambs' inner faces)
+    let jamb = jambs(e, k);
+    if jamb {
+        for v in [-hw - 0.05, -hw, hw, hw + 0.05] {
+            if !cols.iter().any(|c| (c - v).abs() < 0.02) {
+                cols.push(v);
+            }
+        }
+        cols.sort_by(f32::total_cmp);
+    }
+    let low = |u: f32, v: f32| if jamb && v.abs() > hw + 0.03 { -0.1 } else { under(e, u, v) };
     let nc = cols.len() - 1;
     let uv_at = |i: usize, j: usize| {
         let v = cols[j];
@@ -923,10 +949,13 @@ pub fn scenery(e: &Entrance, height: &dyn Fn(f32, f32) -> f32) -> Scenery {
         (l + i as f32 * (e.depth - l) / nu as f32, v)
     };
     let mut sc = Scenery { top: Vec::new(), rock: Vec::new(), back: Vec::new(), parts: Vec::new() };
+    let (_, b) = e.axes();
     for i in 0..nu {
         for j in 0..nc {
             let c = [uv_at(i, j), uv_at(i + 1, j), uv_at(i + 1, j + 1), uv_at(i, j + 1)];
-            quad(&mut sc.rock, c.map(|(u, v)| world(u, v, under(e, u, v))), [0.0, 0.0, -1.0]);
+            // (down, and a jamb's inner face in towards the opening)
+            let s = -(cols[j] + cols[j + 1]).signum();
+            quad(&mut sc.rock, c.map(|(u, v)| world(u, v, low(u, v))), [b[0] * s, b[1] * s, -1.0]);
         }
     }
     // The top: the rock's grid, and rows and columns on past its sides and back out to the hill ([`reach_of`]).
@@ -954,8 +983,8 @@ pub fn scenery(e: &Entrance, height: &dyn Fn(f32, f32) -> f32) -> Scenery {
         let (u0, v0) = uv_at(0, j);
         let (u1, v1) = uv_at(0, j + 1);
         let q = [
-            world(u0, v0, under(e, u0, v0)),
-            world(u1, v1, under(e, u1, v1)),
+            world(u0, v0, low(u0, v0)),
+            world(u1, v1, low(u1, v1)),
             world(u1, v1, top(e, u1, v1, height)),
             world(u0, v0, top(e, u0, v0, height)),
         ];
@@ -963,13 +992,12 @@ pub fn scenery(e: &Entrance, height: &dyn Fn(f32, f32) -> f32) -> Scenery {
     }
     // Its two ends, from its underside up to the top, facing out to the side: where its lip stands out past the face, the notch
     // showed through as a crack seen from the side.
-    let (_, b) = e.axes();
     for i in 0..nu {
         for j in [0, nc] {
             let ((u0, v0), (u1, v1)) = (uv_at(i, j), uv_at(i + 1, j));
             let q = [
-                world(u0, v0, under(e, u0, v0)),
-                world(u1, v1, under(e, u1, v1)),
+                world(u0, v0, low(u0, v0)),
+                world(u1, v1, low(u1, v1)),
                 world(u1, v1, top(e, u1, v1, height)),
                 world(u0, v0, top(e, u0, v0, height)),
             ];
@@ -980,7 +1008,6 @@ pub fn scenery(e: &Entrance, height: &dyn Fn(f32, f32) -> f32) -> Scenery {
     }
     // The dark back: the arch's shape, at the back wall.
     let ub = e.depth - 0.05;
-    let hw = e.width / 2.0;
     for j in 0..nv {
         let (v0, v1) = (-hw + j as f32 * e.width / nv as f32, -hw + (j + 1) as f32 * e.width / nv as f32);
         let q = [world(ub, v0, -0.1), world(ub, v1, -0.1), world(ub, v1, under(e, ub, v1)), world(ub, v0, under(e, ub, v0))];
@@ -2088,7 +2115,7 @@ mod tests {
         // (-0 as 0, as JavaScript prints it)
         let f = |v: f32| format!("{:.4}", (v * 1e4).round() / 1e4 + 0.0);
         let pins = [(-0.5, 0.0), (1.0, 0.0), (3.0, 1.5), (4.5, 0.0), (2.0, 2.6), (2.0, 3.5), (0.0, 4.2), (-0.3, 2.5)];
-        assert_eq!(pins.map(|(u, v)| f(top(&e, u, v, &h))).join(" "), "3.4451 7.5800 8.0800 8.0648 8.0709 8.0436 1.8451 1.7697");
+        assert_eq!(pins.map(|(u, v)| f(top(&e, u, v, &h))).join(" "), "3.4451 7.5800 8.0800 8.0648 8.0800 8.0724 3.8012 1.8776");
         let pts = [(19.6, 30.0), (21.0, 31.5), (22.0, 27.5), (24.9, 30.0), (20.5, 33.6)];
         let read_at = pts.map(|(x, y)| {
             let (bx, by) = roof_ground(&e, x, y, roof_side(&e, x, y), &h);
@@ -2098,13 +2125,13 @@ mod tests {
         let normals = pts.map(|(x, y)| roof_normal(&e, x, y, &h, &|_, _| [0.0, 0.0, 1.0]).map(f).join(","));
         assert_eq!(
             normals.join(" "),
-            "-0.3212,-0.3191,0.8916 -0.9578,0.0000,0.2873 0.0000,0.0000,1.0000 0.0000,0.0000,1.0000 0.0000,0.0000,1.0000"
+            "-0.3212,-0.3191,0.8916 -0.9578,0.0000,0.2873 0.0000,0.0000,1.0000 0.0000,0.0000,1.0000 -0.1087,0.0007,0.9941"
         );
         let sc = scenery(&e, &h);
         let sum = |t: &[[[f32; 3]; 3]]| (t.iter().flatten().flatten().map(|v| f64::from(*v)).sum::<f64>() / 10.0).round() as i64 * 10;
         assert_eq!(
             format!("top:{} sum:{} rock:{} sum:{}", sc.top.len(), sum(&sc.top), sc.rock.len(), sum(&sc.rock)),
-            "top:630 sum:113190 rock:282 sum:45730"
+            "top:870 sum:156340 rock:458 sum:72950"
         );
         let hidden = hidden_cut(std::slice::from_ref(&e), [81, 81], &|i, j| h(i as f32 * SAMPLE, j as f32 * SAMPLE), &h);
         assert_eq!(hidden.len(), 99);

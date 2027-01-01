@@ -479,10 +479,15 @@ pub(super) fn tile_model(
                 for t in verts.as_chunks::<3>().0 {
                     let f = face_normal(*t);
                     let l = (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt().max(1e-12);
+                    // (the rock's sides, upright and facing across the mouth, a jamb's inside: read at the face, lit and painted as
+                    // it across a turn of the corner, they streaked) (js/view.js `groundRoof`)
+                    let across = rock && (f[2] / l).abs() < 0.5 && ((f[0] * e.dir.cos() + f[1] * e.dir.sin()) / l).abs() < 0.5;
                     for v in t {
                         let (x, y) = (v[0] + ox, v[1] + oy);
                         let side = entrance::roof_side(e, x, y);
-                        let (bx, by) = if rock {
+                        let (bx, by) = if across {
+                            (x, y)
+                        } else if rock {
                             entrance::rock_ground(e, x, y, side, &height)
                         } else {
                             entrance::roof_ground(e, x, y, side, &height)
