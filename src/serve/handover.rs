@@ -7,7 +7,7 @@
 //! in `deleted/`, as a delete leaves one.
 //!
 //! What moves, from the old workspace to the same place in the new one (found as export and publish find their inputs):
-//! - the working copy (`areas/<name>.json`, its `.bak` and underlay pictures);
+//! - the working copy (`areas/<name>.json`, its `.bak`, underlay pictures and history);
 //! - everything of the area's in `exports/` (`<name>.json`, `.f32`, `.materials`, `.blend`, the import `<name>.import/` with
 //!   its `source.json`, which makes a publish a rework, the import's pictures, the toolset round trip's files, and
 //!   `<name>.handover.json`, who it was handed over from, which a publish sends): every entry named `<name>.<anything>`;
@@ -308,7 +308,7 @@ fn plan(from: &str, to: &str, name: &str) -> Result<Plan, No> {
         std::fs::read_dir(old.join(dir)).into_iter().flatten().flatten().filter_map(|e| e.file_name().into_string().ok()).collect()
     };
     let areas_dir = old.join("areas");
-    let mut moving = vec![format!("{name}.json"), format!("{name}.json.bak")];
+    let mut moving = vec![format!("{name}.json"), format!("{name}.json.bak"), format!("{name}.history")];
     moving.extend(
         super::underlay::pictures_in(&areas_dir, name)
             .iter()

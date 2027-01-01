@@ -282,7 +282,7 @@ fn an_invitee_edits_the_area_live_and_reaches_nothing_else_of_the_owners() {
     assert!(st == 200 && me.contains(r#""user":"bob""#), "{me}");
 
     // Every other route of alice's workspace is refused, and changes nothing.
-    let forbidden: [(&str, &str); 26] = [
+    let forbidden: [(&str, &str); 28] = [
         ("GET", "/api/areas"),
         ("PUT", "/api/save?name=town"),
         ("DELETE", "/api/area?name=town&base=none"),
@@ -306,6 +306,8 @@ fn an_invitee_edits_the_area_live_and_reaches_nothing_else_of_the_owners() {
         ("GET", "/api/area?name=other"),
         ("POST", "/api/session/join?area=other"),
         ("GET", "/api/session?area=other"),
+        ("GET", "/api/history?area=other"),
+        ("POST", "/api/history/fold?area=town&before=a"),
         ("GET", "/api/invites"),
         ("POST", "/api/invites?area=town&user=carol"),
         ("POST", "/api/invites/revoke?area=town&user=bob"),

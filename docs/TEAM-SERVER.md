@@ -124,7 +124,7 @@ ground or objects; the answer's `used_by` names them), and when the area was sav
 "Requests and concurrency").
 
 - **Set aside, for an admin to bring back:** the working copy (`areas/<name>.json`, with its underlay picture
-  `areas/<name>.underlay`) and the import (`exports/<name>.import/`
+  `areas/<name>.underlay` and its edit history `areas/<name>.history/`) and the import (`exports/<name>.import/`
   and its picture `exports/<name>.import.view.png`), moved as they are into `workspaces/<user>/deleted/<name>-<Unix seconds>/`,
   under the same `areas/` and `exports/` folders. The newest 3 deleted copies of each name stay.
 - **Removed, since an export makes them again:** the copy before the last save (`<name>.json.bak`), the last export
@@ -159,7 +159,7 @@ owner no longer has it. An admin's read-only view of a workspace allows it, sinc
 answers what would move without moving it (the editor's confirmation shows that).
 
 - **Moved,** to the same places in the new workspace, as export and publish read them: the working copy (`areas/<name>.json`,
-  its `.bak` and underlay pictures), every entry of `exports/` named `<name>.<anything>` (the last export's header, heights and
+  its `.bak`, underlay pictures and edit history), every entry of `exports/` named `<name>.<anything>` (the last export's header, heights and
   paint, the import `<name>.import/` with its `source.json`, which makes a publish a rework, the import's pictures, the toolset
   round trip's files), the hak `nwn/hak/<name>.hak` (with the header, it makes the export id a publish sends, so the new owner
   can publish the export as it is) and the module the export installed (`nwn/modules/<module>.mod`, which publish reads the area
@@ -417,7 +417,8 @@ re-import) take turns, one at a time; everything else carries on. On your own ma
   whose area was created separately from the saved copy (its `created` differs). The answer is
   `{ "error": "there is already an area called <name>: open it, pick another name, or replace it", "exists": "<name>" }`, and
   nothing is written. The editor then asks; `&replace=1` replaces the working copy, keeping the old one as
-  `<name>.json.replaced-<Unix seconds>` (on a team server, the newest 3 of them).
+  `<name>.json.replaced-<Unix seconds>` and its edit history as `<name>.history.replaced-<Unix seconds>` (on a team server, the
+  newest 3 of each).
 - **Two tabs or computers on one area don't save over each other.** Opening an area (`GET /api/area`) answers its version in
   the `X-Landscaper-Version` header (16 hex digits of the working copy's FNV-1a hash, or `none` without a working copy), and a
   save answers the new one (`{ "saved", "version" }`). The editor sends the version its area started from with each save

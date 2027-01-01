@@ -332,6 +332,10 @@ fn routes() -> Vec<(&'static str, &'static str, Vec<u8>)> {
         ("PUT", "/api/underlay?name={}", b"\x89PNG\r\n\x1a\n".to_vec()),
         p("GET", "/api/underlay?name={}"),
         p("DELETE", "/api/underlay?name={}"),
+        p("GET", "/api/history?area={}"),
+        p("GET", "/api/history/step?area={}&id=a"),
+        ("POST", "/api/history?area={}", br#"{"steps":[]}"#.to_vec()),
+        p("POST", "/api/history/fold?area={}&before=a"),
         p("GET", "/api/package-download?name={}&whole=1"),
         p("GET", "/api/import/{}"),
         p("GET", "/api/import-file/{}/decal_a.png"),
@@ -1582,6 +1586,48 @@ fn an_underlay_is_kept_beside_its_area_set_aside_with_it_and_not_taken_over_by_a
     let aside = deleted.join(&names_in(&deleted)[0]);
     assert_eq!(names_in(&aside.join("areas")), ["town.json", "town.underlay"]);
     assert!(!areas.join("town.underlay").exists());
+}
+
+#[test]
+fn an_areas_history_is_kept_beside_it_set_aside_with_it_and_not_taken_over_by_a_new_area_of_its_name() {
+    let s = Server::start("history", &[], false);
+    let areas = s.data().join("areas");
+    let step = |id: &str, created: &str| {
+        format!(
+            r#"{{"by":"Ann","created":"{created}","steps":[{{"id":"{id}","head":{{"name":"Raise"}},"record":{{"cmd":{{"type":"stroke"}}}}}}]}}"#
+        )
+    };
+    let add = |id: &str, created: &str| s.editor("POST", "/api/history?area=town&after=", &[], step(id, created).as_bytes());
+    let (st, b) = add("a", "t1");
+    assert!(st == 404 && b.contains("save it first"), "{st}: {b}");
+    assert_eq!(s.editor("PUT", "/api/save?name=town&new=1", &[], &area_json("town", 5, Some("t1"))).0, 200);
+    assert_eq!(s.editor("GET", "/api/history?area=town", &[], b""), (200, r#"{"steps":[],"bytes":0}"#.to_string()));
+    assert_eq!((add("a", "t1").0, add("b", "t1").0), (200, 200));
+    // A save doesn't drop it, and each step's record comes back.
+    assert_eq!(s.editor("PUT", "/api/save?name=town", &[], &area_json("town", 6, Some("t1"))).0, 200);
+    let (_, b) = s.editor("GET", "/api/history?area=town&after=a", &[], b"");
+    assert!(b.contains(r#""id":"b""#) && !b.contains(r#""id":"a""#) && b.contains(r#""by":"Ann""#), "{b}");
+    assert_eq!(s.editor("GET", "/api/history/step?area=town&id=a", &[], b""), (200, r#"{"cmd":{"type":"stroke"}}"#.to_string()));
+    // Folded before b: a is still listed, without its record.
+    assert_eq!(s.editor("POST", "/api/history/fold?area=town&before=b", &[], b"").0, 200);
+    assert_eq!(s.editor("GET", "/api/history/step?area=town&id=a", &[], b"").0, 404);
+    assert_eq!(s.editor("GET", "/api/history/step?area=town&id=b", &[], b"").0, 200);
+    // A new area that replaces town starts its own, and a tab still on the old one adds nothing to it.
+    let (st, b) = s.editor("PUT", "/api/save?name=town&new=1&replace=1", &[], &area_json("town", 5, Some("t2")));
+    assert_eq!(st, 200, "{b}");
+    assert!(names_in(&areas).iter().any(|n| n.starts_with("town.history.replaced-")));
+    assert_eq!(add("c", "t2").0, 200);
+    assert_eq!(add("d", "t1").0, 409);
+    let (_, b) = s.editor("GET", "/api/history?area=town", &[], b"");
+    assert!(b.contains(r#""id":"c""#) && !b.contains(r#""id":"b""#) && !b.contains(r#""id":"d""#), "{b}");
+    // Deleting the area sets it aside with its working copy.
+    let (_, b) = s.editor("PUT", "/api/save?name=town", &[], &area_json("town", 7, Some("t2")));
+    let (st, b) = s.editor("DELETE", &format!("/api/area?name=town&base={}", saved_version(&b)), &[], b"");
+    assert_eq!(st, 200, "{b}");
+    let deleted = s.data().join("deleted");
+    let aside = deleted.join(&names_in(&deleted)[0]);
+    assert_eq!(names_in(&aside.join("areas")), ["town.history", "town.json"]);
+    assert!(!areas.join("town.history").exists());
 }
 
 #[test]

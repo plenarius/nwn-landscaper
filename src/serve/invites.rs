@@ -79,6 +79,10 @@ fn reach(method: &Method, path: &str, query: &Query<'_>) -> Option<Reach> {
     if path == "/api/session" || path.starts_with("/api/session/") {
         return Some(Reach::Area(query.text("area")));
     }
+    // (what an invitee changes goes in the area's history too; serve/history.rs refuses them a fold)
+    if path == "/api/history" || path.starts_with("/api/history/") {
+        return Some(Reach::Area(query.text("area")));
+    }
     if *method != Method::Get && *method != Method::Head {
         return None;
     }
@@ -499,6 +503,8 @@ mod tests {
             get("/api/session?area=town"),
             post("/api/session/join?area=town"),
             post("/api/session/command?area=town&pid=p1"),
+            post("/api/history?area=town"),
+            get("/api/history/step?area=town&id=a"),
             post("/api/session/report?area=town&pid=p1"),
             reach(&Method::Put, "/api/session/snapshot", &Query::new("area=town&pid=p1&seq=2")),
             get("/api/session/events?area=town&pid=p1"),

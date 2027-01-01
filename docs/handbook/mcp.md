@@ -11,7 +11,7 @@ model, and the Landscaper's MCP server is the client's way into the session.
 
 - **In the people list** the AI is marked: `Live: Ann (you), Claude (AI)`.
 - **Its changes** come in as anyone's do, a stroke or a placed object at a time. Your undo takes back only your own changes,
-  and the AI's undo only its own.
+  and the AI's undo only its own. [History](history.md) lists the AI's changes too, and can take back any of them.
 - **The chat** opens at the lower right while the area is shared. Type and press Enter to send; the AI's messages say `(AI)`.
   The × closes it, and **Chat** in the status bar opens it again with how many messages came meanwhile. Everyone in the
   session sees the chat, people and AIs alike. It is plain text, 2,000 characters a message, and the session keeps the last

@@ -175,8 +175,16 @@ struct Participant {
 #[derive(Clone, Debug)]
 enum Note {
     Presence,
-    Saved { seq: u64, version: String, fingerprint: String },
-    Resync { pid: String },
+    Saved {
+        seq: u64,
+        version: String,
+        fingerprint: String,
+    },
+    Resync {
+        pid: String,
+    },
+    /// The area's history has more steps (serve/history.rs).
+    History,
 }
 
 /// A refusal: the HTTP status and the JSON body.
@@ -740,6 +748,15 @@ pub(super) fn busy(name: &str) -> bool {
         close_if_idle(&s);
     }
     busy
+}
+
+/// Tells the editors in area `name`'s session, if one is open, that its history has more steps.
+pub(super) fn history_grew(name: &str) {
+    let s = sessions().get(&areas_dir().join(name)).cloned();
+    if let Some(s) = s {
+        s.lock().note(Note::History);
+        s.wake.notify_all();
+    }
 }
 
 /// The session of `owner`'s area `area`, if one is open (team server; a session's key is its workspace's `areas/` path).
@@ -1395,7 +1412,7 @@ impl EventStream {
                             break;
                         }
                     }
-                    let mut presence = false;
+                    let (mut presence, mut history) = (false, false);
                     let seen = note_no;
                     for (no, n) in st.notes.iter().filter(|(no, _)| *no > seen) {
                         note_no = *no;
@@ -1414,10 +1431,14 @@ impl EventStream {
                                 &serde_json::json!({ "why": "this editor's area differs from the one the session saved" }),
                             ),
                             Note::Resync { .. } => {}
+                            Note::History => history = true,
                         }
                     }
                     if presence {
                         event(&mut out, "presence", &st.presence());
+                    }
+                    if history {
+                        event(&mut out, "history", &serde_json::json!({}));
                     }
                     let said = chat_no;
                     for c in st.chat.iter().filter(|c| c.no > said) {
