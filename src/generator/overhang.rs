@@ -28,7 +28,7 @@ use anyhow::Result;
 use mg_core::ResType;
 
 use super::cards::{self, Atlas, CARD_FROM};
-use super::{Grid, Painter, TILE, WATER_METRES, height, mdl, num, shadow_strength, tiles_x, tiles_y, tileset_name};
+use super::{Grid, Painter, TILE, WATER_METRES, height, mdl, shadow_strength, tiles_x, tiles_y, tileset_name};
 use crate::{heightmap, objects, paint};
 
 /// A coarse cell's side (m).
@@ -173,9 +173,8 @@ fn fade_mtr(bitmap: &str, fs: &str) -> String {
     let (w, h) = (tiles_x() as f32 * TILE, tiles_y() as f32 * TILE);
     format!(
         "// NWN Landscaper: edge scenery, fading to the fog colour past the area's edge\ncustomshadervs ls_lm_vs\ncustomshaderfs {fs}\n\
-         texture0 {bitmap}\nparameter float lsAreaW {}\nparameter float lsAreaH {}\n",
-        num(w),
-        num(h)
+         texture0 {bitmap}\n{}",
+        crate::shared::fade_params([w, h], super::painter::edge_fade())
     )
 }
 

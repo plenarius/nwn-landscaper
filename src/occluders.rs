@@ -34,7 +34,22 @@ struct Tri {
     mask: u32,
     /// The object's index in the scene.
     owner: u32,
+    /// Its object draws its own sun shadow (crate::objects::Placed::own_shadow).
+    own: bool,
 }
+
+/// The light a ray looks for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Light {
+    /// The sun's: an object drawing its own sun shadow lets it all through.
+    Sun,
+    /// The sky's: an object drawing its own sun shadow hides [`OWN_SKY`] of what it would.
+    Sky,
+}
+
+/// How much of the sky an object that draws its own sun shadow hides, of what its surfaces would: its shade under it stays light,
+/// about a bare crown's, as its own shadow takes away the sun's and it may drop its leaves while the map stays.
+pub const OWN_SKY: f32 = 0.5;
 
 const NONE: u32 = u32::MAX;
 
@@ -197,6 +212,7 @@ impl Occluders {
                         du2: [u2[0] - u0[0], u2[1] - u0[1]],
                         mask,
                         owner: owner as u32,
+                        own: p.own_shadow,
                     });
                 }
             }
@@ -378,21 +394,25 @@ impl Occluders {
     }
 
     /// How much light gets from `o` along `d` (unit) to `far` metres: 1 all, 0 none (each surface crossed takes its opacity).
-    pub fn through(&self, o: [f32; 3], d: [f32; 3], far: f32) -> f32 {
-        self.through_but(o, d, far, u32::MAX as usize)
+    pub fn through(&self, o: [f32; 3], d: [f32; 3], far: f32, light: Light) -> f32 {
+        self.through_but(o, d, far, u32::MAX as usize, light)
     }
 
     /// [`Occluders::through`], object `skip` (its index in the scene) letting everything through: a baked object's vertex isn't
     /// shaded by its own triangles.
-    pub fn through_but(&self, o: [f32; 3], d: [f32; 3], far: f32, skip: usize) -> f32 {
+    pub fn through_but(&self, o: [f32; 3], d: [f32; 3], far: f32, skip: usize, light: Light) -> f32 {
         let skip = u32::try_from(skip).unwrap_or(u32::MAX);
         let skip = self.wall.get(&skip).copied().unwrap_or(skip);
         let mut left = 1.0f32;
         self.hits(o, d, far, skip, |t, u, v| {
+            if t.own && light == Light::Sun {
+                return false;
+            }
             let opacity = match t.mask {
                 NONE => 1.0,
                 m => self.masks[m as usize].at(t.uv[0] + u * t.du1[0] + v * t.du2[0], t.uv[1] + u * t.du1[1] + v * t.du2[1]),
             };
+            let opacity = if t.own { opacity * OWN_SKY } else { opacity };
             left *= 1.0 - opacity;
             left < 0.004
         });
@@ -453,6 +473,7 @@ mod tests {
             baked: true,
             placeable: false,
             halo: false,
+            own_shadow: false,
             what: String::new(),
             model: [0; 20],
             positions,
@@ -465,9 +486,21 @@ mod tests {
             |x: f32| vec![[x, 0.0, 5.0], [x + 1.0, 0.0, 5.0], [x + 1.0, 1.0, 5.0], [x, 0.0, 5.0], [x + 1.0, 1.0, 5.0], [x, 1.0, 5.0]];
         let part = |x: f32, what: &str| Placed { what: format!("{}{what}", crate::objects::WALL), ..placed(square(x)) };
         let o = Occluders::build(&[placed(square(9.0)), part(0.0, "a"), part(1.0, "a"), part(2.0, "b")]).expect("triangles");
-        let at = |x: f32, own: usize| o.through_but([x, 0.3, 0.0], [0.0, 0.0, 1.0], 100.0, own);
+        let at = |x: f32, own: usize| o.through_but([x, 0.3, 0.0], [0.0, 0.0, 1.0], 100.0, own, Light::Sky);
         assert_eq!([at(0.5, 2), at(1.5, 1), at(1.5, 2)], [1.0; 3], "its own wall");
         assert_eq!([at(0.5, 0), at(0.5, 3), at(2.5, 1), at(9.5, 1)], [0.0; 4], "anything else");
+    }
+
+    #[test]
+    fn a_model_that_draws_its_own_sun_shadow_lets_the_sun_through_and_hides_half_the_sky() {
+        let square = vec![[0.0, 0.0, 5.0], [1.0, 0.0, 5.0], [1.0, 1.0, 5.0], [0.0, 0.0, 5.0], [1.0, 1.0, 5.0], [0.0, 1.0, 5.0]];
+        let up = [0.0, 0.0, 1.0];
+        let own = Occluders::build(&[Placed { own_shadow: true, ..placed(square.clone()) }]).expect("triangles");
+        // (Off the square's diagonal, so through one triangle.)
+        let at = [0.2, 0.7, 0.0];
+        assert_eq!((own.through(at, up, 100.0, Light::Sun), own.through(at, up, 100.0, Light::Sky)), (1.0, 0.5));
+        let stock = Occluders::build(&[placed(square)]).expect("triangles");
+        assert_eq!([Light::Sun, Light::Sky].map(|l| stock.through(at, up, 100.0, l)), [0.0; 2]);
     }
 
     #[test]
@@ -480,12 +513,12 @@ mod tests {
         }
         let o = Occluders::build(&[placed(ps)]).expect("triangles");
         let up = [0.0, 0.0, 1.0];
-        assert_eq!(o.through([0.5, 0.5, 0.0], up, 100.0), 0.0);
-        assert_eq!(o.through([1.5, 0.5, 0.0], up, 100.0), 1.0);
+        assert_eq!(o.through([0.5, 0.5, 0.0], up, 100.0, Light::Sky), 0.0);
+        assert_eq!(o.through([1.5, 0.5, 0.0], up, 100.0, Light::Sky), 1.0);
         // Not as far as it, or starting above it.
-        assert_eq!(o.through([0.5, 0.5, 0.0], up, 4.0), 1.0);
-        assert_eq!(o.through([0.5, 0.5, 6.0], up, 100.0), 1.0);
-        assert_eq!(o.through([20.1, 0.1, 0.0], up, 100.0), 0.0);
+        assert_eq!(o.through([0.5, 0.5, 0.0], up, 4.0, Light::Sky), 1.0);
+        assert_eq!(o.through([0.5, 0.5, 6.0], up, 100.0, Light::Sky), 1.0);
+        assert_eq!(o.through([20.1, 0.1, 0.0], up, 100.0, Light::Sky), 0.0);
     }
 
     #[test]

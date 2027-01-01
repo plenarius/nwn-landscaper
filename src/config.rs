@@ -24,6 +24,9 @@
 //!   bed 0.6 to 1.2 m deep), when an area doesn't choose one; see [`deep_water_short_surface`]. Default: none, the band off.
 //! - `LANDSCAPER_SHORT_SWIM_DEPTHS`: the bed depths the short swimmers' row lies between, `0.6,1.35`, when an area doesn't choose
 //!   its own (crate::export_settings). Default: 0.6 and 1.2 m.
+//! - `LANDSCAPER_OWN_SHADOW_SHADERS`: the fragment shaders (comma separated) of models that draw their own sun shadow, for a
+//!   module whose shaders follow a moving sun: the shade maps leave those models' sun shadows out; see [`own_shadow_shaders`].
+//!   Default: none.
 //! - `LANDSCAPER_DEV_MODULE`, `LANDSCAPER_DEV_JOIN`: for a team with a dev server behind its review service: the file `dev-pack`
 //!   writes (default `Landscaper_dev`, so `Landscaper_dev.mod`) and how the editor tells a builder to join (default: nothing).
 //! - `LANDSCAPER_JOBS` (or `--jobs N`): how many threads the heavy jobs work on (an import, an export, a check). Default: every
@@ -677,6 +680,13 @@ pub fn deep_water_surface() -> Option<u32> {
 /// when unset: no band.
 pub fn deep_water_short_surface() -> Option<u32> {
     crate::export_settings::surface_row(var("LANDSCAPER_DEEP_WATER_SHORT_SURFACE").as_deref())
+}
+
+/// The fragment shaders of models that draw their own sun shadow (`LANDSCAPER_OWN_SHADOW_SHADERS`, comma separated), lower case:
+/// a baked object whose material runs one casts no sun shadow in the shade maps (crate::objects::Placed::own_shadow).
+pub fn own_shadow_shaders() -> Vec<String> {
+    var("LANDSCAPER_OWN_SHADOW_SHADERS")
+        .map_or_else(Vec::new, |v| v.split(',').map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()).collect())
 }
 
 /// Whether the engine has the game's own files: false when `LANDSCAPER_GAME` is `none` (the web demo's stand-in install).

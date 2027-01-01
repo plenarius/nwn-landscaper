@@ -620,7 +620,7 @@ pub(super) fn tile_model(
         let strength = super::painter::shadow_strength();
         let terrain = heightmap::current();
         let ground = |x: f32, y: f32| terrain.as_ref().map_or_else(|| height(x, y), |t| t.at(x, y));
-        let sun = !terrain.as_ref().is_some_and(|h| h.underground);
+        let sun = terrain.as_ref().is_none_or(|h| h.sun());
         let seen = std::cell::RefCell::new(std::collections::HashMap::<(usize, [u32; 3]), f32>::new());
         let at = |i: usize, p: [f32; 3]| {
             *seen.borrow_mut().entry((i, p.map(f32::to_bits))).or_insert_with(|| {
@@ -1390,6 +1390,7 @@ mod tests {
             baked: true,
             placeable: false,
             halo: false,
+            own_shadow: false,
             what: String::new(),
             model: [0; 20],
             positions,

@@ -33,6 +33,7 @@ the dialog without exporting. For a canvas, the dialog's choices are its every p
 - **Ground picture size**: **512 px** (the default), **256 px** or **1024 px** ([below](#ground-picture-size)).
 - **Trees as placeables**: **On** (the default) or **Off** ([below](#trees-as-placeables)).
 - **Deep water**: **Closed** (the default), **Walkable (lake bed)**, **Swim depth** or **Diving** ([below](#walkable-deep-water)).
+- **Sun shadows**: **On** (the default) or **Off** ([below](#sun-shadows)).
 
 The sizes come from the open area: its tiles, the tiles that mix textures, the objects past the edge, and an import's kept
 tiles as the last path check counted them. They are estimates, from the measurements in the sections below. Once the area has
@@ -99,6 +100,10 @@ An imported area offers three ways, its default the first:
   Lake Dantuc: 25.9 MB of hak, against 2.0 MB with its original border.
 - **None**: nothing past the edge but the fog colour.
 
+**Fade** sets how far past each side (west, east, south and north) the scenery fades into the fog colour, as two distances in
+metres, `25-50` on a side left empty. The fade ends by 50 m, where the scenery ends. A wood standing past one side can keep its
+ground dark farther out, with `43-50` there, without a pale band under its crowns. Past a corner the two sides' fades blend.
+
 Once you shape the import's band, or place something on it, the original border can't be kept: the band is built either way,
 and the tiles along the edge draw it. A tile along the edge you change gets the Landscaper's scenery past it either way.
 
@@ -144,6 +149,21 @@ A tree whose texture has a material of its own can't take the shade, and is writ
 the game draws a static placeable at its model's size, under its shadow at the size you gave it, so a tree or a rock you sized
 (a rock made bigger than 4 m tall is a tree here) is written not static and seen across the area, as a shaded one.
 An area with nothing standing in it has no trees to write, and the dialog hides the choice.
+
+### Sun shadows
+
+The game lights every area from one direction that never moves, so the export paints each tile's shade map with shadows cast
+away from that sun, and with the sky's shade: the soft dark in hollows, at the feet of cliffs and walls, and under things.
+**Sun shadows: Off** leaves the sun's shadows out and keeps the sky's shade, as a cave's shade maps always have it. Use it for
+a module whose own shaders draw shadows that follow a sun moving through the day: painted ones would point the wrong way most
+of the day. The editor's view then shows the ground without them too. The dialog shows the choice only for an area with
+shadows, above ground.
+
+A module whose tree models draw their own moving shadow can name the fragment shaders they draw it with, in the setting
+`LANDSCAPER_OWN_SHADOW_SHADERS` ([Configuration](../CONFIGURATION.md)). A baked object or tree whose model has a material with
+one of those shaders then casts no sun shadow in the shade maps, even with **Sun shadows** on, so its two shadows never point
+two ways. It keeps a light sky shade under it, half of what its crown would give, as the shade map stays the same all year
+while a tree may lose its leaves. Buildings, walls and cliffs keep their sun shadows.
 
 ### Walkable deep water
 
@@ -286,7 +306,8 @@ wider or deeper than the area stops the export, with a message naming it. Move i
 
 The game draws scenery for 50 m past an area's edge. An outdoor area's export builds that scenery from
 [the band round the area](terrain.md#the-band-round-the-area): its ground, its paint and its water, as you shaped them, fading
-into the area's fog colour from 25 m out. Trees standing past the edge are drawn there too: their own models within 25 m of
+into the area's fog colour from 25 m out ([Fade](#scenery-past-the-edge) sets each side's).
+Trees standing past the edge are drawn there too: their own models within 25 m of
 the edge, and farther out as cards, two crossed pictures of the tree ([Scatter and Place](scatter.md#past-the-edge) put them
 there). They cast their shade and block nothing. Nothing past the edge is walked, and the path check sends no route there. The
 report counts the objects on the band: scenery past the edge, not objects outside the area. In a cave the floor and water run on
