@@ -94,6 +94,11 @@ fn every_kind_matches_its_model() {
             let NodeKind::Emitter(e) = &m.nodes[i].kind else { panic!("{id}: {node} is no emitter") };
             let tex = e.texture.as_deref().unwrap_or("");
             assert!(own.contains(&tex) || stock.contains(&tex), "{id}: {node}'s texture {tex} is neither the pack's nor listed as stock");
+            // Particles fall (or rise) by `mass`, as the stock models' do; `grav` only pulls a point-to-point emitter's towards
+            // its target. The leaves had theirs in `grav` and hung 4 m up.
+            if e.flags & 0x1 == 0 {
+                assert_eq!(value(&m, node, "grav"), [0.0], "{id}: {node} isn't point-to-point, so its grav does nothing: use mass");
+            }
             for (key, ctrl) in LOOK {
                 let want = floats(&looks[worn][key]);
                 assert!(close(&want, value(&m, node, ctrl)), "{id}: {node} {ctrl} is not the {worn} look's {want:?}");

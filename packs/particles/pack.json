@@ -248,14 +248,14 @@
             "colorStart": [1.0, 1.0, 1.0],
             "colorEnd": [1.0, 1.0, 1.0],
             "alphaStart": 1.0,
-            "alphaEnd": 0.6
+            "alphaEnd": 0.8
           },
           "night": {
             "birthrate": 1.0,
             "colorStart": [0.3, 0.32, 0.4],
             "colorEnd": [0.3, 0.32, 0.4],
             "alphaStart": 1.0,
-            "alphaEnd": 0.6
+            "alphaEnd": 0.8
           }
         }
       }
