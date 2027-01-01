@@ -11,6 +11,7 @@
 //!   goes and the editor can say where that was.
 //! - Only one copy runs: a second start brings the first one's window forward.
 //! - What the engine prints goes to `landscaper.log` in the data folder ([`log`]).
+//! - The World map opens in a window of its own ([`show_world`]), and an area opened from it in the editor's.
 //! - Links to anything but the engine open in the default browser; downloads (from an editor without the Save dialog) go to the
 //!   Downloads folder ([`place`]).
 //! - At start it asks whether a newer version is out; the editor's version menu offers it, and the app installs it and starts
@@ -33,6 +34,9 @@ use std::time::Duration;
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
+
+/// The World map's window.
+const WORLD: &str = "world";
 
 /// Where the app is, for its page (`status`).
 #[derive(Clone, Debug, serde::Serialize)]
@@ -243,11 +247,18 @@ fn main() {
         // First: a second start only brings this window forward, and goes no further.
         .plugin(tauri_plugin_single_instance::init(|handle, _, _| {
             if let Some(w) = handle.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.show();
-                let _ = w.set_focus();
+                forward(&w);
             }
         }))
+        // The World map has nowhere to open an area once the editor's window is closed.
+        .on_window_event(|window, event| {
+            if window.label() == "main"
+                && matches!(event, tauri::WindowEvent::Destroyed)
+                && let Some(w) = window.get_webview_window(WORLD)
+            {
+                let _ = w.close();
+            }
+        })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -259,7 +270,6 @@ fn main() {
             let handle = tauri_app.handle().clone();
             let links = handle.clone();
             let popups = handle.clone();
-            let downloads = handle.path().download_dir().ok();
             let (width, height) = place::window_size(tauri_app.primary_monitor().ok().flatten().map(|m| {
                 let s = m.size().to_logical::<f64>(m.scale_factor());
                 (s.width, s.height)
@@ -276,36 +286,101 @@ fn main() {
                     let _ = links.opener().open_url(url.as_str(), None::<&str>);
                     false
                 })
-                // In the log, so a report (and the release's smoke test) shows what the window got to.
-                .on_page_load(|_, page| {
-                    if matches!(page.event(), tauri::webview::PageLoadEvent::Finished) {
-                        landscaper::progress!("window: {}", page.url());
-                    }
-                })
+                .on_page_load(|_, page| loaded(&page))
                 .on_new_window(move |url, _| {
-                    let _ = popups.opener().open_url(url.as_str(), None::<&str>);
+                    if place::is_world(&url, port) {
+                        show_world(&popups, url, port);
+                    } else {
+                        let _ = popups.opener().open_url(url.as_str(), None::<&str>);
+                    }
                     tauri::webview::NewWindowResponse::Deny
                 })
-                .on_download(move |_, event| {
-                    match event {
-                        tauri::webview::DownloadEvent::Requested { url, destination } => {
-                            let Some(dir) = &downloads else { return false };
-                            *destination = place::download_path(dir, destination, &url);
-                            landscaper::progress!("download: {url} -> {}", destination.display());
-                        }
-                        tauri::webview::DownloadEvent::Finished { url, path, success } => {
-                            let to = path.map_or_else(String::new, |p| p.display().to_string());
-                            landscaper::progress!("download {}: {url} {to}", if success { "done" } else { "failed" });
-                        }
-                        _ => {}
-                    }
-                    true
-                })
+                .on_download(downloads(&handle))
                 .build()?;
             Ok(())
         })
         .run(tauri::generate_context!())
         .expect("can't start the app");
+}
+
+/// The World map at `url` in a window of its own, or that window brought forward. An area opened from it opens in the editor's.
+fn show_world(app: &tauri::AppHandle, url: tauri::Url, port: u16) {
+    if let Some(w) = app.get_webview_window(WORLD) {
+        return forward(&w);
+    }
+    let app = app.clone();
+    // (On Windows a window made inside another's event never finishes.)
+    std::thread::spawn(move || {
+        let (links, popups) = (app.clone(), app.clone());
+        let made = WebviewWindowBuilder::new(&app, WORLD, WebviewUrl::External(url))
+            .title("World map")
+            .inner_size(1280.0, 860.0)
+            .min_inner_size(800.0, 500.0)
+            .on_navigation(move |url| {
+                let here = place::is_world(url, port) || matches!(url.scheme(), "about" | "blob" | "data");
+                if !here {
+                    leave_world(&links, url, port);
+                }
+                here
+            })
+            .on_page_load(|_, page| loaded(&page))
+            .on_new_window(move |url, _| {
+                leave_world(&popups, &url, port);
+                tauri::webview::NewWindowResponse::Deny
+            })
+            .on_download(downloads(&app))
+            .build();
+        if let Err(e) = made {
+            landscaper::progress!("can't open the World map: {e}");
+        }
+    });
+}
+
+/// Where a link on the World map goes: the editor's window, with the area it names, else the default browser.
+fn leave_world(app: &tauri::AppHandle, url: &tauri::Url, port: u16) {
+    if !place::stays_inside(url, port) {
+        let _ = app.opener().open_url(url.as_str(), None::<&str>);
+        return;
+    }
+    let Some(main) = app.get_webview_window("main") else { return };
+    if url.query_pairs().any(|(k, _)| k == "area") {
+        let (main, url) = (main.clone(), url.clone());
+        std::thread::spawn(move || main.navigate(url));
+    }
+    forward(&main);
+}
+
+fn forward(w: &tauri::WebviewWindow) {
+    let _ = w.unminimize();
+    let _ = w.show();
+    let _ = w.set_focus();
+}
+
+/// What a window got to, in the log: for a report, and the release's smoke test.
+fn loaded(page: &tauri::webview::PageLoadPayload<'_>) {
+    if matches!(page.event(), tauri::webview::PageLoadEvent::Finished) {
+        landscaper::progress!("window: {}", page.url());
+    }
+}
+
+/// Puts a window's downloads in the Downloads folder.
+fn downloads(app: &tauri::AppHandle) -> impl Fn(tauri::Webview, tauri::webview::DownloadEvent<'_>) -> bool + Send + Sync + 'static {
+    let dir = app.path().download_dir().ok();
+    move |_, event| {
+        match event {
+            tauri::webview::DownloadEvent::Requested { url, destination } => {
+                let Some(dir) = &dir else { return false };
+                *destination = place::download_path(dir, destination, &url);
+                landscaper::progress!("download: {url} -> {}", destination.display());
+            }
+            tauri::webview::DownloadEvent::Finished { url, path, success } => {
+                let to = path.map_or_else(String::new, |p| p.display().to_string());
+                landscaper::progress!("download {}: {url} {to}", if success { "done" } else { "failed" });
+            }
+            _ => {}
+        }
+        true
+    }
 }
 
 #[cfg(test)]

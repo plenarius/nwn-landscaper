@@ -23,6 +23,7 @@ The order follows the work on an area:
 13. **[Canvases](canvases.md):** a landscape larger than one area, cut into pieces that become areas; a canvas made from an
     area.
 14. **[Geomorphs](geomorphs.md):** squares of finished cave or interior kept in sets, and caves laid out from them by a seed.
+15. **[World map](world.md):** a whole module on one map: how its areas join, and a new module with your changes in it.
 
 [The whole path](../BUILDER-WORKFLOW.md) is the same work on one page, with every rule and limit. To try the editor without
 installing anything, [try it in your browser](try.md); for the command line or a server, use
