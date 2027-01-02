@@ -1,1 +1,0 @@
-- **Chasms:** a chasm's depths stay dark in a foggy area, instead of filling with the fog's colour. Export the area again for it.
