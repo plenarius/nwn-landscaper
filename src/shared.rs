@@ -242,8 +242,8 @@ fn stamp() -> Result<String> {
     made_hash(&made()?).hash(&mut h);
     turns_in_use().hash(&mut h);
     // (2: the chasm fade joined the black; 3: the triplanar shader; 4: the edge scenery's fade; 5: the blended ground's; 6: baked
-    // objects' lsNoBounce; 7: falling water; 8: normal maps; 9: aged buildings)
-    9u32.hash(&mut h);
+    // objects' lsNoBounce; 7: falling water; 8: normal maps; 9: aged buildings; 10: chasms keep out the fog)
+    10u32.hash(&mut h);
     Ok(format!("{:016x}", h.finish()))
 }
 
@@ -610,6 +610,7 @@ fn patch_fslit(stock: &str) -> Result<String> {
             "uniform lowp int texture7Bound;",
             "varying vec2 vShadowUV;",
             "varying vec3 vLsLocalLight;",
+            "uniform float lsChasm;",
         ],
     )?;
     let s = replace_line(
@@ -630,6 +631,15 @@ fn patch_fslit(stock: &str) -> Result<String> {
             "#endif",
             "}",
             "ApplyStandardShader();",
+            "#if FOG == 1",
+            "// A chasm's depths (lsChasm: its walls, their fade in texture7, or its floor): the fog taken back off as they darken, so",
+            "// they stay dark in a foggy area instead of filling with the fog's colour.",
+            "if (lsChasm > 0.0)",
+            "{",
+            "    float lsDark = texture7Bound != 0 ? 1.0 - texture2D(texUnit7, vShadowUV).r : 1.0;",
+            "    FragmentColor.rgb = max(FragmentColor.rgb - fogColor.rgb * GetFogAlpha(fFogFragCoord) * lsDark * lsChasm, vec3(0.0));",
+            "}",
+            "#endif",
         ],
     )?;
     Ok(made_from("fslit") + &s)
@@ -1273,6 +1283,7 @@ mod tests {
             "uniform lowp int texture7Bound;",
             "varying vec2 vShadowUV;",
             "varying vec3 vLsLocalLight;",
+            "uniform float lsChasm;",
             "void main ()",
             "{",
             "Before();",
@@ -1287,6 +1298,13 @@ mod tests {
             "#endif",
             "}",
             "ApplyStandardShader();",
+            "#if FOG == 1",
+            "if (lsChasm > 0.0)",
+            "{",
+            "float lsDark = texture7Bound != 0 ? 1.0 - texture2D(texUnit7, vShadowUV).r : 1.0;",
+            "FragmentColor.rgb = max(FragmentColor.rgb - fogColor.rgb * GetFogAlpha(fFogFragCoord) * lsDark * lsChasm, vec3(0.0));",
+            "}",
+            "#endif",
             "gl_FragColor = FragmentColor;",
             "}",
         ];
