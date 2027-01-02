@@ -88,16 +88,19 @@ fn wok(text: &str) -> (Vec<[f32; 3]>, Vec<([usize; 3], u32)>) {
 #[ignore = "needs the game's files: NWN_ROOT=<the game> cargo test --test chasm -- --ignored"]
 fn nothing_walks_in_a_chasm_and_the_ground_beside_it_keeps_its_level() {
     let run = Run::new();
-    // 4 by 3 tiles of flat ground at 10 m; the chasm is everything west of x = 15 m (tile 0 and the west half of tile 1).
+    // 4 by 3 tiles of flat ground at 10 m, and a tile past each side; the chasm is everything west of x = 15 m (tile 0, the west
+    // half of tile 1 and the 5 m past the west edge: the walls there stand in the ground past it).
     let (tiles, tiles_y) = (4, 3);
     let (nx, ny) = (tiles * 16 + 1, tiles_y * 16 + 1);
-    let edge = 24; // samples west of 15 m (0.625 m apart)
+    let halo = 16; // samples past each side
+    let (gx, gy) = (nx + 2 * halo, ny + 2 * halo);
+    let (west, edge) = (8, 24); // samples west of 0 and of 15 m (0.625 m apart)
     let dir = run.root.join("areas");
-    std::fs::write(dir.join("chs.f32"), (0..nx * ny).flat_map(|_| 10f32.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
-    std::fs::write(dir.join("chs.materials"), vec![0u8; nx * ny]).unwrap();
-    let runs: Vec<[usize; 2]> = (0..ny).map(|j| [j * nx, edge]).collect();
+    std::fs::write(dir.join("chs.f32"), (0..gx * gy).flat_map(|_| 10f32.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
+    std::fs::write(dir.join("chs.materials"), vec![0u8; gx * gy]).unwrap();
+    let runs: Vec<[usize; 2]> = (0..gy).map(|j| [j * gx + halo - west, west + edge]).collect();
     let header = serde_json::json!({
-        "name": "chs", "tiles": tiles, "tilesY": tiles_y, "spacing": 0.625, "width": nx, "height": ny, "data": "chs.f32",
+        "name": "chs", "tiles": tiles, "tilesY": tiles_y, "spacing": 0.625, "width": nx, "height": ny, "data": "chs.f32", "halo": halo,
         "materials": "chs.materials", "palette": ["grassMedium"], "chasm": runs,
     });
     let area = dir.join("chs.json");
@@ -143,5 +146,12 @@ fn nothing_walks_in_a_chasm_and_the_ground_beside_it_keeps_its_level() {
     let chasm = |t: &str| mtrs.iter().any(|m| m.contains(t) && m.contains("parameter float lsChasm 1"));
     assert!(chasm("texture7 ls_chasmfade"), "a wall's material keeps the fog off");
     assert!(chasm("texture0 ls_black\n"), "the floor's material keeps the fog off");
+    // Past the area's west edge it goes on as the same walls and floor, with the edge scenery's fade.
+    let past = |t: &str| mtrs.iter().any(|m| m.contains(t) && m.contains("lsChasm 1") && m.contains("lsAreaW"));
+    assert!(
+        past("customshaderfs ls_tpf_fs\ntexture0 ls_grassmedium\ntexture7 ls_chasmfade"),
+        "the walls past the edge are its texture, upright"
+    );
+    assert!(past("customshaderfs ls_fd_fs\ntexture0 ls_black\n"), "the floor past the edge is black");
     assert!(mtrs.iter().filter(|m| m.contains("lsChasm")).all(|m| m.contains("customshaderfs ls_")), "drawn by our shaders");
 }

@@ -264,7 +264,7 @@ fn stamp() -> Result<String> {
 /// - `ls_lm_fs`: fslit, its area light shaded by the shadow map at those coordinates: lit per fragment, through `lsAreaShade`;
 ///   lit per vertex, by blending the vertex shader's two lights. Without a texture7 the surface is drawn as fslit draws it.
 /// - `ls_tp_fs`: `ls_lm_fs` with its texture drawn from three sides by the slope ([`crate::triplanar`]), for library textures:
-///   see [`patch_triplanar`].
+///   see [`patch_triplanar`]; [`FADED_TRIPLANAR_FS`] the same past the area's edge.
 /// - [`MOSS_FS`]: `ls_lm_fs` with moss over its texture, for dry-stone walls: see [`patch_moss`]; [`FADED_MOSS_FS`] the
 ///   same past the area's edge.
 /// - [`AGED_FS`]: `ls_lm_fs` for a baked object that has aged: see [`patch_aged`]; [`FADED_AGED_FS`] the same past the edge.
@@ -276,7 +276,7 @@ fn stamp() -> Result<String> {
 ///
 /// An install without them (the dedicated server's download has no shaders) or with a different shape of them is an error that
 /// says so: without them the area would draw wrong, not only without shadows.
-pub fn shaders() -> Result<[(&'static str, String); 14]> {
+pub fn shaders() -> Result<[(&'static str, String); 15]> {
     let game = crate::models::game()?;
     // The browser build with no game folder given: placeholders, so the rest of the export still downloads. It draws wrong in the
     // game until exported again with the folder (docs/DESIGN-web-demo.md, question 5).
@@ -285,6 +285,7 @@ pub fn shaders() -> Result<[(&'static str, String); 14]> {
             LIGHTING,
             "ls_lm_vs",
             "ls_tp_fs",
+            FADED_TRIPLANAR_FS,
             "ls_lm_fs",
             "ls_fd_fs",
             "ls_fdt_fs",
@@ -313,6 +314,7 @@ pub fn shaders() -> Result<[(&'static str, String); 14]> {
         (LIGHTING, patch_lighting(&stock("inc_lighting")?)?),
         ("ls_lm_vs", patch_vslit(&stock("vslit")?)?),
         ("ls_tp_fs", patch_triplanar(&fs)?),
+        (FADED_TRIPLANAR_FS, patch_fade(&patch_triplanar(&fs)?, false)?),
         ("ls_fd_fs", patch_fade(&fs, false)?),
         ("ls_fdt_fs", patch_fade(&fs, true)?),
         ("ls_bl_fs", patch_blend(&fs, 4)?),
@@ -326,6 +328,9 @@ pub fn shaders() -> Result<[(&'static str, String); 14]> {
         ("ls_lm_fs", fs),
     ])
 }
+
+/// `ls_tp_fs` past the area's edge, with its fade: a chasm's walls in the edge scenery.
+pub const FADED_TRIPLANAR_FS: &str = "ls_tpf_fs";
 
 /// The shader of a dry-stone wall's mossy stones: `ls_lm_fs` with moss grown over its texture ([`patch_moss`]).
 pub const MOSS_FS: &str = "ls_ms_fs";

@@ -11,6 +11,7 @@
 //! - **Its texture:** one [`HALO_BAKE`] pixel picture a halo tile, the paint and the baked shade in it; the ring touching the area
 //!   at [`RING_BAKE`], or the area's own bake beside a canvas's cut, which a player crosses and so sees as close as the tile
 //!   beside it.
+//! - **A chasm:** its walls and floor are meshes of their own, in the materials the area's tiles give them (tile.rs), with the fade.
 //! - **Water:** the halo's wet samples as rectangles at their level.
 //! - **Trees:** the halo's baked objects, each drawn by the boundary tile nearest it with room for it ([`TILE_HALO_TRIANGLES`]).
 //!   A tree [`CARD_FROM`] or more past the edge is cards (`cards`), the rest their models. One its own shader bends and colours goes
@@ -29,7 +30,9 @@ use anyhow::Result;
 use mg_core::ResType;
 
 use super::cards::{self, Atlas, CARD_FROM};
-use super::{Grid, Painter, TILE, WATER_METRES, height, mdl, shadow_strength, tiles_x, tiles_y, tileset_name, whole};
+use super::painter::{mtr_name, tile_mtr};
+use super::tile::{CHASM_NO_FOG, Part, part};
+use super::{ENTRANCE_DARK, Grid, Painter, TILE, WATER_METRES, height, mdl, shadow_strength, tiles_x, tiles_y, tileset_name, whole};
 use crate::{heightmap, objects, paint};
 
 /// A coarse cell's side (m).
@@ -181,6 +184,14 @@ fn fade_mtr(bitmap: &str, fs: &str) -> String {
          texture0 {bitmap}\n{}",
         crate::shared::fade_params([w, h], super::painter::edge_fade())
     )
+}
+
+/// Material `mtr` (painter.rs `tile_mtr`) past the area's edge: the same, with its shader's fade.
+fn past_edge(mtr: &str) -> String {
+    let (w, h) = (tiles_x() as f32 * TILE, tiles_y() as f32 * TILE);
+    mtr.replace("customshaderfs ls_tp_fs", &format!("customshaderfs {}", crate::shared::FADED_TRIPLANAR_FS))
+        .replace("customshaderfs ls_lm_fs", "customshaderfs ls_fd_fs")
+        + &crate::shared::fade_params([w, h], super::painter::edge_fade())
 }
 
 /// What a halo tree's fade material draws for the name `name` its mesh gives: the picture, and the TXI to give the fade material.
@@ -402,8 +413,7 @@ impl Overhang {
                 let n = shade.as_ref().map_or(HALO_SHADOW, |m| m.width);
                 let shade_map = paint::picture(n, n, |px, py| {
                     let (u, v) = ((px as f32 + 0.5) / n as f32, (py as f32 + 0.5) / n as f32);
-                    let dark = 1.0 - (hm.chasm_depth(ox + u * TILE, oy + v * TILE) / heightmap::CHASM_DEPTH * 2.0).clamp(0.0, 1.0);
-                    shade_at(u, v).map(|s| s * dark)
+                    shade_at(u, v)
                 });
                 let shade = format!("{name}l");
                 out.push((shade.clone(), ResType::DDS, paint::dds(&shade_map)));
@@ -420,11 +430,10 @@ impl Overhang {
                     let p = c.pixel(px, py);
                     [f32::from(p[0]) / 255.0, f32::from(p[1]) / 255.0, f32::from(p[2]) / 255.0]
                 });
-                // (A chasm in the halo darkens towards its floor, as its walls do in the area.) The shade multiplies the picture
-                // as the shader multiplies the light by a shadow map, both in the texture's colour space.
-                let dark = 1.0 - (hm.chasm_depth(ox + u * TILE, oy + v * TILE) / heightmap::CHASM_DEPTH * 2.0).clamp(0.0, 1.0);
+                // The shade multiplies the picture as the shader multiplies the light by a shadow map, both in the texture's
+                // colour space.
                 let s = shade_at(u, v);
-                [0, 1, 2].map(|k| c[k] * s[k] * dark)
+                [0, 1, 2].map(|k| c[k] * s[k])
             });
             let mtr = fade_mtr(&name, "ls_fd_fs");
             let dds = crate::dds::dds_with(&picture, hm.smaller_download());
@@ -480,8 +489,19 @@ impl Overhang {
     }
 
     /// The edge scenery's nodes for boundary tile (tx, ty) (empty for any other), in its model `name` whose (0, 0, 0) is area point
-    /// `origin`. `g`: the tile's ground mesh as drawn (tile-centred), whose vertices on the area's border the scenery meets.
-    pub(super) fn nodes(&self, name: &str, tx: usize, ty: usize, g: &Grid, origin: [f32; 3]) -> String {
+    /// `origin`. `g`: the tile's ground mesh as drawn (tile-centred), whose vertices on the area's border the scenery meets. `mtrs`:
+    /// the tile's materials, which those of a chasm's walls and floor join.
+    #[expect(clippy::too_many_arguments, reason = "the tile's own pieces, as tile.rs has them")]
+    pub(super) fn nodes(
+        &self,
+        name: &str,
+        tx: usize,
+        ty: usize,
+        g: &Grid,
+        origin: [f32; 3],
+        painter: Option<&Painter>,
+        mtrs: &mut Vec<(String, String)>,
+    ) -> String {
         let owned = self.owned(tx, ty);
         let mut s = String::new();
         if owned.is_empty() && !self.trees.contains_key(&(tx, ty)) {
@@ -545,27 +565,88 @@ impl Overhang {
                 continue;
             }
             self.counts.ground.fetch_add(faces.len(), Ordering::Relaxed);
-            let local: Vec<[f32; 3]> = verts.iter().map(|p| [p[0] - ox, p[1] - oy, p[2] - base]).collect();
-            let normals: Vec<[f32; 3]> = verts.iter().map(|p| self.hm.normal(p[0], p[1])).collect();
             let (x0, y0) = (i as f32 * TILE, j as f32 * TILE);
-            let uvs: Vec<[f32; 2]> =
-                verts.iter().map(|p| [((p[0] - x0) / TILE).clamp(0.002, 0.998), ((p[1] - y0) / TILE).clamp(0.002, 0.998)]).collect();
+            // (the halo tile's picture, a library texture's side and the depths all go by area metres: `origin`)
+            let square = |v: [f32; 3]| [v[0] + ox - x0, v[1] + oy - y0].map(|d| (d / TILE).clamp(0.002, 0.998));
+            let g = Grid { verts: verts.iter().map(|p| [p[0] - ox, p[1] - oy, p[2] - base]).collect(), tris: faces };
+            // As the area's tiles: steep ground and a chasm's walls and floor are meshes of their own, so the rim's ground isn't
+            // drawn by the wall's slope, nor the wall by the rim's.
+            let (mut ground, mut rock, mut walls, mut floor) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+            for &t in &g.tris {
+                match part(Some(&*self.hm), t.map(|v| g.verts[v as usize]), origin) {
+                    Part::Ground | Part::Void => ground.push(t),
+                    Part::Rock => rock.push(t),
+                    Part::Wall => walls.push(t),
+                    Part::Floor => floor.push(t),
+                }
+            }
             let tex = halo_name(i, j, self.k);
-            mdl::write_node(
-                &mut s,
-                &format!("{name}_h{n}"),
-                name,
-                &tex,
-                &format!("  materialname {tex}\n"),
-                &local,
-                Some(&normals),
-                &uvs,
-                (self.hm.ground() == crate::atmosphere::Ground::Blended).then_some(uvs.as_slice()),
-                None,
-                &faces,
-                &faces,
-                &[],
-            );
+            let blended = self.hm.ground() == crate::atmosphere::Ground::Blended;
+            // (a picture isn't blended by the slope: one mesh does)
+            if !blended {
+                ground.append(&mut rock);
+            }
+            for (node, faces) in [("h", &ground), ("hr", &rock)] {
+                if faces.is_empty() {
+                    continue;
+                }
+                let (verts, faces) = mdl::used(&g, faces);
+                let normals: Vec<[f32; 3]> = verts.iter().map(|p| self.hm.normal(p[0] + ox, p[1] + oy)).collect();
+                let uvs: Vec<[f32; 2]> = verts.iter().map(|v| square(*v)).collect();
+                let slopes = blended.then(|| mdl::blend_uvs(&verts, &faces, origin, None));
+                mdl::write_node(
+                    &mut s,
+                    &format!("{name}_{node}{n}"),
+                    name,
+                    &tex,
+                    &format!("  materialname {tex}\n"),
+                    &verts,
+                    Some(&normals),
+                    &uvs,
+                    blended.then_some(uvs.as_slice()),
+                    slopes.as_deref(),
+                    &faces,
+                    &faces,
+                    &[],
+                );
+            }
+            if !floor.is_empty() {
+                let mat = material(mtrs, name, past_edge(&super::tile::chasm_floor_mtr()));
+                let props = format!("  materialname {mat}\n");
+                mdl::trimesh_with(&mut s, &format!("{name}_hcf{n}"), name, ENTRANCE_DARK, &props, &g, &floor, |v| [v[0], v[1]]);
+            }
+            if !walls.is_empty() {
+                let texture = wall_paint(
+                    painter,
+                    (i, j),
+                    walls.iter().map(|t| {
+                        let c = t.map(|v| g.verts[v as usize]);
+                        [(c[0][0] + c[1][0] + c[2][0]) / 3.0 + ox, (c[0][1] + c[1][1] + c[2][1]) / 3.0 + oy]
+                    }),
+                );
+                let (bitmap, repeat) = match texture {
+                    Some((bitmap, repeat)) => (bitmap, Some(repeat)),
+                    None => (tex.clone(), None),
+                };
+                let mtr = tile_mtr(&bitmap, Some(crate::shared::CHASM_FADE), repeat) + CHASM_NO_FOG;
+                let mat = material(mtrs, name, past_edge(&mtr));
+                let depth = |v: [f32; 3]| self.hm.chasm_fall(v[0] + ox, v[1] + oy);
+                let fade = |v: [f32; 3]| [crate::shared::chasm_fade_u(depth(v) / heightmap::CHASM_DEPTH), 0.5];
+                mdl::terrain_mesh(
+                    &mut s,
+                    &format!("{name}_hcw{n}"),
+                    name,
+                    &bitmap,
+                    &format!("  materialname {mat}\n"),
+                    &g,
+                    &walls,
+                    origin,
+                    repeat.map_or(mdl::Mapping::Vertex(&square), mdl::Mapping::Boxed),
+                    Some(&fade),
+                    &[],
+                    mdl::Slopes::Wall,
+                );
+            }
             if let Some(water) = self.water(i, j) {
                 self.counts.water.fetch_add(water.len() / 3, Ordering::Relaxed);
                 let verts: Vec<[f32; 3]> = water.iter().map(|p| [p[0] - ox, p[1] - oy, p[2] - base]).collect();
@@ -813,6 +894,30 @@ fn past(hm: &heightmap::Heightmap, x: f32, y: f32) -> f32 {
     let (w, h) = (hm.tiles as f32 * TILE, hm.tiles_y as f32 * TILE);
     let (dx, dy) = ((-x).max(x - w).max(0.0), (-y).max(y - h).max(0.0));
     (dx * dx + dy * dy).sqrt()
+}
+
+/// The name of material `text` of tile model `name`, made and added to `mtrs` unless the tile has it.
+fn material(mtrs: &mut Vec<(String, String)>, name: &str, text: String) -> String {
+    if let Some((mat, _)) = mtrs.iter().find(|(_, t)| *t == text) {
+        return mat.clone();
+    }
+    let mat = mtr_name(name, mtrs.len());
+    mtrs.push((mat.clone(), text));
+    mat
+}
+
+/// The library texture a chasm's walls in halo tile (i, j) are drawn in, as tile.rs picks the area's: the one painted nearest most of
+/// them (`middles`). None for an import's picture, which the halo tile's own carries on.
+fn wall_paint(painter: Option<&Painter>, (i, j): (i64, i64), middles: impl Iterator<Item = [f32; 2]>) -> Option<(String, paint::Repeat)> {
+    let Some(p) = painter else { return Some(("ttr01_rock00".to_string(), paint::Repeat::PLAIN)) };
+    let mut count: BTreeMap<u8, usize> = BTreeMap::new();
+    for [x, y] in middles {
+        *count.entry(p.nearest(x, y)).or_default() += 1;
+    }
+    let most = count.iter().filter(|(m, _)| !p.imported(**m)).max_by_key(|(_, n)| **n).map(|(m, _)| *m);
+    // (blended ground has no picture of its own: painter.rs `blend_square`)
+    let m = most.or_else(|| p.blend_square(i, j).map(|m| m[0]))?;
+    Some((paint::resref(&p.hm.palette[m as usize]), p.repeat(m)))
 }
 
 /// The halo's ground, meshed: what a halo tile's cells need to know about their neighbours.
