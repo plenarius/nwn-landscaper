@@ -23,7 +23,7 @@ name: Release
 # GitHub's own runners only: this repository is public, and a public repository must never run on a self-hosted runner.
 on:
   push:
-    tags: ["v*"]
+    tags: ["v[0-9]*"] # (not the "videos" release)
   workflow_dispatch:
     inputs:
       web_ref:
