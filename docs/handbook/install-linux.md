@@ -5,13 +5,13 @@ Two downloads for 64-bit Linux, both with the same app: an AppImage that runs on
 
 ## The AppImage
 
-1. Download `nwn-landscaper-0.7.0-linux-x86_64.AppImage` from the
+1. Download `nwn-landscaper-X.Y.Z-linux-x86_64.AppImage` from the
    [releases](https://github.com/plenarius/nwn-landscaper/releases).
 2. Make it executable, and start it:
 
     ```sh
-    chmod +x nwn-landscaper-0.7.0-linux-x86_64.AppImage
-    ./nwn-landscaper-0.7.0-linux-x86_64.AppImage
+    chmod +x nwn-landscaper-X.Y.Z-linux-x86_64.AppImage
+    ./nwn-landscaper-X.Y.Z-linux-x86_64.AppImage
     ```
 
     Or, in your file manager, tick *Allow executing file as program* in the file's properties and double-click it.
@@ -27,7 +27,7 @@ write to) and starts again. An AppImage of 0.7.3 or before doesn't look for upda
 ## The .deb
 
 ```sh
-sudo apt install ./nwn-landscaper_0.7.0_amd64.deb
+sudo apt install ./nwn-landscaper_X.Y.Z_amd64.deb
 ```
 
 Start **NWN Landscaper** from your applications menu, or `nwn-landscaper` from a terminal. To remove it,

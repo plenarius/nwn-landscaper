@@ -5,6 +5,8 @@ stores, items, doors and placeables. Each comes from a blueprint: the module's, 
 
 ![The Things tool: the kinds, and the creature blueprints to place](../assets/handbook/things.webp)
 
+<!-- video 06-things -->
+
 ## Place one
 
 1. Pick **Things**, then the kind (Creature, Waypoint, Door and the rest), and find a blueprint in the list by name or resref.

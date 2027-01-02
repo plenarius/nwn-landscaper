@@ -2,6 +2,8 @@
 
 Paint the ground with one texture, or with a mix of several in patches, so a meadow isn't one flat green.
 
+<!-- video 02-paint -->
+
 ## Paint with one texture
 
 1. Pick **Paint** (`5`). The panel lists the texture library by category.

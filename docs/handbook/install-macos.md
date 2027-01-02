@@ -12,7 +12,7 @@ brew install --cask plenarius/tap/nwn-landscaper
 
 Or by hand:
 
-1. Download `nwn-landscaper-0.7.0-macos-universal.dmg` from the
+1. Download `nwn-landscaper-X.Y.Z-macos-universal.dmg` from the
    [releases](https://github.com/plenarius/nwn-landscaper/releases).
 2. Open it and drag **NWN Landscaper** onto **Applications**.
 3. Eject the disk image.

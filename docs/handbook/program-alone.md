@@ -6,9 +6,9 @@ editor in your own browser. To build areas on your own computer, [the app](getti
 
 | System | Download |
 | --- | --- |
-| Windows | `nwn-landscaper-0.7.0-windows-x86_64.zip` |
-| macOS | `nwn-landscaper-0.7.0-macos-universal.tar.gz` |
-| Linux | `nwn-landscaper-0.7.0-linux-x86_64.tar.gz` |
+| Windows | `nwn-landscaper-X.Y.Z-windows-x86_64.zip` |
+| macOS | `nwn-landscaper-X.Y.Z-macos-universal.tar.gz` |
+| Linux | `nwn-landscaper-X.Y.Z-linux-x86_64.tar.gz` |
 
 ## Start it
 

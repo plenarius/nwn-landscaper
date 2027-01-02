@@ -3,6 +3,8 @@
 An area's look is its light, its fog and its sky, all set in the **Sky & fog** panel: a look sets the light and fog and picks
 the sky that suits them.
 
+<!-- video 08-sky -->
+
 ## Pick a look
 
 **Area > Sky & fog** (`L`), **Looks**: each sets the sun, the moon, the fog and the time of day at once, and picks its sky.

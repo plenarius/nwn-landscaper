@@ -2,6 +2,8 @@
 
 Install the Landscaper, make your first area and find your way around the view.
 
+To see it done first, watch the [videos](videos.md): one small area built up a tool at a time.
+
 ## Install the Landscaper
 
 From 0.7.0 the Landscaper is an app: install it, start it, and the editor opens in a window of its own with the engine inside
@@ -9,9 +11,9 @@ it. Take the download for your system from the [releases](https://github.com/ple
 
 | System | Download | Page |
 | --- | --- | --- |
-| Windows 10 and 11 | `nwn-landscaper-0.7.0-windows-x86_64-setup.exe` | [Windows](install-windows.md) |
-| macOS 11 and newer | `nwn-landscaper-0.7.0-macos-universal.dmg` | [macOS](install-macos.md) |
-| Linux | `nwn-landscaper-0.7.0-linux-x86_64.AppImage`, or `nwn-landscaper_0.7.0_amd64.deb` | [Linux](install-linux.md) |
+| Windows 10 and 11 | `nwn-landscaper-X.Y.Z-windows-x86_64-setup.exe` | [Windows](install-windows.md) |
+| macOS 11 and newer | `nwn-landscaper-X.Y.Z-macos-universal.dmg` | [macOS](install-macos.md) |
+| Linux | `nwn-landscaper-X.Y.Z-linux-x86_64.AppImage`, or `nwn-landscaper_X.Y.Z_amd64.deb` | [Linux](install-linux.md) |
 
 On Windows, `winget install Plenarius.NWNLandscaper` installs it too, and on macOS
 `brew install --cask plenarius/tap/nwn-landscaper`.

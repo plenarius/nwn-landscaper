@@ -4,6 +4,8 @@ Shape the ground with the sculpting tools, shape the band of ground round the ar
 
 ![A valley with a lake; the orange marks are the live path check](../assets/handbook/terrain.webp)
 
+<!-- video 01-new-area-terrain -->
+
 ## Shape the ground
 
 Pick a tool, set **Brush size** (0.5 to 50 m; `[` `]` or Alt+wheel) and **Strength**, and left-drag over the ground.
@@ -73,6 +75,8 @@ what the game shows beyond the area's edge, so the hills, the valley or the shor
 
 ## Water
 
+<!-- video 09-water -->
+
 **Water** (`6`): click in a hollow and drag up to fill it. Drag on water to change its level; Shift-click water to drain it.
 Creatures don't walk into deep water, and the path check treats it as closed, unless the area's export makes it
 [walkable](export.md#walkable-deep-water), on its bed, at swim depth or on a diving floor, for a module that scripts swimming.
@@ -133,6 +137,8 @@ too. Streams join them where they meet. See [Lakes](draw.md#lakes) and [Coasts](
 
 ## Chasms
 
+<!-- video 13-chasm -->
+
 **Chasm** (`c`) opens a bottomless drop under the brush: the ground falls 20 m under the rim into the dark (dark in fog too), and
 nobody walks into it or across it. Shift-drag fills it in again, the ground as it was.
 
@@ -144,6 +150,8 @@ nobody walks into it or across it. Shift-drag fills it in again, the ground as i
   stays where it was.
 
 ## Cave mouths
+
+<!-- video 11-entrance -->
 
 **Entrance** (`7`): pick a **Kind** in the panel, then click a slope or a cave wall to carve that entrance there: its mouth
 lights in yellow under the pointer, or red where none fits. Shift-click one to remove it. A cave clicked on a wall, or less

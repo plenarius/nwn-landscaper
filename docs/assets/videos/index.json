@@ -1,0 +1,100 @@
+[
+    {
+        "name": "01-new-area-terrain",
+        "title": "New area and terrain",
+        "length": "3:31",
+        "text": "Make an area, then raise, lower, smooth and flatten its ground.",
+        "page": "terrain.md"
+    },
+    {
+        "name": "02-paint",
+        "title": "Paint",
+        "length": "3:13",
+        "text": "Grass, earth and rock, a mix of textures in one stroke, and soft edges.",
+        "page": "paint.md"
+    },
+    {
+        "name": "03-draw",
+        "title": "Draw",
+        "length": "2:54",
+        "text": "A road, a stream and a cliff along curves you can change later.",
+        "page": "draw.md"
+    },
+    {
+        "name": "04-scatter",
+        "title": "Scatter",
+        "length": "2:20",
+        "text": "A wood, rocks and bushes from the game's own models.",
+        "page": "scatter.md"
+    },
+    {
+        "name": "05-place",
+        "title": "Place",
+        "length": "2:58",
+        "text": "A farmhouse, a ruined barn and a well, one model at a time.",
+        "page": "scatter.md#place"
+    },
+    {
+        "name": "06-things",
+        "title": "Things",
+        "length": "2:57",
+        "text": "Creatures, doors, sounds and ways in and out.",
+        "page": "things.md"
+    },
+    {
+        "name": "07-ambience",
+        "title": "Ambience",
+        "length": "2:16",
+        "text": "Falling leaves, fireflies and mist, baked into the tiles.",
+        "page": "ambience.md"
+    },
+    {
+        "name": "08-sky",
+        "title": "Sky and fog",
+        "length": "2:15",
+        "text": "The area's light, fog and sky, by day and by night.",
+        "page": "atmosphere.md"
+    },
+    {
+        "name": "09-water",
+        "title": "Water",
+        "length": "1:59",
+        "text": "A pond in the hollow: fill it, set its level, drain it, and put mist on it.",
+        "page": "terrain.md#water"
+    },
+    {
+        "name": "10-light",
+        "title": "Light",
+        "length": "1:55",
+        "text": "Warm light over a farmyard at night, and lamp posts that glow.",
+        "page": "light.md#paint-the-tiles-lights"
+    },
+    {
+        "name": "11-entrance",
+        "title": "Entrance",
+        "length": "1:34",
+        "text": "A cave mouth with a wooden door in the cliff, and a barrow on the rise.",
+        "page": "terrain.md#cave-mouths"
+    },
+    {
+        "name": "12-ramp",
+        "title": "Ramp",
+        "length": "1:23",
+        "text": "A slope up the cliff, then stairs cut into it.",
+        "page": "caves.md#ramps-and-stairs"
+    },
+    {
+        "name": "13-chasm",
+        "title": "Chasm",
+        "length": "1:22",
+        "text": "A bottomless rift from the area's edge, and a land bridge across it.",
+        "page": "terrain.md#chasms"
+    },
+    {
+        "name": "14-cave",
+        "title": "Inside a cave",
+        "length": "2:36",
+        "text": "Rooms, passages and a descent dug from rock, and a door each way to the meadow.",
+        "page": "caves.md"
+    }
+]
