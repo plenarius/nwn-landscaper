@@ -183,6 +183,19 @@ mod tests {
     }
 
     #[test]
+    fn the_farmhouse_pairs_gallery_to_its_upper_door_is_kept() {
+        let Ok(game) = crate::models::game() else { return };
+        if list(game).next().is_none() {
+            return;
+        }
+        // The gallery stands out 1.6 m from the gable wall, which ends at y 6.7; it and the ground under it are the building's.
+        let f = flat(game, "farm2x1").unwrap();
+        assert!(f.max[1] > 8.0, "{:?}", f.max);
+        let b = all().iter().find(|b| b.id == "farm2x1").unwrap();
+        assert!(b.footprint.iter().flatten().any(|p| p[1] > 8.0));
+    }
+
+    #[test]
     fn a_buildings_doors_are_where_its_tiles_tileset_puts_them() {
         let Ok(game) = crate::models::game() else { return };
         if list(game).next().is_none() {
