@@ -1,7 +1,8 @@
 # The Neverwinter Vault page, copied there after each release by the maintainer's Vault update step.
 # description.html is the page body; {{app}} is the version of the latest published release.
-# notes.html is that release's update notes, shown after the first sentence ({{notes}}): each release's pull request
-# rewrites them and sets notes_for to its version, and the Vault update refuses notes written for another release.
+# notes.html is that release's update notes, shown after the introduction ({{notes}}): each release's pull request
+# rewrites them, with that release's only (the changelog has the rest), and sets notes_for to its version, and the Vault
+# update refuses notes written for another release.
 # The page: https://neverwintervault.org/project/nwnee/other/tool/nwn-landscaper (created 2026-11-28).
 node: 31825
 version: "{{app}}"
