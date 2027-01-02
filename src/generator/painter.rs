@@ -83,6 +83,9 @@ impl Painter {
         let mut images: HashMap<PathBuf, (std::sync::Arc<mg_image::Rgba>, [u8; 20])> = HashMap::new();
         for o in hm.objects.iter().filter(|o| o.model.starts_with(paint::IMPORT)) {
             let Some(name) = o.model.strip_prefix(paint::IMPORT).and_then(|r| r.split(':').next()) else { continue };
+            if painted_over(&hm, name) {
+                continue;
+            }
             let Ok(flat) = models::flat(models::game()?, &o.model) else { continue };
             let Some(d) = &flat.decal else { continue };
             let path = paint::import_dir(name).join(&d.file);
@@ -780,8 +783,8 @@ fn blend_mtr_slots(
     ] {
         s += &format!("parameter float {name} {v:.4}\n");
     }
-    if let Some([w, h]) = fade {
-        s += &format!("parameter float lsAreaW {w:.1}\nparameter float lsAreaH {h:.1}\n");
+    if let Some(size) = fade {
+        s += &crate::shared::fade_params(size, edge_fade());
     }
     for (j, k) in relief {
         s += &format!("parameter float lsR{j} {}.0\n", k + 1);
@@ -815,6 +818,14 @@ pub(super) fn picture_uv(square: [f32; 2]) -> [f32; 2] {
 /// Tile (tx, ty) and the tiles around it (any beyond the area too: nothing is painted there).
 fn near(tx: usize, ty: usize) -> impl Iterator<Item = (usize, usize)> {
     (tx.saturating_sub(1)..=tx + 1).flat_map(move |x| (ty.saturating_sub(1)..=ty + 1).map(move |y| (x, y)))
+}
+
+/// Whether import `name`'s ground was the area's and has all been painted over. Its ground patches are pieces of that ground, so
+/// they go with it.
+fn painted_over(hm: &heightmap::Heightmap, name: &str) -> bool {
+    let ground = |id: &String| id.strip_prefix(paint::IMPORT) == Some(name);
+    let Some(m) = hm.palette.iter().position(ground).map(|m| m as u8) else { return false };
+    !hm.materials.contains(&m) && !hm.blend.iter().any(|b| b[0] == m && b[1] > 0)
 }
 
 /// What soft.rs needs of palette entry `id`'s texture.
@@ -919,6 +930,11 @@ fn soil(hm: &heightmap::Heightmap, i: i64, j: i64) -> Option<crate::wall::Soil<'
     crate::wall::Soil::near(&hm.walls, [x, y], [x + TILE, y + TILE])
 }
 
+/// Where the current area's edge scenery fades on each side (crate::export_settings::Settings::edge_fade).
+pub(super) fn edge_fade() -> [[f32; 2]; 4] {
+    heightmap::current().map_or([crate::shared::FADE; 4], |h| h.export_settings().edge_fade)
+}
+
 /// A tile's baked shadow map.
 pub(super) fn shadow_name(tx: usize, ty: usize) -> String {
     format!("{}l", tile_name(tx, ty))
@@ -998,6 +1014,10 @@ fn shadow_key(tx: i64, ty: i64, strength: f32) -> Option<[u8; 20]> {
     for v in [tx as u64, ty as u64, hm.width as u64, hm.height as u64, u64::from(hm.underground)] {
         h.update(v.to_le_bytes());
     }
+    // (Only when off above ground, so the maps cached before the setting still count.)
+    if !hm.sun() && !hm.underground {
+        h.update(b"sky only");
+    }
     h.update(strength.to_le_bytes());
     h.update(hm.spacing.to_le_bytes());
     // (The sun is towards +x +y: at most 80 m that way, cos and sin of its bearing under 0.75.)
@@ -1020,6 +1040,9 @@ fn shadow_key(tx: i64, ty: i64, strength: f32) -> Option<[u8; 20]> {
             h.update(o.what.as_bytes());
             h.update([0]);
             h.update(o.model);
+            if o.own_shadow {
+                h.update(b"own shadow");
+            }
             for (texture, ..) in &o.groups {
                 h.update(occluders.and_then(|c| c.stops_digest(texture)).unwrap_or_default());
             }
@@ -1169,7 +1192,7 @@ fn draw_shadow_map(tx: i64, ty: i64, size: u32, strength: f32) -> mg_image::Rgba
     let debug = std::env::var("LS_SHADOW_DEBUG").ok();
     let terrain = heightmap::current();
     let ground = |x: f32, y: f32| terrain.as_ref().map_or_else(|| height(x, y), |t| t.at(x, y));
-    let sun = !terrain.as_ref().is_some_and(|h| h.underground);
+    let sun = terrain.as_ref().is_none_or(|h| h.sun());
     // Baked objects shade it by their own triangles, when any are near enough: on a finer map, the terrain's shading (smooth) from
     // the coarse map's points, the sky the objects hide from a blurred coarser grid, their shadows texel by texel. Ground they shut
     // in (under an imported cliff's top) takes no rays: what is read near ground that is seen is worked out (a margin of points
@@ -1503,6 +1526,23 @@ mod tests {
     }
 
     #[test]
+    fn an_import_s_ground_patches_go_when_its_ground_is_all_painted_over() {
+        let hm = |change: &dyn Fn(&mut heightmap::Heightmap)| {
+            painter(|hm, _| {
+                hm.palette.push("@import:bay".into());
+                change(hm);
+            })
+            .hm
+        };
+        assert!(painted_over(&hm(&|_| {}), "bay"), "none of its ground is left");
+        assert!(!painted_over(&hm(&|hm| hm.materials[3] = 2), "bay"), "some is left");
+        let under = |weight| hm(&|hm| hm.blend = vec![[2, weight]; hm.materials.len()]);
+        assert!(!painted_over(&under(9), "bay"), "some shows through a soft edge");
+        assert!(painted_over(&under(0), "bay"), "no weight: no second texture");
+        assert!(!painted_over(&hm(&|_| {}), "town"), "a thing brought from another import keeps its patch");
+    }
+
+    #[test]
     fn a_pool_s_bed_does_not_take_texture0_from_its_dry_banks() {
         if std::env::var_os("LS_BLEND_GROUND").is_some() {
             return; // (the switch overrides the area's choice)
@@ -1637,6 +1677,7 @@ mod tests {
             baked: true,
             placeable: false,
             halo: true,
+            own_shadow: false,
             what: "wall".into(),
             model: [0; 20],
         };

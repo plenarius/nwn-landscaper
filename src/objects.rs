@@ -46,6 +46,8 @@ pub struct Placed {
     /// Standing on the halo, beyond the area's edge (the neighbour's): drawn in the edge scenery and casting shadows, never in a
     /// tile or blocking.
     pub halo: bool,
+    /// Its model draws its own sun shadow ([`own_shadow`]): the shade maps leave its sun shadow out and keep a light sky shade.
+    pub own_shadow: bool,
     /// Its model and placement, for the shadow cache.
     pub what: String,
     /// A digest of its model's triangles, texture coordinates and textures ([`model_digest`]), for the shadow cache: the same
@@ -174,9 +176,32 @@ fn place(o: &Object, f: &Flat, model: [u8; 20]) -> Placed {
         baked: o.baked,
         placeable: !o.baked,
         halo: false,
+        own_shadow: own_shadow(f, model),
         what,
         model,
     }
+}
+
+/// Whether model `f` (digest `model`) draws its own sun shadow: one of its meshes' materials runs a fragment shader the project
+/// names in `LANDSCAPER_OWN_SHADOW_SHADERS` ([`crate::config::own_shadow_shaders`]). A shadow painted for the game's fixed sun
+/// would point another way than the one it draws.
+fn own_shadow(f: &Flat, model: [u8; 20]) -> bool {
+    static SEEN: std::sync::Mutex<Option<(Vec<String>, std::collections::HashMap<[u8; 20], bool>)>> = std::sync::Mutex::new(None);
+    let shaders = crate::config::own_shadow_shaders();
+    if shaders.is_empty() {
+        return false;
+    }
+    let mut seen = SEEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if seen.as_ref().is_none_or(|(s, _)| *s != shaders) {
+        *seen = Some((shaders.clone(), std::collections::HashMap::new()));
+    }
+    let Some((_, by_model)) = seen.as_mut() else { return false };
+    *by_model.entry(model).or_insert_with(|| {
+        let Ok(game) = models::game() else { return false };
+        // (A mesh names its material, or its texture is one: an MTR of that name.)
+        let names = f.materials.iter().flatten().chain(f.groups.iter().map(|g| &g.0));
+        names.filter_map(|m| nwn_bake::texture::material(game, m)?.shader_fs).any(|s| shaders.contains(&s.to_ascii_lowercase()))
+    })
 }
 
 /// The current terrain's objects placed, and an index of their footprints.

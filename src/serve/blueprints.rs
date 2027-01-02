@@ -255,7 +255,9 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
             } else if p.starts_with("/api/model/") {
                 // (`age`: a baked object's, as its place in the area says: ageing.rs)
                 let age = serde_json::from_str(&query.text("age")).ok().and_then(|a| crate::ageing::Age::read(&a));
-                match crate::models::game().and_then(|g| crate::models::flat(g, &name)) {
+                match crate::models::game()
+                    .and_then(|g| Ok(crate::models::seen(&crate::models::flat(g, &name)?, |t| crate::models::reads_screen(g, t))))
+                {
                     Ok(f) if age.is_some() => wall_response(&age.map_or_else(|| f.clone(), |a| crate::ageing::aged(&f, a))),
                     Ok(f) => model_response(&f),
                     Err(e) => fail(404, &e),
@@ -263,7 +265,8 @@ pub(super) fn route(cx: &mut Ask<'_>) -> Option<Answer> {
             } else {
                 // (`size`: its longest side, for a picker's thumbnails; else as large as the editor takes)
                 let max = query.number::<u32>("size").unwrap_or(super::texture::EDITOR_MAX);
-                match crate::models::game().and_then(|g| super::texture::editor_png(g, &name, max)) {
+                let season = super::seasons::Season::named(&query.text("season"));
+                match crate::models::game().and_then(|g| super::texture::editor_png(g, &name, max, season)) {
                     // The game's textures don't change while it runs.
                     Ok(png) => Response::from_data(png.to_vec())
                         .with_header(response_header("Content-Type", "image/png"))

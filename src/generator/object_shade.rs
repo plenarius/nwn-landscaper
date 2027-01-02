@@ -138,7 +138,7 @@ pub(super) fn trees(strength: f32) -> Option<(objects::TreeShades, Vec<(String, 
     }
     let terrain = crate::heightmap::current();
     let ground = |x: f32, y: f32| terrain.as_ref().map_or_else(|| super::height(x, y), |t| t.at(x, y));
-    let sun = !terrain.as_ref().is_some_and(|h| h.underground);
+    let sun = terrain.as_ref().is_none_or(|h| h.sun());
     let mut textures = BTreeSet::new();
     let mut shades = BTreeMap::new();
     let fitted = super::in_parallel(&list, |i| {

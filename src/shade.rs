@@ -17,6 +17,8 @@
 //!
 //! Heights beyond the area continue its edge (as the edge scenery does).
 
+use crate::occluders::Light;
+
 /// Towards the game's sun and moon (NWN axes: x east, y north, z up).
 fn sun() -> [f32; 3] {
     let (x, y, z) = (4000.0f32, 4500.0f32, 7000.0f32);
@@ -127,7 +129,7 @@ pub fn sun_through(occ: &crate::occluders::Occluders, x: f32, y: f32, texel: f32
         let (r, a) = (SUN_RADIUS * q[0].sqrt(), std::f32::consts::TAU * q[1]);
         let d = [0, 1, 2].map(|i| s[i] + r * (a.cos() * t1[i] + a.sin() * t2[i]));
         let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-        occ.through(in_texel(x, y, texel, k, seed, height), d.map(|v| v / l), 200.0)
+        occ.through(in_texel(x, y, texel, k, seed, height), d.map(|v| v / l), 200.0, Light::Sun)
     };
     // Four first: all lit or all dark is the answer for most texels.
     let first = [0, 1, 2, 3].map(ray);
@@ -156,7 +158,7 @@ pub fn sky_through(occ: &crate::occluders::Occluders, x: f32, y: f32, texel: f32
             let (r, a) = (q[0].sqrt(), std::f32::consts::TAU * q[1]);
             let up = (1.0 - q[0]).sqrt();
             let d = [0, 1, 2].map(|i| r * a.cos() * b1[i] + r * a.sin() * b2[i] + up * n[i]);
-            occ.through(in_texel(x, y, texel, k, seed, height), d, SKY_REACH)
+            occ.through(in_texel(x, y, texel, k, seed, height), d, SKY_REACH, Light::Sky)
         })
         .sum::<f32>()
         / SKY_RAYS as f32
@@ -211,7 +213,7 @@ pub fn object_vertex(
                 let (r, a) = (SUN_RADIUS * q[0].sqrt(), std::f32::consts::TAU * q[1]);
                 let d = [0, 1, 2].map(|i| s[i] + r * (a.cos() * t1[i] + a.sin() * t2[i]));
                 let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-                occ.through_but(o, d.map(|v| v / l), 200.0, skip)
+                occ.through_but(o, d.map(|v| v / l), 200.0, skip, Light::Sun)
             };
             let first = [0, 1, 2, 3].map(ray);
             if first.iter().all(|&v| v == first[0]) && (first[0] == 0.0 || first[0] == 1.0) {
@@ -228,7 +230,7 @@ pub fn object_vertex(
                 let q = r2(k, seed ^ 0x2c1b_3c6d);
                 let (r, a) = (q[0].sqrt(), std::f32::consts::TAU * q[1]);
                 let d = [r * a.cos(), r * a.sin(), (1.0 - q[0]).sqrt()];
-                occ.through_but(o, d, SKY_REACH, skip)
+                occ.through_but(o, d, SKY_REACH, skip, Light::Sky)
             })
             .sum::<f32>()
             / SKY_RAYS as f32;
@@ -258,6 +260,7 @@ mod tests {
             baked: true,
             placeable: false,
             halo: false,
+            own_shadow: false,
             what: String::new(),
             model: [0; 20],
             positions,

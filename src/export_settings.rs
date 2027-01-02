@@ -5,12 +5,14 @@
 //!
 //! ```json
 //! "export": { "ground": "blended", "download": "smaller", "edge": "none", "tiles": "rebuild", "picture": 1024, "trees": "placeables",
-//!             "deep_water": "swim", "ceiling": false, "ceiling_relief": 1.5, "ceiling_textures": ["rockCave", "rockSlate"] }
+//!             "deep_water": "swim", "ceiling": false, "ceiling_relief": 1.5, "ceiling_textures": ["rockCave", "rockSlate"],
+//!             "sun_shadows": false, "edge_fade": { "north": [43, 50] } }
 //! ```
 //! Each key is optional; a missing one is the default: ground blended, the usual download, the scenery past the edge built, an
 //! import's untouched tiles kept as the original tileset's own, each baked tile's ground picture 512 px a side, trees as
 //! placeables, deep water closed (`walkable`: walked on its bed; `swim`: at swimming depth; `dive`: on a diving floor), and a cave's ceiling built
-//! (generator/ceiling.rs) with [`CEILING_RELIEF`] of relief, in the walls' rock and rocks like it. An area saved before the dialog keeps its ground and download in `atmosphere` (`"ground": "blended"`,
+//! (generator/ceiling.rs) with [`CEILING_RELIEF`] of relief, in the walls' rock and rocks like it, the sun's shadows in the shade maps,
+//! and the edge scenery fading from 25 to 50 m past each side. An area saved before the dialog keeps its ground and download in `atmosphere` (`"ground": "blended"`,
 //! `"download": "smaller"`), read when `export` doesn't say. A canvas's `export` applies to every piece (crate::cut). The debugging
 //! switches LS_BLEND_GROUND, LS_RDO, LS_NO_EDGE, LS_REBUILD_ALL, LS_BAKE, LS_TREE_PLACEABLES and LS_WALK_DEEP_WATER override the area's choices; the
 //! export's report says what each was.
@@ -73,6 +75,13 @@ pub const CEILING_TEXTURES: usize = 3;
 /// The ground picture size when the area doesn't choose one (pixels a side).
 pub const PICTURE: u32 = 512;
 
+/// How far past the area's edge (m) its edge scenery starts and ends fading to the fog colour, on a side that doesn't say.
+pub const EDGE_FADE: [f32; 2] = [25.0, 50.0];
+/// The farthest a fade may end: the edge scenery reaches no farther.
+pub const EDGE_FADE_MOST: f32 = 50.0;
+/// The sides in [`Settings::edge_fade`]'s order.
+pub const SIDES: [&str; 4] = ["west", "east", "south", "north"];
+
 /// One area's export settings, the switches' overrides applied.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
@@ -111,6 +120,12 @@ pub struct Settings {
     pub ceiling_relief: f32,
     /// The library textures the ceiling blends (ids, [`CEILING_TEXTURES`] at most); empty: the walls' rock and rocks like it.
     pub ceiling_textures: Vec<String>,
+    /// The shade maps carry the sun's shadows, unless the area says `"sun_shadows": false`: then only the sky's shade (hollows,
+    /// corners, under things), as underground, for a module that draws shadows of its own that follow a moving sun.
+    pub sun_shadows: bool,
+    /// Where the edge scenery fades on each side ([`SIDES`]): from, to (m past the edge), [`EDGE_FADE`] unless the area's
+    /// `"edge_fade": { "north": [43, 50] }` says otherwise.
+    pub edge_fade: [[f32; 2]; 4],
     /// The debugging switches that overrode the area's choices.
     pub switched: Vec<&'static str>,
 }
@@ -149,8 +164,12 @@ impl Settings {
             "fall_sounds": self.fall_sounds,
             "ceiling": self.ceiling,
             "ceiling_relief": self.ceiling_relief,
+            "sun_shadows": self.sun_shadows,
             "switches": self.switched,
         });
+        if self.edge_fade != [EDGE_FADE; 4] {
+            out["edge_fade"] = SIDES.iter().zip(self.edge_fade).map(|(k, v)| (k.to_string(), json!(v))).collect();
+        }
         if !self.ceiling_textures.is_empty() {
             out["ceiling_textures"] = json!(self.ceiling_textures);
         }
@@ -264,6 +283,16 @@ fn choose(export: Option<&Json>, atmosphere: Option<&Json>, env: &dyn Fn(&str) -
         }
     }
     ceiling_textures.truncate(CEILING_TEXTURES);
+    let sun_shadows = export.and_then(|e| e["sun_shadows"].as_bool()).unwrap_or(true);
+    let edge_fade = SIDES.map(|side| {
+        export
+            .and_then(|e| match e["edge_fade"][side].as_array()?.as_slice() {
+                [a, b] => Some([a.as_f64()? as f32, b.as_f64()? as f32]),
+                _ => None,
+            })
+            .filter(|[a, b]| a.is_finite() && b.is_finite() && *a >= 0.0 && a < b && *b <= EDGE_FADE_MOST)
+            .unwrap_or(EDGE_FADE)
+    });
     Settings {
         ground,
         smaller_download,
@@ -280,6 +309,8 @@ fn choose(export: Option<&Json>, atmosphere: Option<&Json>, env: &dyn Fn(&str) -
         ceiling,
         ceiling_relief,
         ceiling_textures,
+        sun_shadows,
+        edge_fade,
         switched,
     }
 }
@@ -313,6 +344,8 @@ mod tests {
                 ceiling: true,
                 ceiling_relief: 2.0,
                 ceiling_textures: vec![],
+                sun_shadows: true,
+                edge_fade: [[25.0, 50.0]; 4],
                 switched: vec![]
             }
         );
@@ -321,7 +354,7 @@ mod tests {
             json!({
                 "ground": "blended", "download": "standard", "edge": "built", "border": "original", "tiles": "keep", "picture": 512,
                 "trees": "placeables", "deep_water": "blocked", "deep_water_surface": 17, "fall_sounds": true, "ceiling": true,
-                "ceiling_relief": 2.0, "switches": []
+                "ceiling_relief": 2.0, "sun_shadows": true, "switches": []
             })
         );
     }
@@ -371,6 +404,16 @@ mod tests {
         assert_eq!(s.ceiling_textures, ["rockCave", "rockSlate", "rockRed"]);
         assert_eq!(s.report()["ceiling_textures"], json!(["rockCave", "rockSlate", "rockRed"]));
         assert!(choose(None, None, &none).report().get("ceiling_textures").is_none());
+        // Sun shadows: on unless turned off.
+        let s = choose(Some(&json!({ "sun_shadows": false })), None, &none);
+        assert_eq!((s.sun_shadows, s.report()["sun_shadows"].as_bool()), (false, Some(false)));
+        assert!(choose(Some(&json!({ "sun_shadows": "no" })), None, &none).sun_shadows);
+        // The edge's fade: each side its own, from before to and no farther than the scenery reaches, else the default.
+        let s =
+            choose(Some(&json!({ "edge_fade": { "north": [43, 50], "east": [30, 20], "south": [10, 60], "west": "far" } })), None, &none);
+        assert_eq!(s.edge_fade, [[25.0, 50.0], [25.0, 50.0], [25.0, 50.0], [43.0, 50.0]]);
+        assert_eq!(s.report()["edge_fade"]["north"], json!([43.0, 50.0]));
+        assert!(choose(None, None, &none).report().get("edge_fade").is_none());
     }
 
     #[test]

@@ -12,6 +12,8 @@ use anyhow::{Context, Result};
 use mg_core::ResType;
 use mg_rules::GameData;
 
+use super::seasons::{self, Season};
+
 /// The longest side of a texture as the editor is sent it.
 pub(super) const EDITOR_MAX: u32 = 1024;
 
@@ -19,10 +21,10 @@ pub(super) const EDITOR_MAX: u32 = 1024;
 const KEPT_BYTES: usize = 64 << 20;
 
 /// Texture `name` as PNG for the editor: an import's copy of it, else the image the game means by it, scaled down to `max`
-/// (at most [`EDITOR_MAX`]) on its longest side; a picker's thumbnails ask for a small one. The game's are kept per opened game
+/// (at most [`EDITOR_MAX`]) on its longest side, a season tree's in the colours of `season`; a picker's thumbnails ask for a small one. The game's are kept per opened game
 /// (`models::game_key`) and size; an import's are read each time, as they belong to one workspace.
-pub(super) fn editor_png(game: &GameData, name: &str, max: u32) -> Result<Arc<Vec<u8>>> {
-    type Kept = VecDeque<((usize, String, u32), Arc<Vec<u8>>)>;
+pub(super) fn editor_png(game: &GameData, name: &str, max: u32, season: Season) -> Result<Arc<Vec<u8>>> {
+    type Kept = VecDeque<((usize, String, u32, Season), Arc<Vec<u8>>)>;
     let max = max.clamp(16, EDITOR_MAX);
     static KEPT: Mutex<Kept> = Mutex::new(VecDeque::new());
     if let Some(own) = crate::models::import_texture(name) {
@@ -31,12 +33,17 @@ pub(super) fn editor_png(game: &GameData, name: &str, max: u32) -> Result<Arc<Ve
     if name == crate::cover::TEXTURE {
         return Ok(Arc::new(png(ResType::DDS, &crate::cover::dds(), max)?));
     }
-    let key = (crate::models::game_key(game), name.to_string(), max);
+    let key = (crate::models::game_key(game), name.to_string(), max, season);
     if let Some((_, p)) = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().find(|(k, _)| *k == key) {
         return Ok(p.clone());
     }
     let (restype, data) = nwn_bake::texture::image(game, name).with_context(|| format!("no texture {name}"))?;
-    let p = Arc::new(png(restype, &data, max)?);
+    let image = mg_image::read(restype, &data)?.to_rgba();
+    let mtr = game.resman.get_named(name, ResType::MTR).ok().map(|d| mg_image::mtr::Mtr::parse(&d));
+    let p = Arc::new(match mtr.and_then(|m| seasons::coloured(&image, &m, season)) {
+        Some(tree) => encoded(seasons::thickened(shrunk(tree, max)), max)?,
+        None => encoded(image, max)?,
+    });
     let mut kept = KEPT.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if !kept.iter().any(|(k, _)| *k == key) {
         kept.push_back((key, p.clone()));
@@ -49,7 +56,12 @@ pub(super) fn editor_png(game: &GameData, name: &str, max: u32) -> Result<Arc<Ve
 
 /// A DDS or TGA as PNG (rows top first), scaled down to `max` on its longest side.
 fn png(restype: ResType, data: &[u8], max: u32) -> Result<Vec<u8>> {
-    let rgba = shrunk(mg_image::read(restype, data)?.to_rgba(), max).top_down();
+    encoded(mg_image::read(restype, data)?.to_rgba(), max)
+}
+
+/// [`png`] of a picture already read.
+fn encoded(image: mg_image::Rgba, max: u32) -> Result<Vec<u8>> {
+    let rgba = shrunk(image, max).top_down();
     let mut out = Vec::new();
     {
         let mut encoder = png::Encoder::new(&mut out, rgba.width, rgba.height);

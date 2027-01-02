@@ -137,8 +137,8 @@ too. Streams join them where they meet. See [Lakes](draw.md#lakes) and [Coasts](
 
 ## Chasms
 
-**Chasm** (`c`) opens a bottomless drop under the brush: the ground falls 20 m under the rim into the dark, and nobody walks into
-it or across it. Shift-drag fills it in again, the ground as it was.
+**Chasm** (`c`) opens a bottomless drop under the brush: the ground falls 20 m under the rim into the dark (dark in fog too), and
+nobody walks into it or across it. Shift-drag fills it in again, the ground as it was.
 
 - *Along the whole edge* opens one the width of the brush all round the area, so a plateau or an island seems to stand over
   nothing.
@@ -151,7 +151,9 @@ it or across it. Shift-drag fills it in again, the ground as it was.
 
 **Entrance** (`7`): pick a **Kind** in the panel, then click a slope or a cave wall to carve that entrance there: its mouth
 lights in yellow under the pointer, or red where none fits. Shift-click one to remove it. A cave clicked on a wall, or less
-than 6 m before it, is cut at the wall's foot, its floor the ground there (at a pool, 0.2 m over the water). The game needs the
+than 6 m before it, is cut a little way into the wall, where the rock stands over its roof, its floor the ground at the foot (at a
+pool, 0.2 m over the water). In a cliff the face swells forward round the mouth, and the hood over it is the cliff itself,
+painted and lit as the rock and grass around it. The game needs the
 cave itself inside one 10 m tile: the editor slides it along the wall up to 1 m for that, then makes it shallower (down to 2 m
 deep; the note says so), and where neither is enough it places nothing and marks in green the nearest spots along the wall
 where it fits. The cave's hood runs on into the slope behind and beside it, so its top meets the hill however steep the wall. A

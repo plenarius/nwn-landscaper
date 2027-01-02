@@ -242,8 +242,8 @@ fn stamp() -> Result<String> {
     made_hash(&made()?).hash(&mut h);
     turns_in_use().hash(&mut h);
     // (2: the chasm fade joined the black; 3: the triplanar shader; 4: the edge scenery's fade; 5: the blended ground's; 6: baked
-    // objects' lsNoBounce; 7: falling water; 8: normal maps; 9: aged buildings)
-    9u32.hash(&mut h);
+    // objects' lsNoBounce; 7: falling water; 8: normal maps; 9: aged buildings; 10: chasms keep out the fog)
+    10u32.hash(&mut h);
     Ok(format!("{:016x}", h.finish()))
 }
 
@@ -610,6 +610,7 @@ fn patch_fslit(stock: &str) -> Result<String> {
             "uniform lowp int texture7Bound;",
             "varying vec2 vShadowUV;",
             "varying vec3 vLsLocalLight;",
+            "uniform float lsChasm;",
         ],
     )?;
     let s = replace_line(
@@ -630,6 +631,15 @@ fn patch_fslit(stock: &str) -> Result<String> {
             "#endif",
             "}",
             "ApplyStandardShader();",
+            "#if FOG == 1",
+            "// A chasm's depths (lsChasm: its walls, their fade in texture7, or its floor): the fog taken back off as they darken, so",
+            "// they stay dark in a foggy area instead of filling with the fog's colour.",
+            "if (lsChasm > 0.0)",
+            "{",
+            "    float lsDark = texture7Bound != 0 ? 1.0 - texture2D(texUnit7, vShadowUV).r : 1.0;",
+            "    FragmentColor.rgb = max(FragmentColor.rgb - fogColor.rgb * GetFogAlpha(fFogFragCoord) * lsDark * lsChasm, vec3(0.0));",
+            "}",
+            "#endif",
         ],
     )?;
     Ok(made_from("fslit") + &s)
@@ -1004,26 +1014,52 @@ vec3 lsPaint(sampler2D t, highp vec3 p, vec3 w, float metres, float vary, bool l
     Ok(s)
 }
 
-/// The fade past the area's edge (m): from, to. The edge scenery reaches 50 m, as far as the client's scene covers.
-pub const FADE: [f32; 2] = [25.0, 50.0];
+/// The fade past the area's edge (m): from, to, where the area doesn't choose its own (crate::export_settings::EDGE_FADE). The
+/// edge scenery reaches 50 m, as far as the client's scene covers.
+pub const FADE: [f32; 2] = crate::export_settings::EDGE_FADE;
 
-/// `ls_lm_fs` (made by [`patch_fslit`]) fading to the fog colour past the area's edge, from [`FADE`]'s first distance to its
-/// second, measured from the nearest point of the area (its size from the material's `lsAreaW` and `lsAreaH`): the edge
-/// scenery's end meets the background instead of stopping. `top`: also fading out when seen edge-on (a tree card lying flat over
+/// The fade material's parameters for an area `w` by `h` m whose sides (west, east, south, north) fade over `sides`: its size,
+/// and each side's from and to ([`patch_fade`]).
+pub fn fade_params([w, h]: [f32; 2], sides: [[f32; 2]; 4]) -> String {
+    let four = |k: usize| sides.map(|s| format!("{:.1}", s[k])).join(" ");
+    format!(
+        "parameter float lsAreaW {w:.1}\nparameter float lsAreaH {h:.1}\nparameter float lsFadeFrom {}\nparameter float lsFadeTo {}\n",
+        four(0),
+        four(1)
+    )
+}
+
+/// `ls_lm_fs` (made by [`patch_fslit`]) fading to the fog colour past the area's edge, from each side's first distance to its
+/// second (`lsFadeFrom`, `lsFadeTo`: west, east, south, north), measured from the nearest point of the area (its size from the
+/// material's `lsAreaW` and `lsAreaH`): the edge scenery's end meets the background instead of stopping. Each side's distance
+/// is put on [`FADE`]'s scale, so beyond a corner the two sides' fades blend. `top`: also fading out when seen edge-on (a tree card lying flat over
 /// the crown, which from the side reads as a brim).
 fn patch_fade(ls_lm_fs: &str, top: bool) -> Result<String> {
     let s = replace_line(
         ls_lm_fs,
         "fslit",
         "varying vec3 vLsLocalLight;",
-        &["varying vec3 vLsLocalLight;", "uniform float lsAreaW;", "uniform float lsAreaH;"],
+        &[
+            "varying vec3 vLsLocalLight;",
+            "uniform float lsAreaW;",
+            "uniform float lsAreaH;",
+            "uniform vec4 lsFadeFrom;",
+            "uniform vec4 lsFadeTo;",
+        ],
     )?;
     let [from, to] = FADE;
     let mut with = vec![
         "// The Landscaper's edge scenery (its overhang.rs): towards the fog colour past the area's edge.".to_string(),
         "{".to_string(),
         "    highp vec3 lsWP = (m_view_inv * vec4(vPosView, 1.0)).xyz;".to_string(),
-        "    highp vec2 lsOut = max(max(-lsWP.xy, lsWP.xy - vec2(lsAreaW, lsAreaH)), vec2(0.0));".to_string(),
+        "    highp vec4 lsD = max(vec4(-lsWP.x, lsWP.x - lsAreaW, -lsWP.y, lsWP.y - lsAreaH), vec4(0.0));".to_string(),
+        "    highp vec4 lsF = max(lsFadeFrom, vec4(0.1));".to_string(),
+        "    highp vec4 lsT = max(lsFadeTo, lsF + vec4(0.1));".to_string(),
+        format!(
+            "    highp vec4 lsK = mix(lsD * {from:.1} / lsF, {from:.1} + (lsD - lsF) * {:.1} / (lsT - lsF), step(lsF, lsD));",
+            to - from
+        ),
+        "    highp vec2 lsOut = vec2(max(lsK.x, lsK.y), max(lsK.z, lsK.w));".to_string(),
         format!("    FragmentColor.rgb = mix(FragmentColor.rgb, fogColor.rgb, smoothstep({from:.1}, {to:.1}, length(lsOut)));"),
         "}".to_string(),
     ];
@@ -1247,6 +1283,7 @@ mod tests {
             "uniform lowp int texture7Bound;",
             "varying vec2 vShadowUV;",
             "varying vec3 vLsLocalLight;",
+            "uniform float lsChasm;",
             "void main ()",
             "{",
             "Before();",
@@ -1261,6 +1298,13 @@ mod tests {
             "#endif",
             "}",
             "ApplyStandardShader();",
+            "#if FOG == 1",
+            "if (lsChasm > 0.0)",
+            "{",
+            "float lsDark = texture7Bound != 0 ? 1.0 - texture2D(texUnit7, vShadowUV).r : 1.0;",
+            "FragmentColor.rgb = max(FragmentColor.rgb - fogColor.rgb * GetFogAlpha(fFogFragCoord) * lsDark * lsChasm, vec3(0.0));",
+            "}",
+            "#endif",
             "gl_FragColor = FragmentColor;",
             "}",
         ];
@@ -1328,6 +1372,22 @@ mod tests {
                 !bl.contains("uniform sampler2D texUnit0;") && !bl.contains("uniform sampler2D texUnit7;\nuniform sampler2D texUnit7;")
             );
         }
+    }
+
+    #[test]
+    fn each_side_of_the_edge_fades_over_its_own_distances() {
+        assert_eq!(
+            fade_params([130.0, 120.0], [[25.0, 50.0], [25.0, 50.0], [25.0, 50.0], [43.0, 50.0]]),
+            "parameter float lsAreaW 130.0\nparameter float lsAreaH 120.0\nparameter float lsFadeFrom 25.0 25.0 25.0 43.0\n\
+             parameter float lsFadeTo 50.0 50.0 50.0 50.0\n"
+        );
+        let fd = patch_fade(&patch_fslit(FSLIT).unwrap(), false).unwrap();
+        assert!(fd.contains("uniform vec4 lsFadeFrom;") && fd.contains("uniform vec4 lsFadeTo;"), "{fd}");
+        // The shader's sum on the CPU: a side's distance on the default's scale, so 25 to 50 leaves it as it was.
+        let scaled = |d: f32, [f, t]: [f32; 2]| if d < f { d * 25.0 / f } else { 25.0 + (d - f) * 25.0 / (t - f) };
+        assert_eq!([0.0, 10.0, 25.0, 40.0, 50.0].map(|d| scaled(d, [25.0, 50.0])), [0.0, 10.0, 25.0, 40.0, 50.0]);
+        assert_eq!([43.0, 46.5, 50.0].map(|d| scaled(d, [43.0, 50.0])), [25.0, 37.5, 50.0]);
+        assert!(fd.contains("highp vec4 lsK = mix(lsD * 25.0 / lsF, 25.0 + (lsD - lsF) * 25.0 / (lsT - lsF), step(lsF, lsD));"), "{fd}");
     }
 
     #[test]

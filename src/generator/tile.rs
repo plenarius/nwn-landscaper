@@ -60,7 +60,7 @@ pub(super) fn tile_model(
     // A chasm: how far each vertex is under its rim. Its floor is black (with the void); its walls fade to black going down.
     let chasm = heightmap::current().filter(|h| !h.rim.is_empty());
     let depth = |v: [f32; 3]| chasm.as_ref().map_or(0.0, |h| h.chasm_fall(v[0] + ox, v[1] + oy));
-    let mut parts: [Vec<[u32; 3]>; 4] = Default::default();
+    let mut parts: [Vec<[u32; 3]>; 5] = Default::default();
     for &t in &g.tris {
         parts[part(hm.as_deref(), t.map(|v| g.verts[v as usize]), [ox, oy, base]) as usize].push(t);
     }
@@ -85,7 +85,7 @@ pub(super) fn tile_model(
         };
         rock_paint = Some(split::split(&mut g, (tx, ty), &mut parts, Part::Rock as usize, &area));
     }
-    let [mut ground, mut rock, void, walls] = parts;
+    let [mut ground, mut rock, void, walls, floor] = parts;
     // Beside a foot the smoothing repainted, the faces cut where the ground turns too steep to walk (foot_cut.rs).
     if let Some(p) = painter.filter(|p| p.has_feet()) {
         let mut paints = rock_paint.take().filter(|r| r.len() == rock.len()).unwrap_or_else(|| {
@@ -334,7 +334,7 @@ pub(super) fn tile_model(
             }
         }
     }
-    if !void.is_empty() {
+    if !void.is_empty() || !floor.is_empty() {
         // (under a tall roof, down where the camera sees over it: heightmap.rs `CAP`)
         let mut low = Grid { verts: g.verts.clone(), tris: Vec::new() };
         if let Some(h) = hm.as_deref().filter(|h| h.underground) {
@@ -342,7 +342,16 @@ pub(super) fn tile_model(
                 v[2] = h.capped(v[0] + ox, v[1] + oy, v[2] + base) - base;
             }
         }
-        trimesh(&mut s, &format!("{name}_void"), name, ENTRANCE_DARK, &low, &void, |v| [v[0], v[1]]);
+        if !void.is_empty() {
+            trimesh(&mut s, &format!("{name}_void"), name, ENTRANCE_DARK, &low, &void, |v| [v[0], v[1]]);
+        }
+        // (a chasm's floor keeps the fog off, as its walls' depths do: shared.rs, lsChasm)
+        if !floor.is_empty() {
+            let mat = mtr_name(name, mtrs.len());
+            mtrs.push((mat.clone(), chasm_floor_mtr()));
+            let props = format!("  materialname {mat}\n");
+            trimesh_with(&mut s, &format!("{name}_cf"), name, ENTRANCE_DARK, &props, &low, &floor, |v| [v[0], v[1]]);
+        }
     }
     // A cave's ceiling over its open floor, in the walls' rock and rocks like it, blended (ceiling.rs).
     if let Some(h) = hm.as_deref().filter(|h| h.underground && h.roof.is_some() && h.export_settings().ceiling) {
@@ -395,7 +404,7 @@ pub(super) fn tile_model(
         let picture = bitmap == baked_name(tx, ty);
         let mat = mtr_name(name, mtrs.len());
         let repeat = painter.filter(|p| !p.imported(m)).map_or(paint::Repeat::PLAIN, |p| p.repeat(m));
-        mtrs.push((mat.clone(), tile_mtr(&bitmap, Some(shared::CHASM_FADE), (!picture).then_some(repeat))));
+        mtrs.push((mat.clone(), tile_mtr(&bitmap, Some(shared::CHASM_FADE), (!picture).then_some(repeat)) + CHASM_NO_FOG));
         let mapping = if picture { Mapping::Vertex(&on_picture) } else { Mapping::Boxed(repeat) };
         terrain_mesh(
             &mut s,
@@ -430,7 +439,7 @@ pub(super) fn tile_model(
                 tris: (0..tris.len() as u32).map(|t| [3 * t, 3 * t + 1, 3 * t + 2]).collect(),
             };
             // (each texture at its own size a repeat, as the ground round it draws it)
-            let (hill, rock, hill_m, rock_m) = match painter {
+            let (hill, rock_tex, hill_m, rock_m) = match painter {
                 Some(p) => {
                     let (bx, by) = e.at(e.depth + 2.0, 0.0);
                     let h = p.nearest(bx, by);
@@ -451,57 +460,82 @@ pub(super) fn tile_model(
             };
             let top = grid(&sc.top);
             let hill = if hm.underground { ENTRANCE_DARK.to_string() } else { hill };
+            let rk = grid(&sc.rock);
+            // A sinkhole's roof, and a natural cave's roof and rock, are the ground they are cut in (js/view.js `groundRoof`): drawn by
+            // the ground's own material (the blend shader evens and varies its paints' brightness), painted and shaded as open ground
+            // beside or behind the mouth (`roof_ground`: under the roof the shadow map is the mouth's dark), so it is the ground round
+            // it, not a lighter slab or a grass block over a cliff's face.
+            let as_ground = shadow && !e.kind.square() && !hm.underground;
+            // (without a blend, a rock in its own texture as before)
+            let ground_text = |rock: bool| match (&blend, painter) {
+                (Some((_, text)), _) => text.clone(),
+                _ if rock => tile_mtr(&rock_tex, Some(&shadow_map), None),
+                (None, Some(p)) => {
+                    let (bx, by) = e.at(e.depth + 2.0, 0.0);
+                    tile_mtr(&hill, Some(&shadow_map), Some(p.repeat(p.nearest(bx, by))))
+                }
+                (None, None) => tile_mtr(&hill, Some(&shadow_map), None),
+            };
+            // (each vertex's normal: a sinkhole's the ground's, with the cut under a cave's roof as it was, as the editor's; a
+            // cave's top lit by its own shape turning to the ground's at its edge; its rock by its own faces where it reads its own
+            // ground, the ground's where it reads the roof's)
+            let uncut = |x: f32, y: f32| hm.uncut_normal(x, y);
+            let mut as_ground_mesh = |s: &mut String, node: String, g: &Grid, rock: bool, tex: &dyn Fn([f32; 3]) -> [f32; 2]| {
+                let mat = mtr_name(name, mtrs.len());
+                mtrs.push((mat.clone(), ground_text(rock)));
+                let verts: Vec<[f32; 3]> = g.verts.clone();
+                let (mut normals, mut uvs1) = (Vec::with_capacity(verts.len()), Vec::with_capacity(verts.len()));
+                for t in verts.as_chunks::<3>().0 {
+                    let f = face_normal(*t);
+                    let l = (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt().max(1e-12);
+                    // (the rock's sides, upright and facing across the mouth, a jamb's inside: read at the face, lit and painted as
+                    // it across a turn of the corner, they streaked) (js/view.js `groundRoof`)
+                    let across = rock && (f[2] / l).abs() < 0.5 && ((f[0] * e.dir.cos() + f[1] * e.dir.sin()) / l).abs() < 0.5;
+                    for v in t {
+                        let (x, y) = (v[0] + ox, v[1] + oy);
+                        let side = entrance::roof_side(e, x, y);
+                        let (bx, by) = if across {
+                            (x, y)
+                        } else if rock {
+                            entrance::rock_ground(e, x, y, side, &height)
+                        } else {
+                            entrance::roof_ground(e, x, y, side, &height)
+                        };
+                        normals.push(if e.kind == entrance::Kind::Sinkhole {
+                            uncut(x, y)
+                        } else if !rock {
+                            entrance::roof_normal(e, x, y, &height, &uncut)
+                        } else if (bx, by) == (x, y) {
+                            f.map(|c| c / l)
+                        } else {
+                            uncut(bx, by)
+                        });
+                        uvs1.push(square([bx - ox, by - oy, 0.0]));
+                    }
+                }
+                let uvs: Vec<[f32; 2]> = verts.iter().map(|&v| tex(v)).collect();
+                let bitmap = if rock { &rock_tex } else { &hill };
+                let props = format!("  materialname {mat}\n");
+                mdl::trimesh_listed(s, &node, name, bitmap, &props, &verts, &uvs, Some(&normals), Some(&uvs1), None);
+            };
             if top.tris.is_empty() {
                 // (nothing of it in the void)
-            } else if shadow && e.kind == entrance::Kind::Sinkhole && !hm.underground {
-                // A sinkhole's roof is the ground over its mouth: shaded as the open ground a metre behind it (the shadow map under
-                // the roof is the mouth's dark), so it is the ground round it, not a lighter slab
-                let behind = |v: [f32; 3]| {
-                    let (_, w) = e.local(v[0] + ox, v[1] + oy);
-                    let (x, y) = e.at(e.depth + 1.0, w);
-                    square([x - ox, y - oy, 0.0])
-                };
-                // (and drawn by the ground's own material: the blend shader evens and varies its paints' brightness)
-                let text = match (&blend, painter) {
-                    (Some((_, text)), _) => text.clone(),
-                    (None, Some(p)) => {
-                        let (bx, by) = e.at(e.depth + 2.0, 0.0);
-                        tile_mtr(&hill, Some(&shadow_map), Some(p.repeat(p.nearest(bx, by))))
-                    }
-                    (None, None) => tile_mtr(&hill, Some(&shadow_map), None),
-                };
-                let mat = mtr_name(name, mtrs.len());
-                mtrs.push((mat.clone(), text));
-                let props = format!("  materialname {mat}\n");
-                // (with the ground's own normals, so its edges are lit as the ground beside them)
-                let verts: Vec<[f32; 3]> = top.verts.clone();
-                let uvs: Vec<[f32; 2]> = verts.iter().map(|&v| flat(v)).collect();
-                let normals: Vec<[f32; 3]> = verts.iter().map(|v| ground_normal(v[0] + ox, v[1] + oy)).collect();
-                let uvs1: Vec<[f32; 2]> = verts.iter().map(|&v| behind(v)).collect();
-                mdl::trimesh_listed(
-                    &mut s,
-                    &format!("{name}_e{k}top"),
-                    name,
-                    &hill,
-                    &props,
-                    &verts,
-                    &uvs,
-                    Some(&normals),
-                    Some(&uvs1),
-                    None,
-                );
+            } else if as_ground {
+                as_ground_mesh(&mut s, format!("{name}_e{k}top"), &top, false, &flat);
             } else {
                 trimesh_with(&mut s, &format!("{name}_e{k}top"), name, &hill, "", &top, &top.tris, flat);
             }
-            let rk = grid(&sc.rock);
-            if shadow {
+            if as_ground {
+                // (its triangles as scenery winds them, facing out and down: the game draws one side, and this is the seen one)
+                as_ground_mesh(&mut s, format!("{name}_e{k}rock"), &rk, true, &tilted);
+            } else if shadow {
                 let mat = mtr_name(name, mtrs.len());
-                mtrs.push((mat.clone(), tile_mtr(&rock, Some(&shadow_map), None)));
+                mtrs.push((mat.clone(), tile_mtr(&rock_tex, Some(&shadow_map), None)));
                 trimesh_full(
                     &mut s,
                     &format!("{name}_e{k}rock"),
                     name,
-                    &rock,
+                    &rock_tex,
                     &format!("  materialname {mat}\n"),
                     &rk,
                     &rk.tris,
@@ -509,7 +543,7 @@ pub(super) fn tile_model(
                     Some(&shadow_uv),
                 );
             } else {
-                trimesh_full(&mut s, &format!("{name}_e{k}rock"), name, &rock, "", &rk, &rk.tris, &tilted, None);
+                trimesh_full(&mut s, &format!("{name}_e{k}rock"), name, &rock_tex, "", &rk, &rk.tris, &tilted, None);
             }
             let back = grid(&sc.back);
             trimesh_with(&mut s, &format!("{name}_e{k}dark"), name, ENTRANCE_DARK, "", &back, &back.tris, |v| [v[0], v[1]]);
@@ -540,7 +574,7 @@ pub(super) fn tile_model(
             }
             // The built parts, each in its texture (the face's, the rock's), box mapped a texture to 2 m and shadowed as the rock.
             for (part, tris) in &sc.parts {
-                let bitmap = e.texture(part).unwrap_or_else(|| rock.clone());
+                let bitmap = e.texture(part).unwrap_or_else(|| rock_tex.clone());
                 let g = grid(tris);
                 // (each face mapped from the side it faces most: an upright one along its run, a flat one from above)
                 let mut by_side: [Vec<[u32; 3]>; 3] = Default::default();
@@ -595,7 +629,7 @@ pub(super) fn tile_model(
         let strength = super::painter::shadow_strength();
         let terrain = heightmap::current();
         let ground = |x: f32, y: f32| terrain.as_ref().map_or_else(|| height(x, y), |t| t.at(x, y));
-        let sun = !terrain.as_ref().is_some_and(|h| h.underground);
+        let sun = terrain.as_ref().is_none_or(|h| h.sun());
         let seen = std::cell::RefCell::new(std::collections::HashMap::<(usize, [u32; 3]), f32>::new());
         let at = |i: usize, p: [f32; 3]| {
             *seen.borrow_mut().entry((i, p.map(f32::to_bits))).or_insert_with(|| {
@@ -784,6 +818,14 @@ pub(super) fn between(t: &[[f32; 3]; 3], values: [f32; 3], p: [f32; 3]) -> f32 {
     (0..3).map(|k| values[k] * w[k]).sum::<f32>() / (w[0] + w[1] + w[2]).max(1e-12)
 }
 
+/// A chasm's materials' line: the fog kept off its depths (shared.rs, `lsChasm`).
+const CHASM_NO_FOG: &str = "parameter float lsChasm 1\n";
+
+/// A chasm floor's material: black, with no fog over it.
+pub(super) fn chasm_floor_mtr() -> String {
+    tile_mtr(ENTRANCE_DARK, None, None) + CHASM_NO_FOG
+}
+
 /// What a face of a tile's ground is drawn as.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Part {
@@ -791,10 +833,12 @@ enum Part {
     Ground,
     /// Too steep to walk: a library texture, the paint's nearest.
     Rock,
-    /// A cave's rock top at its roof, or a chasm's floor: black.
+    /// A cave's rock top at its roof: black.
     Void,
     /// A chasm's wall, fading to black going down.
     Wall,
+    /// A chasm's floor: black, with no fog over it.
+    Floor,
 }
 
 /// What face `t` (a tile's own coordinates; `origin` is the tile's middle and base in the area) is drawn as, in the terrain `hm`.
@@ -806,8 +850,10 @@ fn part(hm: Option<&heightmap::Heightmap>, t: [[f32; 3]; 3], origin: [f32; 3]) -
     let chasm = hm.filter(|h| !h.rim.is_empty());
     let deep = t.map(|v| chasm.map_or(0.0, |h| h.chasm_depth(v[0] + ox, v[1] + oy)));
     let on_floor = chasm.is_some() && deep.iter().all(|&d| d >= heightmap::CHASM_DEPTH - 0.01);
-    if in_void || on_floor {
+    if in_void {
         Part::Void
+    } else if on_floor {
+        Part::Floor
     } else if deep.iter().any(|&d| d > heightmap::CHASM_BELOW) {
         Part::Wall
     } else if normal_z(&t, [0, 1, 2]) >= WALKABLE_NZ {
@@ -1365,6 +1411,7 @@ mod tests {
             baked: true,
             placeable: false,
             halo: false,
+            own_shadow: false,
             what: String::new(),
             model: [0; 20],
             positions,

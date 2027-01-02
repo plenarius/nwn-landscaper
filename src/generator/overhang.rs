@@ -13,7 +13,8 @@
 //!   beside it.
 //! - **Water:** the halo's wet samples as rectangles at their level.
 //! - **Trees:** the halo's baked objects, each drawn by the boundary tile nearest it with room for it ([`TILE_HALO_TRIANGLES`]).
-//!   A tree [`CARD_FROM`] or more past the edge is cards (`cards`), the rest their models.
+//!   A tree [`CARD_FROM`] or more past the edge is cards (`cards`), the rest their models. One its own shader bends and colours goes
+//!   in whole (`whole`), not faded.
 //! - **Walls and bridges:** the neighbour's, and what is past the edge of a wall that crosses it, with their moss and soil.
 //! - **A cave's:** its band's rock up to the roof is left out, black like the area's own rock tops (void), and its ceiling
 //!   (`ceiling`) carries on over the band.
@@ -28,7 +29,7 @@ use anyhow::Result;
 use mg_core::ResType;
 
 use super::cards::{self, Atlas, CARD_FROM};
-use super::{Grid, Painter, TILE, WATER_METRES, height, mdl, num, shadow_strength, tiles_x, tiles_y, tileset_name};
+use super::{Grid, Painter, TILE, WATER_METRES, height, mdl, shadow_strength, tiles_x, tiles_y, tileset_name, whole};
 use crate::{heightmap, objects, paint};
 
 /// A coarse cell's side (m).
@@ -152,6 +153,10 @@ pub(super) struct Overhang {
     trees: HashMap<(usize, usize), Vec<usize>>,
     /// The fade material of each texture the halo's tree models use.
     materials: BTreeMap<String, String>,
+    /// The textures of those models that are left out: see [`crate::models::reads_screen`].
+    unseen: HashSet<String>,
+    /// The models that go in whole (`whole`), by name.
+    whole: HashMap<String, Arc<mg_mdl::Model>>,
     /// Those of walls with moss or soil on, or brighter or darker than their texture (by how much, percent).
     mossy: BTreeMap<(String, i16), String>,
     /// The atlases of the models drawn as cards, and each one's number.
@@ -173,9 +178,8 @@ fn fade_mtr(bitmap: &str, fs: &str) -> String {
     let (w, h) = (tiles_x() as f32 * TILE, tiles_y() as f32 * TILE);
     format!(
         "// NWN Landscaper: edge scenery, fading to the fog colour past the area's edge\ncustomshadervs ls_lm_vs\ncustomshaderfs {fs}\n\
-         texture0 {bitmap}\nparameter float lsAreaW {}\nparameter float lsAreaH {}\n",
-        num(w),
-        num(h)
+         texture0 {bitmap}\n{}",
+        crate::shared::fade_params([w, h], super::painter::edge_fade())
     )
 }
 
@@ -225,7 +229,8 @@ impl Overhang {
         }
         let (mut trees, mut materials, mut atlases): (HashMap<_, Vec<usize>>, BTreeMap<_, _>, BTreeMap<String, (Arc<Atlas>, usize)>) =
             Default::default();
-        let mut mossy = BTreeMap::new();
+        let (mut mossy, mut unseen) = (BTreeMap::new(), HashSet::new());
+        let mut wholes: HashMap<String, Option<Arc<mg_mdl::Model>>> = HashMap::new();
         if let Some(scene) = objects::scene() {
             // (each with what it costs its tile: its triangles, a card tree's as few as its cards)
             let mut drawn: Vec<(usize, f32, f32, usize)> = Vec::new();
@@ -254,6 +259,10 @@ impl Overhang {
                 drawn.push((i, placed.x, placed.y, triangles));
                 // (one atlas a model however its name is cased: the game's resrefs aren't)
                 let model = placed.model.to_ascii_lowercase();
+                let whole = wholes.entry(model.clone()).or_insert_with_key(|m| whole::needed(crate::models::game().ok()?, m));
+                if whole.is_some() {
+                    continue;
+                }
                 if past(&hm, placed.x, placed.y) >= CARD_FROM && cards::is_tree(&model) {
                     if !atlases.contains_key(&model) {
                         match cards::atlas(&placed.model) {
@@ -272,6 +281,11 @@ impl Overhang {
                     }
                 }
                 for (texture, _, _, _) in &o.groups {
+                    // (the fade's material would draw what its shader reads off the screen as a solid block)
+                    if crate::models::game().is_ok_and(|g| crate::models::reads_screen(g, texture)) {
+                        unseen.insert(texture.to_ascii_lowercase());
+                        continue;
+                    }
                     let n = materials.len();
                     materials.entry(texture.to_ascii_lowercase()).or_insert_with(|| format!("{}_f{n}", tileset_name()));
                 }
@@ -284,12 +298,13 @@ impl Overhang {
             }
             trees = share_out(&drawn, nx as usize, ny as usize);
         }
+        let whole = wholes.into_iter().filter_map(|(name, m)| Some((name, m?))).collect();
         let ceiling = (hm.underground && hm.roof.is_some() && hm.export_settings().ceiling).then(|| {
             painter
                 .and_then(|p| p.ceiling_paints().first().map(|c| (c.bitmap.clone(), c.repeat.metres)))
                 .unwrap_or_else(|| ("ttr01_rock00".to_string(), paint::TEXTURE_METRES))
         });
-        Ok(Some(Overhang { hm, k, fine, trees, materials, mossy, atlases, ceiling, counts: Counts::default() }))
+        Ok(Some(Overhang { hm, k, fine, trees, materials, unseen, whole, mossy, atlases, ceiling, counts: Counts::default() }))
     }
 
     /// Whether coarse cell (ci, cj) is drawn fine: a shore runs through it (wet and dry samples in it), or the coarse grid misses its
@@ -706,9 +721,15 @@ impl Overhang {
                 continue;
             }
             self.counts.model_trees.fetch_add(1, Ordering::Relaxed);
+            if let Some(model) = self.whole.get(&p.model.to_ascii_lowercase()) {
+                let stand = whole::Stand { at: [p.x - ox, p.y - oy, p.z - base], bearing: p.bearing, scale: p.scale };
+                s.push_str(&whole::nodes(name, i, model, &stand));
+                self.counts.trees.fetch_add(o.groups.iter().map(|g| g.2).sum(), Ordering::Relaxed);
+                continue;
+            }
             let smooth = !o.normals.is_empty();
             for (k, (texture, first, count, hint)) in o.groups.iter().enumerate() {
-                if *count == 0 {
+                if *count == 0 || self.unseen.contains(&texture.to_ascii_lowercase()) {
                     continue;
                 }
                 let b = models.get(i, k, mdl::Look::new(texture, *hint, false, o.glow.get(k), smooth));

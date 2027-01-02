@@ -51,7 +51,7 @@ pub(super) struct Atlas {
 /// The atlas of model `model`'s pictures (see the module comment).
 pub(super) fn atlas(model: &str) -> Result<Atlas> {
     let game = crate::models::game()?;
-    let flat = crate::models::flat(game, model)?;
+    let flat = crate::models::seen(&crate::models::flat(game, model)?, |t| crate::models::reads_screen(game, t));
     let positions = &flat.positions;
     anyhow::ensure!(!positions.is_empty(), "{model} has no triangles");
     let reach = positions.iter().map(|p| p[0].abs().max(p[1].abs())).fold(0.0f32, f32::max) + 0.15;
