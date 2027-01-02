@@ -381,6 +381,14 @@ pub(super) enum Mapping<'a> {
     Boxed(crate::paint::Repeat),
 }
 
+/// What slope a library texture's sides blend by ([`terrain_mesh`]).
+pub(super) enum Slopes<'a> {
+    /// The ground's at each vertex ([`blend_uvs`], with its `near_foot`).
+    Ground(Option<&'a dyn Fn(f32, f32) -> bool>),
+    /// The faces' own, as a chasm's walls take ([`wall_uvs`]).
+    Wall,
+}
+
 /// A trimesh of the ground faces `faces` of `g`, a tile's grid whose (0, 0, 0) is area point `origin`: the ground's own normals
 /// ([`ground_normal`]), so light and the triplanar blend run on smoothly across meshes and tiles where the game's smoothing stops
 /// at each mesh's edge; texture coordinates by `mapping`; second ones (`tverts1`) from each vertex by `uv1`, if given; each face's
@@ -397,7 +405,7 @@ pub(super) fn terrain_mesh(
     mapping: Mapping<'_>,
     uv1: Option<&dyn Fn([f32; 3]) -> [f32; 2]>,
     surfaces: &[u32],
-    near_foot: Option<&dyn Fn(f32, f32) -> bool>,
+    slopes: Slopes<'_>,
 ) {
     if faces.is_empty() {
         return;
@@ -407,20 +415,25 @@ pub(super) fn terrain_mesh(
     let normals: Vec<[f32; 3]> = verts.iter().map(|v| ground_normal(v[0] + origin[0], v[1] + origin[1])).collect();
     // Texture vertices: one a vertex, or (box mapped) one a vertex and side, each face's corners on its own side's.
     let mut tvert_of: Vec<u32> = Vec::new();
+    let wall = matches!(slopes, Slopes::Wall).then(|| wall_uvs(&verts, &local));
+    let mut wall_of: Vec<[f32; 2]> = Vec::new();
     let (tverts, tfaces) = match mapping {
         Mapping::Vertex(uv) => {
             tvert_of = (0..verts.len() as u32).collect();
             (verts.iter().map(|v| uv(*v)).collect(), local.clone())
         }
         Mapping::Boxed(repeat) => {
-            let mut index: HashMap<(u32, usize), u32> = HashMap::new();
+            let mut index: HashMap<(u32, usize, [u32; 2]), u32> = HashMap::new();
             let mut tverts = Vec::new();
             let tfaces = local
                 .iter()
-                .map(|f| {
+                .enumerate()
+                .map(|(k, f)| {
                     let axis = triplanar::box_projection(face_normal(f.map(|v| verts[v as usize])));
-                    f.map(|v| {
-                        *index.entry((v, axis)).or_insert_with(|| {
+                    [0, 1, 2].map(|c| {
+                        let (v, slope) = (f[c], wall.as_ref().map(|w| w[k][c]));
+                        *index.entry((v, axis, slope.unwrap_or_default().map(f32::to_bits))).or_insert_with(|| {
+                            wall_of.extend(slope);
                             tverts.push(triplanar::uv(axis, area(verts[v as usize]), repeat.metres));
                             tvert_of.push(v);
                             (tverts.len() - 1) as u32
@@ -432,36 +445,9 @@ pub(super) fn terrain_mesh(
         }
     };
     let tverts1 = uv1.map(|f| tvert_of.iter().map(|&v| f(verts[v as usize])).collect::<Vec<_>>());
-    // A library texture's blend normal ([`triplanar::blend_normal`]) in the third coordinates, for the shader: walkable ground
-    // takes the gentler slope at each vertex, a steep face the steeper, so neither takes the other's projection at the crease. A
-    // vertex of a steep face is steep, however many gentler faces share it, and near a foot the smoothing repainted (`near_foot`;
-    // elsewhere as before), where the ground's slopes there are gentle (a corner on the foot), takes the steepest face's own
-    // normal: else the face is drawn from above there, smeared down it.
     let tverts2 = matches!(mapping, Mapping::Boxed(_)).then(|| {
-        let mut steepest: Vec<Option<[f32; 3]>> = vec![None; verts.len()];
-        for f in &local {
-            let n = face_normal(f.map(|v| verts[v as usize]));
-            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-12);
-            let n = n.map(|c| c / len * n[2].signum());
-            for &v in f {
-                let s = &mut steepest[v as usize];
-                if n[2] < WALKABLE_NZ && s.is_none_or(|s| n[2] < s[2]) {
-                    *s = Some(n);
-                }
-            }
-        }
-        let blend: Vec<[f32; 2]> = verts
-            .iter()
-            .zip(&steepest)
-            .map(|(v, s)| {
-                let a = area(*v);
-                let n = triplanar::blend_normal(height, a[0], a[1], BLEND_STEP, s.is_some());
-                blend_uv(match s {
-                    Some(f) if n[2] >= WALKABLE_NZ && near_foot.is_some_and(|near| near(a[0], a[1])) => *f,
-                    _ => n,
-                })
-            })
-            .collect();
+        let Slopes::Ground(near_foot) = slopes else { return wall_of };
+        let blend = blend_uvs(&verts, &local, origin, near_foot);
         tvert_of.iter().map(|&v| blend[v as usize]).collect::<Vec<_>>()
     });
     write_node(
@@ -481,6 +467,66 @@ pub(super) fn terrain_mesh(
     );
 }
 
+/// The blend normals ([`triplanar::blend_normal`]) of the ground mesh `verts` and `faces` (about area point `origin`) as its third
+/// texture coordinates, for the shader: walkable ground takes the gentler slope at each vertex, a steep face the steeper, so
+/// neither takes the other's projection at the crease. A vertex of a steep face is steep, however many gentler faces share it, and
+/// near a foot the smoothing repainted (`near_foot`; elsewhere as before), where the ground's slopes there are gentle (a corner on
+/// the foot), takes the steepest face's own normal: else the face is drawn from above there, smeared down it.
+pub(super) fn blend_uvs(
+    verts: &[[f32; 3]],
+    faces: &[[u32; 3]],
+    origin: [f32; 3],
+    near_foot: Option<&dyn Fn(f32, f32) -> bool>,
+) -> Vec<[f32; 2]> {
+    let mut steepest: Vec<Option<[f32; 3]>> = vec![None; verts.len()];
+    for f in faces {
+        let n = face_normal(f.map(|v| verts[v as usize]));
+        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-12);
+        let n = n.map(|c| c / len * n[2].signum());
+        for &v in f {
+            let s = &mut steepest[v as usize];
+            if n[2] < WALKABLE_NZ && s.is_none_or(|s| n[2] < s[2]) {
+                *s = Some(n);
+            }
+        }
+    }
+    verts
+        .iter()
+        .zip(&steepest)
+        .map(|(v, s)| {
+            let (x, y) = (v[0] + origin[0], v[1] + origin[1]);
+            let n = triplanar::blend_normal(height, x, y, BLEND_STEP, s.is_some());
+            blend_uv(match s {
+                Some(f) if n[2] >= WALKABLE_NZ && near_foot.is_some_and(|near| near(x, y)) => *f,
+                _ => n,
+            })
+        })
+        .collect()
+}
+
+/// A chasm wall's blend normals ([`blend_uvs`]'s coordinates), one a corner of each face: the mean of the faces round that vertex
+/// that turn less than about 45 degrees from it. By the ground's slopes, as other steep faces, a short wall where the rim jogs
+/// took the longer one's side and smeared across, and one at an inner corner the side from above.
+fn wall_uvs(verts: &[[f32; 3]], faces: &[[u32; 3]]) -> Vec<[[f32; 2]; 3]> {
+    let unit = |n: [f32; 3]| {
+        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-12);
+        n.map(|c| c / len)
+    };
+    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let normals: Vec<[f32; 3]> = faces.iter().map(|f| unit(face_normal(f.map(|v| verts[v as usize])))).collect();
+    let mut round: Vec<Vec<usize>> = vec![Vec::new(); verts.len()];
+    for (k, f) in faces.iter().enumerate() {
+        for &v in f {
+            round[v as usize].push(k);
+        }
+    }
+    let corner = |k: usize, v: u32| {
+        let near = round[v as usize].iter().map(|&o| normals[o]).filter(|&n| dot(n, normals[k]) > 0.7);
+        blend_uv(unit(near.fold([0.0; 3], |a, n| [a[0] + n[0], a[1] + n[1], a[2] + n[2]])))
+    };
+    faces.iter().enumerate().map(|(k, f)| f.map(|v| corner(k, v))).collect()
+}
+
 /// Walkable ground's triplanar blend normal at area point `a`, as [`terrain_mesh`] gives a ground mesh's vertices.
 pub(super) fn ground_blend(a: [f32; 3]) -> [f32; 3] {
     triplanar::blend_normal(height, a[0], a[1], BLEND_STEP, false)
@@ -496,7 +542,7 @@ pub(super) fn blend_uv(n: [f32; 3]) -> [f32; 2] {
 }
 
 /// The vertices of `g` that `faces` use, and the faces renumbered to them.
-fn used(g: &Grid, faces: &[[u32; 3]]) -> (Vec<[f32; 3]>, Vec<[u32; 3]>) {
+pub(super) fn used(g: &Grid, faces: &[[u32; 3]]) -> (Vec<[f32; 3]>, Vec<[u32; 3]>) {
     let mut remap = HashMap::new();
     let mut verts = Vec::new();
     let local = faces
@@ -600,6 +646,21 @@ mod tests {
     }
 
     #[test]
+    fn a_chasm_s_wall_face_blends_by_its_own_slope_past_a_corner_and_with_its_neighbours_along_a_bend() {
+        // Two upright faces sharing an edge: square to each other, then 30 degrees apart.
+        let wall = |turn: f32| {
+            let verts = [[1.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, -9.0], [-turn.cos(), turn.sin(), 0.0]];
+            wall_uvs(&verts, &[[0, 1, 2], [1, 3, 2]])
+        };
+        let close = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 1e-4 && (a[1] - b[1]).abs() < 1e-4;
+        let square = wall(90f32.to_radians());
+        assert!(square[0].iter().all(|&c| close(c, square[0][0])) && square[1].iter().all(|&c| close(c, square[1][0])), "{square:?}");
+        assert!((square[0][0][0] - 2.0).abs() < 1e-4 && (square[1][0][1] - 2.0).abs() < 1e-4, "each along its own side: {square:?}");
+        let bend = wall(30f32.to_radians());
+        assert!(close(bend[0][1], bend[1][0]) && !close(bend[0][0], bend[0][1]), "the shared edge blends: {bend:?}");
+    }
+
+    #[test]
     fn box_mapping_gives_each_face_its_own_side_and_splits_the_vertices_between_them() {
         // Two walls meeting at an edge: one facing along x, one along y. Their two shared vertices take a texture vertex each side.
         let g = Grid { verts: vec![[0.0, 0.0, 0.0], [0.0, 4.0, 0.0], [0.0, 0.0, 4.0], [4.0, 0.0, 0.0]], tris: vec![[0, 1, 2], [0, 2, 3]] };
@@ -617,7 +678,7 @@ mod tests {
             Mapping::Boxed(crate::paint::Repeat::PLAIN),
             Some(&|v: [f32; 3]| [v[0], v[1]]),
             &[],
-            None,
+            Slopes::Ground(None),
         );
         assert_eq!(list(&s, "verts").len(), 4);
         assert_eq!(list(&s, "normals").len(), 4, "the ground's own normals, one a vertex");
@@ -639,7 +700,20 @@ mod tests {
     fn a_vertex_mapping_keeps_one_texture_vertex_a_vertex() {
         let g = Grid { verts: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 3.0]], tris: vec![[0, 1, 2]] };
         let mut s = String::new();
-        terrain_mesh(&mut s, "t", "r", "pic", "", &g, &g.tris, [0.0; 3], Mapping::Vertex(&|v| [v[0], v[1]]), None, &[], None);
+        terrain_mesh(
+            &mut s,
+            "t",
+            "r",
+            "pic",
+            "",
+            &g,
+            &g.tris,
+            [0.0; 3],
+            Mapping::Vertex(&|v| [v[0], v[1]]),
+            None,
+            &[],
+            Slopes::Ground(None),
+        );
         assert_eq!(list(&s, "tverts").len(), 3);
         assert!(list(&s, "tverts1").is_empty());
         assert_eq!(list(&s, "faces")[0], ["0", "1", "2", "1", "0", "1", "2", "0"]);
@@ -723,7 +797,7 @@ mod tests {
             Mapping::Boxed(crate::paint::Repeat::PLAIN),
             None,
             &[],
-            Some(&|_, _| true),
+            Slopes::Ground(Some(&|_, _| true)),
         );
         let blend = list(&node, "tverts2");
         let up = |t: &str| {
@@ -753,7 +827,7 @@ mod tests {
             Mapping::Boxed(crate::paint::Repeat::PLAIN),
             None,
             &[],
-            None,
+            Slopes::Ground(None),
         );
         let model = format!("newmodel r\nbeginmodelgeom r\nnode dummy r\n  parent NULL\nendnode\n{node}endmodelgeom r\ndonemodel r\n");
         let bin = mg_mdl::compile::compile(model.as_bytes(), &Default::default()).unwrap().binary;

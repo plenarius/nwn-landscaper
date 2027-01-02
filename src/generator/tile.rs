@@ -240,7 +240,20 @@ pub(super) fn tile_model(
             String::new()
         };
         let surfaces = if ground { surfaces(faces) } else { Vec::new() };
-        terrain_mesh(s, &node, name, bitmap, &props, &g, faces, origin, mapping, shadow.then_some(&shadow_uv), &surfaces, near_foot);
+        terrain_mesh(
+            s,
+            &node,
+            name,
+            bitmap,
+            &props,
+            &g,
+            faces,
+            origin,
+            mapping,
+            shadow.then_some(&shadow_uv),
+            &surfaces,
+            mdl::Slopes::Ground(near_foot),
+        );
     };
     match painter {
         None => {
@@ -418,7 +431,7 @@ pub(super) fn tile_model(
             mapping,
             Some(&fade),
             &[],
-            None,
+            mdl::Slopes::Wall,
         );
     }
     // Entrances whose mouth is in this tile: the roof's top in the hill's paint, its rock (underside and lip; shadowed, so dark
@@ -676,7 +689,7 @@ pub(super) fn tile_model(
     }
     // The halo's ground and trees beyond the area's edge, meeting this tile's outline.
     if let Some(o) = overhang {
-        s.push_str(&o.nodes(name, tx, ty, &g, origin));
+        s.push_str(&o.nodes(name, tx, ty, &g, origin, painter, mtrs));
     }
     let _ = writeln!(
         s,
@@ -819,7 +832,7 @@ pub(super) fn between(t: &[[f32; 3]; 3], values: [f32; 3], p: [f32; 3]) -> f32 {
 }
 
 /// A chasm's materials' line: the fog kept off its depths (shared.rs, `lsChasm`).
-const CHASM_NO_FOG: &str = "parameter float lsChasm 1\n";
+pub(super) const CHASM_NO_FOG: &str = "parameter float lsChasm 1\n";
 
 /// A chasm floor's material: black, with no fog over it.
 pub(super) fn chasm_floor_mtr() -> String {
@@ -828,7 +841,7 @@ pub(super) fn chasm_floor_mtr() -> String {
 
 /// What a face of a tile's ground is drawn as.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Part {
+pub(super) enum Part {
     /// Walkable: the tile's texture.
     Ground,
     /// Too steep to walk: a library texture, the paint's nearest.
@@ -842,7 +855,7 @@ enum Part {
 }
 
 /// What face `t` (a tile's own coordinates; `origin` is the tile's middle and base in the area) is drawn as, in the terrain `hm`.
-fn part(hm: Option<&heightmap::Heightmap>, t: [[f32; 3]; 3], origin: [f32; 3]) -> Part {
+pub(super) fn part(hm: Option<&heightmap::Heightmap>, t: [[f32; 3]; 3], origin: [f32; 3]) -> Part {
     let [ox, oy, base] = origin;
     // (A vertex is void when it is at its ceiling: the roof's own height, or the one that follows the floor.)
     let cave = hm.filter(|h| h.underground && h.roof.is_some());
