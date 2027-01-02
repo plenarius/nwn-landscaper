@@ -1971,13 +1971,17 @@ impl Heightmap {
     /// width: a door stood clear of it at the top and into it at the foot. There the vertices up the wall go onto its foot's line
     /// at the top's height and paint, and the floor's nearest onto that line too, so the wall stands upright on the room's edge.
     /// The foot's vertices take the top's paint as well: with the floor's, the wall's lower half took the floor's paint.
-    /// Elsewhere, the point itself at its bilinear height.
+    /// A cave's dug walls keep their lean, but take the top's paint the same way. Elsewhere, the point itself at its bilinear
+    /// height.
     pub fn upright(&self, x: f32, y: f32, step: f32) -> ([f32; 3], [f32; 2]) {
-        if !self.interior {
+        if !self.underground {
             return ([x, y, self.at(x, y)], [x, y]);
         }
         let (px, hx, cx) = upright_axis(x, self.spacing, step, |u| self.at(u, y));
         let (py, hy, cy) = upright_axis(y, self.spacing, step, |v| self.at(x, v));
+        if !self.interior {
+            return ([x, y, self.at(x, y)], [cx, cy]);
+        }
         ([px, py, self.at(hx, hy)], [cx, cy])
     }
 
@@ -2278,11 +2282,13 @@ pub(crate) mod tests {
             ([11.25, 15.0], [18.75, 15.0], [10.5, 15.0])
         );
         assert_eq!((interior.floor_at(11.0, 15.0), interior.floor_at(18.9, 15.0), interior.floor_at(10.5, 15.0)), (5.0, 5.0, 11.0));
-        // A cave keeps its dug walls as they are.
+        // A cave keeps its dug walls where they are, but paints them as an interior does: the top's paint down to the floor.
         let cave = read(&area("upright-cave", serde_json::json!({ "kind": "underground", "roof": 11 }), Some(heights))).unwrap();
         let (p, paint) = cave.upright(11.0, 15.0, 0.5);
-        assert_eq!((p[0], p[1], paint), (11.0, 15.0, [11.0, 15.0]));
+        assert_eq!((p[0], p[1], paint), (11.0, 15.0, [10.625, 15.0]));
         assert!((p[2] - 7.4).abs() < 1e-4 && (cave.floor_at(11.0, 15.0) - 7.4).abs() < 1e-4, "{}", p[2]);
+        assert_eq!(cave.upright(11.5, 15.0, 0.5), ([11.5, 15.0, 5.0], [10.625, 15.0]));
+        assert_eq!(cave.upright(12.0, 15.0, 0.5), ([12.0, 15.0, 5.0], [12.0, 15.0]));
     }
 
     #[test]
