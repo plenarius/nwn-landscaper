@@ -68,5 +68,33 @@
         "length": "1:55",
         "text": "Warm light over a farmyard at night, and lamp posts that glow.",
         "page": "light.md#paint-the-tiles-lights"
+    },
+    {
+        "name": "11-entrance",
+        "title": "Entrance",
+        "length": "1:34",
+        "text": "A cave mouth with a wooden door in the cliff, and a barrow on the rise.",
+        "page": "terrain.md#cave-mouths"
+    },
+    {
+        "name": "12-ramp",
+        "title": "Ramp",
+        "length": "1:23",
+        "text": "A slope up the cliff, then stairs cut into it.",
+        "page": "caves.md#ramps-and-stairs"
+    },
+    {
+        "name": "13-chasm",
+        "title": "Chasm",
+        "length": "1:22",
+        "text": "A bottomless rift from the area's edge, and a land bridge across it.",
+        "page": "terrain.md#chasms"
+    },
+    {
+        "name": "14-cave",
+        "title": "Inside a cave",
+        "length": "2:36",
+        "text": "Rooms, passages and a descent dug from rock, and a door each way to the meadow.",
+        "page": "caves.md"
     }
 ]

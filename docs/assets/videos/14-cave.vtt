@@ -1,0 +1,46 @@
+WEBVTT
+
+00:00.100 --> 00:08.233 position:62% size:68%
+A cave under the meadow: File > New area, named cave, in module meadow, so their doors can lead to each other.
+
+00:08.233 --> 00:20.033 position:62% size:68%
+Start from Cave: solid rock to dig out. 10 by 8 tiles, the roof 6 m over the floor.
+
+00:20.033 --> 00:26.767 position:62% size:68%
+Room, Dig and Descent floor what they cut with the Paint tool’s texture. Pick one first: Stone floor.
+
+00:26.767 --> 00:34.167 position:62% size:68%
+Room (R): drag a rectangle, and it is cut down to the floor. Rooms snap to 1.25 m.
+
+00:34.167 --> 00:45.667 position:62% size:68%
+Dig (0) cuts passages with a round brush: 3 m digs one 6 m wide. Keep it along the middle of the tiles.
+
+00:45.667 --> 01:00.233 position:62% size:68%
+Descent (D): drag a box over whole tiles. It fills with halls, each a floor lower, joined by ramps.
+
+01:00.233 --> 01:08.833 position:62% size:68%
+Three floors, 5 m apart: the passage opens into the top hall, and the ramps go down 14°.
+
+01:08.833 --> 01:21.200 position:62% size:68%
+A way out: Entrance (7), a cave mouth a person wide with a wooden door, clicked just before the room’s west wall.
+
+01:21.200 --> 01:25.467 position:62% size:68%
+Its door cave_ent1 leads to a door of the module: meadow_ent1, the meadow’s cave in the cliff.
+
+01:25.467 --> 01:35.300 position:62% size:68%
+Export the cave into module meadow, where the meadow is.
+
+01:35.300 --> 01:44.500 position:62% size:68%
+Go to linked area opens the meadow. Its cave’s door now leads to cave_ent1.
+
+01:44.500 --> 01:54.033 position:62% size:68%
+Export the meadow too, and each door leads through to the other.
+
+01:54.033 --> 01:59.933 position:62% size:68%
+A cave dug from rock, and a door each way.
+
+02:00.933 --> 02:10.133
+Now in the game: the meadow’s cave in the cliff. Its door leads through to the new cave.
+
+02:10.133 --> 02:36.567
+Inside, from its door: the room, the passage east, and the top hall, where the ramp goes down. Next: Bridge, Wall and Waterfall.

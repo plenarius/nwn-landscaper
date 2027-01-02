@@ -137,6 +137,8 @@ too. Streams join them where they meet. See [Lakes](draw.md#lakes) and [Coasts](
 
 ## Chasms
 
+<!-- video 13-chasm -->
+
 **Chasm** (`c`) opens a bottomless drop under the brush: the ground falls 20 m under the rim into the dark (dark in fog too), and
 nobody walks into it or across it. Shift-drag fills it in again, the ground as it was.
 
@@ -148,6 +150,8 @@ nobody walks into it or across it. Shift-drag fills it in again, the ground as i
   stays where it was.
 
 ## Cave mouths
+
+<!-- video 11-entrance -->
 
 **Entrance** (`7`): pick a **Kind** in the panel, then click a slope or a cave wall to carve that entrance there: its mouth
 lights in yellow under the pointer, or red where none fits. Shift-click one to remove it. A cave clicked on a wall, or less

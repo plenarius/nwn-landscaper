@@ -5,6 +5,8 @@ A cave or an interior starts as solid rock. You cut rooms and passages out of it
 
 ![The sample descending cave: halls stepping down, joined by ramps](../assets/handbook/cave.webp)
 
+<!-- video 14-cave -->
+
 ## Dig passages
 
 **Dig** (`0`) cuts passages and chambers with a round brush, 3 m radius at least.
@@ -27,6 +29,8 @@ A wall takes the paint of the rock above it from the floor to the top, and the f
 between two floors takes the upper floor's paint the same way.
 
 ## Ramps and stairs
+
+<!-- video 12-ramp -->
 
 **Ramp** (`p`): drag from one level to another. The brush size sets the width (6 m at least). It rises to where you let go, or by
 the **Rise** you type (negative goes down). Tick **Stairs** and set a **Step height** for steps.
