@@ -153,12 +153,24 @@ fn whole_of(minimaps: &[mg_image::Rgba]) -> mg_image::Rgba {
 }
 
 /// An exported module's haks, first highest: `ours` (the area's and the shared one), then `original`'s (an imported area's
-/// module's), then the editor's (`editor`), each once (the first place a name comes, whatever its case).
+/// module's), then the editor's (`editor`), each once (the first place a name comes, whatever its case). One only the editor has
+/// goes above the first of `original`'s it is above there, or what it puts over them (a longer placeables.2da) is hidden by them.
 pub(crate) fn module_haks(ours: &[String], original: impl IntoIterator<Item = String>, editor: Vec<String>) -> Vec<String> {
+    let place = |list: &[String], h: &String| list.iter().position(|l| l.eq_ignore_ascii_case(h));
     let mut list: Vec<String> = Vec::new();
-    for h in ours.iter().cloned().chain(original).chain(editor) {
-        if !list.iter().any(|l| l.eq_ignore_ascii_case(&h)) {
+    let mut first = 0;
+    for (k, h) in ours.iter().cloned().chain(original).enumerate() {
+        if place(&list, &h).is_none() {
             list.push(h);
+        }
+        if k < ours.len() {
+            first = list.len();
+        }
+    }
+    for (k, h) in editor.iter().enumerate() {
+        if place(&list, h).is_none() {
+            let under = editor[k + 1..].iter().find_map(|e| place(&list, e).filter(|&at| at >= first));
+            list.insert(under.unwrap_or(list.len()), h.clone());
         }
     }
     list
@@ -1004,6 +1016,9 @@ mod tests {
         let s = |v: &[&str]| v.iter().map(|h| (*h).to_string()).collect::<Vec<_>>();
         let list = super::module_haks(&s(&["lsa_x", "ls_textures"]), s(&["Orig_Tiles", "plc"]), s(&["PLC", "cacti", "lsa_x"]));
         assert_eq!(list, s(&["lsa_x", "ls_textures", "Orig_Tiles", "plc", "cacti"]));
+        // (what the editor has over the original's stays over them, under the area's own)
+        let list = super::module_haks(&s(&["lsa_x"]), s(&["tiles", "plc"]), s(&["trees", "bushes", "lsa_x", "PLC", "tiles", "last"]));
+        assert_eq!(list, s(&["lsa_x", "tiles", "trees", "bushes", "plc", "last"]));
         assert_eq!(super::module_haks(&s(&["lsa_x", "ls_textures"]), Vec::new(), Vec::new()), s(&["lsa_x", "ls_textures"]));
     }
 }
