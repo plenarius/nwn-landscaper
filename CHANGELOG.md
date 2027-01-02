@@ -6,6 +6,13 @@ All notable changes to the Landscaper engine; the editor's are in
 and the editor, or the files it writes. [nwn-bake](https://github.com/plenarius/nwn-bake) has its own changelog. Changes not
 released yet wait in `changelog.d/`, a file each, until the release puts them in its section.
 
+## 0.33.1
+
+- **Bridges:** clicking onto a low bridge over a stream from close by works where the game refused it, and the path check now warns
+  about a bridge tile where some clicks still would be.
+- **Chasms:** a chasm's walls keep their texture where it meets the area's edge and at corners in its rim, and go down to
+  black past the edge too, instead of smearing. Export the area again for it.
+
 ## 0.33.0
 
 - **Caves:** a cave cut into a cliff has a roof painted and lit as the cliff around it, with no grass block, dark band or hard
