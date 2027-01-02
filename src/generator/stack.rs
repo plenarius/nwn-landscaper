@@ -13,6 +13,7 @@
 //! there. The floor layer is the area plan's tile. The deck layer is the ground with the deck pressed into it, so the deck and
 //! the rims it rests on are one walkmesh, cut like any other tile.
 
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
 
@@ -39,8 +40,10 @@ pub(crate) struct Layers {
     pub(crate) split: Vec<f32>,
     /// Whether the game's planner (the simulator) walks each bridge from end to end on the deck layer.
     pub(crate) crossed: Vec<bool>,
-    /// Each one's placed tile's path node: joining every pair of exits either layer's joins ([`joined_node`]).
+    /// Each one's placed tile's path node: joining what either layer's joins ([`placed_nodes`]).
     pub(crate) placed: Vec<(char, u8)>,
+    /// The tiles whose placed path node leaves out a way one of their layers has: clicks that need it fail.
+    pub(crate) cut: Vec<usize>,
 }
 
 /// The loaded area's bridges.
@@ -282,44 +285,120 @@ fn plan_layers(v: &DeckView, floor: &[(char, u8)]) -> Layers {
     let crossed = ends.iter().zip(&routes).map(|((_, to), r)| (r.end.0 - to.0).hypot(r.end.1 - to.1) < 1.5).collect();
     let deck = tiles.iter().map(|&i| (v.walks[i].clone(), v.nodes[i])).collect();
     let split = tiles.iter().map(|&i| v.split[i]).collect();
-    let placed = tiles
-        .iter()
-        .map(|&i| {
-            joined_node(floor[i], v.nodes[i]).unwrap_or_else(|| {
-                progress!(
-                    "  bridge: tile ({}, {}): no path node joins both layers' exits; clicks onto its deck from near by fail",
-                    i % tiles_x(),
-                    i / tiles_x()
-                );
-                floor[i]
-            })
-        })
-        .collect();
-    Layers { tiles, deck, split, crossed, placed }
+    let layers: Vec<_> = tiles.iter().map(|&i| (i, v.nodes[i])).collect();
+    let (placed, cut) = placed_nodes(floor, &layers, tiles_x());
+    Layers { tiles, deck, split, crossed, placed, cut }
 }
 
-/// The layout joining every pair of exits `a`'s or `b`'s joins, with the fewest other joins, then the fewest other exits. Clients
-/// plan clicks on the placed tile's path node alone, which knows nothing of layers (the plugin's README, "Building the tiles").
-pub(super) fn joined_node(a: (char, u8), b: (char, u8)) -> Option<(char, u8)> {
-    use std::collections::{HashMap, HashSet};
-    let layouts = crate::pathnode::layouts();
-    let key = |p: crate::pathnode::Pt| ((p.0 * 100.0).round() as i32, (p.1 * 100.0).round() as i32);
-    // The exits joined, as groups merged where they share one.
-    let mut joined: Vec<HashSet<(i32, i32)>> = Vec::new();
-    for l in layouts.iter().filter(|l| [a, b].contains(&(l.letter, l.orientation))) {
+/// An edge point in centimetres.
+type Exit = (i32, i32);
+/// The exits each way through a tile joins.
+type Ways = Vec<HashSet<Exit>>;
+
+fn exit(p: crate::pathnode::Pt) -> Exit {
+    ((p.0 * 100.0).round() as i32, (p.1 * 100.0).round() as i32)
+}
+
+/// The exits path nodes `of` join between them, as groups merged where they share one.
+fn ways(of: &[(char, u8)]) -> Ways {
+    let mut joined: Ways = Vec::new();
+    for l in crate::pathnode::layouts().iter().filter(|l| of.contains(&(l.letter, l.orientation))) {
         for n in &l.nodes {
-            let mut group: HashSet<_> = n.iter().map(|&p| key(p)).collect();
+            let mut group: HashSet<_> = n.iter().map(|&p| exit(p)).collect();
             let (meet, apart): (Vec<_>, Vec<_>) = joined.into_iter().partition(|g| !g.is_disjoint(&group));
             group.extend(meet.into_iter().flatten());
             joined = apart;
             joined.push(group);
         }
     }
+    joined
+}
+
+/// Each stacked tile's placed path node (`decks`: the tile and its deck layer's node; `floor`: every tile's floor layer's, rows of
+/// `across`), and the tiles whose one leaves a way out. [`joined_node`] where a layout has every exit of both layers; else one
+/// with an exit to each way through each tile beside it that either layer leads to, as many of them as any has: two exits to
+/// the same way are one to the client, which only asks whether the tiles connect.
+fn placed_nodes(floor: &[(char, u8)], decks: &[(usize, (char, u8))], across: usize) -> (Vec<(char, u8)>, Vec<usize>) {
+    let mut chosen: HashMap<usize, (char, u8)> = decks.iter().filter_map(|&(i, deck)| Some((i, joined_node(floor[i], deck)?))).collect();
+    let deck_at: HashMap<usize, (char, u8)> = decks.iter().copied().collect();
+    let mut cut = Vec::new();
+    for &(i, deck) in decks {
+        if chosen.contains_key(&i) {
+            continue;
+        }
+        let (x, y) = (i % across, i / across);
+        // The tiles beside it, how far one of this tile's exits is moved to be one of theirs, and the ways through them (both
+        // layers' where stacked), each with only the exits its placed path node has, when that is chosen.
+        let mut beside = Vec::new();
+        for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+            let (Some(nx), Some(ny)) = (x.checked_add_signed(dx), y.checked_add_signed(dy)) else { continue };
+            let n = ny * across + nx;
+            if nx >= across || n >= floor.len() {
+                continue;
+            }
+            let through = deck_at.get(&n).map_or_else(|| ways(&[floor[n]]), |&d| ways(&[floor[n], d]));
+            let open: Option<HashSet<Exit>> = chosen.get(&n).map(|&c| ways(&[c]).into_iter().flatten().collect());
+            beside.push(((dx as i32, dy as i32), through, open));
+        }
+        // By way through this tile: the exits that lead to each way beside it.
+        let need: Vec<Vec<HashSet<Exit>>> = ways(&[floor[i], deck])
+            .iter()
+            .map(|g| {
+                let mut links = Vec::new();
+                for ((dx, dy), through, open) in &beside {
+                    let edge = |&&(ex, ey): &&Exit| match (dx, dy) {
+                        (-1, _) => ex == 0,
+                        (1, _) => ex == 1000,
+                        (_, -1) => ey == 0,
+                        _ => ey == 1000,
+                    };
+                    for way in through {
+                        let over = |&(ex, ey): &Exit| (ex - dx * 1000, ey - dy * 1000);
+                        let to: HashSet<Exit> = g.iter().filter(edge).filter(|p| way.contains(&over(p))).copied().collect();
+                        if !to.is_empty() {
+                            links.push(to.into_iter().filter(|p| open.as_ref().is_none_or(|o| o.contains(&over(p)))).collect());
+                        }
+                    }
+                }
+                links
+            })
+            .collect();
+        let of_all: usize = need.iter().map(Vec::len).sum();
+        let ((left_out, ..), node) = crate::pathnode::layouts()
+            .iter()
+            .map(|l| {
+                let nodes: Vec<HashSet<Exit>> = l.nodes.iter().map(|n| n.iter().map(|&p| exit(p)).collect()).collect();
+                let met = |n: &HashSet<Exit>, links: &[HashSet<Exit>]| links.iter().filter(|to| !to.is_disjoint(n)).count();
+                let mut used = HashSet::new();
+                let mut kept = 0;
+                for links in need.iter().filter(|links| !links.is_empty()) {
+                    let best = (0..nodes.len()).max_by_key(|&k| (met(&nodes[k], links), std::cmp::Reverse(k))).expect("a layout has nodes");
+                    kept += met(&nodes[best], links);
+                    used.insert(best);
+                }
+                let merged = need.iter().filter(|links| !links.is_empty()).count() - used.len();
+                ((of_all - kept, merged, nodes.iter().map(HashSet::len).sum::<usize>()), (l.letter, l.orientation))
+            })
+            .min()
+            .expect("there are layouts");
+        if left_out > 0 {
+            cut.push(i);
+        }
+        chosen.insert(i, node);
+    }
+    (decks.iter().map(|(i, _)| chosen[i]).collect(), cut)
+}
+
+/// The layout joining every pair of exits `a`'s or `b`'s joins, with the fewest other joins, then the fewest other exits. Clients
+/// plan clicks on the placed tile's path node alone, which knows nothing of layers (the plugin's README, "Building the tiles").
+pub(super) fn joined_node(a: (char, u8), b: (char, u8)) -> Option<(char, u8)> {
+    let layouts = crate::pathnode::layouts();
+    let joined = ways(&[a, b]);
     let need: usize = joined.iter().map(HashSet::len).sum();
     layouts
         .iter()
         .filter_map(|l| {
-            let node: HashMap<_, usize> = l.nodes.iter().enumerate().flat_map(|(k, n)| n.iter().map(move |&p| (key(p), k))).collect();
+            let node: HashMap<_, usize> = l.nodes.iter().enumerate().flat_map(|(k, n)| n.iter().map(move |&p| (exit(p), k))).collect();
             let mut used = HashSet::new();
             for g in &joined {
                 let of: HashSet<_> = g.iter().map(|p| node.get(p)).collect();
@@ -390,8 +469,8 @@ const CLEAR_BELOW: f32 = 0.1;
 const CLEAR_ABOVE: f32 = 2.1;
 
 /// The surfacemat.2da rows the game doesn't walk: non-walkable and deep water, and any other the game's table says.
-fn unwalked() -> std::collections::HashSet<u32> {
-    let mut rows: std::collections::HashSet<u32> = super::analyse::unwalked_rows().into_keys().collect();
+fn unwalked() -> HashSet<u32> {
+    let mut rows: HashSet<u32> = super::analyse::unwalked_rows().into_keys().collect();
     rows.extend([MAT_NONWALK, super::MAT_DEEP_WATER]);
     rows
 }
@@ -415,16 +494,7 @@ pub(super) enum Meet {
 }
 
 /// [`placed`], of these bridges, the tile's base `base` and the surfaces `unwalked` the game doesn't walk.
-fn placed_on(
-    bridges: &[Bridge],
-    base: f32,
-    unwalked: &std::collections::HashSet<u32>,
-    floor: &Walk,
-    deck: &Walk,
-    meet: Meet,
-    tx: usize,
-    ty: usize,
-) -> Walk {
+fn placed_on(bridges: &[Bridge], base: f32, unwalked: &HashSet<u32>, floor: &Walk, deck: &Walk, meet: Meet, tx: usize, ty: usize) -> Walk {
     let walks = |m: u32| !unwalked.contains(&m);
     let corners = |w: &Walk, f: [u32; 3]| f.map(|v| w.verts[v as usize]);
     // Where the deck rests on a bank the floor layer has it too: each patch of floor is one layer's ([`shares`]), cut along the
@@ -474,7 +544,7 @@ fn placed_on(
     let step = if meet == Meet::Joined { JOIN } else { 1e-3 };
     let (verts, faces) = joined(top, ground, blocked, step, &walks);
     let faces = weld(&verts, faces, step, &walks);
-    let used: std::collections::HashSet<u32> = faces.iter().flat_map(|(f, _)| *f).collect();
+    let used: HashSet<u32> = faces.iter().flat_map(|(f, _)| *f).collect();
     // (No vertex left only to a dropped face.)
     let keep: Vec<u32> = (0..verts.len() as u32).filter(|v| used.contains(v)).collect();
     let mut new = vec![0; verts.len()];
@@ -823,6 +893,38 @@ mod tests {
     }
 
     #[test]
+    fn a_placed_path_node_keeps_an_exit_to_each_way_beside_it_when_none_has_them_all() {
+        // A stone arch over a stream, across tiles (1, 1) and (1, 2): no layout has every exit of c1 and Z3, or of J2 and G1.
+        let floor = [
+            ('H', 0),
+            ('H', 1),
+            ('c', 2), // south
+            ('F', 1),
+            ('c', 1),
+            ('J', 2),
+            ('c', 3),
+            ('J', 2),
+            ('c', 2),
+            ('c', 3),
+            ('I', 1),
+            ('U', 0), // north
+        ];
+        assert_eq!((joined_node(('c', 1), ('Z', 3)), joined_node(('J', 2), ('G', 1))), (None, None));
+        let (placed, cut) = placed_nodes(&floor, &[(4, ('Z', 3)), (7, ('G', 1))], 3);
+        assert!(cut.is_empty(), "{placed:?}");
+        // Both join their banks: west and east, and the two tiles to each other.
+        let sides = |n: (char, u8)| {
+            let all = ways(&[n]);
+            let side = |on: fn(&Exit) -> bool| all.iter().position(|g| g.iter().any(on));
+            [side(|p| p.0 == 0), side(|p| p.0 == 1000), side(|p| p.1 == 0), side(|p| p.1 == 1000)]
+        };
+        let [west, east, _, north] = sides(placed[0]);
+        assert!(west.is_some() && west == east && east == north, "{placed:?}");
+        let [west, east, south, north] = sides(placed[1]);
+        assert!(west.is_some() && west == east && east == south && south == north, "{placed:?}");
+    }
+
+    #[test]
     fn a_deck_edge_passing_a_ground_vertex_is_split_there() {
         // Deck face 0 has its edge (0,0)-(2,0); ground face 1 meets it at (1,0) only.
         let verts = [[0.0, 0.0, 1.0], [2.0, 0.0, 1.0], [1.0, 1.0, 1.0], [1.0, 0.0, 1.0], [1.0, -1.0, 1.0], [0.0, 0.0, 1.0]];
@@ -895,7 +997,7 @@ mod tests {
                 }
             }
         }
-        let roots: std::collections::HashSet<usize> = on_deck.iter().map(|&k| root(&mut group, k)).collect();
+        let roots: HashSet<usize> = on_deck.iter().map(|&k| root(&mut group, k)).collect();
         assert_eq!(roots.len(), 1, "the deck walks as one");
         assert!(!w.faces.iter().any(|(_, m)| *m == 17), "the deep water just under the deck is in a creature's way there");
     }
@@ -1077,7 +1179,7 @@ mod tests {
     fn a_docks_placed_walkmesh_is_one_floor_at_each_height() {
         for (k, (_, tiles)) in docks().iter().enumerate() {
             for (i, (w, _)) in tiles.iter().enumerate().filter(|(_, (_, deck))| deck.is_some()) {
-                let mut edges = std::collections::HashMap::new();
+                let mut edges = HashMap::new();
                 for (f, _) in w.faces.iter().filter(|(_, m)| *m != MAT_NONWALK) {
                     for e in 0..3 {
                         *edges.entry((f[e].min(f[(e + 1) % 3]), f[e].max(f[(e + 1) % 3]))).or_insert(0) += 1;
