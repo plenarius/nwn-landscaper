@@ -60,7 +60,7 @@ pub(super) fn tile_model(
     // A chasm: how far each vertex is under its rim. Its floor is black (with the void); its walls fade to black going down.
     let chasm = heightmap::current().filter(|h| !h.rim.is_empty());
     let depth = |v: [f32; 3]| chasm.as_ref().map_or(0.0, |h| h.chasm_fall(v[0] + ox, v[1] + oy));
-    let mut parts: [Vec<[u32; 3]>; 4] = Default::default();
+    let mut parts: [Vec<[u32; 3]>; 5] = Default::default();
     for &t in &g.tris {
         parts[part(hm.as_deref(), t.map(|v| g.verts[v as usize]), [ox, oy, base]) as usize].push(t);
     }
@@ -85,7 +85,7 @@ pub(super) fn tile_model(
         };
         rock_paint = Some(split::split(&mut g, (tx, ty), &mut parts, Part::Rock as usize, &area));
     }
-    let [mut ground, mut rock, void, walls] = parts;
+    let [mut ground, mut rock, void, walls, floor] = parts;
     // Beside a foot the smoothing repainted, the faces cut where the ground turns too steep to walk (foot_cut.rs).
     if let Some(p) = painter.filter(|p| p.has_feet()) {
         let mut paints = rock_paint.take().filter(|r| r.len() == rock.len()).unwrap_or_else(|| {
@@ -334,7 +334,7 @@ pub(super) fn tile_model(
             }
         }
     }
-    if !void.is_empty() {
+    if !void.is_empty() || !floor.is_empty() {
         // (under a tall roof, down where the camera sees over it: heightmap.rs `CAP`)
         let mut low = Grid { verts: g.verts.clone(), tris: Vec::new() };
         if let Some(h) = hm.as_deref().filter(|h| h.underground) {
@@ -342,7 +342,16 @@ pub(super) fn tile_model(
                 v[2] = h.capped(v[0] + ox, v[1] + oy, v[2] + base) - base;
             }
         }
-        trimesh(&mut s, &format!("{name}_void"), name, ENTRANCE_DARK, &low, &void, |v| [v[0], v[1]]);
+        if !void.is_empty() {
+            trimesh(&mut s, &format!("{name}_void"), name, ENTRANCE_DARK, &low, &void, |v| [v[0], v[1]]);
+        }
+        // (a chasm's floor keeps the fog off, as its walls' depths do: shared.rs, lsChasm)
+        if !floor.is_empty() {
+            let mat = mtr_name(name, mtrs.len());
+            mtrs.push((mat.clone(), chasm_floor_mtr()));
+            let props = format!("  materialname {mat}\n");
+            trimesh_with(&mut s, &format!("{name}_cf"), name, ENTRANCE_DARK, &props, &low, &floor, |v| [v[0], v[1]]);
+        }
     }
     // A cave's ceiling over its open floor, in the walls' rock and rocks like it, blended (ceiling.rs).
     if let Some(h) = hm.as_deref().filter(|h| h.underground && h.roof.is_some() && h.export_settings().ceiling) {
@@ -395,7 +404,7 @@ pub(super) fn tile_model(
         let picture = bitmap == baked_name(tx, ty);
         let mat = mtr_name(name, mtrs.len());
         let repeat = painter.filter(|p| !p.imported(m)).map_or(paint::Repeat::PLAIN, |p| p.repeat(m));
-        mtrs.push((mat.clone(), tile_mtr(&bitmap, Some(shared::CHASM_FADE), (!picture).then_some(repeat))));
+        mtrs.push((mat.clone(), tile_mtr(&bitmap, Some(shared::CHASM_FADE), (!picture).then_some(repeat)) + CHASM_NO_FOG));
         let mapping = if picture { Mapping::Vertex(&on_picture) } else { Mapping::Boxed(repeat) };
         terrain_mesh(
             &mut s,
@@ -809,6 +818,14 @@ pub(super) fn between(t: &[[f32; 3]; 3], values: [f32; 3], p: [f32; 3]) -> f32 {
     (0..3).map(|k| values[k] * w[k]).sum::<f32>() / (w[0] + w[1] + w[2]).max(1e-12)
 }
 
+/// A chasm's materials' line: the fog kept off its depths (shared.rs, `lsChasm`).
+const CHASM_NO_FOG: &str = "parameter float lsChasm 1\n";
+
+/// A chasm floor's material: black, with no fog over it.
+pub(super) fn chasm_floor_mtr() -> String {
+    tile_mtr(ENTRANCE_DARK, None, None) + CHASM_NO_FOG
+}
+
 /// What a face of a tile's ground is drawn as.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Part {
@@ -816,10 +833,12 @@ enum Part {
     Ground,
     /// Too steep to walk: a library texture, the paint's nearest.
     Rock,
-    /// A cave's rock top at its roof, or a chasm's floor: black.
+    /// A cave's rock top at its roof: black.
     Void,
     /// A chasm's wall, fading to black going down.
     Wall,
+    /// A chasm's floor: black, with no fog over it.
+    Floor,
 }
 
 /// What face `t` (a tile's own coordinates; `origin` is the tile's middle and base in the area) is drawn as, in the terrain `hm`.
@@ -831,8 +850,10 @@ fn part(hm: Option<&heightmap::Heightmap>, t: [[f32; 3]; 3], origin: [f32; 3]) -
     let chasm = hm.filter(|h| !h.rim.is_empty());
     let deep = t.map(|v| chasm.map_or(0.0, |h| h.chasm_depth(v[0] + ox, v[1] + oy)));
     let on_floor = chasm.is_some() && deep.iter().all(|&d| d >= heightmap::CHASM_DEPTH - 0.01);
-    if in_void || on_floor {
+    if in_void {
         Part::Void
+    } else if on_floor {
+        Part::Floor
     } else if deep.iter().any(|&d| d > heightmap::CHASM_BELOW) {
         Part::Wall
     } else if normal_z(&t, [0, 1, 2]) >= WALKABLE_NZ {

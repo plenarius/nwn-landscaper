@@ -133,8 +133,8 @@ too. Streams join them where they meet. See [Lakes](draw.md#lakes) and [Coasts](
 
 ## Chasms
 
-**Chasm** (`c`) opens a bottomless drop under the brush: the ground falls 20 m under the rim into the dark, and nobody walks into
-it or across it. Shift-drag fills it in again, the ground as it was.
+**Chasm** (`c`) opens a bottomless drop under the brush: the ground falls 20 m under the rim into the dark (dark in fog too), and
+nobody walks into it or across it. Shift-drag fills it in again, the ground as it was.
 
 - *Along the whole edge* opens one the width of the brush all round the area, so a plateau or an island seems to stand over
   nothing.

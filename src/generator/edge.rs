@@ -312,7 +312,10 @@ fn strip_model(side: Side, k: usize, painter: Option<&Painter>, mtrs: &mut Vec<(
         }
     }
     if !chasm.is_empty() {
-        trimesh(&mut s, &format!("{name}_ch"), &name, shared::BLACK, &g, &chasm, |v| [v[0], v[1]]);
+        let mat = mtr_name(&name, mtrs.len());
+        mtrs.push((mat.clone(), super::tile::chasm_floor_mtr()));
+        let props = format!("  materialname {mat}\n");
+        trimesh_with(&mut s, &format!("{name}_ch"), &name, shared::BLACK, &props, &g, &chasm, |v| [v[0], v[1]]);
     }
     // Beside a cell showing the original border, which meets the original ground, a wall down from this cell's end (both faces), so
     // no sky shows through where the boundary was raised or lowered.

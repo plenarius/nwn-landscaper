@@ -136,4 +136,12 @@ fn nothing_walks_in_a_chasm_and_the_ground_beside_it_keeps_its_level() {
     let shared = std::fs::read(run.root.join("home/hak/ls_textures.hak")).unwrap();
     let shared = mg_erf::Erf::read(&shared).unwrap();
     assert!(shared.entries.iter().any(|e| e.filename().eq_ignore_ascii_case("ls_chasmfade.dds")));
+
+    // Its walls (the fade) and its floor (black) keep the fog off its depths.
+    let mtrs: Vec<String> =
+        erf.entries.iter().filter(|e| e.filename().to_ascii_lowercase().ends_with(".mtr")).map(|e| file(&e.filename())).collect();
+    let chasm = |t: &str| mtrs.iter().any(|m| m.contains(t) && m.contains("parameter float lsChasm 1"));
+    assert!(chasm("texture7 ls_chasmfade"), "a wall's material keeps the fog off");
+    assert!(chasm("texture0 ls_black\n"), "the floor's material keeps the fog off");
+    assert!(mtrs.iter().filter(|m| m.contains("lsChasm")).all(|m| m.contains("customshaderfs ls_")), "drawn by our shaders");
 }
