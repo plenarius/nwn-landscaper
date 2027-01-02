@@ -8,6 +8,26 @@ released yet wait in `changelog.d/`, a file each, until the release puts them in
 
 ## 0.33.0
 
+- **Caves:** a cave cut into a cliff has a roof painted and lit as the cliff around it, with no grass block, dark band or hard
+  lines over its mouth. Export the area again for it.
+- **Caves:** a cave cut into a cliff has straight rock sides down to its floor, over the ground's cut walls that showed as
+  slanted folds beside its arch close up. Export the area again for it.
+- **Caves:** a cave's dug walls take the rock's paint from top to floor, as an interior's do, instead of the floor's paint up
+  their lower half with a hard line halfway. Export the area again for it.
+- **Chasms:** a chasm's depths stay dark in a foggy area, instead of filling with the fog's colour. Export the area again for it.
+- **Waterfalls:** the water of a narrow stream no longer stands up in a hump over the edge before it falls. Export the area again for it.
+- **AI:** the engine says which original texture lies under each sample of an import (`/api/import-ground`), for the AI's `modernise`.
+- **Editor:** a season tree is drawn in its colours, in the season asked for (`/api/texture?season=`), and a surface the game's shader
+  works out from the screen is no longer drawn as a solid block.
+- **Export:** past the area's edge, a model's surface that its own shader works out from the screen is left out, no longer a solid block.
+- **Export:** once an import's ground is all painted over, the pieces of it left under its rocks, fences and houses go too. They kept
+  their tiles and the ones around them baked, softer than the blended ground beside them and past the area's edge.
+- **Export:** a tree with its own shader, such as a season tree, keeps its colours, movement and shadow past the area's edge.
+- **Export:** the haks an area uses from your list go into the module in the list's order, above the module's own where you put them
+  above those.
+- **Export:** **Sun shadows: Off** paints the shade maps with the sky's shade only (hollows, corners, under things), for a module
+  whose own shadows follow a moving sun. `LANDSCAPER_OWN_SHADOW_SHADERS` names the shaders of models that draw their own sun
+  shadow: those cast none in the shade maps. **Scenery past the edge** sets how far past each side the scenery fades.
 - **Diving (Export, Deep water)** writes the water's surface and the shape of its bed into the area as variables (`dive_area`,
   `dive_surface`, `dive_bed_…`), so a module's diving scripts work there with nothing added by hand
   ([the handbook](docs/handbook/export.md#walkable-deep-water)).

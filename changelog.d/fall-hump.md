@@ -1,1 +1,0 @@
-- **Waterfalls:** the water of a narrow stream no longer stands up in a hump over the edge before it falls. Export the area again for it.
