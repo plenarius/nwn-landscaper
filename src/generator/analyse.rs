@@ -932,6 +932,18 @@ fn analyse(json: &std::path::Path, work: Option<&std::path::Path>) -> Result<ser
             })
             .collect()
     };
+    // (the players' clients refuse the click: the walks above, the server's, don't see it)
+    for &i in super::stack::layers().iter().flat_map(|l| &l.cut) {
+        let at = [(i % tiles_x()) as f32 * TILE + TILE / 2.0, (i / tiles_x()) as f32 * TILE + TILE / 2.0];
+        warnings.push(serde_json::json!({
+            "kind": "bridge_clicks", "tile": [i % tiles_x(), i / tiles_x()], "at": at,
+            "why": format!(
+                "players' clicks onto or under the bridge near ({:.0}, {:.0}) may be refused from some sides: no path node the game \
+                 has joins every way on and off it there. Move the bridge a few metres or turn it a little, and check the paths again",
+                at[0], at[1]
+            ),
+        }));
+    }
     // Entrances whose ground was changed since they were carved: the walkmesh keeps a floor only where the ground is near it.
     for e in &hm.entrances {
         let Some((at, gap)) = super::entrance::off_ground(e, hm.spacing, &|x, y| hm.at(x, y)) else { continue };

@@ -34,6 +34,7 @@ between two floors takes the upper floor's paint the same way.
 
 **Ramp** (`p`): drag from one level to another. The brush size sets the width (6 m at least). It rises to where you let go, or by
 the **Rise** you type (negative goes down). Tick **Stairs** and set a **Step height** for steps.
+Up a cliff outdoors, it is painted like the ground at its foot and top; paint it again for stone steps.
 
 Dig or cut the room first and lay the ramp inside it, a little wider than the passage. A ramp narrower than the passage leaves a
 ledge along each wall. **Keep it walkable** eases a slope that is too steep.
